@@ -276,12 +276,12 @@ export function buildStartupPreviewHtml({
       transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
     }
     html[data-gk-scheme="dark"] #gemineko-home-emblem .gk-he-constellation {
-      --gk-tc-base-op: 0.74;
-      --gk-tc-peak-op: 0.90;
+      --gk-tc-base-op: 0.72;
+      --gk-tc-peak-op: 0.86;
       --gk-tc-line-1: #38BDF8;
-      --gk-tc-line-2: #A78BFA;
-      --gk-tc-line-3: #F472B6;
-      filter: drop-shadow(0 0 12px rgba(125, 211, 252, 0.24));
+      --gk-tc-line-2: #8B5CF6;
+      --gk-tc-line-3: #F43F8E;
+      filter: none;
     }
     #gemineko-home-emblem .gk-he-constellation.is-handoff {
       opacity: 0.98 !important;
