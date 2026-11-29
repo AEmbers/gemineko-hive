@@ -2129,7 +2129,7 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   perspective: 820px !important;
   perspective-origin: 50% 50% !important;
 }
-/* 首页极简美学：星钻后方双层青粉渐变细光环 × 横向光学星束 × 疏朗微星 */
+/* 首页极简光学美学：全主题自适应 · 浅薄羽化双层光晕 × 横向棱镜光束 × 疏朗微星 */
 #\${HOME_EMBLEM_ID} .gk-he-constellation {
   position: absolute;
   left: 50%;
@@ -2140,27 +2140,46 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   z-index: 0;
   user-select: none;
   transform: translate(-50%, -50%) scale(1);
-  --gk-tc-base-op: 0.46;
-  --gk-tc-peak-op: 0.60;
-  --gk-tc-line-1: #0284C7;
-  --gk-tc-line-2: #7C3AED;
-  --gk-tc-line-3: #DB2777;
+  /* 浅色模式默认：清透水彩棱镜彩晕（normal 高明度高彩度叠加，零暗灰发脏） */
+  mix-blend-mode: normal;
+  --gk-tc-base-op: 0.40;
+  --gk-tc-peak-op: 0.52;
+  --gk-tc-line-1: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 70%, #38BDF8);
+  --gk-tc-line-2: color-mix(in srgb, var(--gk-role-accent2, #A855F7) 70%, #C084FC);
+  --gk-tc-line-3: color-mix(in srgb, var(--gk-role-accent3, #F472B6) 70%, #F472B6);
+  --gk-tc-beam-core-l: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 60%, #7DD3FC);
+  --gk-tc-beam-core-r: color-mix(in srgb, var(--gk-role-accent3, #F472B6) 60%, #F9A8D4);
+  --gk-tc-star-1: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 75%, #38BDF8);
+  --gk-tc-star-2: color-mix(in srgb, var(--gk-role-accent2, #A855F7) 75%, #A855F7);
+  --gk-tc-star-3: color-mix(in srgb, var(--gk-role-accent3, #F472B6) 75%, #F472B6);
+  filter: saturate(1.55) brightness(1.06);
   opacity: var(--gk-tc-base-op);
   animation: gkConstellationBreath 12s ease-in-out infinite;
   transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
 }
 html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
-  --gk-tc-base-op: 0.72;
-  --gk-tc-peak-op: 0.86;
-  --gk-tc-line-1: #38BDF8;
-  --gk-tc-line-2: #8B5CF6;
-  --gk-tc-line-3: #F43F8E;
+  /* 深色模式：深空星核广角镜头自然折射光晕（screen 叠加，自动融合主题色） */
+  mix-blend-mode: screen;
+  --gk-tc-base-op: 0.74;
+  --gk-tc-peak-op: 0.88;
+  --gk-tc-line-1: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 58%, #38BDF8);
+  --gk-tc-line-2: color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 58%, #8B5CF6);
+  --gk-tc-line-3: color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 58%, #F43F8E);
+  --gk-tc-beam-core-l: #E0F2FE;
+  --gk-tc-beam-core-r: #FCE7F3;
+  --gk-tc-star-1: #E0F2FE;
+  --gk-tc-star-2: #C4B5FD;
+  --gk-tc-star-3: #F9A8D4;
   filter: none;
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
-  opacity: 0.98 !important;
+  opacity: 0.94 !important;
   transform: translate(-50%, -50%) scale(1.06);
-  filter: brightness(1.18) drop-shadow(0 0 22px rgba(56, 189, 248, 0.48)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.42));
+  filter: saturate(1.18);
+}
+html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
+  opacity: 0.98 !important;
+  filter: brightness(1.18) drop-shadow(0 0 22px rgba(56, 189, 248, 0.42)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.36));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
   width: 100%;
@@ -2207,6 +2226,28 @@ html[data-gk-theme][data-gk-scheme="dark"]:not([data-gk-intensity="minimal"]):no
     radial-gradient(2.0px 2.0px at 56% 84%, rgba(196, 181, 253, 0.48), transparent 65%),
     radial-gradient(4.5px 4.5px at 22% 82%, rgba(125, 211, 252, 0.22), transparent 70%),
     radial-gradient(5.0px 5.0px at 78% 36%, rgba(244, 114, 182, 0.20), transparent 70%);
+}
+/* 首页浅色模式：极简疏朗水晶棱镜微尘场（与浅色奶霜/晴空底清透融合，绝不发脏） */
+html[data-gk-theme][data-gk-scheme="light"]:not([data-gk-intensity="minimal"]):not([data-gk-wallpaper="on"]) .agy-home::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.45;
+  background-image:
+    radial-gradient(2.2px 2.2px at 14% 18%, color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 62%, transparent), transparent 65%),
+    radial-gradient(3.0px 3.0px at 74% 14%, color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 58%, transparent), transparent 62%),
+    radial-gradient(1.9px 1.9px at 88% 26%, color-mix(in srgb, var(--gk-role-accent3, #EC4899) 55%, transparent), transparent 65%),
+    radial-gradient(2.4px 2.4px at 26% 32%, color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 48%, transparent), transparent 65%),
+    radial-gradient(1.8px 1.8px at 62% 22%, color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 52%, transparent), transparent 65%),
+    radial-gradient(2.0px 2.0px at 82% 48%, color-mix(in srgb, var(--gk-role-accent3, #EC4899) 46%, transparent), transparent 65%),
+    radial-gradient(1.8px 1.8px at 18% 64%, color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 45%, transparent), transparent 65%),
+    radial-gradient(2.5px 2.5px at 34% 74%, color-mix(in srgb, var(--gk-role-accent3, #EC4899) 42%, transparent), transparent 65%),
+    radial-gradient(1.8px 1.8px at 68% 70%, color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 44%, transparent), transparent 65%),
+    radial-gradient(2.2px 2.2px at 91% 76%, color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 50%, transparent), transparent 65%),
+    radial-gradient(4.8px 4.8px at 22% 82%, color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 18%, transparent), transparent 70%),
+    radial-gradient(5.2px 5.2px at 78% 36%, color-mix(in srgb, var(--gk-role-accent3, #EC4899) 16%, transparent), transparent 70%);
 }
 #\${HOME_EMBLEM_ID} .gk-he-halo {
   position: absolute;

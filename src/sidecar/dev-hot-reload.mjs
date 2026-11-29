@@ -266,21 +266,34 @@ export function buildStartupPreviewHtml({
       pointer-events: none;
       z-index: 0;
       transform: translate(-50%, -50%) scale(1);
-      --gk-tc-base-op: 0.46;
-      --gk-tc-peak-op: 0.60;
-      --gk-tc-line-1: #0284C7;
-      --gk-tc-line-2: #7C3AED;
-      --gk-tc-line-3: #DB2777;
+      mix-blend-mode: normal;
+      --gk-tc-base-op: 0.40;
+      --gk-tc-peak-op: 0.52;
+      --gk-tc-line-1: #38BDF8;
+      --gk-tc-line-2: #A855F7;
+      --gk-tc-line-3: #F472B6;
+      --gk-tc-beam-core-l: #7DD3FC;
+      --gk-tc-beam-core-r: #F9A8D4;
+      --gk-tc-star-1: #38BDF8;
+      --gk-tc-star-2: #A855F7;
+      --gk-tc-star-3: #F472B6;
+      filter: saturate(1.55) brightness(1.06);
       opacity: var(--gk-tc-base-op);
       animation: pvBreath 12s ease-in-out infinite;
       transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
     }
     html[data-gk-scheme="dark"] #gemineko-home-emblem .gk-he-constellation {
-      --gk-tc-base-op: 0.72;
-      --gk-tc-peak-op: 0.86;
+      mix-blend-mode: screen;
+      --gk-tc-base-op: 0.74;
+      --gk-tc-peak-op: 0.88;
       --gk-tc-line-1: #38BDF8;
       --gk-tc-line-2: #8B5CF6;
       --gk-tc-line-3: #F43F8E;
+      --gk-tc-beam-core-l: #E0F2FE;
+      --gk-tc-beam-core-r: #FCE7F3;
+      --gk-tc-star-1: #E0F2FE;
+      --gk-tc-star-2: #C4B5FD;
+      --gk-tc-star-3: #F9A8D4;
       filter: none;
     }
     #gemineko-home-emblem .gk-he-constellation.is-handoff {
