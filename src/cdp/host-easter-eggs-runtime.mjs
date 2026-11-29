@@ -706,7 +706,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
           activeAudios.delete(oldAudio);
         }
-        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.0-sleep\`);
+        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.1-sleep\`);
         audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
         window.__geminekoVoice?.registerExternalAudio?.(audio);
         activeAudios.add(audio);
@@ -965,7 +965,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       const ch = activeCrystalStory || {
         chapter: 1,
         title: '第 1 章 · 晶中梦呓',
-        bubbleText: '主人～，喵喵在睡觉呀',
+        bubbleText: '主人，喵喵在睡觉呀',
         rattleAudio: 'crystal-rattle.mp3',
         voiceAudio: 'crystal-ch1-help.mp3',
       };
@@ -1003,7 +1003,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
         const lineEl = document.createElement('div');
         lineEl.className = 'gk-egg-crystal-line';
-        const chars = Array.from(String(ch.bubbleText || '主人～，喵喵在睡觉呀'));
+        const chars = Array.from(String(ch.bubbleText || '主人，喵喵在睡觉呀'));
         chars.forEach((c, idx) => {
           const sp = document.createElement('span');
           sp.className = 'gk-egg-crystal-ch-char';

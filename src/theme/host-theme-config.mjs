@@ -68,7 +68,7 @@ export const CRYSTAL_STORY_CHAPTERS = [
     status: 'unlocked',
     unlockedInVersion: '0.8.2',
     requiredClicks: 10,
-    bubbleText: '主人～，喵喵在睡觉呀',
+    bubbleText: '主人，喵喵在睡觉呀',
     rattleAudio: 'crystal-rattle.mp3',
     voiceAudio: 'crystal-ch1-help.mp3',
     teaser: '连点 10 次惊动封眠的水晶，听见里面传出的困倦梦呓……',
