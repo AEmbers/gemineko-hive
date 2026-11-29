@@ -2297,11 +2297,9 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const body = await readJsonBody(req);
       const rawStyle = String(body?.style || '').trim();
-      const style = rawStyle === 'twin-goddess'
+      const style = ['twin-goddess', 'role-awakening', 'rhine-terminal'].includes(rawStyle)
         ? 'starlight-sketch'
-        : (rawStyle === 'role-awakening'
-          ? 'rhine-terminal'
-          : (['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(rawStyle) ? rawStyle : undefined));
+        : (['starlight-sketch', 'custom-video'].includes(rawStyle) ? rawStyle : undefined);
       const role = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
       const replayPayload = { manual: true, ...(style ? { style } : {}), ...(role ? { role } : {}), ts: Date.now() };
       if (sseClients.size > 0) {

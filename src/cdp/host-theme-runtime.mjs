@@ -4390,12 +4390,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         } else if (act === 'replay-startup') {
           bar.classList.remove('is-open');
           ctx.replayStartup?.();
-        } else if (act === 'replay-startup-sketch') {
+        } else if (act === 'replay-startup-sketch' || act === 'replay-startup-rhine') {
           bar.classList.remove('is-open');
           ctx.replayStartup?.({ style: 'starlight-sketch' });
-        } else if (act === 'replay-startup-rhine') {
-          bar.classList.remove('is-open');
-          ctx.replayStartup?.({ style: 'rhine-terminal' });
         } else if (act === 'meme-picker') {
           bar.classList.remove('is-open');
           ctx.openMemePicker?.(bar);

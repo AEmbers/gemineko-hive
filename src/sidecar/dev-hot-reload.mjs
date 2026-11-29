@@ -452,7 +452,6 @@ export function buildStartupPreviewHtml({
 <body>
   <div class="pv-toolbar">
     <button class="pv-btn is-primary" id="btn-play-sketch">🌌 巨型星座觉醒 (2K满帧)</button>
-    <button class="pv-btn is-primary" id="btn-play-rhine">🏛️ 莱茵生命·科研终端</button>
     <button class="pv-btn" id="btn-play-video">🎬 自定义 MP4</button>
     <span class="pv-sep"></span>
     <button class="pv-btn" id="btn-toggle-tuner">🎛️ 星座微调</button>
@@ -639,7 +638,6 @@ export function buildStartupPreviewHtml({
       }
 
       document.getElementById('btn-play-sketch').addEventListener('click', () => playNow('starlight-sketch'));
-      document.getElementById('btn-play-rhine').addEventListener('click', () => playNow('rhine-terminal'));
       document.getElementById('btn-play-video').addEventListener('click', () => {
         if (!state.customVideoPath) {
           statusEl.textContent = '尚未在工坊选择本地 MP4 开机视频，已自动回退预览「巨型星座觉醒」';

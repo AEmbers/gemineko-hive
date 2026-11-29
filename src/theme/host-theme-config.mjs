@@ -257,7 +257,7 @@ export const ALLOWED_WALLPAPER_MODES = new Set([
 ]);
 export const ALLOWED_VOICE_SKINS = new Set(Object.keys(ACHIEVEMENT_SKINS));
 export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
-export const ALLOWED_STARTUP_STYLES = new Set(['starlight-sketch', 'rhine-terminal', 'custom-video']);
+export const ALLOWED_STARTUP_STYLES = new Set(['starlight-sketch', 'custom-video']);
 
 export const WALLPAPER_MIME_MAP = {
   '.png': 'image/png',
@@ -1171,8 +1171,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     },
     startup: (() => {
       const mapLegacyStyle = (v) => {
-        if (v === 'twin-goddess') return 'starlight-sketch';
-        if (v === 'role-awakening') return 'rhine-terminal';
+        if (v === 'twin-goddess' || v === 'role-awakening' || v === 'rhine-terminal') return 'starlight-sketch';
         return ALLOWED_STARTUP_STYLES.has(v) ? v : '';
       };
       const cleanStyle = mapLegacyStyle(srcStartup.style) || mapLegacyStyle(bStartup.style) || 'starlight-sketch';

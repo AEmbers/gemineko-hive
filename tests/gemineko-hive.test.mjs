@@ -1884,27 +1884,26 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     enabled: false,
     soundEnabled: true,
     voiceEnabled: false,
-    style: 'rhine-terminal',
+    style: 'starlight-sketch',
     customVideoPath: '',
   });
   assert.equal(sanitizeHostThemeConfig({ startup: { style: 'twin-goddess' } }).startup.style, 'starlight-sketch');
-  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'role-awakening' } }).startup.style, 'rhine-terminal');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'role-awakening' } }).startup.style, 'starlight-sketch');
   assert.equal(sanitizeHostThemeConfig({ startup: { style: 'unknown-style' } }).startup.style, 'starlight-sketch');
 
-  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，且彻底移除旧星钻×五哈基米代码）
+  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，彻底移除旧星钻×五哈基米与莱茵终端代码）
   const startupSnippet = buildHostStartupRuntimeSnippet();
   assert.doesNotMatch(startupSnippet, /cursor:\s*grabbing/);
-  assert.doesNotMatch(startupSnippet, /gk-st-roster|is-wave-out/);
+  assert.doesNotMatch(startupSnippet, /gk-st-roster|is-wave-out|rhine-terminal/);
   assert.match(startupSnippet, /gemineko-startup-stage/);
   assert.match(startupSnippet, /__GEMINEKO_0MS_SPLASH__/);
   assert.match(startupSnippet, /__GEMINEKO_REPLAY_STARTUP__/);
   assert.match(startupSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
   assert.match(startupSnippet, /starlight-sketch/);
-  assert.match(startupSnippet, /rhine-terminal/);
   assert.match(startupSnippet, /custom-video/);
   assert.match(startupSnippet, /startup-twin-sister-lineart\.png/);
   assert.match(startupSnippet, /startup-twin-sister\.png/);
-  assert.match(startupSnippet, /startup-relay\//);
+  assert.match(startupSnippet, /startup-awakening-bgm\.mp3/);
   assert.match(startupSnippet, /\/api\/startup\/video/);
   assert.match(startupSnippet, /is-docking/);
   assert.match(startupSnippet, /is-disperse/);
@@ -2267,13 +2266,12 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
     assert.equal(freshBoot.statusCode, 200);
     assert.match(freshBoot.text, /addEventListener\('host-reload'/);
 
-    const previewRes = await srv.inject({ url: '/startup-preview?style=rhine-terminal&role=gpt' });
+    const previewRes = await srv.inject({ url: '/startup-preview?style=starlight-sketch&role=gpt' });
     assert.equal(previewRes.statusCode, 200);
     assert.match(previewRes.headers['content-type'], /text\/html/);
     assert.match(previewRes.text, /initHostStartupEngine/);
     assert.match(previewRes.text, /gemineko-home-emblem/);
     assert.match(previewRes.text, /btn-play-sketch/);
-    assert.match(previewRes.text, /btn-play-rhine/);
     assert.match(previewRes.text, /btn-play-video/);
   } finally {
     try { sseRes?.destroy(); } catch {}

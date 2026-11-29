@@ -1,13 +1,9 @@
 /**
- * @file Gemineko Hive v0.9.5 抖音爆款级三合一启动动画引擎。
- * 三大高审美预设：
- * 1. starlight-sketch（「纯黑星穹 × 双子线稿十字星芒点亮」）：
- *    极简纯黑微星夜空 + 1024px 白炽蓝紫发光线稿温柔浮现 + 思源宋体电影居中双语字幕 + 角色专属开机语音
- *    → 1.95s 锐利冰蓝十字星芒劈亮屏幕，0.18s 内线稿瞬间点亮着色为高清全彩真身 → 星钻旋正对接首页占星法阵；
- * 2. rhine-terminal（「反重力科研终端 · 莱茵生命 PV 六幕开机」）：
- *    暖象牙白纸感底板 + 极细建筑分栏网格 + 左上角冷峻工业厂牌 + 六幕系统自检/访问授权/本地连接确立动效
- *    + 清脆机械终端音效与角色语音 → 过曝洗白 + 液态玻璃幕帘丝滑揭幕；
- * 3. custom-video（「自定义有声 MP4/WebM 开机视频」）：
+ * @file Gemineko Hive 剧场级反重力启动动画引擎。
+ * 1. starlight-sketch（「2K/4K 满帧矢量 · 巨型哈基米星座觉醒」）：
+ *    流动深空银河星云 + 472 颗原画采样炫彩星光由潜伏星海骤然点亮成巨型双子女神星座 +
+ *    电影级「深空脉冲 × 结晶破碎 × 神圣空灵吟唱」同步音效 BGM + 1254px 无损原画显影 → 星钻旋正对接首页；
+ * 2. custom-video（「自定义有声 MP4/WebM 开机视频」）：
  *    直连 Sidecar 206 Range 流媒体接口 /api/startup/video，全屏播完丝滑淡出，未配置时自动回退 starlight-sketch。
  */
 
@@ -33,7 +29,7 @@ export function buildHostStartupRuntimeSnippet() {
     const SISTER_GEM_ANCHOR = ${gemAnchorJson};
     const CONSTELLATION_MAP = ${constellationMapJson};
     const VALID_ROLES = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
-    const VALID_STYLES = ['starlight-sketch', 'rhine-terminal', 'custom-video'];
+    const VALID_STYLES = ['starlight-sketch', 'custom-video'];
 
     let cfg = ctx?.initialConfig || {};
     let activeRun = null;
@@ -88,8 +84,7 @@ export function buildHostStartupRuntimeSnippet() {
     }
 
     function normalizeStyle(raw) {
-      if (raw === 'twin-goddess') return 'starlight-sketch';
-      if (raw === 'role-awakening') return 'rhine-terminal';
+      if (raw === 'twin-goddess' || raw === 'role-awakening') return 'starlight-sketch';
       return VALID_STYLES.includes(raw) ? raw : '';
     }
 
@@ -320,205 +315,7 @@ export function buildHostStartupRuntimeSnippet() {
 }
 
 /* ================================================================
-   预设二：rhine-terminal（反重力科研终端 · 莱茵生命 PV 六幕开机）
-   ================================================================ */
-#\${STAGE_ID} .gk-rh-shell {
-  position: absolute;
-  inset: 0;
-  background: #f4f2ec;
-  color: #161a22;
-  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  overflow: hidden;
-  transition: opacity 420ms ease;
-}
-#\${STAGE_ID} .gk-rh-grid {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, rgba(22, 26, 34, 0.065) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(22, 26, 34, 0.045) 1px, transparent 1px);
-  background-size: 16.666% 100%, 100% 25%;
-}
-#\${STAGE_ID} .gk-rh-top {
-  position: absolute;
-  top: 28px;
-  left: 36px;
-  right: 36px;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  pointer-events: none;
-}
-#\${STAGE_ID} .gk-rh-brand {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-#\${STAGE_ID} .gk-rh-b1 {
-  font-size: 21px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  line-height: 1.05;
-  color: #161a22;
-}
-#\${STAGE_ID} .gk-rh-b2 {
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.24em;
-  color: #64748b;
-}
-#\${STAGE_ID} .gk-rh-b3 {
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #161a22;
-}
-#\${STAGE_ID} .gk-rh-rev {
-  margin-top: 10px;
-  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
-  font-size: 10.5px;
-  letter-spacing: 0.16em;
-  color: #d95d2b;
-}
-#\${STAGE_ID} .gk-rh-skip {
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 11px;
-  letter-spacing: 0.2em;
-  color: rgba(22, 26, 34, 0.56);
-}
-#\${STAGE_ID} .gk-rh-center {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  pointer-events: none;
-}
-#\${STAGE_ID} .gk-rh-reticle {
-  width: 240px;
-  height: 240px;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-#\${STAGE_ID} .gk-rh-reticle svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-#\${STAGE_ID} .gk-rh-ring-cw {
-  transform-origin: 120px 120px;
-  animation: gkRhSpinCw 18s linear infinite;
-}
-#\${STAGE_ID} .gk-rh-ring-ccw {
-  transform-origin: 120px 120px;
-  animation: gkRhSpinCcw 12s linear infinite;
-}
-#\${STAGE_ID} .gk-rh-emblem {
-  transform-origin: 120px 120px;
-  opacity: 0;
-  transform: scale(0.72);
-  transition: opacity 320ms ease, transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-#\${STAGE_ID}.is-rh-linked .gk-rh-emblem {
-  opacity: 1;
-  transform: scale(1);
-}
-#\${STAGE_ID} .gk-rh-stage-zh {
-  font-family: "Noto Serif SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-  font-size: clamp(24px, 3vw, 34px);
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: #161a22;
-  text-align: center;
-  transition: opacity 160ms ease, transform 220ms ease;
-}
-#\${STAGE_ID} .gk-rh-stage-en {
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 11px;
-  letter-spacing: 0.34em;
-  color: #64748b;
-  text-align: center;
-}
-#\${STAGE_ID} .gk-rh-stamp {
-  margin-top: 6px;
-  padding: 4px 12px;
-  border: 1px solid #d95d2b;
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: #d95d2b;
-  opacity: 0;
-  transform: translateY(6px);
-  transition: opacity 220ms ease, transform 260ms ease;
-}
-#\${STAGE_ID}.is-rh-id .gk-rh-stamp {
-  opacity: 1;
-  transform: translateY(0);
-}
-#\${STAGE_ID} .gk-rh-bottom {
-  position: absolute;
-  left: 36px;
-  right: 36px;
-  bottom: 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 10.5px;
-  letter-spacing: 0.16em;
-  color: #475569;
-  pointer-events: none;
-}
-#\${STAGE_ID} .gk-rh-step-note {
-  text-align: center;
-  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-  font-size: 11.5px;
-  letter-spacing: 0.12em;
-  color: #334155;
-}
-#\${STAGE_ID} .gk-rh-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
-  background: rgba(22, 26, 34, 0.10);
-}
-#\${STAGE_ID} .gk-rh-progress-bar {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, #161a22 0%, #161a22 86%, #d95d2b 100%);
-  transform-origin: left;
-  transform: scaleX(0.05);
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID} .gk-rh-overexpose {
-  position: absolute;
-  inset: 0;
-  background: #ffffff;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 12;
-  transition: opacity 240ms ease;
-}
-#\${STAGE_ID}.is-rh-reveal .gk-rh-overexpose {
-  opacity: 0.96;
-}
-#\${STAGE_ID}.is-rh-open .gk-rh-shell,
-#\${STAGE_ID}.is-rh-open .gk-rh-overexpose {
-  opacity: 0;
-  transform: scale(1.03);
-  transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms ease;
-}
-
-/* ================================================================
-   预设三：custom-video（自定义有声 MP4/WebM 开机视频）
+   custom-video（自定义有声 MP4/WebM 开机视频）
    ================================================================ */
 #\${STAGE_ID} .gk-cv-wrap {
   position: absolute;
@@ -608,39 +405,6 @@ export function buildHostStartupRuntimeSnippet() {
       } catch {
         return null;
       }
-    }
-
-    /** 预设二专用：莱茵生命科研终端清脆机械滴答 / 授权确认提示音 */
-    function playRhineUiBeep(acRef, kind = 'tick', vol = 0.5) {
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        if (!acRef.current) acRef.current = new AudioCtx();
-        const ac = acRef.current;
-        const now = ac.currentTime;
-        const playPulse = (freq, delay, dur, gainPeak, type = 'sine') => {
-          const osc = ac.createOscillator();
-          const g = ac.createGain();
-          osc.type = type;
-          osc.frequency.setValueAtTime(freq, now + delay);
-          g.gain.setValueAtTime(0.0001, now + delay);
-          g.gain.exponentialRampToValueAtTime(Math.max(0.005, gainPeak * vol), now + delay + 0.006);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
-          osc.connect(g);
-          g.connect(ac.destination);
-          osc.start(now + delay);
-          osc.stop(now + delay + dur + 0.02);
-        };
-        if (kind === 'tick') {
-          playPulse(1320, 0, 0.055, 0.06, 'triangle');
-        } else if (kind === 'confirm') {
-          playPulse(987.77, 0, 0.08, 0.065, 'sine');
-          playPulse(1479.98, 0.075, 0.16, 0.075, 'sine');
-        } else if (kind === 'reveal') {
-          playPulse(587.33, 0, 0.45, 0.05, 'sine');
-          playPulse(1174.66, 0.03, 0.55, 0.055, 'triangle');
-        }
-      } catch {}
     }
 
     function handoffZeroMsSplash() {
@@ -1894,40 +1658,17 @@ export function buildHostStartupRuntimeSnippet() {
       const curHr = new Date().getHours();
       const nightMul = (curHr >= 23 || curHr < 5) ? 0.45 : 1;
 
-      const isStarlightSketch = startupStyle !== 'custom-video' && startupStyle !== 'rhine-terminal';
+      const isStarlightSketch = startupStyle !== 'custom-video';
+      const bgmFile = 'startup-awakening-bgm.mp3?v=1.2.0';
       let preloadedBgm = null;
       if (isStarlightSketch && playSound && ctx?.server && typeof Audio === 'function') {
         try {
-          const bgmSrc = \`\${ctx.server}/gemineko-audio/startup-awakening-bgm.mp3?v=1.0.0\`;
+          const bgmSrc = \`\${ctx.server}/gemineko-audio/\${bgmFile}\`;
           preloadedBgm = new Audio(bgmSrc);
           preloadedBgm.preload = 'auto';
           preloadedBgm.volume = Math.max(0.08, Math.min(1, rawVol * nightMul));
         } catch {}
       }
-
-      let preloadedVoice = null;
-      if (!isStarlightSketch && playVoice && ctx?.server && typeof Audio === 'function') {
-        try {
-          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.10\`;
-          preloadedVoice = new Audio(voiceSrc);
-          preloadedVoice.preload = 'auto';
-          preloadedVoice.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
-        } catch {}
-      }
-
-      const triggerRoleVoice = () => {
-        if (!playVoice || !ctx?.server) return;
-        try {
-          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.10\`;
-          const v = preloadedVoice || new Audio(voiceSrc);
-          preloadedVoice = null;
-          v.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
-          attachAudioAutoRelease(v);
-          run.voiceAudio = v;
-          window.__geminekoVoice?.registerExternalAudio?.(v);
-          v.play().catch(() => {});
-        } catch {}
-      };
 
       stage.addEventListener('pointerdown', () => {
         stopActiveRun(false, false);
@@ -1989,113 +1730,7 @@ export function buildHostStartupRuntimeSnippet() {
       }
 
       // ================================================================
-      // 分支 B：反重力科研终端 · 莱茵生命 PV 六幕开机 (rhine-terminal)
-      // ================================================================
-      if (startupStyle === 'rhine-terminal') {
-        const nowStr = new Date().toTimeString().slice(0, 8);
-        stage.innerHTML = \`
-          <div class="gk-rh-shell">
-            <div class="gk-rh-grid"></div>
-            <div class="gk-rh-top">
-              <div class="gk-rh-brand">
-                <div class="gk-rh-b1">ANTIGRAVITY</div>
-                <div class="gk-rh-b2">SYNTHESIZE INTELLIGENCE</div>
-                <div class="gk-rh-b3">GEMINEKO OS</div>
-                <div class="gk-rh-rev">REV 0.9.5 · CORE PROFILE · \${nowStr}</div>
-              </div>
-              <div class="gk-rh-skip">SKIP ▸</div>
-            </div>
-            <div class="gk-rh-center">
-              <div class="gk-rh-reticle">
-                <svg viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <g class="gk-rh-ring-cw">
-                    <circle cx="120" cy="120" r="102" stroke="#161A22" stroke-opacity="0.22" stroke-width="1"/>
-                    <circle cx="120" cy="120" r="94" stroke="#161A22" stroke-opacity="0.42" stroke-width="1" stroke-dasharray="3 9"/>
-                    <line x1="120" y1="8" x2="120" y2="24" stroke="#D95D2B" stroke-width="1.8"/>
-                    <line x1="120" y1="216" x2="120" y2="232" stroke="#161A22" stroke-width="1.2"/>
-                    <line x1="8" y1="120" x2="24" y2="120" stroke="#161A22" stroke-width="1.2"/>
-                    <line x1="216" y1="120" x2="232" y2="120" stroke="#161A22" stroke-width="1.2"/>
-                  </g>
-                  <g class="gk-rh-ring-ccw">
-                    <circle cx="120" cy="120" r="68" stroke="#161A22" stroke-opacity="0.32" stroke-width="1.2" stroke-dasharray="16 12"/>
-                  </g>
-                  <g class="gk-rh-emblem">
-                    <polygon points="120,66 168,150 72,150" stroke="#161A22" stroke-width="2" fill="rgba(22,26,34,0.04)"/>
-                    <path d="M120 92 L126 116 L150 122 L126 128 L120 152 L114 128 L90 122 L114 116 Z" fill="#161A22"/>
-                    <circle cx="120" cy="122" r="4.5" fill="#D95D2B"/>
-                  </g>
-                </svg>
-              </div>
-              <div class="gk-rh-stage-zh">反重力核心初始化</div>
-              <div class="gk-rh-stage-en">ANTIGRAVITY KERNEL BOOT</div>
-              <div class="gk-rh-stamp">ID CONFIRMED · OPERATOR // \${activeRole.toUpperCase()}</div>
-            </div>
-            <div class="gk-rh-bottom">
-              <div class="gk-rh-idx">[ 01 / 06 ] BOOT</div>
-              <div class="gk-rh-step-note">正在加载核心环境…</div>
-              <div>POWERED BY GEMINEKO ■</div>
-            </div>
-            <div class="gk-rh-progress"><div class="gk-rh-progress-bar"></div></div>
-          </div>
-          <div class="gk-rh-overexpose"></div>
-        \`;
-        (document.body || document.documentElement)?.appendChild(stage);
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => { if (!run.stopped) stage.classList.add('is-visible'); });
-        } else {
-          stage.classList.add('is-visible');
-        }
-
-        const zhEl = stage.querySelector('.gk-rh-stage-zh');
-        const enEl = stage.querySelector('.gk-rh-stage-en');
-        const idxEl = stage.querySelector('.gk-rh-idx');
-        const noteEl = stage.querySelector('.gk-rh-step-note');
-        const barEl = stage.querySelector('.gk-rh-progress-bar');
-
-        const setStep = (idxTxt, zh, en, note, prog, beepKind) => {
-          if (idxEl) idxEl.textContent = idxTxt;
-          if (zhEl) zhEl.textContent = zh;
-          if (enEl) enEl.textContent = en;
-          if (noteEl) noteEl.textContent = note;
-          if (barEl) barEl.style.transform = \`scaleX(\${prog})\`;
-          if (playSound && beepKind) playRhineUiBeep(run.rhineAudioRef, beepKind, rawVol * nightMul);
-        };
-
-        const mul = isSubtle ? 0.65 : 1.0;
-        addTimer(() => markSessionPlayed(run), 420);
-        addTimer(() => setStep('[ 01 / 06 ] BOOT', '反重力核心初始化', 'ANTIGRAVITY KERNEL BOOT', '正在初始化星巢运行时…', 0.16, 'tick'), 40);
-        addTimer(() => setStep('[ 02 / 06 ] CHECK', '系统自检中…', 'SYSTEM SELF-CHECK', '校验核心模块与渲染链路…', 0.36, 'tick'), Math.round(520 * mul));
-        addTimer(() => {
-          stage.classList.add('is-rh-id');
-          setStep('[ 03 / 06 ] REQUEST', '接收访问需求', 'ACCESS REQUEST RECEIVED', '接收访问需求，验证操作员身份…', 0.58, 'confirm');
-        }, Math.round(1150 * mul));
-        addTimer(() => {
-          stage.classList.add('is-rh-linked');
-          setStep('[ 04 / 06 ] LINK', '本地连接已建立', 'LOCAL LINK ESTABLISHED', '反重力星核握手成功', 0.80, 'confirm');
-          triggerRoleVoice();
-        }, Math.round(1800 * mul));
-        addTimer(() => {
-          setStep('[ 05 / 06 ] SYNC', '神经链路已就绪', 'ANTIGRAVITY CORE ONLINE', \`操作员 \${activeRole.toUpperCase()} 权限已授出\`, 1.0, 'tick');
-        }, Math.round(2550 * mul));
-        addTimer(() => {
-          setStep('[ 06 / 06 ] REVEAL', '欢迎回来', 'WELCOME BACK', '正在揭幕工作区…', 1.0, 'reveal');
-          stage.classList.add('is-rh-reveal');
-        }, Math.round(3250 * mul));
-        addTimer(() => {
-          stage.classList.add('is-rh-open');
-          try { window.__GEMINEKO_CONSTELLATION_HANDOFF__?.(); } catch {}
-        }, Math.round(3550 * mul));
-        addTimer(() => {
-          if (activeRun !== run) return;
-          stopActiveRun(true, true);
-          markSessionPlayed(run);
-        }, Math.round(4180 * mul));
-
-        return true;
-      }
-
-      // ================================================================
-      // 分支 C（默认）：2K/4K 满帧矢量「巨型哈基米星座觉醒」→ 无损原画显影 (starlight-sketch)
+      // 分支 B（唯一官方剧场版）：2K/4K 满帧矢量「巨型哈基米星座觉醒」→ 无损原画显影 (starlight-sketch)
       // ================================================================
       const tuner = opts?.tuner && typeof opts.tuner === 'object' ? opts.tuner : {};
       const skyTheme = tuner.skyTheme === 'obsidian' ? 'obsidian' : 'indigo';
@@ -2164,7 +1799,7 @@ export function buildHostStartupRuntimeSnippet() {
         let bgmStarted = false;
         if (playSound && ctx?.server && typeof Audio === 'function') {
           try {
-            const bgmSrc = \`\${ctx.server}/gemineko-audio/startup-awakening-bgm.mp3?v=1.0.0\`;
+            const bgmSrc = \`\${ctx.server}/gemineko-audio/\${bgmFile}\`;
             const bgm = preloadedBgm || new Audio(bgmSrc);
             preloadedBgm = null;
             bgm.volume = Math.max(0.08, Math.min(1, rawVol * nightMul));

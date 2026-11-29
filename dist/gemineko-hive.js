@@ -1971,30 +1971,21 @@ function escWorkshopHtml(str) {
       ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
       : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验';
 
-    const curStyle = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
+    const curStyle = ['starlight-sketch', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
     const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
     return `
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🌌 6. 启动动画（三大爆款预设 + 自定义 MP4）</span>
+          <span>🌌 6. 启动动画（巨型哈基米星座觉醒 + 自定义 MP4）</span>
           <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
         </div>
         <div class="gn-ws-row" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px;">
-          <button type="button" class="gn-pill ${curStyle === 'starlight-sketch' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="starlight-sketch">✨ 纯黑星穹·线稿点亮</button>
-          <button type="button" class="gn-pill ${curStyle === 'rhine-terminal' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="rhine-terminal">🏛️ 莱茵生命科研终端</button>
+          <button type="button" class="gn-pill ${curStyle === 'starlight-sketch' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="starlight-sketch">🌌 巨型哈基米星座觉醒</button>
           <button type="button" class="gn-pill ${curStyle === 'custom-video' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="custom-video">🎬 自定义开机视频</button>
         </div>
         <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;align-items:center;">
           <button type="button" class="gn-pill" data-ws-act="pick-startup-video">📁 选择本地 MP4/WebM 视频</button>
           ${customVidName ? `<span class="gn-ws-sub" style="margin:0;">已选：${escWorkshopHtml(customVidName)}</span><button type="button" class="gn-pill" data-ws-act="clear-startup-video">✕ 清除</button>` : '<span class="gn-ws-sub" style="margin:0;">支持任意本机有声 MP4/WebM（播完丝滑淡出）</span>'}
-        </div>
-        <div class="gn-ws-sub" style="margin-bottom:6px;">🎙️ 5 角色专属开机语音快速点播：</div>
-        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:5px;">
-          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="neon">💙 Neon</button>
-          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="hydrogen">🩵 Hydrogen</button>
-          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="carbon">🖤 Carbon</button>
-          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="claude">🧡 Claude</button>
-          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="gpt">🤍 GPT</button>
         </div>
         <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
           <button type="button" class="gn-pill" data-ws-act="reload-host" title="无需重启 Antigravity，直接原地热重载主窗口动画与皮肤脚本">♻️ 热重载主窗口</button>
@@ -2223,10 +2214,9 @@ function escWorkshopHtml(str) {
         }
         else if (act === 'preview-startup-style') {
           const rawS = String(actBtn.getAttribute('data-style') || 'starlight-sketch');
-          const style = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(rawS) ? rawS : 'starlight-sketch';
+          const style = ['starlight-sketch', 'custom-video'].includes(rawS) ? rawS : 'starlight-sketch';
           const labelMap = {
-            'starlight-sketch': '✨ 已切换并试播：纯黑星穹·线稿点亮',
-            'rhine-terminal': '🏛️ 已切换并试播：莱茵生命科研终端',
+            'starlight-sketch': '🌌 已切换并试播：巨型哈基米星座觉醒',
             'custom-video': '🎬 已切换并试播：自定义 MP4 视频',
           };
           void savePatch({ startup: { ...(c.startup || {}), style } }).then(() =>
@@ -2249,14 +2239,13 @@ function escWorkshopHtml(str) {
         }
         else if (act === 'clear-startup-video') {
           void savePatch({ startup: { ...(c.startup || {}), customVideoPath: '', style: 'starlight-sketch' } })
-            .then(() => showWorkshopToast('已清除自定义开机视频并切回「纯黑星穹·线稿点亮」'));
+            .then(() => showWorkshopToast('已清除自定义开机视频并切回「巨型哈基米星座觉醒」'));
         }
         else if (act === 'preview-startup-role') {
           const role = String(actBtn.getAttribute('data-role') || 'neon');
-          const style = ['starlight-sketch', 'rhine-terminal'].includes(c.startup?.style) ? c.startup.style : 'starlight-sketch';
-          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style, role }) }).then((r) => {
-            showWorkshopToast(r?.replayed ? `🎙️ 正在试播 ${role.toUpperCase()} 专属开机演出！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
-          }).catch(() => showWorkshopToast('角色开机试播失败', true));
+          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'starlight-sketch', role }) }).then((r) => {
+            showWorkshopToast(r?.replayed ? '🌌 正在试播巨型哈基米星座觉醒！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+          }).catch(() => showWorkshopToast('开机试播失败', true));
         }
         else if (act === 'reload-host') {
           showWorkshopToast('♻️ 正在编译并原地热重载主窗口脚本...');
