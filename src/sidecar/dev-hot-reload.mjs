@@ -485,12 +485,16 @@ export function buildStartupPreviewHtml({
       <input type="range" id="rng-startZoom" min="2.4" max="6.2" step="0.1" value="4.5" />
     </div>
     <div class="pv-tuner-row">
-      <div class="pv-tuner-lbl"><span>猫耳逐星悬念时长</span><span id="val-earHoldSec">1.35s</span></div>
-      <input type="range" id="rng-earHoldSec" min="0.7" max="2.2" step="0.05" value="1.35" />
+      <div class="pv-tuner-lbl"><span>猫耳逐星悬念时长</span><span id="val-earHoldSec">1.15s</span></div>
+      <input type="range" id="rng-earHoldSec" min="0.7" max="2.2" step="0.05" value="1.15" />
     </div>
     <div class="pv-tuner-row">
-      <div class="pv-tuner-lbl"><span>宇宙级大拉远时长</span><span id="val-pullDurSec">2.05s</span></div>
-      <input type="range" id="rng-pullDurSec" min="1.0" max="3.2" step="0.05" value="2.05" />
+      <div class="pv-tuner-lbl"><span>宇宙级大拉远时长</span><span id="val-pullDurSec">1.10s</span></div>
+      <input type="range" id="rng-pullDurSec" min="0.7" max="2.5" step="0.05" value="1.10" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>万星齐连爆发时长</span><span id="val-burstDurSec">1.35s</span></div>
+      <input type="range" id="rng-burstDurSec" min="0.7" max="2.4" step="0.05" value="1.35" />
     </div>
     <div class="pv-tuner-row">
       <div class="pv-tuner-lbl"><span>星轨连线亮度</span><span id="val-lineGlow">1.00</span></div>
@@ -538,8 +542,9 @@ export function buildStartupPreviewHtml({
     (function bootPreview() {
       const DEFAULT_TUNER = {
         startZoom: 4.5,
-        earHoldSec: 1.35,
-        pullDurSec: 2.05,
+        earHoldSec: 1.15,
+        pullDurSec: 1.10,
+        burstDurSec: 1.35,
         lineGlow: 1.0,
         starScale: 1.0,
         pulsePower: 1.0,
@@ -567,6 +572,7 @@ export function buildStartupPreviewHtml({
         setPair('startZoom', t.startZoom.toFixed(1) + '×');
         setPair('earHoldSec', t.earHoldSec.toFixed(2) + 's');
         setPair('pullDurSec', t.pullDurSec.toFixed(2) + 's');
+        setPair('burstDurSec', t.burstDurSec.toFixed(2) + 's');
         setPair('lineGlow', t.lineGlow.toFixed(2));
         setPair('starScale', t.starScale.toFixed(2));
         setPair('pulsePower', t.pulsePower.toFixed(2));
@@ -645,7 +651,7 @@ export function buildStartupPreviewHtml({
           document.exitFullscreen?.().catch(() => {});
         }
       });
-      ['startZoom', 'earHoldSec', 'pullDurSec', 'lineGlow', 'starScale', 'pulsePower'].forEach((k) => {
+      ['startZoom', 'earHoldSec', 'pullDurSec', 'burstDurSec', 'lineGlow', 'starScale', 'pulsePower'].forEach((k) => {
         const el = document.getElementById('rng-' + k);
         if (!el) return;
         el.addEventListener('input', () => {

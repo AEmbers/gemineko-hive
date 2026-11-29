@@ -733,8 +733,9 @@ export function buildHostStartupRuntimeSnippet() {
       const mapEdges = CONSTELLATION_MAP.edges || [];
 
       const startZoom = Math.max(2.2, Math.min(6.5, Number(tuner?.startZoom) || 4.5));
-      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.35));
-      const pullDurSec = Math.max(0.9, Math.min(3.5, Number(tuner?.pullDurSec) || 2.05));
+      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.15));
+      const pullDurSec = Math.max(0.7, Math.min(2.8, Number(tuner?.pullDurSec) || 1.10));
+      const burstDurSec = Math.max(0.7, Math.min(2.6, Number(tuner?.burstDurSec) || 1.35));
       const lineGlow = Math.max(0.4, Math.min(2.0, Number(tuner?.lineGlow) || 1.0));
       const starScale = Math.max(0.5, Math.min(2.0, Number(tuner?.starScale) || 1.0));
       const pulsePower = Math.max(0.4, Math.min(2.0, Number(tuner?.pulsePower) || 1.0));
@@ -742,6 +743,9 @@ export function buildHostStartupRuntimeSnippet() {
 
       const tPullStart = earHoldSec;
       const tPullEnd = earHoldSec + pullDurSec;
+      // 视野拉远过 65%（整片星域完全展开）才点燃 8 路万星齐连，彻底杜绝屏幕外偷偷提前连完！
+      const tBurstStart = tPullStart + pullDurSec * 0.65;
+      const tBurstEnd = tPullEnd + burstDurSec;
       const tPulse = timeline.tPulseSec;
       const tReveal = timeline.tRevealSec;
       const tDock = timeline.tDockSec;
@@ -825,16 +829,103 @@ export function buildHostStartupRuntimeSnippet() {
         Math.hypot(s[0] - SISTER_GEM_ANCHOR.cx, s[1] - SISTER_GEM_ANCHOR.cy),
       );
 
-      // 把拓扑 tNorm ∈ [0, 1] 精确映射到物理秒数：
-      // ear 组 (tNorm <= 0.27) 分布在 [0.12s, earHoldSec - 0.06s]，
-      // 其余全身 234 颗星 (0.27 < tNorm <= 1.0) 如瀑布般在 [earHoldSec - 0.02s, tPullEnd - 0.08s] 连锁点亮！
-      const starTimes = mapStars.map((s) => {
-        const tn = s[3];
-        if (tn <= 0.27) {
-          return 0.12 + (tn / 0.27) * Math.max(0.35, earHoldSec - 0.18);
+      // === 多源并发波前时序算法（Multi-Seed Concurrent Wavefront） ===
+      // 1) 猫耳微距组 (tn <= 0.27)：只在 [0.10s, earHoldSec - 0.08s] 逐星连完猫耳这一小块；
+      // 2) 全身其余 430+ 颗星：绝不在拉远前偷跑！等视野拉远铺开到全景瞬间，
+      //    从全身 8 大星域枢纽同时点火（星晶匣、左发、右发、左袖、右袖、双腿、短靴、彩虹猫尾），
+      //    通过多源 BFS 并发蔓延，让观众亲眼看到 8 个局部同时狂飙连线并在全景里彼此扣合！
+      const starCount = mapStars.length;
+      const starTimes = new Float32Array(starCount);
+      const isEarStar = new Uint8Array(starCount);
+      for (let i = 0; i < starCount; i++) {
+        if (mapStars[i][3] <= 0.27) {
+          isEarStar[i] = 1;
+          starTimes[i] = 0.10 + (mapStars[i][3] / 0.27) * Math.max(0.35, earHoldSec - 0.18);
         }
-        return (earHoldSec - 0.02) + ((tn - 0.27) / 0.73) * Math.max(0.55, pullDurSec - 0.06);
-      });
+      }
+
+      // 构建无向邻接表用于 8 源并行 BFS
+      const adjList = Array.from({ length: starCount }, () => []);
+      for (let i = 0; i < mapEdges.length; i++) {
+        const a = mapEdges[i][0], b = mapEdges[i][1];
+        adjList[a].push(b);
+        adjList[b].push(a);
+      }
+
+      // 选出分布于全身 8 个核心方位的引爆种子主星
+      const seedTargets = [
+        [0.486, 0.342], // 怀中星晶匣核心
+        [0.145, 0.365], // 左羽翼彩虹长发
+        [0.885, 0.340], // 右羽翼彩虹长发
+        [0.125, 0.655], // 左星纱衣袖/星坠
+        [0.845, 0.640], // 右星纱大袖/星坠
+        [0.375, 0.595], // 蜷起双腿弧心
+        [0.525, 0.895], // 蝴蝶结短靴/飘带
+        [0.185, 0.855], // 毛茸茸彩虹大猫尾
+      ];
+      const seedIndices = [];
+      for (let k = 0; k < seedTargets.length; k++) {
+        const tx = seedTargets[k][0], ty = seedTargets[k][1];
+        let bestIdx = -1;
+        let bestD = 999;
+        for (let i = 0; i < starCount; i++) {
+          if (isEarStar[i]) continue;
+          const d = Math.hypot(mapStars[i][0] - tx, mapStars[i][1] - ty) * (mapStars[i][2] <= 2 ? 0.72 : 1.0);
+          if (d < bestD) { bestD = d; bestIdx = i; }
+        }
+        if (bestIdx >= 0 && !seedIndices.includes(bestIdx)) seedIndices.push(bestIdx);
+      }
+
+      const bfsHop = new Int16Array(starCount);
+      bfsHop.fill(-1);
+      const seedOwner = new Int8Array(starCount);
+      seedOwner.fill(-1);
+      const bfsQ = [];
+      for (let sIdx = 0; sIdx < seedIndices.length; sIdx++) {
+        const u = seedIndices[sIdx];
+        bfsHop[u] = 0;
+        seedOwner[u] = sIdx;
+        bfsQ.push(u);
+      }
+      let qHead = 0;
+      let maxHop = 1;
+      while (qHead < bfsQ.length) {
+        const u = bfsQ[qHead++];
+        const nextH = bfsHop[u] + 1;
+        const nbrs = adjList[u];
+        for (let k = 0; k < nbrs.length; k++) {
+          const v = nbrs[k];
+          if (isEarStar[v] || bfsHop[v] !== -1) continue;
+          bfsHop[v] = nextH;
+          seedOwner[v] = seedOwner[u];
+          if (nextH > maxHop) maxHop = nextH;
+          bfsQ.push(v);
+        }
+      }
+
+      // 将 8 源扩散进度精准映射到全景万星齐连爆发窗口 [tBurstStart, tBurstEnd - 0.14s]
+      const burstWindow = Math.max(0.45, (tBurstEnd - tBurstStart) - 0.16);
+      for (let i = 0; i < starCount; i++) {
+        if (isEarStar[i]) continue;
+        let prog;
+        if (bfsHop[i] >= 0) {
+          const own = seedOwner[i] >= 0 ? seedOwner[i] : 0;
+          const seedStagger = (own % 4) * 0.055; // 8 个星区极短错峰点燃，既有节奏又万星齐发！
+          // 大骨架主星(tier<=2)略早 0.06s 领跑撑起立体骨架，暗层边缘小星紧随勾勒剪影
+          const layerDelay = mapStars[i][2] <= 2 ? 0.0 : 0.075;
+          prog = Math.min(1, (bfsHop[i] / Math.max(1, maxHop)) * 0.84 + seedStagger + layerDelay);
+        } else {
+          // 极少数未连通孤立星按距最近种子距离落入中后段
+          let minD = 1;
+          for (let k = 0; k < seedIndices.length; k++) {
+            const si = seedIndices[k];
+            const d = Math.hypot(mapStars[i][0] - mapStars[si][0], mapStars[i][1] - mapStars[si][1]);
+            if (d < minD) minD = d;
+          }
+          prog = Math.min(1, 0.25 + minD * 1.4);
+        }
+        starTimes[i] = tBurstStart + prog * burstWindow;
+      }
 
       // 预计算触发轻柔星鸣的精选主星索引（仅猫耳阶段前 6 颗星，清脆不刷屏）
       const pingedStars = new Set();
@@ -1003,11 +1094,11 @@ export function buildHostStartupRuntimeSnippet() {
           pulseBoost = Math.sin(Math.min(1, pp / 0.26) * Math.PI * 0.5) * Math.pow(1 - pp, 1.45) * 1.45 * pulsePower;
         }
 
-        // 1254px 精细星辉线稿随镜头拉远柔和浮现于星轨之下
+        // 1254px 精细星辉线稿推迟到万星齐连后半段才柔和透出（绝不在拉远前提前剧透轮廓）
         if (lineartEl && sec < tReveal) {
-          const lineStart = tPullStart + pullDurSec * 0.28;
-          const lp = clamp01((sec - lineStart) / Math.max(0.3, pullDurSec * 0.68));
-          const baseLineOp = easeOutCubic(lp) * 0.44 + pulseBoost * 0.32;
+          const lineStart = tBurstStart + (tBurstEnd - tBurstStart) * 0.52;
+          const lp = clamp01((sec - lineStart) / Math.max(0.3, (tBurstEnd - lineStart) + 0.12));
+          const baseLineOp = easeOutCubic(lp) * 0.42 + pulseBoost * 0.34;
           lineartEl.style.opacity = Math.min(0.95, baseLineOp).toFixed(3);
         }
 
@@ -1166,13 +1257,18 @@ export function buildHostStartupRuntimeSnippet() {
               const e = mapEdges[i];
               const kind = e[2]; // 2=明层璀璨主体大骨架, 1=暗层外轮廓小骨架, 0=暗层内边缘星丝
               if (drawBrightMacro ? (kind !== 2) : (kind === 2)) continue;
-              const aIdx = e[0];
-              const bIdx = e[1];
+              const rawA = e[0];
+              const rawB = e[1];
+              const aIdx = starTimes[rawA] <= starTimes[rawB] ? rawA : rawB;
+              const bIdx = aIdx === rawA ? rawB : rawA;
               const tA = starTimes[aIdx];
-              const tB = Math.max(tA + 0.10, starTimes[bIdx]);
-              if (sec < tA) continue;
+              const tB = starTimes[bIdx];
+              // 猫耳区与全身区的交界边推迟至全景爆发期再合拢，绝不在微距期向屏幕外提前剧透！
+              const effectiveStart = (isEarStar[aIdx] && !isEarStar[bIdx]) ? Math.max(tA, tBurstStart) : tA;
+              if (sec < effectiveStart) continue;
 
-              const grow = clamp01((sec - tA) / Math.max(0.10, tB - tA));
+              const growDur = Math.max(0.20, Math.min(0.32, Math.abs(tB - effectiveStart) + 0.12));
+              const grow = clamp01((sec - effectiveStart) / growDur);
               const ge = easeOutCubic(grow);
               const pA = proj[aIdx];
               const pB = proj[bIdx];
@@ -1643,9 +1739,10 @@ export function buildHostStartupRuntimeSnippet() {
       }
 
       const mul = isSubtle ? 0.68 : 1.0;
-      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.35)) * mul;
-      const pullDurSec = Math.max(0.9, Math.min(3.5, Number(tuner?.pullDurSec) || 2.05)) * mul;
-      const tPulseSec = earHoldSec + pullDurSec + 0.08 * mul;
+      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.15)) * mul;
+      const pullDurSec = Math.max(0.7, Math.min(2.8, Number(tuner?.pullDurSec) || 1.10)) * mul;
+      const burstDurSec = Math.max(0.7, Math.min(2.6, Number(tuner?.burstDurSec) || 1.35)) * mul;
+      const tPulseSec = earHoldSec + pullDurSec + burstDurSec + 0.06 * mul;
       const tRevealSec = tPulseSec + 0.14 * mul;
       const tDockSec = tRevealSec + 1.65 * mul;
       const tEndSec = tDockSec + 0.88 * mul;
@@ -1669,7 +1766,7 @@ export function buildHostStartupRuntimeSnippet() {
           canvas,
           { heroEl, lineartEl, colorEl },
           { tPulseSec, tRevealSec, tDockSec },
-          { ...tuner, earHoldSec, pullDurSec, skyTheme },
+          { ...tuner, earHoldSec, pullDurSec, burstDurSec, skyTheme },
           { playSound, acRef: run.rhineAudioRef, vol: rawVol * nightMul },
         );
 
