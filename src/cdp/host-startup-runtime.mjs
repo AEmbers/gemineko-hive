@@ -844,44 +844,66 @@ export function buildHostStartupRuntimeSnippet() {
       const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
       const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
-      // 绘制一颗真正刀锋锐利的 4 级星等光学衍射矢量恒星（主次分明、绝非刺猬或扁平圆饼）
+      // 绘制一颗真正刀锋锐利的光学衍射矢量恒星（针对 459 颗星做 144Hz 分层快路径，锐利清澈且 0 掉帧）
       const drawOpticalStar = (px, py, tier, birthAge, localPulse, alphaMul, sec) => {
         if (alphaMul <= 0.012) return;
-        // 4 等星走超轻量钻石微核快路径，保证 278 颗星在 2K 144Hz 下极度流畅
-        if (tier >= 4) {
-          const r4 = (0.78 + localPulse * 0.65) * starScale;
-          const a4 = Math.min(1, alphaMul * (0.72 + localPulse * 0.45));
-          ctx2d.fillStyle = \`rgba(218,232,255,\${a4.toFixed(3)})\`;
+        const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
+        const aBase = Math.min(1, alphaMul * twinkle);
+
+        // 3/4 等精致微星：极轻量双层光核
+        if (tier >= 3) {
+          const r3 = (0.95 + localPulse * 0.65) * starScale;
+          ctx2d.fillStyle = \`rgba(196,181,253,\${(aBase * 0.34).toFixed(3)})\`;
           ctx2d.beginPath();
-          ctx2d.arc(px, py, r4, 0, Math.PI * 2);
+          ctx2d.arc(px, py, r3 * 2.5, 0, Math.PI * 2);
           ctx2d.fill();
-          if (localPulse > 0.35) {
-            ctx2d.fillStyle = \`rgba(255,255,255,\${(a4 * 0.85).toFixed(3)})\`;
-            ctx2d.beginPath();
-            ctx2d.arc(px, py, r4 * 1.65, 0, Math.PI * 2);
-            ctx2d.fill();
-          }
+          ctx2d.fillStyle = \`rgba(232,242,255,\${Math.min(1, aBase * (0.86 + localPulse * 0.3)).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r3, 0, Math.PI * 2);
+          ctx2d.fill();
           return;
         }
 
-        const pop = birthAge < 0.22 ? (1 + 0.52 * Math.sin((birthAge / 0.22) * Math.PI)) : 1;
-        const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
-        const coreR = (tier === 1 ? 2.1 : (tier === 2 ? 1.38 : 0.96)) * starScale * (1 + localPulse * 0.46);
-        const haloR = coreR * (tier === 1 ? 7.2 : (tier === 2 ? 5.2 : 3.8)) * pop;
-        const rayLen = (tier === 1 ? 17.5 : (tier === 2 ? 9.0 : (localPulse > 0.25 ? 5.5 : 0))) * starScale * pop * (1 + localPulse * 0.95);
+        // 2 等亮星（296 颗沿全部流畅曲线分布）：超高速双层柔和微晕 + 锋利纤细光学十字星芒
+        if (tier === 2) {
+          const pop = birthAge < 0.20 ? (1 + 0.45 * Math.sin((birthAge / 0.20) * Math.PI)) : 1;
+          const r2 = 1.28 * starScale * (1 + localPulse * 0.42);
+          const haloR = r2 * 4.2 * pop;
+          const ray = (6.2 + localPulse * 6.5) * starScale * pop;
+          ctx2d.fillStyle = \`rgba(165,216,255,\${(aBase * 0.22).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
+          ctx2d.fill();
+          ctx2d.strokeStyle = \`rgba(224,238,255,\${Math.min(1, aBase * (0.68 + localPulse * 0.4)).toFixed(3)})\`;
+          ctx2d.lineWidth = 0.75;
+          ctx2d.beginPath();
+          ctx2d.moveTo(px - ray, py);
+          ctx2d.lineTo(px + ray, py);
+          ctx2d.moveTo(px, py - ray * 0.9);
+          ctx2d.lineTo(px, py + ray * 0.9);
+          ctx2d.stroke();
+          ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.94 + localPulse * 0.2)).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r2, 0, Math.PI * 2);
+          ctx2d.fill();
+          return;
+        }
 
-        // 1. 柔和空气色散微晕
+        // 1 等灵魂主星（58 颗均匀分布于全身灵魂拐点）：完整光学空气色散晕 + 八芒渐隐针尖星芒 + 点亮涟漪
+        const pop = birthAge < 0.22 ? (1 + 0.55 * Math.sin((birthAge / 0.22) * Math.PI)) : 1;
+        const coreR = 2.05 * starScale * (1 + localPulse * 0.46);
+        const haloR = coreR * 6.8 * pop;
+        const rayLen = 16.5 * starScale * pop * (1 + localPulse * 0.95);
+
         const grad = ctx2d.createRadialGradient(px, py, 0, px, py, haloR);
-        const haloRgb = tier === 1 ? '196,181,253' : (tier === 2 ? '165,216,255' : '199,210,254');
-        grad.addColorStop(0, \`rgba(255,255,255,\${(0.92 * alphaMul * twinkle).toFixed(3)})\`);
-        grad.addColorStop(0.24, \`rgba(\${haloRgb},\${(0.45 * alphaMul * twinkle).toFixed(3)})\`);
+        grad.addColorStop(0, \`rgba(255,255,255,\${(0.94 * aBase).toFixed(3)})\`);
+        grad.addColorStop(0.24, \`rgba(196,181,253,\${(0.46 * aBase).toFixed(3)})\`);
         grad.addColorStop(1, 'rgba(165,180,252,0)');
         ctx2d.fillStyle = grad;
         ctx2d.beginPath();
         ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
         ctx2d.fill();
 
-        // 2. 针尖状渐隐光学十字衍射星芒
         if (rayLen > 2.2) {
           ctx2d.save();
           ctx2d.lineCap = 'round';
@@ -899,26 +921,22 @@ export function buildHostStartupRuntimeSnippet() {
             ctx2d.lineTo(px + dx * len, py + dy * len);
             ctx2d.stroke();
           };
-          const spikeOp = Math.min(1, 0.88 * alphaMul * twinkle * (1 + localPulse * 0.55));
-          drawSpike(1, 0, rayLen, tier === 1 ? 1.25 : 0.82, spikeOp);
-          drawSpike(0, 1, rayLen * 0.88, tier === 1 ? 1.25 : 0.82, spikeOp);
-          if (tier === 1) {
-            drawSpike(0.707, 0.707, rayLen * 0.44, 0.68, spikeOp * 0.62);
-            drawSpike(0.707, -0.707, rayLen * 0.44, 0.68, spikeOp * 0.62);
-          }
+          const spikeOp = Math.min(1, 0.90 * aBase * (1 + localPulse * 0.55));
+          drawSpike(1, 0, rayLen, 1.2, spikeOp);
+          drawSpike(0, 1, rayLen * 0.88, 1.2, spikeOp);
+          drawSpike(0.707, 0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
+          drawSpike(0.707, -0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
           ctx2d.restore();
         }
 
-        // 3. 极锐利纯白炽核
-        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, alphaMul * (0.95 + localPulse * 0.25)).toFixed(3)})\`;
+        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.96 + localPulse * 0.2)).toFixed(3)})\`;
         ctx2d.beginPath();
         ctx2d.arc(px, py, coreR, 0, Math.PI * 2);
         ctx2d.fill();
 
-        // 4. 点亮瞬间极细 1px 扩散星光涟漪（仅 1/2 等星，克制优雅）
-        if (tier <= 2 && birthAge >= 0 && birthAge < 0.30) {
+        if (birthAge >= 0 && birthAge < 0.30) {
           const rp = easeOutCubic(birthAge / 0.30);
-          const ringR = (coreR * 2 + (tier === 1 ? 24 : 12) * starScale) * rp;
+          const ringR = (coreR * 2 + 22 * starScale) * rp;
           ctx2d.strokeStyle = \`rgba(224,231,255,\${((1 - rp) * 0.52 * alphaMul).toFixed(3)})\`;
           ctx2d.lineWidth = 0.82;
           ctx2d.beginPath();
@@ -1160,23 +1178,23 @@ export function buildHostStartupRuntimeSnippet() {
             }
 
             const localP = Math.max(starPulse[aIdx], starPulse[bIdx]);
-            const kindBase = kind === 2 ? 0.68 : (kind === 1 ? 0.42 : 0.24);
+            const kindBase = kind === 2 ? 0.74 : (kind === 1 ? 0.52 : 0.32);
             const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.25));
             if (finalOp <= 0.01) continue;
 
-            // 主骨架星轨带柔和蓝紫空气光晕，1/0 级保持如雕版般纤细锐利，绝不糊成蜘蛛网
+            // 主曲线星轨与内部精致星轨平滑过渡，整体流光璀璨、零粗大铁丝割裂感
             if (kind === 2) {
-              ctx2d.strokeStyle = \`rgba(165,180,252,\${(finalOp * 0.34).toFixed(3)})\`;
-              ctx2d.lineWidth = (2.6 + localP * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
+              ctx2d.strokeStyle = \`rgba(165,180,252,\${(finalOp * 0.28).toFixed(3)})\`;
+              ctx2d.lineWidth = (2.4 + localP * 1.7) * Math.min(1.25, 0.85 + lineGlow * 0.25);
               ctx2d.beginPath();
               ctx2d.moveTo(x1, y1);
               ctx2d.lineTo(x2, y2);
               ctx2d.stroke();
             }
             ctx2d.strokeStyle = kind === 2
-              ? \`rgba(236,244,255,\${finalOp.toFixed(3)})\`
-              : (kind === 1 ? \`rgba(205,222,255,\${finalOp.toFixed(3)})\` : \`rgba(180,192,252,\${finalOp.toFixed(3)})\`);
-            const baseLw = kind === 2 ? 1.05 : (kind === 1 ? 0.72 : 0.48);
+              ? \`rgba(238,245,255,\${finalOp.toFixed(3)})\`
+              : \`rgba(210,226,255,\${finalOp.toFixed(3)})\`;
+            const baseLw = kind === 2 ? 1.05 : 0.80;
             ctx2d.lineWidth = baseLw * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + localP * 0.38);
             ctx2d.beginPath();
             ctx2d.moveTo(x1, y1);
