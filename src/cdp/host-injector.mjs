@@ -1169,7 +1169,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     },
     onLongTaskFinished: () => memeEngine?.triggerFinishSticker?.(),
     openMemePicker: (anchorEl) => memeEngine?.toggleMemePicker?.(anchorEl),
-    replayStartup: () => startupEngine?.replay?.({ manual: true }),
+    replayStartup: (opts) => startupEngine?.replay?.({ ...(opts || {}), manual: true }),
   });
   voiceEngine = initHostVoiceRuntime({
     server: SERVER,
@@ -1221,8 +1221,17 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
           }
         } catch {}
       });
-      hostEventSource.addEventListener('startup-replay', () => {
-        try { startupEngine?.replay?.({ manual: true }); } catch {}
+      hostEventSource.addEventListener('startup-replay', (ev) => {
+        try {
+          const data = JSON.parse(String(ev?.data || 'null'));
+          startupEngine?.replay?.({
+            manual: true,
+            ...(data?.style ? { style: data.style } : {}),
+            ...(data?.role ? { role: data.role } : {}),
+          });
+        } catch {
+          try { startupEngine?.replay?.({ manual: true }); } catch {}
+        }
       });
       hostEventSource.addEventListener('voice-claim', (ev) => {
         try {
@@ -1371,13 +1380,18 @@ export class CdpHostInjector {
    * 触发主窗口重播一次剧场级反重力启动动画。
    * @returns {Promise<{ ok: boolean, replayed: boolean }>}
    */
-  async replayStartup() {
+  async replayStartup(opts = {}) {
     if (!this.enabled) return { ok: false, replayed: false };
     if (this.state !== 'attached') {
       await this.tryAttach();
     }
+    const payload = {
+      manual: true,
+      ...(opts?.style ? { style: opts.style } : {}),
+      ...(opts?.role ? { role: opts.role } : {}),
+    };
     const resp = await this.evaluateOnTarget(
-      'Boolean(typeof window.__GEMINEKO_REPLAY_STARTUP__ === "function" && window.__GEMINEKO_REPLAY_STARTUP__({ manual: true }))',
+      `Boolean(typeof window.__GEMINEKO_REPLAY_STARTUP__ === "function" && window.__GEMINEKO_REPLAY_STARTUP__(${JSON.stringify(payload)}))`,
       true,
     );
     const replayed = Boolean(resp?.result?.value);

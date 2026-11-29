@@ -1971,15 +1971,28 @@ function escWorkshopHtml(str) {
       ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
       : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验';
 
+    const curStyle = st.style === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
     return `
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🌌 6. 反重力启动动画（双子化形 × 专属迎宾）</span>
+          <span>🌌 6. 反重力觉醒启动动画（双方案 PK）</span>
           <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
+        </div>
+        <div class="gn-ws-row" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="gn-pill ${curStyle === 'role-awakening' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="role-awakening">⚡ 方案一：5 角色专属大招</button>
+          <button type="button" class="gn-pill ${curStyle === 'twin-goddess' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="twin-goddess">🌙 方案二：双子星神降临</button>
+        </div>
+        <div class="gn-ws-sub" style="margin-bottom:6px;">🎬 方案一 5 色大招快速点播：</div>
+        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:5px;">
+          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="neon">💙 Neon</button>
+          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="hydrogen">🩵 Hydrogen</button>
+          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="carbon">🖤 Carbon</button>
+          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="claude">🧡 Claude</button>
+          <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="gpt">🤍 GPT</button>
         </div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('冷启自动播放启动动画', 'data-ws-startup="enabled"', st.enabled !== false)}
-          ${renderSwitchRow('双子星辉开机音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
+          ${renderSwitchRow('电影级卡点裂屏音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
           ${renderSwitchRow('角色专属开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
         </div>
         <div class="gn-ws-sub" style="margin-top:6px;">${escWorkshopHtml(modeHint)}</div>
@@ -2195,8 +2208,27 @@ function escWorkshopHtml(str) {
         else if (act === 'reset-eggs') void resetEggProgress();
         else if (act === 'replay-startup') {
           void deps.hostApi('/api/startup/replay', { method: 'POST', body: '{}' }).then((r) => {
-            showWorkshopToast(r?.replayed ? '✨ 已在主窗口播放反重力启动动画！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+            showWorkshopToast(r?.replayed ? '✨ 已在主窗口播放反重力觉醒启动动画！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
           }).catch(() => showWorkshopToast('重播请求失败', true));
+        }
+        else if (act === 'preview-startup-style') {
+          const style = el.getAttribute('data-style') === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
+          void savePatch({ startup: { ...(state.config?.startup || {}), style } }).then(() =>
+            deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style }) }),
+          ).then((r) => {
+            showWorkshopToast(
+              r?.replayed
+                ? (style === 'twin-goddess' ? '🌙 已切换并试播：方案二（双子星神降临）' : '⚡ 已切换并试播：方案一（5 角色专属大招）')
+                : '已保存风格，主窗口尚未附着',
+              !r?.replayed,
+            );
+          }).catch(() => showWorkshopToast('试播请求失败', true));
+        }
+        else if (act === 'preview-startup-role') {
+          const role = String(el.getAttribute('data-role') || 'neon');
+          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'role-awakening', role }) }).then((r) => {
+            showWorkshopToast(r?.replayed ? `⚡ 正在试播 ${role.toUpperCase()} 专属变身大招！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+          }).catch(() => showWorkshopToast('角色大招试播失败', true));
         }
         else if (act === 'apply-startup-asar') {
           showWorkshopToast('正在检测并写入 0ms app.asar 启动强化...');

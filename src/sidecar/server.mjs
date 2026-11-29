@@ -2125,8 +2125,12 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      const body = await readJsonBody(req);
+      const style = ['role-awakening', 'twin-goddess'].includes(body?.style) ? body.style : undefined;
+      const role = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
+      const replayPayload = { manual: true, ...(style ? { style } : {}), ...(role ? { role } : {}), ts: Date.now() };
       if (sseClients.size > 0) {
-        broadcastSse('startup-replay', { manual: true, ts: Date.now() });
+        broadcastSse('startup-replay', replayPayload);
         sendJson(res, 200, { ok: true, replayed: true, transport: 'native-asar' });
         return;
       }
@@ -2135,7 +2139,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       try {
-        const result = await cdpInjector.replayStartup();
+        const result = await cdpInjector.replayStartup({ style, role });
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, 500, { ok: false, replayed: false, error: err?.message || String(err) });

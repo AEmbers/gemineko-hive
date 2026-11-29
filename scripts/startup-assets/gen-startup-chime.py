@@ -1,248 +1,274 @@
+#!/usr/bin/env python3
 """
-程序化合成「双子化形」启动动画专用星辉汇聚音效（48 kHz 立体声 WAV）。
+生成 Gemineko Hive「反重力觉醒 · 破壁染屏」4.60s 电影级卡点开机音效 (assets/audio/startup-chime.mp3)。
 
-时间轴对应：
-  - 0.0–0.5s：漫天星空高音闪烁 ping（E 大调五声音阶，2.8–5.5 kHz）
-  - 0.5–1.5s：双子星流两组失谐正弦 pad 上滑纯四度 + 1 Hz 环绕声像
-  - 1.5–2.6s：双星向中央汇合并升入 A5 音簇 + 2k→8k Hz 带通噪声上扫
-  - 2.6s：化形定格水晶铃（E6 非谐分音 + A3 低频绽放）
-  - 3.0–4.6s：星座守护余音闪烁与 RT60=1.8s 空间混响自然衰减
+精准声学卡点设计（48kHz 立体声）：
+  0.00s - 0.62s: 冷淡原版科技底噪与星盘脉冲点击（反差蓄力）
+  0.62s - 0.94s: 极速反向吸气 Riser + 金属张力升频
+  0.94s - 1.00s: 60ms 抽空静默（Pre-Drop Vacuum 制造震撼反差）
+  1.00s        : 电影级 Sub Bass Boom + 玻璃棱镜碎裂飞溅 + 宏大 Dmaj9 圣光和弦轰鸣
+  1.75s - 3.10s: 中频平滑侧链闪避，让 1.80s 切入的 5 角色专属开机人声极其清脆突出
+  3.10s - 3.80s: 能量波纹横扫全屏立体声 Woosh（严丝合缝卡掀屏光波）
+  3.60s - 4.55s: 星钻落定清脆星芒风铃尾音
 """
 
 from pathlib import Path
+import subprocess
 import numpy as np
-from scipy.io import wavfile
-from scipy.signal import butter, fftconvolve, sosfilt
+from scipy.signal import butter, lfilter, sosfilt, iirpeak
 
 SR = 48000
-DURATION = 4.6
-N_SAMPLES = int(SR * DURATION)
+DUR = 4.60
+N = int(SR * DUR)
+t = np.arange(N, dtype=np.float64) / SR
+rng = np.random.default_rng(20261129)
+
+L = np.zeros(N, dtype=np.float64)
+R = np.zeros(N, dtype=np.float64)
 
 
-def db_to_lin(db: np.ndarray | float) -> np.ndarray | float:
-    """将分贝转换为线性振幅。"""
-    return np.power(10.0, np.asarray(db) / 20.0) if isinstance(db, np.ndarray) else float(10.0 ** (db / 20.0))
-
-
-def equal_power_pan(pan: np.ndarray | float) -> tuple[np.ndarray | float, np.ndarray | float]:
-    """恒功率声像分配，pan 取值 [-1.0, 1.0]。"""
-    clipped = np.clip(pan, -1.0, 1.0)
-    angle = (clipped + 1.0) * (np.pi / 4.0)
-    return np.cos(angle), np.sin(angle)
-
-
-def add_stereo_ping(buf: np.ndarray, t0: float, freq: float, amp: float, tau: float, pan: float) -> None:
-    """在指定起始时刻叠加一颗带有指数包络的立体声星点 ping。"""
-    start = int(t0 * SR)
-    length = min(int(0.45 * SR), N_SAMPLES - start)
-    if length <= 16:
+def add_stereo(sig_l, sig_r, start_s=0.0):
+    i0 = int(round(start_s * SR))
+    if i0 >= N:
         return
-    t = np.arange(length, dtype=np.float64) / SR
-    attack = np.minimum(1.0, t / 0.004)
-    env = attack * np.exp(-t / tau)
-    sig = amp * env * np.sin(2.0 * np.pi * freq * t)
-    g_l, g_r = equal_power_pan(pan)
-    buf[start : start + length, 0] += sig * g_l
-    buf[start : start + length, 1] += sig * g_r
+    ln = min(len(sig_l), N - i0)
+    if ln <= 0:
+        return
+    L[i0:i0 + ln] += sig_l[:ln]
+    R[i0:i0 + ln] += sig_r[:ln]
 
 
-def synth_twinkle_stars(buf: np.ndarray, rng: np.random.Generator) -> None:
-    """0.0–0.5s：漫天星空高音闪烁（E 大调五声音阶，2.8–5.5 kHz）。"""
-    # E7 五声音阶附近频点：E7(2637) 向上涵盖 F#7, G#7, B7, C#8, E8 等
-    scale_freqs = np.array([2960.0, 3322.4, 3951.1, 4434.9, 5274.0])
-    times = np.linspace(0.02, 0.44, 10) + rng.uniform(-0.015, 0.015, 10)
-    amp = db_to_lin(-24.0)
-    for idx, t0 in enumerate(sorted(np.clip(times, 0.0, 0.46))):
-        freq = float(scale_freqs[(idx + rng.integers(0, 2)) % len(scale_freqs)] * rng.uniform(0.996, 1.004))
-        pan = float(rng.uniform(-0.85, 0.85))
-        # 120ms 指数衰减（-60dB 约在 120ms 或 tau=0.045s，按约 120ms 主体衰减取 tau=0.055s）
-        add_stereo_ping(buf, float(t0), freq, amp, tau=0.055, pan=pan)
+def add_panned(sig, pan=0.0, start_s=0.0):
+    """等功率声像放置，pan ∈ [-1, 1]。"""
+    ang = (pan + 1.0) * 0.25 * np.pi
+    add_stereo(sig * np.cos(ang), sig * np.sin(ang), start_s)
 
 
-def synth_twin_orbit_and_merge(buf: np.ndarray, rng: np.random.Generator) -> None:
-    """0.5–1.5s 双子星流环绕 + 1.5–2.6s 向中央汇合与带通噪声上扫。"""
-    # 0.5–1.5s：A4(440Hz) -> D5(586.67Hz), E5(659.25Hz) -> A5(880Hz)
-    s1, e1 = int(0.5 * SR), int(1.5 * SR)
-    t1 = np.arange(e1 - s1, dtype=np.float64) / SR
-    u1 = t1 / 1.0  # 0..1
+def lowpass(x, cutoff, order=3):
+    sos = butter(order, min(cutoff, SR * 0.45) / (SR * 0.5), btype='low', output='sos')
+    return sosfilt(sos, x)
 
-    # 平滑上滑纯四度 + 6Hz 颤音（深度约 ±4.5Hz）
-    vib1 = 4.5 * np.sin(2.0 * np.pi * 6.0 * t1)
-    f_a = 440.0 * ((4.0 / 3.0) ** u1) + vib1
-    f_b = 659.25 * ((4.0 / 3.0) ** u1) + vib1 * 1.2
 
-    phase_a1 = 2.0 * np.pi * np.cumsum(f_a) / SR
-    phase_a2 = 2.0 * np.pi * np.cumsum(f_a * 1.0045) / SR
-    phase_b1 = 2.0 * np.pi * np.cumsum(f_b) / SR
-    phase_b2 = 2.0 * np.pi * np.cumsum(f_b * 0.9955) / SR
+def bandpass(x, lo, hi, order=2):
+    sos = butter(order, [max(20.0, lo) / (SR * 0.5), min(hi, SR * 0.46) / (SR * 0.5)], btype='band', output='sos')
+    return sosfilt(sos, x)
 
-    pad_a = 0.5 * (np.sin(phase_a1) + 0.7 * np.sin(phase_a2))
-    pad_b = 0.5 * (np.sin(phase_b1) + 0.7 * np.sin(phase_b2))
 
-    # 音量从 -30 dB 渐强到 -18 dB
-    fade_in_1 = np.minimum(1.0, t1 / 0.08)
-    gain_1 = db_to_lin(-30.0 + 12.0 * u1) * fade_in_1
+# =========================================================
+# 1) 0.00s - 0.94s: 冷酷原版低频科技脉冲 + 反向吸气 Riser
+# =========================================================
+n_pre = int(0.94 * SR)
+tp = np.arange(n_pre) / SR
+# 冷淡低频嗡鸣 (55Hz + 110Hz) 随时间略微变亮
+hum_env = np.minimum(1.0, tp / 0.14) * np.exp(-np.maximum(0.0, tp - 0.88) / 0.025)
+hum_l = (0.28 * np.sin(2 * np.pi * 55.0 * tp) + 0.12 * np.sin(2 * np.pi * 110.2 * tp)) * hum_env
+hum_r = (0.28 * np.sin(2 * np.pi * 55.0 * tp + 0.15) + 0.12 * np.sin(2 * np.pi * 109.8 * tp)) * hum_env
+add_stereo(hum_l, hum_r, 0.0)
 
-    # 左右各 30° 声像（±0.48），并用 1Hz 反相 LFO 绕圈
-    pan_a = -0.48 + 0.34 * np.sin(2.0 * np.pi * 1.0 * t1)
-    pan_b = 0.48 - 0.34 * np.sin(2.0 * np.pi * 1.0 * t1)
-    al, ar = equal_power_pan(pan_a)
-    bl, br = equal_power_pan(pan_b)
+# 3 声星盘极简科技脉冲点击 (0.10s, 0.30s, 0.48s)
+for idx, click_t in enumerate([0.10, 0.30, 0.48]):
+    cn = int(0.14 * SR)
+    tc = np.arange(cn) / SR
+    f0 = 880.0 * (1.18 ** idx)
+    click = (
+        np.sin(2 * np.pi * f0 * tc) * np.exp(-tc * 34.0)
+        + 0.45 * np.sin(2 * np.pi * f0 * 2.01 * tc) * np.exp(-tc * 58.0)
+    ) * 0.24
+    add_panned(click, pan=(-0.35 + idx * 0.35), start_s=click_t)
 
-    buf[s1:e1, 0] += gain_1 * (pad_a * al + pad_b * bl)
-    buf[s1:e1, 1] += gain_1 * (pad_a * ar + pad_b * br)
+# 0.54s - 0.94s: 极速反向吸气 Riser + 指数升频张力音
+n_rise = int(0.40 * SR)
+tr = np.arange(n_rise) / SR
+u_rise = tr / 0.40
+# 指数升频 FM 紧绷啸叫 (220Hz -> 1980Hz)
+freq_sweep = 220.0 * (9.0 ** (u_rise ** 1.35))
+phase_sweep = 2.0 * np.pi * np.cumsum(freq_sweep) / SR
+fm_mod = 1.6 * (u_rise ** 1.6) * np.sin(phase_sweep * 1.503)
+riser_tone = np.sin(phase_sweep + fm_mod) * (u_rise ** 2.1) * 0.34
+# 反向空气吸气噪声（逐渐聚向中央）
+noise_r = rng.standard_normal(n_rise)
+noise_r_f = bandpass(noise_r, 380.0, 6800.0, order=2) * (u_rise ** 2.6) * 0.48
+# 尾部在 0.94s 干脆截断进入 60ms 静默真空
+cut_fade = np.where(u_rise > 0.93, (1.0 - u_rise) / 0.07, 1.0)
+add_stereo((riser_tone + noise_r_f) * cut_fade, (riser_tone * 0.96 - noise_r_f * 0.92) * cut_fade, 0.54)
 
-    # 1.5–2.6s：向中央汇合，升入 A5 (880Hz) 闪烁音簇
-    s2, e2 = int(1.5 * SR), int(2.6 * SR)
-    t2 = np.arange(e2 - s2, dtype=np.float64) / SR
-    u2 = t2 / 1.1
 
-    # 从 D5->A5 与 A5->A5/C#6/E6 闪耀音簇，末段微收束（20ms 顺滑衔接）
-    f_merge_a = 586.67 + (880.0 - 586.67) * (u2 ** 0.85)
-    f_merge_b = 880.0 + (1108.73 - 880.0) * (u2 ** 1.1)  # A5 -> C#6
-    f_shimmer = 1318.51  # E6 隐约铺垫
+# =========================================================
+# 2) 1.00s: 电影级裂屏 Drop (Sub Boom + 玻璃棱镜崩裂 + 圣光和弦)
+# =========================================================
+# 2a. Sub Bass 重击冲拳 (120Hz -> 38Hz 指数下潜 + 暖饱和泛音保证小音箱也有劲)
+n_boom = int(1.65 * SR)
+tb = np.arange(n_boom) / SR
+f_boom = 38.0 + 96.0 * np.exp(-tb * 14.5)
+ph_boom = 2.0 * np.pi * np.cumsum(f_boom) / SR
+sub_raw = np.sin(ph_boom) * (1.0 - np.exp(-tb * 320.0)) * np.exp(-tb * 2.55)
+# 轻度 tanh 饱和产生 2/3 次谐波，增强笔记本扬声器可听冲击感
+sub_punch = np.tanh(sub_raw * 1.65) * 0.82
+# 极短瞬态打击头 (1.00s 精确一击)
+transient = lowpass(rng.standard_normal(int(0.06 * SR)), 1600.0) * np.exp(-np.arange(int(0.06 * SR)) / SR * 85.0) * 0.55
+sub_punch[:len(transient)] += transient
+add_stereo(sub_punch, sub_punch, 1.00)
 
-    # 保持相位连续起始
-    p_ma = phase_a1[-1] + 2.0 * np.pi * np.cumsum(f_merge_a) / SR
-    p_mb = phase_b1[-1] + 2.0 * np.pi * np.cumsum(f_merge_b) / SR
-    p_sh = 2.0 * np.pi * f_shimmer * t2
-
-    cluster = (
-        0.48 * np.sin(p_ma)
-        + 0.42 * np.sin(p_mb)
-        + 0.25 * (u2 ** 1.4) * np.sin(p_sh)
+# 2b. 玻璃/水晶棱镜碎裂飞溅 (36 枚清脆高频泛音在 1.00s - 1.46s 立体声四散)
+shatter_ratios = [1.0, 1.189, 1.335, 1.498, 1.782, 2.0, 2.378, 2.669]
+for k in range(36):
+    delay = 1.00 + (k ** 1.25) * 0.0042 + float(rng.uniform(0.0, 0.014))
+    dur_s = float(rng.uniform(0.14, 0.42))
+    ns = int(dur_s * SR)
+    ts = np.arange(ns) / SR
+    base_f = 1760.0 * shatter_ratios[k % len(shatter_ratios)] * float(rng.uniform(0.97, 1.04))
+    # 金属/水晶双频 FM 叮当碎响
+    sh = (
+        np.sin(2 * np.pi * base_f * ts + 1.4 * np.sin(2 * np.pi * base_f * 2.41 * ts) * np.exp(-ts * 22.0))
+        * (1.0 - np.exp(-ts * 900.0))
+        * np.exp(-ts * float(rng.uniform(9.0, 20.0)))
     )
-    # 两团从外侧往中央 0 收拢
-    pan_m_a = -0.42 * (1.0 - u2) * np.cos(2.0 * np.pi * 1.3 * t2)
-    pan_m_b = 0.42 * (1.0 - u2) * np.cos(2.0 * np.pi * 1.3 * t2)
-    mal, mar = equal_power_pan(pan_m_a)
-    mbl, mbr = equal_power_pan(pan_m_b)
+    amp = (0.15 if k < 10 else 0.095) * float(rng.uniform(0.75, 1.2))
+    pan = float(np.sin(k * 1.73) * 0.92)
+    add_panned(sh * amp, pan=pan, start_s=delay)
 
-    gain_2 = db_to_lin(-18.0 + 4.0 * u2)
-    # 末尾 30ms 快速渐隐避开脉冲爆音
-    tail_taper = np.where(t2 > 1.07, np.maximum(0.0, 1.0 - (t2 - 1.07) / 0.03), 1.0)
-    buf[s2:e2, 0] += gain_2 * tail_taper * (0.55 * np.sin(p_ma) * mal + 0.55 * np.sin(p_mb) * mbl + 0.22 * cluster)
-    buf[s2:e2, 1] += gain_2 * tail_taper * (0.55 * np.sin(p_ma) * mar + 0.55 * np.sin(p_mb) * mbr + 0.22 * cluster)
+# 2c. 恢弘宽银幕星界和弦 Pad (D major 9: D3, A3, E4, F#4, A4, C#5, D5, F#5)
+# 带 1.75s - 3.15s 人声闪避包络，让 1.80s 角色专属开机语音清脆突出
+n_pad = int(3.30 * SR)
+tpad = np.arange(n_pad) / SR
+pad_l = np.zeros(n_pad, dtype=np.float64)
+pad_r = np.zeros(n_pad, dtype=np.float64)
+chord_freqs = [146.83, 220.00, 293.66, 329.63, 369.99, 440.00, 554.37, 587.33, 739.99]
+chord_amps =  [0.24,   0.20,   0.18,   0.14,   0.15,   0.15,   0.11,   0.10,   0.075]
+for idx, (cf, ca) in enumerate(zip(chord_freqs, chord_amps)):
+    det = 0.0032 * (1 if idx % 2 == 0 else -1)
+    # 轻微立体声失谐叠加形成宽广 Chorus 圣光质感
+    v_l = np.sin(2 * np.pi * cf * (1.0 + det) * tpad) + 0.35 * np.sin(2 * np.pi * cf * 2.0 * (1.0 - det * 0.6) * tpad)
+    v_r = np.sin(2 * np.pi * cf * (1.0 - det) * tpad + 0.4) + 0.35 * np.sin(2 * np.pi * cf * 2.0 * (1.0 + det * 0.6) * tpad + 0.2)
+    # 缓慢空气颤动
+    lfo = 1.0 + 0.08 * np.sin(2 * np.pi * (0.8 + idx * 0.17) * tpad)
+    pad_l += v_l * ca * lfo
+    pad_r += v_r * ca * lfo
 
-    # 1.5–2.6s 叠加带通噪声上扫（2k → 8k Hz）
-    n_len = e2 - s2
-    white_l = rng.standard_normal(n_len)
-    white_r = rng.standard_normal(n_len)
-    # 分 22 段窄带步进混合交叉，保证时变滤波丝滑且无断层
-    n_hops = 22
-    hop = n_len // n_hops
-    sweep_l = np.zeros(n_len, dtype=np.float64)
-    sweep_r = np.zeros(n_len, dtype=np.float64)
-    for k in range(n_hops):
-        frac = k / max(1, n_hops - 1)
-        fc = 2000.0 * ((8000.0 / 2000.0) ** frac)
-        lo = max(300.0, fc * 0.72)
-        hi = min(SR * 0.45, fc * 1.35)
-        sos = butter(3, [lo, hi], btype="bandpass", fs=SR, output="sos")
-        fl = sosfilt(sos, white_l)
-        fr = sosfilt(sos, white_r)
-        i0 = max(0, k * hop - hop // 2)
-        i1 = min(n_len, (k + 1) * hop + hop // 2)
-        win = np.hanning(i1 - i0)
-        sweep_l[i0:i1] += fl[i0:i1] * win
-        sweep_r[i0:i1] += fr[i0:i1] * win
+# 爆发 Attack + 柔和长尾 + 针对 1.80s 人声的平滑中频闪避 (1.72s - 3.15s => 相对于 1.00s 是 0.72s - 2.15s)
+pad_env = (1.0 - np.exp(-tpad * 28.0)) * np.exp(-np.maximum(0.0, tpad - 0.65) * 0.92)
+duck = np.ones(n_pad, dtype=np.float64)
+# 在 pad 时间轴 [0.70s, 2.20s] 平滑降到 0.44，给角色专属人声让出完美中频空间
+d_in = np.clip((tpad - 0.62) / 0.16, 0.0, 1.0)
+d_out = np.clip((tpad - 2.05) / 0.24, 0.0, 1.0)
+duck = 1.0 - 0.56 * d_in * (1.0 - d_out)
+pad_l = lowpass(pad_l * pad_env * duck, 4200.0, order=2) * 0.58
+pad_r = lowpass(pad_r * pad_env * duck, 4200.0, order=2) * 0.58
+add_stereo(pad_l, pad_r, 1.00)
 
-    sweep_env = (u2 ** 1.5) * np.where(t2 > 1.04, np.maximum(0.0, 1.0 - (t2 - 1.04) / 0.06), 1.0)
-    noise_gain = db_to_lin(-23.0)
-    buf[s2:e2, 0] += sweep_l * sweep_env * noise_gain
-    buf[s2:e2, 1] += sweep_r * sweep_env * noise_gain
-
-
-def synth_crystal_bell_and_afterglow(buf: np.ndarray, rng: np.random.Generator) -> None:
-    """2.6s 化形定格水晶铃 + A3 低频绽放，3.0–4.6s 零星闪烁余音。"""
-    s0 = int(2.6 * SR)
-    length = N_SAMPLES - s0
-    t = np.arange(length, dtype=np.float64) / SR
-
-    # 水晶铃：基频 E6 (1318.5 Hz)，非谐分音比 [1, 2.76, 5.40, 8.93]
-    ratios = [1.0, 2.76, 5.40, 8.93]
-    amps = [1.0, 0.5, 0.25, 0.12]
-    taus = [1.6, 0.9, 0.5, 0.3]
-    attack = np.minimum(1.0, t / 0.0025)
-
-    bell_l = np.zeros(length, dtype=np.float64)
-    bell_r = np.zeros(length, dtype=np.float64)
-    for idx, (r, a, tau) in enumerate(zip(ratios, amps, taus)):
-        freq = 1318.5 * r
-        env = attack * np.exp(-t / tau)
-        # 微小左右声道分频差营造水晶立体宽度
-        bell_l += a * env * np.sin(2.0 * np.pi * freq * t)
-        bell_r += a * env * np.sin(2.0 * np.pi * (freq * (1.0 + 0.0008 * (idx + 1))) * t + 0.12 * idx)
-
-    # A3 (220 Hz) 低频绽放 0.8s
-    bloom_env = np.minimum(1.0, t / 0.015) * np.exp(-t / 0.32) * np.where(t < 0.85, 1.0, np.exp(-(t - 0.85) / 0.1))
-    bloom = 0.55 * bloom_env * (np.sin(2.0 * np.pi * 220.0 * t) + 0.35 * np.sin(2.0 * np.pi * 440.0 * t))
-
-    peak_scale = db_to_lin(-6.0) / max(1e-6, np.max(np.abs(bell_l + bloom)))
-    buf[s0:, 0] += (bell_l + bloom) * peak_scale
-    buf[s0:, 1] += (bell_r + bloom) * peak_scale
-
-    # 3.0–4.6s：零星闪烁余音（逐渐减弱消散）
-    after_times = [3.05, 3.24, 3.48, 3.74, 4.02]
-    after_freqs = [3951.1, 5274.0, 4434.9, 3322.4, 5274.0]
-    for i, (at, af) in enumerate(zip(after_times, after_freqs)):
-        fade_amp = db_to_lin(-28.0 - i * 2.5)
-        add_stereo_ping(buf, at, af, fade_amp, tau=0.06, pan=float(rng.uniform(-0.7, 0.7)))
+# 1.00s 圣光主星钟敲击 (D5 + A5) 赋予高贵神圣感
+for f_bell, amp_b, pan_b in [(587.33, 0.24, -0.18), (880.0, 0.18, 0.18), (1174.66, 0.12, 0.0)]:
+    nb = int(1.8 * SR)
+    tb2 = np.arange(nb) / SR
+    bell = (
+        np.sin(2 * np.pi * f_bell * tb2) * np.exp(-tb2 * 2.6)
+        + 0.42 * np.sin(2 * np.pi * f_bell * 2.756 * tb2) * np.exp(-tb2 * 6.8)
+        + 0.22 * np.sin(2 * np.pi * f_bell * 5.404 * tb2) * np.exp(-tb2 * 13.0)
+    ) * (1.0 - np.exp(-tb2 * 500.0)) * amp_b
+    add_panned(bell, pan=pan_b, start_s=1.00)
 
 
-def apply_stereo_reverb(dry: np.ndarray, rng: np.random.Generator, rt60: float = 1.8, wet_mix: float = 0.25) -> np.ndarray:
-    """使用去相关指数衰减立体声脉冲响应叠加空间混响，湿声比例 25%。"""
-    ir_len = int(rt60 * SR)
-    t_ir = np.arange(ir_len, dtype=np.float64) / SR
-    # RT60 对应 -60dB 衰减：exp(-6.907755 * t / rt60)
-    decay = np.exp(-6.907755 * t_ir / rt60)
-    # 轻微 pre-delay 18ms，前段加入稀疏早反射
-    pre = int(0.018 * SR)
-    ir = np.zeros((ir_len, 2), dtype=np.float64)
-    ir[pre:, 0] = rng.standard_normal(ir_len - pre) * decay[pre:]
-    ir[pre:, 1] = rng.standard_normal(ir_len - pre) * decay[pre:]
-
-    # 高频微吸收滤波，让混响尾音更温润
-    sos_lp = butter(2, 6500.0, btype="lowpass", fs=SR, output="sos")
-    ir[:, 0] = sosfilt(sos_lp, ir[:, 0])
-    ir[:, 1] = sosfilt(sos_lp, ir[:, 1])
-
-    # 能量归一化 IR
-    ir_energy = np.sqrt(np.sum(ir[:, 0] ** 2) + 1e-12)
-    ir /= ir_energy
-
-    wet_l = fftconvolve(dry[:, 0], ir[:, 0], mode="full")[:N_SAMPLES]
-    wet_r = fftconvolve(dry[:, 1], ir[:, 1], mode="full")[:N_SAMPLES]
-    wet = np.column_stack([wet_l, wet_r])
-
-    out = (1.0 - wet_mix) * dry + wet_mix * wet
-    # 末尾 80ms 淡出保证无任何 DC/截断余噪
-    tail_len = int(0.08 * SR)
-    out[-tail_len:] *= np.linspace(1.0, 0.0, tail_len)[:, None]
-
-    # 峰值归一化到 -1 dBFS
-    peak = float(np.max(np.abs(out)))
-    if peak > 1e-8:
-        out *= db_to_lin(-1.0) / peak
-    return out
+# =========================================================
+# 3) 3.06s - 3.88s: 能量波纹横扫全屏立体声 Woosh
+# =========================================================
+n_woosh = int(0.84 * SR)
+tw = np.arange(n_woosh) / SR
+uw = tw / 0.84
+wn = rng.standard_normal(n_woosh)
+# 分 3 段带通串联模拟高频扫过感 (低频冲浪 -> 中高频光刃切割 -> 空气余韵)
+w_lo = bandpass(wn, 140.0, 620.0, order=2) * np.sin(np.pi * np.clip(uw * 1.4, 0, 1)) ** 1.6
+w_mid = bandpass(wn, 750.0, 3200.0, order=2) * np.sin(np.pi * np.clip((uw - 0.08) * 1.25, 0, 1)) ** 1.8
+w_hi = bandpass(wn, 3400.0, 9200.0, order=2) * np.sin(np.pi * np.clip((uw - 0.18) * 1.25, 0, 1)) ** 2.0
+# 加一道扫频音律 (320Hz -> 960Hz -> 440Hz) 增添魔法星波质感
+w_f = 320.0 + 680.0 * np.sin(np.pi * uw) ** 1.5
+w_tone = np.sin(2.0 * np.pi * np.cumsum(w_f) / SR) * (np.sin(np.pi * uw) ** 2.0) * 0.16
+woosh_core = (w_lo * 0.52 + w_mid * 0.48 + w_hi * 0.34 + w_tone)
+# 立体声声像从中间向双侧展开
+wl = woosh_core * (0.85 + 0.25 * np.sin(np.pi * uw))
+wr = np.roll(woosh_core, int(0.008 * SR)) * (0.85 + 0.25 * np.sin(np.pi * uw))
+add_stereo(wl * 0.72, wr * 0.72, 3.06)
 
 
-def main() -> None:
-    rng = np.random.default_rng(20261129)
-    dry = np.zeros((N_SAMPLES, 2), dtype=np.float64)
+# =========================================================
+# 4) 3.56s - 4.55s: 星钻落定清脆星芒风铃尾音 (A5 -> D6 -> E6 -> F#6)
+# =========================================================
+spark_notes = [
+    (3.56, 880.00, -0.36, 0.14),
+    (3.66, 1174.66, 0.28, 0.16),
+    (3.76, 1318.51, -0.22, 0.15),
+    (3.86, 1479.98, 0.18, 0.18),
+]
+for st_t, nf, npan, namp in spark_notes:
+    nn = int(0.75 * SR)
+    tn = np.arange(nn) / SR
+    chime = (
+        np.sin(2 * np.pi * nf * tn) * np.exp(-tn * 4.5)
+        + 0.38 * np.sin(2 * np.pi * nf * 2.0 * tn) * np.exp(-tn * 8.5)
+        + 0.18 * np.sin(2 * np.pi * nf * 3.01 * tn) * np.exp(-tn * 14.0)
+    ) * (1.0 - np.exp(-tn * 600.0)) * namp
+    add_panned(chime, pan=npan, start_s=st_t)
 
-    synth_twinkle_stars(dry, rng)
-    synth_twin_orbit_and_merge(dry, rng)
-    synth_crystal_bell_and_afterglow(dry, rng)
 
-    stereo = apply_stereo_reverb(dry, rng, rt60=1.8, wet_mix=0.25)
+# =========================================================
+# 5) 轻量宽空间 Schroeder 混响 + 柔和总母带限幅
+# =========================================================
+def simple_reverb(x_l, x_r, mix=0.22):
+    out_l = x_l.copy()
+    out_r = x_r.copy()
+    delays_l = [int(SR * d) for d in (0.029, 0.043, 0.067, 0.097)]
+    delays_r = [int(SR * d) for d in (0.031, 0.047, 0.071, 0.103)]
+    gains = [0.42, 0.34, 0.26, 0.18]
+    wet_l = np.zeros_like(x_l)
+    wet_r = np.zeros_like(x_r)
+    for dl, dr, g in zip(delays_l, delays_r, gains):
+        wet_l[dl:] += x_l[:-dl] * g
+        wet_r[dr:] += x_r[:-dr] * g
+    # 二次交叉扩散营造巨厅星穹感
+    cross_d = int(SR * 0.053)
+    wet_l2 = wet_l.copy()
+    wet_r2 = wet_r.copy()
+    wet_l2[cross_d:] += wet_r[:-cross_d] * 0.35
+    wet_r2[cross_d:] += wet_l[:-cross_d] * 0.35
+    wet_l2 = lowpass(wet_l2, 6500.0, order=2)
+    wet_r2 = lowpass(wet_r2, 6500.0, order=2)
+    return out_l * (1.0 - mix * 0.35) + wet_l2 * mix, out_r * (1.0 - mix * 0.35) + wet_r2 * mix
 
-    out_path = Path("tmp/startup-assets/startup-chime.wav")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    pcm16 = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype(np.int16)
-    wavfile.write(out_path, SR, pcm16)
-    print(f"已生成 {out_path} ({SR} Hz, 2 ch, {DURATION:.2f}s)")
 
+L, R = simple_reverb(L, R, mix=0.26)
 
-if __name__ == "__main__":
-    main()
+# 尾部 80ms 柔化淡出，避免截断咔哒声
+fade_n = int(0.08 * SR)
+fade_curve = np.linspace(1.0, 0.0, fade_n)
+L[-fade_n:] *= fade_curve
+R[-fade_n:] *= fade_curve
+
+# 软限幅与峰值对齐至 -1.0 dBFS (0.891)
+stereo = np.stack([L, R], axis=1)
+peak = float(np.max(np.abs(stereo))) + 1e-12
+stereo = stereo / peak * 0.96
+stereo = np.tanh(stereo * 1.15) / np.tanh(1.15) * 0.891
+
+repo_root = Path(__file__).resolve().parents[2]
+tmp_wav = repo_root / 'tmp' / 'startup-assets' / 'startup-chime-epic.wav'
+tmp_wav.parent.mkdir(parents=True, exist_ok=True)
+out_mp3 = repo_root / 'assets' / 'audio' / 'startup-chime.mp3'
+
+pcm16 = np.clip(np.round(stereo * 32767.0), -32768, 32767).astype('<i2')
+import wave
+with wave.open(str(tmp_wav), 'wb') as wf:
+    wf.setnchannels(2)
+    wf.setsampwidth(2)
+    wf.setframerate(SR)
+    wf.writeframes(pcm16.tobytes())
+
+subprocess.run(
+    [
+        'ffmpeg', '-y', '-loglevel', 'error',
+        '-i', str(tmp_wav),
+        '-af', 'loudnorm=I=-15:TP=-1.0:LRA=9',
+        '-ar', str(SR), '-ac', '2', '-b:a', '192k',
+        str(out_mp3),
+    ],
+    check=True,
+)
+print(f'[gen-startup-chime] Generated {out_mp3} ({out_mp3.stat().st_size} bytes, {DUR:.2f}s)')

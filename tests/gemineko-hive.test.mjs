@@ -1868,15 +1868,21 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
+    style: 'role-awakening',
   });
   const cleanedStartup = sanitizeHostThemeConfig({
-    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false },
+    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false, style: 'twin-goddess' },
   });
   assert.deepEqual(cleanedStartup.startup, {
     enabled: false,
     soundEnabled: true,
     voiceEnabled: false,
+    style: 'twin-goddess',
   });
+  const cleanedInvalidStyle = sanitizeHostThemeConfig({
+    startup: { style: 'unknown-style' },
+  });
+  assert.equal(cleanedInvalidStyle.startup.style, 'role-awakening');
 
   // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，且彻底移除旧星钻×五哈基米代码）
   const startupSnippet = buildHostStartupRuntimeSnippet();
@@ -1886,6 +1892,10 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(startupSnippet, /__GEMINEKO_0MS_SPLASH__/);
   assert.match(startupSnippet, /__GEMINEKO_REPLAY_STARTUP__/);
   assert.match(startupSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
+  assert.match(startupSnippet, /role-awakening/);
+  assert.match(startupSnippet, /twin-goddess/);
+  assert.match(startupSnippet, /startCosmicWebGlEngine/);
+  assert.match(startupSnippet, /startSisterFluidWebGl/);
   assert.match(startupSnippet, /startup-chime\.mp3/);
   assert.match(startupSnippet, /startup-twin-sister\.png/);
   assert.match(startupSnippet, /startup-relay\//);
@@ -1893,9 +1903,10 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(startupSnippet, /is-disperse/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
 
-  // 2b. 首页常驻双子姐姐守护星座与 motionLevel=off 静态规则验证
+  // 2b. 首页常驻多层旋转占星法阵与 motionLevel=off 静态规则验证
   const themeSnippet = buildHostThemeRuntimeSnippet();
   assert.match(themeSnippet, /gk-he-constellation/);
+  assert.match(themeSnippet, /gk-ac-outer/);
   assert.match(themeSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
   assert.match(themeSnippet, /\[data-gk-motion="off"\][\s\S]*?\.gk-he-constellation/);
   assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 5);

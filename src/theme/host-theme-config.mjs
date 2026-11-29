@@ -713,6 +713,7 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
+    style: 'role-awakening',
   },
   voice: {
     enabled: true,
@@ -1100,6 +1101,9 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       enabled: asBool(srcStartup.enabled, asBool(bStartup.enabled, true)),
       soundEnabled: asBool(srcStartup.soundEnabled, asBool(bStartup.soundEnabled, true)),
       voiceEnabled: asBool(srcStartup.voiceEnabled, asBool(bStartup.voiceEnabled, true)),
+      style: ['role-awakening', 'twin-goddess'].includes(srcStartup.style)
+        ? srcStartup.style
+        : (['role-awakening', 'twin-goddess'].includes(bStartup.style) ? bStartup.style : 'role-awakening'),
     },
     voice: {
       enabled: unifiedVoiceEnabled,

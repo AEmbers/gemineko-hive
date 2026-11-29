@@ -2006,12 +2006,20 @@ pre.gk-code-collapsed {
   50% { opacity: 1; transform: translateZ(28px) scale(1.16) rotate(16deg); }
 }
 @keyframes gkConstellationTwinkle {
-  0%, 100% { opacity: 0.42; }
+  0%, 100% { opacity: 0.44; }
   50% { opacity: 1; }
 }
 @keyframes gkConstellationBreath {
-  0%, 72%, 100% { opacity: 0.21; filter: drop-shadow(0 0 4px rgba(99, 102, 241, 0.22)); }
-  86% { opacity: 0.31; filter: drop-shadow(0 0 11px rgba(129, 140, 248, 0.45)); }
+  0%, 70%, 100% { opacity: var(--gk-tc-base-op, 0.28); filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.25)); }
+  85% { opacity: var(--gk-tc-peak-op, 0.42); filter: drop-shadow(0 0 14px rgba(165, 180, 252, 0.52)); }
+}
+@keyframes gkAstroOrbitCw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes gkAstroOrbitCcw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
 }
 @keyframes gkAuroraFlowDriftA {
   0%, 100% { transform: translate3d(-4%, 2%, 0) scale(0.96, 1.0); filter: blur(36px) saturate(145%) hue-rotate(-8deg); }
@@ -2125,41 +2133,59 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 460px;
-  height: 460px;
+  width: 640px;
+  height: 640px;
   pointer-events: none;
   z-index: 0;
   user-select: none;
-  transform: translate(\${HOME_CONSTELLATION_OFFSET.txPct}%, \${HOME_CONSTELLATION_OFFSET.tyPct}%);
-  opacity: 0.20;
-  --gk-tc-line-1: #3B82F6;
-  --gk-tc-line-2: #6366F1;
-  --gk-tc-line-3: #A855F7;
+  transform: translate(-50%, -50%) scale(1);
+  --gk-tc-base-op: 0.27;
+  --gk-tc-peak-op: 0.39;
+  --gk-tc-line-1: #4F46E5;
+  --gk-tc-line-2: #7C3AED;
+  --gk-tc-line-3: #DB2777;
+  --gk-tc-gold-1: #D97706;
+  --gk-tc-gold-2: #4F46E5;
   --gk-tc-star-1: #4F46E5;
   --gk-tc-star-2: #6366F1;
   --gk-tc-star-3: #9333EA;
-  animation: gkConstellationBreath 14s ease-in-out infinite;
-  transition: opacity 0.65s ease, filter 0.65s ease;
+  --gk-tc-void: #F8FAFC;
+  opacity: var(--gk-tc-base-op);
+  animation: gkConstellationBreath 13s ease-in-out infinite;
+  transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
 }
 html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
-  opacity: 0.22;
-  --gk-tc-line-1: #93C5FD;
-  --gk-tc-line-2: #E0E7FF;
-  --gk-tc-line-3: #F9A8D4;
+  --gk-tc-base-op: 0.36;
+  --gk-tc-peak-op: 0.50;
+  --gk-tc-line-1: #60A5FA;
+  --gk-tc-line-2: #C084FC;
+  --gk-tc-line-3: #F472B6;
+  --gk-tc-gold-1: #FDE68A;
+  --gk-tc-gold-2: #93C5FD;
   --gk-tc-star-1: #FFFFFF;
   --gk-tc-star-2: #BFDBFE;
   --gk-tc-star-3: #FBCFE8;
-  filter: drop-shadow(0 0 6px rgba(165, 180, 252, 0.45));
+  --gk-tc-void: #0B0E1C;
+  filter: drop-shadow(0 0 8px rgba(165, 180, 252, 0.42));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
-  opacity: 0.48 !important;
-  filter: drop-shadow(0 0 14px rgba(165, 180, 252, 0.72));
+  opacity: 0.78 !important;
+  transform: translate(-50%, -50%) scale(1.06) rotate(8deg);
+  filter: drop-shadow(0 0 20px rgba(253, 230, 138, 0.65)) drop-shadow(0 0 14px rgba(165, 180, 252, 0.75));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
   width: 100%;
   height: 100%;
   display: block;
   overflow: visible;
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-outer {
+  transform-origin: 500px 500px;
+  animation: gkAstroOrbitCw 78s linear infinite;
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-mid {
+  transform-origin: 500px 500px;
+  animation: gkAstroOrbitCcw 58s linear infinite;
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-edge {
   stroke-width: 1.35;
@@ -2352,8 +2378,8 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     height: 148px !important;
   }
   #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 330px;
-    height: 330px;
+    width: 450px;
+    height: 450px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 112px 22px -6px;
@@ -2381,8 +2407,8 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     height: 116px !important;
   }
   #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 300px;
-    height: 300px;
+    width: 380px;
+    height: 380px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 88px 16px -4px;
@@ -2891,6 +2917,8 @@ html[data-gk-theme]:is([data-gk-focus="1"], [data-gk-motion="off"]) :is(
   [data-testid="app-icon-new-conversation-button"]::before,
   [data-testid="conversation-row-sidebar"][data-selected="true"]::after,
   #\${HOME_EMBLEM_ID} .gk-he-constellation,
+  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-outer,
+  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-mid,
   #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star,
   #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare,
   #\${HOME_EMBLEM_ID} .gk-he-halo,
@@ -4290,7 +4318,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         </div>
         <div class="gk-mini-row" style="margin-top:2px;">
           <button class="gk-mini-chip" data-act="open-achievements">🏆 成就 / 皮肤</button>
-          <button class="gk-mini-chip" data-act="replay-startup">✨ 重播片头</button>
+          <button class="gk-mini-chip" data-act="replay-startup" title="按当前默认方案重播启动动画">✨ 重播片头</button>
+          <button class="gk-mini-chip" data-act="replay-startup-role" title="PK 预览方案一：当前角色专属变身大招">⚡ 方案一·角色大招</button>
+          <button class="gk-mini-chip" data-act="replay-startup-twin" title="PK 预览方案二：双子星神 2.5D 流体降临">🌙 方案二·双子降临</button>
           <button class="gk-mini-chip" data-act="meme-picker">😸 表情库</button>
           <button class="gk-mini-chip" data-act="toggle-focus">专注 0fps</button>
           <button class="gk-mini-chip" data-act="toggle-egg-sound">🔊 彩蛋音</button>
@@ -4360,6 +4390,12 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         } else if (act === 'replay-startup') {
           bar.classList.remove('is-open');
           ctx.replayStartup?.();
+        } else if (act === 'replay-startup-role') {
+          bar.classList.remove('is-open');
+          ctx.replayStartup?.({ style: 'role-awakening' });
+        } else if (act === 'replay-startup-twin') {
+          bar.classList.remove('is-open');
+          ctx.replayStartup?.({ style: 'twin-goddess' });
         } else if (act === 'meme-picker') {
           bar.classList.remove('is-open');
           ctx.openMemePicker?.(bar);
