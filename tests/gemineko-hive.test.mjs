@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { buildGeminekoBundle } from '../scripts/build-bundle.mjs';
+import { buildAgyDockPackage } from '../scripts/package-agy-dock.mjs';
 import {
   AsarArchive,
   HOST_ASAR_MARK_END,
@@ -2546,4 +2547,45 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(sidecarRuntimeSrc, /成就皮肤/);
   assert.match(sidecarRuntimeSrc, /'embed'\)\s*===\s*'workshop'/);
   assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
+});
+
+test('AGY Dock 托管模式与纯净打包产物校验（无 app.asar / taskkill 残留）', async () => {
+  const sb = createFakeSwarmSandbox();
+  const outDir = path.join(sb.root, 'agy-dock-out');
+  const pkgRes = buildAgyDockPackage({ outDir });
+  assert.equal(pkgRes.manifest.schemaVersion, 1);
+  assert.equal(pkgRes.manifest.id, 'aembers.gemineko-hive');
+  assert.equal(pkgRes.manifest.type, 'node-cdp');
+  assert.equal(pkgRes.manifest.command, 'node');
+  assert.equal(pkgRes.manifest.hasSettings, true);
+  assert.equal(pkgRes.manifest.settingsEntry, 'settings.html');
+  assert.ok(fs.existsSync(pkgRes.zipPath), '应生成 AGY Dock .zip 压缩包');
+
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    enableCdp: false,
+    managedByAgyDock: true,
+    swarmDir: sb.swarmDir,
+    appDataDirs: [sb.appDataDir],
+    sideToken: 'test-agydock-token',
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    runtimeEndpointPath: path.join(sb.root, 'runtime-endpoint.json'),
+    autoHealNativePatch: false,
+  });
+  try {
+    const asarSt = await srv.inject({ url: '/api/host-asar/status' });
+    assert.equal(asarSt.statusCode, 200);
+    assert.equal(asarSt.json().managedByAgyDock, true);
+    assert.equal(asarSt.json().patched, false);
+
+    const ghSt = await srv.inject({ url: '/api/github/status' });
+    assert.equal(ghSt.statusCode, 200);
+    assert.equal(ghSt.json().managedByAgyDock, true);
+
+    const htmlRes = await srv.inject({ url: '/' });
+    assert.equal(htmlRes.statusCode, 200);
+    assert.match(htmlRes.text, /__GEMINEKO_MANAGED_BY_AGY_DOCK__=true/);
+  } finally {
+    await srv.close();
+  }
 });

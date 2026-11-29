@@ -14,6 +14,7 @@
   },
   "scripts": {
     "build": "node scripts/build-bundle.mjs",
+    "package:agy-dock": "node scripts/package-agy-dock.mjs",
     "test": "node --test tests/gemineko-hive.test.mjs",
     "status": "node bin/gemineko-hive.mjs status",
     "apply": "node bin/gemineko-hive.mjs apply",

@@ -6,3 +6,7 @@ tmp/
 coverage/
 docs/showcase/raw/
 dist-release/
+dist-agy-dock/
+agy-dock.pid.json
+agy-dock.sync.json
+settings.json

@@ -4671,10 +4671,13 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         openHomeRightWorkshop(cleanTab);
         return;
       }
-      closeHomeRightWorkshop(true);
+      if (!window.__GEMINEKO_MANAGED_BY_AGY_DOCK__) {
+        closeHomeRightWorkshop(true);
+      }
 
       const activateFrame = (fr) => {
         if (!fr) return false;
+        closeHomeRightWorkshop(true);
         dismissSidecarGuide();
         try {
           fr.contentWindow?.postMessage({ type: 'gemineko:open-workshop', tab: cleanTab }, '*');
@@ -4736,6 +4739,11 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         openingSidecarBusy = false;
       }
 
+      if (window.__GEMINEKO_MANAGED_BY_AGY_DOCK__) {
+        dismissSidecarGuide();
+        openHomeRightWorkshop(cleanTab);
+        return;
+      }
       showSidecarGuide(cleanTab);
     }
 

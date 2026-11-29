@@ -17,15 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { enrichSwarmMembersWithActivity, findActiveConversationActivity } from '../activity-tracker.mjs';
 import { CdpHostInjector, buildCdpOverlayScript } from '../cdp/host-injector.mjs';
-import {
-  applyHostAsarPatch,
-  getDefaultRuntimeEndpointPath,
-  getHostAsarStatus,
-  restoreHostAsarPatch,
-} from '../host-asar-patcher.mjs';
 import { BRAND_META } from '../meta/brand.mjs';
 import { applyNativePatch, getNativePatchStatus, resolveSwarmPaths, restoreNativePatch } from '../native-patcher.mjs';
-import { applyStartupAsarPatch, getStartupAsarStatus, restoreStartupAsarPatch } from '../startup-asar-patcher.mjs';
 import { buildDemoSwarmSnapshot } from '../theme/demo-data.js';
 import {
   ALLOWED_EASTER_EGG_IDS,
@@ -371,6 +364,28 @@ function renderStandaloneFallbackHtml(sideToken) {
 }
 
 export async function createHiveSidecarServer(options = {}) {
+  const managedByAgyDock = Boolean(options.managedByAgyDock);
+  let hostAsarMod = null;
+  let startupAsarMod = null;
+  if (!managedByAgyDock) {
+    try {
+      hostAsarMod = await import('../host-asar-patcher.mjs');
+    } catch {
+      hostAsarMod = null;
+    }
+    try {
+      startupAsarMod = await import('../startup-asar-patcher.mjs');
+    } catch {
+      startupAsarMod = null;
+    }
+  }
+  const fallbackRuntimeEndpointPath = () => {
+    const envData = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    const baseDir = envData
+      ? path.resolve(envData)
+      : path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive');
+    return path.join(baseDir, 'runtime-endpoint.json');
+  };
   const bundlePath = options.bundlePath
     ? path.resolve(options.bundlePath)
     : path.join(REPO_ROOT, 'dist', 'gemineko-hive.js');
@@ -1723,7 +1738,7 @@ export async function createHiveSidecarServer(options = {}) {
     if (req.method === 'GET' && pathname === '/api/github/status') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const status = await githubPulse.getStatus({ forceRefresh: refresh });
-      sendJson(res, 200, status);
+      sendJson(res, 200, { ...status, managedByAgyDock });
       return;
     }
 
@@ -1967,6 +1982,7 @@ export async function createHiveSidecarServer(options = {}) {
         sideToken: validTokens[0] || generatedToken,
         themeConfig: getEnrichedThemeConfig(),
         transport: 'native-asar',
+        managedByAgyDock,
       });
       res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(script);
@@ -1997,8 +2013,12 @@ export async function createHiveSidecarServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/host-asar/status') {
+      const base = hostAsarMod && !managedByAgyDock
+        ? hostAsarMod.getHostAsarStatus(options.hostAsarOpts)
+        : { ok: true, found: false, patched: false, managedByAgyDock };
       sendJson(res, 200, {
-        ...getHostAsarStatus(options.hostAsarOpts),
+        ...base,
+        managedByAgyDock,
         nativeClientCount: sseClients.size,
         nativeConnected: sseClients.size > 0,
         nativePatchAutoHealed,
@@ -2011,8 +2031,12 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      if (managedByAgyDock || !hostAsarMod) {
+        sendJson(res, 200, { ok: false, managedByAgyDock, message: 'AGY Dock 托管模式下无需修改 app.asar' });
+        return;
+      }
       try {
-        sendJson(res, 200, applyHostAsarPatch({ ...(options.hostAsarOpts || {}), allowKillRunning: false }));
+        sendJson(res, 200, hostAsarMod.applyHostAsarPatch({ ...(options.hostAsarOpts || {}), allowKillRunning: false }));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
@@ -2024,8 +2048,12 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      if (managedByAgyDock || !hostAsarMod) {
+        sendJson(res, 200, { ok: false, managedByAgyDock, message: 'AGY Dock 托管模式下未启用 app.asar 引导' });
+        return;
+      }
       try {
-        sendJson(res, 200, restoreHostAsarPatch({ ...(options.hostAsarOpts || {}), allowKillRunning: false }));
+        sendJson(res, 200, hostAsarMod.restoreHostAsarPatch({ ...(options.hostAsarOpts || {}), allowKillRunning: false }));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
@@ -2080,7 +2108,10 @@ export async function createHiveSidecarServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/startup-asar/status') {
-      sendJson(res, 200, getStartupAsarStatus(options.startupAsarOpts));
+      const base = startupAsarMod && !managedByAgyDock
+        ? startupAsarMod.getStartupAsarStatus(options.startupAsarOpts)
+        : { ok: true, found: false, patched: false, managedByAgyDock };
+      sendJson(res, 200, { ...base, managedByAgyDock });
       return;
     }
 
@@ -2089,8 +2120,12 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      if (managedByAgyDock || !startupAsarMod) {
+        sendJson(res, 200, { ok: false, managedByAgyDock, message: 'AGY Dock 托管模式下无需修改 app.asar' });
+        return;
+      }
       try {
-        sendJson(res, 200, applyStartupAsarPatch({ ...(options.startupAsarOpts || {}), allowKillRunning: false }));
+        sendJson(res, 200, startupAsarMod.applyStartupAsarPatch({ ...(options.startupAsarOpts || {}), allowKillRunning: false }));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
@@ -2102,11 +2137,27 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      if (managedByAgyDock || !startupAsarMod) {
+        sendJson(res, 200, { ok: false, managedByAgyDock, message: 'AGY Dock 托管模式下未启用 app.asar 补丁' });
+        return;
+      }
       try {
-        sendJson(res, 200, restoreStartupAsarPatch({ ...(options.startupAsarOpts || {}), allowKillRunning: false }));
+        sendJson(res, 200, startupAsarMod.restoreStartupAsarPatch({ ...(options.startupAsarOpts || {}), allowKillRunning: false }));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/__agy_dock_stop' && typeof options.onStopRequested === 'function') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, stopping: true });
+      setTimeout(() => {
+        void options.onStopRequested();
+      }, 30);
       return;
     }
 
@@ -2172,14 +2223,19 @@ export async function createHiveSidecarServer(options = {}) {
         // 移除 Google Fonts 外部阻塞链接，避免离线或弱网环境下卡住 Sidecar iframe load 事件
         html = html.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gi, '');
         html = html.replace(/<link[^>]+fonts\.gstatic\.com[^>]*>/gi, '');
-        const injectBoot = `<script>window.__GEMINEKO_SIDECAR_MODE__=true;window.__SIDECAR_TOKEN__=${JSON.stringify(tok)};</script><script src="/gemineko-hive.js"></script>`;
+        const injectBoot = `<script>window.__GEMINEKO_SIDECAR_MODE__=true;window.__GEMINEKO_MANAGED_BY_AGY_DOCK__=${JSON.stringify(managedByAgyDock)};window.__SIDECAR_TOKEN__=${JSON.stringify(tok)};</script><script src="/gemineko-hive.js"></script>`;
         html = html.includes('</body>') ? html.replace('</body>', `${injectBoot}\n</body>`) : html + injectBoot;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(html);
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(renderStandaloneFallbackHtml(tok));
+      res.end(
+        renderStandaloneFallbackHtml(tok).replace(
+          'window.__GEMINEKO_SIDECAR_MODE__=true;',
+          `window.__GEMINEKO_SIDECAR_MODE__=true;window.__GEMINEKO_MANAGED_BY_AGY_DOCK__=${JSON.stringify(managedByAgyDock)};`,
+        ),
+      );
       return;
     }
 
@@ -2218,7 +2274,9 @@ export async function createHiveSidecarServer(options = {}) {
   const origin = `http://127.0.0.1:${actualPort}`;
   const runtimeEndpointPath = options.runtimeEndpointPath
     ? path.resolve(options.runtimeEndpointPath)
-    : getDefaultRuntimeEndpointPath();
+    : hostAsarMod?.getDefaultRuntimeEndpointPath
+      ? hostAsarMod.getDefaultRuntimeEndpointPath()
+      : fallbackRuntimeEndpointPath();
 
   const writeRuntimeEndpoint = () => {
     try {
@@ -2248,6 +2306,7 @@ export async function createHiveSidecarServer(options = {}) {
       debugPort: options.cdpPort,
       sideToken: validTokens[0] || generatedToken,
       getThemeConfig: () => getEnrichedThemeConfig(),
+      managedByAgyDock,
     });
     cdpInjector.start();
   }
