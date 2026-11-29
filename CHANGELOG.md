@@ -1,9 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.4] - 2026-11-29
+
+### Added
+- **Gemineko Theme Studio MCP 全控件原子化定制工坊、一键开聊定制与官方墙一键投稿（#17）**：
+  - **14 控件原子化槽位引擎（[theme-controls.mjs](src/theme/theme-controls.mjs)）**：支持 `window.canvas`、`titlebar`、`sidebar.left`、`sidebar.activeRow`、`sidebar.newChatBtn`、`composer.card`、`composer.sendBtn`、`message.userBubble`、`message.aiCard`、`message.codeBlock`、`navigator.turns`、`overview.panel`、`home.stage`、`mascot.dock` 共 14 个 UI 控件的 22 项安全 CSS 属性白名单清洗、作用域 CSS 编译与 `browser-hole` 透明保护；`controls` 字段同步融入 [theme-store.mjs](src/theme/theme-store.mjs) `GHIVE1:...` 皮肤口令码与 [server.mjs](src/sidecar/server.mjs) / [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) 0ms 热注入层。
+  - **零依赖 Stdio MCP Server（[theme-studio-server.mjs](src/mcp/theme-studio-server.mjs) & [mcp_config.json](mcp_config.json)）**：提供 `theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`、`theme_studio_validate_pack`、`theme_studio_export_share`、`theme_studio_submit_to_wall`、`theme_studio_reset_or_switch` 7 个 MCP 工具；Sidecar 在线时直连 0ms SSE 热预览，离线时自动落盘本地配置。
+  - **商店醒目横幅卡 & 点击自动开新会话预填前缀**：在 [theme-workshop.js](src/theme/theme-workshop.js) 与 [gemineko-theme.css](src/theme/gemineko-theme.css) 新增顶栏高光按钮 `🤖 AI 帮我捏皮肤` 与满宽发光横幅卡 `.gn-mcp-banner`，点击后经 `/api/theme/event` (`launch-mcp-studio`) 触发宿主 `handleLaunchMcpStudio()` 自动开启新对话并在底部输入框自动写入 MCP 调用前缀（光标停在末尾，直接补充风格描述或贴图即可发送）。
+  - **配套 Skill 与本地部署同步**：新增 [skills/gemineko-theme-studio/SKILL.md](skills/gemineko-theme-studio/SKILL.md)，更新 [install-local.ps1](scripts/install-local.ps1) 自动部署 `mcp_config.json`。
+
+## [0.9.3] - 2026-11-29
 
 ### Community & Sponsor
-- **开源赞助入口、双赞赏码与原创主题定制体系（#21）**：新增 [.github/FUNDING.yml](.github/FUNDING.yml) 与 [docs/sponsor/](docs/sponsor/) 微信/支付宝双赞赏码，完善 [README.md](README.md) 版权合规边界说明、Google Antigravity / DSH 原创主题定制通道、QQ 群 `973540084` 一键加群链接，以及侧边栏「主题商店」底部爱发电/定制快捷入口（[brand.mjs](src/meta/brand.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）。
+- **开源赞助入口、双赞赏码与原创主题定制体系**：新增 [.github/FUNDING.yml](.github/FUNDING.yml) 与 [docs/sponsor/](docs/sponsor/) 微信/支付宝双赞赏码，完善 [README.md](README.md) 版权合规边界说明、Google Antigravity / DSH 原创主题定制通道、QQ 群 `973540084` 一键加群链接，以及侧边栏「主题商店」底部爱发电/定制快捷入口（[brand.mjs](src/meta/brand.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）。
 
 ## [0.9.2] - 2026-11-29
 

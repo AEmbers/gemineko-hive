@@ -491,6 +491,27 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
+  const MCP_STUDIO_PROMPT_PREFIX = '请使用 Gemineko Theme Studio MCP（先调 theme_studio_get_spec）帮我定制一套全控件皮肤并实时热预览，我想要的风格是：';
+
+  async function launchMcpStudioChat() {
+    await copyClipboardSafe(MCP_STUDIO_PROMPT_PREFIX);
+    try {
+      await deps.hostApi('/api/theme/event', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'launch-mcp-studio',
+          role: 'neon',
+          source: 'sidecar',
+          newChat: true,
+          prompt: MCP_STUDIO_PROMPT_PREFIX,
+        }),
+      });
+      showWorkshopToast('✨ 正在主窗口开启新会话并预填 AI 捏皮肤前缀，直接在后面描述风格或贴图即可！');
+    } catch {
+      showWorkshopToast('📋 已复制 AI 捏皮肤调用前缀，在新会话输入框粘贴即可开始定制！');
+    }
+  }
+
   async function triggerSidecarEgg(type, extra = {}) {
     try {
       await deps.hostApi('/api/theme/event', {
@@ -668,7 +689,7 @@ export function createThemeWorkshopController(deps) {
     const starTxt = Number.isFinite(Number(gh.stars)) ? `⭐ ${gh.stars} Star` : '⭐ 点 Star 支持';
     const verTxt = gh.hasUpdate
       ? `🚀 发现新版 v${escWorkshopHtml(gh.latestVersion)}（当前 v${escWorkshopHtml(gh.currentVersion)}）`
-      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.2'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
+      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.4'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
     const cardsHtml = state.registry.map((t) => {
       const isActive = activePackId === t.id;
@@ -716,6 +737,7 @@ export function createThemeWorkshopController(deps) {
           <span class="gn-store-hero-sub">${verTxt} · 人人都能 30 秒捏皮肤、发口令给好友一键穿上</span>
         </div>
         <div class="gn-store-hero-btns">
+          <button type="button" class="gn-pill gn-mcp-cta" data-ws-act="launch-mcp-studio" title="自动打开 Antigravity 新会话并预填 AI 捏皮肤指令前缀">🤖 AI 帮我捏皮肤</button>
           <button type="button" class="gn-pill" data-ws-act="focus-import" title="粘贴好友口令或拖入皮肤文件 1 秒穿上">🎁 装好友皮肤</button>
           <button type="button" class="gn-pill is-primary" data-ws-act="focus-share" title="零代码生成皮肤口令发给好友或投稿">✨ 分享我的皮肤</button>
           <button type="button" class="gn-pill gn-star-pill" data-ws-ext="${escWorkshopHtml(gh.repoUrl || state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive')}">${starTxt}</button>
@@ -725,6 +747,17 @@ export function createThemeWorkshopController(deps) {
       </div>
 
       <div class="gn-store-grid">${cardsHtml || '<div class="gn-ws-sub">暂无主题条目</div>'}</div>
+
+      <section class="gn-mcp-banner" aria-label="AI 主题工坊 MCP 一键启动">
+        <div class="gn-mcp-banner-copy">
+          <div class="gn-mcp-banner-title">
+            <span>🤖 AI 主题工坊 MCP · 对话定制 14 个界面控件</span>
+            <span class="gn-mcp-banner-badge">0ms 实时热预览</span>
+          </div>
+          <div class="gn-mcp-banner-sub">不用懂 CSS 或 JSON！点击右侧按钮自动开启新会话并写好调用前缀，你只需在后面描述风格或贴一张参考图</div>
+        </div>
+        <button type="button" class="gn-pill gn-mcp-cta gn-mcp-cta-lg" data-ws-act="launch-mcp-studio">✨ 一键开新会话 · 召唤 AI 捏皮肤 ↗</button>
+      </section>
 
       <div class="gn-engine-hub">
         <section id="gn-engine-import-card" class="gn-engine-card is-import">
@@ -1328,6 +1361,7 @@ export function createThemeWorkshopController(deps) {
         else if (act === 'toggle-focus') void savePatch({ focusMode: !c.focusMode });
         else if (act === 'pick-wp') void pickLocalWallpaper();
         else if (act === 'pick-wm') void pickLocalWatermark();
+        else if (act === 'launch-mcp-studio') void launchMcpStudioChat();
         else if (act === 'focus-import') focusEngineCard('gn-engine-import-card');
         else if (act === 'focus-share') focusEngineCard('gn-engine-share-card');
         else if (act === 'import-smart') {

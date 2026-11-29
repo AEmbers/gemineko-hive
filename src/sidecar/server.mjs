@@ -54,6 +54,7 @@ import {
   VOICE_LINES,
   VOICE_ROLES,
 } from '../theme/voice-catalog.mjs';
+import { compileControlsToCss } from '../theme/theme-controls.mjs';
 import { createThemePackManager, decodeThemeShareCode } from '../theme/theme-store.mjs';
 import { createAssetPackManager } from './asset-pack-manager.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
@@ -601,7 +602,13 @@ export async function createHiveSidecarServer(options = {}) {
     const packId = String(baseCfg?.activeThemePackId || 'official-gemineko');
     const pack = packId && packId !== 'official-gemineko' ? packManager.getPackById(packId) : null;
     if (pack) {
-      return { ...baseCfg, activeThemePack: pack };
+      const compiledControlsCss = pack.controls && Object.keys(pack.controls).length > 0
+        ? compileControlsToCss(pack.id, pack.controls)
+        : '';
+      return {
+        ...baseCfg,
+        activeThemePack: compiledControlsCss ? { ...pack, compiledControlsCss } : pack,
+      };
     }
     return { ...baseCfg, activeThemePackId: 'official-gemineko', activeThemePack: null };
   }
@@ -1883,6 +1890,8 @@ export async function createHiveSidecarServer(options = {}) {
         seq: themeEvents.seq,
         type: evtType,
         tab: String(body?.tab || '').trim(),
+        prompt: typeof body?.prompt === 'string' ? body.prompt.slice(0, 600) : '',
+        newChat: body?.newChat !== false,
         eggId: String(body?.eggId || '').trim(),
         role: String(body?.role || 'neon'),
         combo: Number(body?.combo) || 0,

@@ -11,9 +11,9 @@ description: >-
   Swarm bees, toggle the live chat catgirl overlay, or preview the swarm UI.
 ---
 
-# Gemineko Hive · 基米窝 (v0.9.2)
+# Gemineko Hive · 基米窝 (v0.9.4)
 
-把 Google Antigravity 原生 Swarm 面板、主对话区与侧边栏全面改造成《基米窝》宇宙：集成极薄 `app.asar` 原生 0ms 引导（免 `19222` 端口）、SSE 实时热引擎、剧场级反重力冷启有声动画、5 角色全情境原创配音、17 项成就殿堂与 3 套全角色动态 APNG 皮肤、原生轮次导航栏主题美化、社区主题商店与精细工坊、12 控件哈基米彩蛋及可选全量汉化。
+把 Google Antigravity 原生 Swarm 面板、主对话区与侧边栏全面改造成《基米窝》宇宙：集成 **Gemineko Theme Studio MCP**（支持 14 个 UI 控件对话式热定制与一键投稿）、极薄 `app.asar` 原生 0ms 引导（免 `19222` 端口）、SSE 实时热引擎、剧场级反重力冷启有声动画、5 角色全情境原创配音、17 项成就殿堂与 3 套全角色动态 APNG 皮肤、原生轮次导航栏主题美化、社区主题商店与精细工坊、12 控件哈基米彩蛋及可选全量汉化。
 
 ## 快捷入口
 

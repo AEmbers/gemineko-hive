@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "gemineko-theme-studio": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/src/mcp/theme-studio-server.mjs"
+      ]
+    }
+  }
+}

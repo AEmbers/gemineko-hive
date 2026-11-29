@@ -21,7 +21,7 @@ try {
 Write-Host "[gemineko-hive] 正在部署至 $TargetDir ..."
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-$rootFiles = @("plugin.json", "agy-market.json", "package.json", "LICENSE", "README.md", "CHANGELOG.md")
+$rootFiles = @("plugin.json", "mcp_config.json", "agy-market.json", "package.json", "LICENSE", "README.md", "CHANGELOG.md")
 foreach ($file in $rootFiles) {
     $src = Join-Path $SourceDir $file
     if (Test-Path $src) {

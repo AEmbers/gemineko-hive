@@ -2897,6 +2897,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         : '';
       const safeCssText = [
         tokenEntries ? \`html[data-gk-theme][data-gk-pack="\${pack.id}"] { \${tokenEntries} }\` : '',
+        typeof pack.compiledControlsCss === 'string' ? pack.compiledControlsCss : '',
         typeof pack.customCss === 'string' ? pack.customCss : '',
       ].filter(Boolean).join('\\n');
 
@@ -5128,6 +5129,99 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       ctx.onConfigApplied?.(cfg);
     }
 
+    const DEFAULT_MCP_PROMPT = '请使用 Gemineko Theme Studio MCP（先调 theme_studio_get_spec）帮我定制一套全控件皮肤并实时热预览，我想要的风格是：';
+
+    function findComposerEditable() {
+      const box = document.getElementById('antigravity.agentSidePanelInputBox');
+      if (box) {
+        const hit = box.querySelector('[contenteditable="true"], textarea, input');
+        if (hit) return hit;
+      }
+      return document.querySelector('.surface-composer-card [contenteditable="true"], .surface-composer-card textarea, [data-testid="composer-input"]');
+    }
+
+    function placeCaretAtEnd(el) {
+      try {
+        el.focus?.();
+        if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+          const len = String(el.value || '').length;
+          el.setSelectionRange?.(len, len);
+          return;
+        }
+        const sel = window.getSelection?.();
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } catch {}
+    }
+
+    async function handleLaunchMcpStudio(evt) {
+      const prefix = String(evt?.prompt || '').trim() || DEFAULT_MCP_PROMPT;
+      try { closeHomeRightWorkshop(false); } catch {}
+      try { window.focus?.(); } catch {}
+
+      const inConversation = Boolean(document.querySelector('[data-testid="conversation-view"]'));
+      if (evt?.newChat !== false && inConversation) {
+        const newChatBtn = document.querySelector('[data-testid="new-conversation-button"], [data-testid="app-icon-new-conversation-button"]');
+        if (newChatBtn) {
+          newChatBtn.click?.();
+          await waitUntil(
+            () => !document.querySelector('[data-testid="conversation-view"]') || document.querySelector('.agy-home, [data-testid="home-greeting"]'),
+            950,
+            50,
+          );
+          await new Promise((r) => setTimeout(r, 160));
+        }
+      }
+
+      const editable = (await waitUntil(findComposerEditable, 900, 60)) || findComposerEditable();
+      if (!editable) {
+        try { await navigator.clipboard?.writeText?.(prefix); } catch {}
+        showSpeechBubble('📋 已复制 AI 捏皮肤前缀，请点击左下角新对话并直接粘贴发送喵~', 3400);
+        return;
+      }
+
+      editable.focus?.();
+      if (editable.tagName === 'TEXTAREA' || editable.tagName === 'INPUT') {
+        const curVal = String(editable.value || '');
+        if (!curVal.includes(prefix)) {
+          const nextVal = curVal ? (curVal + ' ' + prefix) : prefix;
+          const proto = editable.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
+          const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+          if (setter) setter.call(editable, nextVal);
+          else editable.value = nextVal;
+          editable.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        placeCaretAtEnd(editable);
+      } else {
+        const curText = String(editable.textContent || '');
+        if (!curText.includes(prefix)) {
+          placeCaretAtEnd(editable);
+          const toInsert = curText.trim() ? (' ' + prefix) : prefix;
+          let inserted = false;
+          try {
+            inserted = Boolean(document.execCommand?.('insertText', false, toInsert));
+          } catch {}
+          if (!inserted && !String(editable.textContent || '').includes(prefix)) {
+            try {
+              editable.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: toInsert, bubbles: true, cancelable: true }));
+            } catch {}
+            if (!String(editable.textContent || '').includes(prefix)) {
+              editable.textContent = curText + toInsert;
+              editable.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+        }
+        placeCaretAtEnd(editable);
+      }
+
+      showSpeechBubble('✨ 已开启新会话并填好 AI 捏皮肤前缀，直接在后面描述风格或贴图发送就行喵~', 3400);
+    }
+
     function triggerEvent(evt) {
       if (!evt || !evt.type) return;
       if (evt.type === 'hive-poke-burst') {
@@ -5139,6 +5233,8 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         window.__GEMINEKO_EGG_API__?.triggerById?.(evt.eggId);
       } else if (evt.type === 'supreme-maodie-parade') {
         window.__GEMINEKO_EGG_API__?.triggerSupremeParade?.('sidecar');
+      } else if (evt.type === 'launch-mcp-studio') {
+        void handleLaunchMcpStudio(evt);
       }
     }
 

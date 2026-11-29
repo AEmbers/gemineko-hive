@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -53,6 +54,11 @@ import { VOICE_KEYWORD_RULES, VOICE_LINES } from '../src/theme/voice-catalog.mjs
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
+import {
+  THEME_CONTROL_CATALOG,
+  compileControlsToCss,
+  sanitizeThemeControls,
+} from '../src/theme/theme-controls.mjs';
 import {
   createThemePackManager,
   decodeThemeShareCode,
@@ -2546,6 +2552,250 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(sidecarRuntimeSrc, /成就皮肤/);
   assert.match(sidecarRuntimeSrc, /'embed'\)\s*===\s*'workshop'/);
   assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
+});
+
+test('v0.9.4 Gemineko Theme Studio MCP：全控件槽位编译、Stdio 协议、0ms 实时热预览、口令往返与官方墙投稿准备', async () => {
+  // 1. 静态文件与部署配置检查
+  const mcpCfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
+  assert.ok(mcpCfg?.mcpServers?.['gemineko-theme-studio']);
+  const skillMd = fs.readFileSync(path.join(REPO_ROOT, 'skills/gemineko-theme-studio/SKILL.md'), 'utf8');
+  assert.match(skillMd, /theme_studio_get_spec/);
+  assert.match(skillMd, /theme_studio_patch_theme/);
+  assert.match(skillMd, /theme_studio_submit_to_wall/);
+
+  const installPs1 = fs.readFileSync(path.join(REPO_ROOT, 'scripts/install-local.ps1'), 'utf8');
+  assert.match(installPs1, /"mcp_config\.json"/);
+
+  // 2. 控件白名单、驼峰归一化、危险 CSS 拦截与作用域编译校验
+  assert.equal(THEME_CONTROL_CATALOG.length, 14);
+  const ctrlSan = sanitizeThemeControls({
+    'composer.card': {
+      borderRadius: '20px',
+      border: '1.5px solid rgba(56, 189, 248, 0.5)',
+      background: 'javascript:alert(1)',
+      unknownProp: 'red',
+    },
+    'unknown.widget': { background: '#000' },
+  });
+  assert.equal(ctrlSan.controls['composer.card']['border-radius'], '20px');
+  assert.equal(ctrlSan.controls['composer.card'].background, undefined);
+  assert.equal(ctrlSan.controls['unknown.widget'], undefined);
+  assert.ok(ctrlSan.warnings.length >= 3);
+
+  const compiled = compileControlsToCss('mcp-test-pack', ctrlSan.controls);
+  assert.match(compiled, /html\[data-gk-theme\]\[data-gk-pack="mcp-test-pack"\] \.surface-composer-card/);
+  assert.match(compiled, /border-radius: 20px !important;/);
+
+  // 3. 启动独立 Sidecar 与真实 Stdio MCP 子进程执行全闭环端到端测试
+  const sb = createFakeSwarmSandbox();
+  const endpointPath = path.join(sb.root, 'runtime-endpoint.json');
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    appDataDirs: [sb.appDataDir],
+    swarmDir: sb.swarmDir,
+    bundlePath: path.join(REPO_ROOT, 'dist', 'gemineko-hive.js'),
+    spritesSourceDir: path.join(REPO_ROOT, 'assets', 'sprites'),
+    logoPngPath: path.join(REPO_ROOT, 'assets', 'logo.png'),
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    runtimeEndpointPath: endpointPath,
+    autoHealNativePatch: false,
+    themePacksDir: path.join(sb.root, 'installed-themes'),
+    githubCachePath: path.join(sb.root, 'github-cache.json'),
+    disableNetwork: true,
+    sideToken: 'test-mcp-secret',
+    enableCdp: false,
+  });
+
+  const child = spawn(process.execPath, [path.join(REPO_ROOT, 'src/mcp/theme-studio-server.mjs')], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      GEMINEKO_RUNTIME_ENDPOINT: endpointPath,
+    },
+  });
+
+  const pending = new Map();
+  let stdoutBuf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk;
+    while (true) {
+      const nl = stdoutBuf.indexOf('\n');
+      if (nl === -1) break;
+      const line = stdoutBuf.slice(0, nl).trim();
+      stdoutBuf = stdoutBuf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || 'MCP error'));
+        else resolve(msg.result);
+      }
+    }
+  });
+
+  let rpcSeq = 1;
+  const rpcCall = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = rpcSeq++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`MCP RPC 超时: ${method}`));
+    }, 5000);
+    pending.set(id, {
+      resolve: (res) => { clearTimeout(timer); resolve(res); },
+      reject: (err) => { clearTimeout(timer); reject(err); },
+    });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+
+  try {
+    const initRes = await rpcCall('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+    assert.equal(initRes.serverInfo.name, 'gemineko-theme-studio');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+
+    const toolsRes = await rpcCall('tools/list');
+    assert.equal(toolsRes.tools.length, 7);
+    assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_patch_theme'));
+
+    const specCall = await rpcCall('tools/call', { name: 'theme_studio_get_spec', arguments: {} });
+    const specData = JSON.parse(specCall.content[0].text);
+    assert.equal(specData.sidecarOnline, true);
+    assert.equal(specData.controlCount, 14);
+
+    // 首次创建并实时热预览全控件皮肤
+    const patch1 = await rpcCall('tools/call', {
+      name: 'theme_studio_patch_theme',
+      arguments: {
+        id: 'cyber-glass-demo',
+        name: '赛博天蓝玻璃',
+        authorName: 'TestDesigner',
+        scheme: 'dark',
+        basePreset: 'starry-nest',
+        controls: {
+          'composer.card': {
+            borderRadius: '22px',
+            border: '1.5px solid rgba(56, 189, 248, 0.52)',
+          },
+          'message.codeBlock': {
+            backgroundColor: 'rgba(12, 16, 30, 0.94)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+          },
+          'titlebar': {
+            background: 'javascript:alert(1)',
+          },
+        },
+      },
+    });
+    const patch1Data = JSON.parse(patch1.content[0].text);
+    assert.equal(patch1Data.ok, true);
+    assert.equal(patch1Data.liveHotReload, true);
+    assert.ok(patch1Data.warnings.length >= 1);
+    assert.match(patch1Data.compiledControlsCss, /\.surface-composer-card/);
+
+    // 校验 Sidecar 运行时已经实时装配 compiledControlsCss
+    const cfgAfterPatch1 = await srv.inject({ url: '/api/theme/config' });
+    assert.equal(cfgAfterPatch1.json().config.activeThemePackId, 'cyber-glass-demo');
+    assert.match(cfgAfterPatch1.json().config.activeThemePack.compiledControlsCss, /\.surface-composer-card/);
+
+    // 第二轮增量微调，应保留 composer.card 和 message.codeBlock，新增 message.userBubble
+    const patch2 = await rpcCall('tools/call', {
+      name: 'theme_studio_patch_theme',
+      arguments: {
+        id: 'cyber-glass-demo',
+        controls: {
+          'message.userBubble': {
+            borderRadius: '18px',
+            border: '1px solid rgba(168, 85, 247, 0.48)',
+          },
+        },
+      },
+    });
+    const patch2Data = JSON.parse(patch2.content[0].text);
+    assert.equal(patch2Data.ok, true);
+    assert.ok(patch2Data.customizedControlIds.includes('composer.card'));
+    assert.ok(patch2Data.customizedControlIds.includes('message.codeBlock'));
+    assert.ok(patch2Data.customizedControlIds.includes('message.userBubble'));
+
+    // 校验 & 导出 GHIVE1 口令并验证 controls 无损往返
+    const valCall = await rpcCall('tools/call', { name: 'theme_studio_validate_pack', arguments: {} });
+    const valData = JSON.parse(valCall.content[0].text);
+    assert.equal(valData.ok, true);
+    assert.equal(valData.customizedControlCount, 3);
+
+    const expCall = await rpcCall('tools/call', {
+      name: 'theme_studio_export_share',
+      arguments: { saveToFile: true, outputDir: path.join(sb.root, 'exports') },
+    });
+    const expData = JSON.parse(expCall.content[0].text);
+    assert.equal(expData.ok, true);
+    assert.ok(expData.shareCode.startsWith('GHIVE1:'));
+    assert.ok(fs.existsSync(expData.savedFilePath));
+    const decodedShare = decodeThemeShareCode(expData.shareText);
+    assert.equal(decodedShare.ok, true);
+    assert.equal(decodedShare.pack.controls['composer.card']['border-radius'], '22px');
+    assert.equal(decodedShare.pack.controls['message.userBubble']['border-radius'], '18px');
+
+    // 官方墙投稿准备与未确认防护
+    const subPrep = await rpcCall('tools/call', {
+      name: 'theme_studio_submit_to_wall',
+      arguments: { mode: 'prepare', highlights: '测试全控件热预览主题' },
+    });
+    const subPrepData = JSON.parse(subPrep.content[0].text);
+    assert.equal(subPrepData.ok, true);
+    assert.ok(subPrepData.prefillUrl.includes('theme-submission'));
+    assert.match(subPrepData.issueBody, /GHIVE1:/);
+    assert.match(subPrepData.issueBody, /composer\.card/);
+
+    const subGuard = await rpcCall('tools/call', {
+      name: 'theme_studio_submit_to_wall',
+      arguments: { mode: 'gh_issue', confirmPublish: false },
+    });
+    assert.equal(subGuard.isError, true);
+
+    // 一键开新会话调用 MCP 事件透传 prompt 与 newChat 字段校验
+    const mcpEvtRes = await srv.inject({
+      method: 'POST',
+      url: '/api/theme/event',
+      headers: { 'x-sidecar-token': 'test-mcp-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'launch-mcp-studio',
+        source: 'sidecar',
+        newChat: true,
+        prompt: '请使用 Gemineko Theme Studio MCP 帮我定制皮肤：',
+      }),
+    });
+    assert.equal(mcpEvtRes.statusCode, 200);
+    assert.equal(mcpEvtRes.json().event.type, 'launch-mcp-studio');
+    assert.equal(mcpEvtRes.json().event.newChat, true);
+    assert.match(mcpEvtRes.json().event.prompt, /Gemineko Theme Studio MCP/);
+
+    const generatedHost = buildHostThemeRuntimeSnippet({ server: 'http://127.0.0.1:1', token: 't' });
+    assert.match(generatedHost, /async function handleLaunchMcpStudio\s*\(/);
+    assert.match(generatedHost, /launch-mcp-studio/);
+
+    const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+    assert.match(workshopSrc, /gn-mcp-banner/);
+    assert.match(workshopSrc, /launch-mcp-studio/);
+    assert.match(workshopSrc, /一键开新会话 · 召唤 AI 捏皮肤/);
+
+    const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+    assert.match(cssSrc, /\.gn-mcp-banner/);
+    assert.match(cssSrc, /\.gn-pill\.gn-mcp-cta/);
+
+    // 切回官方旗舰版
+    const resetCall = await rpcCall('tools/call', {
+      name: 'theme_studio_reset_or_switch',
+      arguments: { packId: 'official-gemineko' },
+    });
+    const resetData = JSON.parse(resetCall.content[0].text);
+    assert.equal(resetData.ok, true);
+    assert.equal(resetData.activeThemePackId, 'official-gemineko');
+  } finally {
+    try { child.stdin.end(); child.kill(); } catch {}
+    await srv.close();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
 });
 
 test('开源赞助、双赞赏码与原创主题定制配置完整且合规', () => {

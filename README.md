@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="124" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v0.9.2</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v0.9.4</h1>
 
 <p align="center">
   <a href="https://ifdian.net/a/sophialin"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%E6%94%AF%E6%8C%81-946ce6?style=flat-square" alt="爱发电赞助" /></a>
@@ -15,7 +15,7 @@
 
 <p align="center">
   <strong>“坏了，捅了基米窝了！”</strong><br />
-  面向 <strong>Google Antigravity</strong> 的开源主题引擎 × 社区主题商店：内置官方旗舰《基米窝》（极薄 `app.asar` 主进程引导免 `19222` 端口 + 剧场级反重力冷启动画 + 5 角色全情境原创配音 + 17 项成就与 3 套全动态立体皮肤 + 3D 晶透猫耳星钻 + 12 控件专属彩蛋 + 25 态透明 APNG 伴生猫娘），支持第三方主题包热插拔、一键导出投稿与 GitHub Star/更新推送闭环！
+  面向 <strong>Google Antigravity</strong> 的开源主题引擎 × <strong>Theme Studio MCP</strong> × 社区主题商店：支持直接指挥 Antigravity 通过专属 MCP 实时定制 14 个 UI 控件、生成 <code>GHIVE1</code> 皮肤口令与一键投稿官方墙；内置旗舰《基米窝》（极薄 <code>app.asar</code> 主进程引导免 <code>19222</code> 端口 + 剧场级反重力冷启动画 + 5 角色全情境原创配音 + 17 项成就与 3 套全动态立体皮肤 + 3D 晶透猫耳星钻 + 12 控件专属彩蛋 + 25 态透明 APNG 伴生猫娘）。
 </p>
 
 <p align="center">
@@ -263,6 +263,7 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
    - **侧边栏 4 格大导航**：在右上角面板打开 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，顶部直接呈现满宽 4 格功能卡片（**`🐝 蜂巢实况` / `🏪 主题商店` / `🎨 精细工坊` / `🏆 成就皮肤`**）；无活跃 Swarm 协作时自动展开商店与设置，字号及原生换肤开关统一收纳在顶栏 **「⚙️ 蜂巢模式」** 面板内。
    - **主窗口真正一键直达**：在空白首页点击 **「🏪 主题商店 / 设置」** 会在右侧留白无遮罩滑出纯净面板（离开首页自动收起）；在对话页点击输入栏小猫旁的 **`🎨`** → **`🏪 商店与设置 ↗`** / **`🏆 成就 / 皮肤`**，或空白处 **右键** → **`🏪 打开主题商店与完整设置`**，都会自动打开并切回《基米窝》原生侧边栏，零延迟跳到对应功能页。
    - **零代码口令分享 & 拖放试穿**：在商店底部显性双大卡中，任意玩家都可以给当前搭配起个中文名一键复制 **`GHIVE1:...` 皮肤口令** 发到群里；好友只需直接把整段聊天/口令粘进「🎁 穿上好友 / 社区皮肤」（或直接拖入 `.gemineko-theme.json` 皮肤文件），1 秒完成换肤。
+   - **🤖 Gemineko Theme Studio MCP（AI 对话式全控件捏皮肤）**：内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与专属技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。直接丢给 Antigravity 一张参考图或说“帮我捏一套赛博蓝玻璃皮肤”，AI 即可实时调配主画布、标题栏、左侧栏、输入卡片、发送按钮、用户气泡、AI 折叠卡、代码块、轮次导航等 **14 个原子化 UI 控件**并 0ms 热预览，完成后一键生成 `GHIVE1` 口令或投稿官方墙。
    - **原生无遮挡实时预览**：左侧主对话区始终 100% 清晰可见，支持 **新版 3 视觉模式**（默认 **`optical-neko` 光学高定哈基米** / **`vivid` 浓郁二次元** / **`minimal` 极简专注**）、`ask_question` 提问抱臂仰头思考 + `A? B? C? D?` 轮盘舞台、**全链路猫娘表情包渲染与收工贴纸**、`Overview` 悬浮卡猫耳重绘、发光 SVG 爪印雨（`Ctrl+Shift+P`），以及 **面向中文与国际用户的可选 Antigravity 全量汉化**。
 2. **CLI 命令行控制（可选）**：
    ```bash

@@ -117,7 +117,7 @@ export function buildDemoSwarmSnapshot(nowMs = Date.now()) {
       channel: 'main',
       time: iso(-120),
       ts: nowMs - 120000,
-      text: '欢迎来到 **Gemineko Hive · 基米窝 v0.9.2**！5 角色专属配音、17 项成就与 3 套全动态立体皮肤、猫窝主题与全量花名已就绪喵～',
+      text: '欢迎来到 **Gemineko Hive · 基米窝 v0.9.4**！Gemineko Theme Studio MCP、5 角色专属配音、17 项成就与 3 套全动态立体皮肤、猫窝主题与全量花名已就绪喵～',
     },
     {
       seq: 2,
