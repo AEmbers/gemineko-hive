@@ -706,7 +706,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
           activeAudios.delete(oldAudio);
         }
-        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.1-sleep\`);
+        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.2-sleep\`);
         audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
         window.__geminekoVoice?.registerExternalAudio?.(audio);
         activeAudios.add(audio);
