@@ -205,15 +205,11 @@ export function buildHostStartupRuntimeSnippet() {
   top: \${(SISTER_GEM_ANCHOR.cy * 100).toFixed(2)}%;
   width: \${(SISTER_GEM_ANCHOR.sizeRatio * 100).toFixed(2)}%;
   height: \${(SISTER_GEM_ANCHOR.sizeRatio * 100).toFixed(2)}%;
-  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(0.92);
+  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(1);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
-  transition: opacity 220ms ease, transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-#\${STAGE_ID}.is-illuminated .gk-st-gem-overlay {
-  opacity: 1;
-  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(1);
+  transition: opacity 140ms ease, transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 #\${STAGE_ID} .gk-st-gem-img {
   width: 100%;
@@ -1155,9 +1151,9 @@ export function buildHostStartupRuntimeSnippet() {
             stage.classList.add('is-docking');
 
             const flyDur = Math.max(480, tEnd - tDock - 160);
-            gemOverlay.style.transition = \`transform \${flyDur}ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease \${Math.max(220, flyDur - 120)}ms\`;
+            gemOverlay.style.transition = \`transform \${flyDur}ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease\`;
+            gemOverlay.style.opacity = '1';
             gemOverlay.style.transform = \`translate(calc(-50% + \${dx}px), calc(-50% + \${dy}px)) rotate(0deg) scale(\${scale})\`;
-            gemOverlay.style.opacity = '0.98';
 
             addTimer(() => {
               if (run.hiddenHomeEl) {
