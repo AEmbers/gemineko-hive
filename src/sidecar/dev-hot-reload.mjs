@@ -257,55 +257,48 @@ export function buildStartupPreviewHtml({
       user-select: none;
       overflow: visible;
     }
-    #gemineko-home-emblem .gk-he-constellation {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 640px;
-      height: 640px;
+    #gemineko-home-constellation.gk-he-constellation {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
       pointer-events: none;
       z-index: 0;
-      transform: translate(-50%, -50%) scale(1);
-      --gk-tc-base-op: 0.27;
-      --gk-tc-peak-op: 0.39;
-      --gk-tc-line-1: #4F46E5;
-      --gk-tc-line-2: #7C3AED;
-      --gk-tc-line-3: #DB2777;
-      --gk-tc-gold-1: #D97706;
-      --gk-tc-gold-2: #4F46E5;
-      --gk-tc-star-1: #4F46E5;
-      --gk-tc-star-2: #6366F1;
-      --gk-tc-star-3: #9333EA;
-      --gk-tc-void: #F8FAFC;
+      overflow: hidden;
+      --gk-tc-base-op: 0.42;
+      --gk-tc-peak-op: 0.56;
       opacity: var(--gk-tc-base-op);
-      animation: pvBreath 13s ease-in-out infinite;
-      transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: pvBreath 15s ease-in-out infinite;
+      transition: opacity 0.72s ease, filter 0.72s ease, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
     }
-    html[data-gk-scheme="dark"] #gemineko-home-emblem .gk-he-constellation {
-      --gk-tc-base-op: 0.36;
-      --gk-tc-peak-op: 0.50;
-      --gk-tc-line-1: #60A5FA;
-      --gk-tc-line-2: #C084FC;
-      --gk-tc-line-3: #F472B6;
-      --gk-tc-gold-1: #FDE68A;
-      --gk-tc-gold-2: #93C5FD;
-      --gk-tc-star-1: #FFFFFF;
-      --gk-tc-star-2: #BFDBFE;
-      --gk-tc-star-3: #FBCFE8;
-      --gk-tc-void: #0B0E1C;
-      filter: drop-shadow(0 0 8px rgba(165, 180, 252, 0.42));
+    html[data-gk-scheme="dark"] #gemineko-home-constellation.gk-he-constellation {
+      --gk-tc-base-op: 0.76;
+      --gk-tc-peak-op: 0.90;
     }
-    #gemineko-home-emblem .gk-he-constellation.is-handoff {
-      opacity: 0.78 !important;
-      transform: translate(-50%, -50%) scale(1.06) rotate(8deg);
-      filter: drop-shadow(0 0 20px rgba(253, 230, 138, 0.65)) drop-shadow(0 0 14px rgba(165, 180, 252, 0.75));
+    #gemineko-home-constellation.gk-he-constellation.is-handoff {
+      opacity: 0.98 !important;
+      transform: scale(1.018);
+      filter: brightness(1.18) drop-shadow(0 0 18px rgba(165, 180, 252, 0.55));
     }
-    #gemineko-home-emblem .gk-he-constellation .gk-tc-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-    #gemineko-home-emblem .gk-he-constellation .gk-ac-outer { transform-origin: 500px 500px; animation: pvSpinCw 78s linear infinite; }
-    #gemineko-home-emblem .gk-he-constellation .gk-ac-mid { transform-origin: 500px 500px; animation: pvSpinCcw 58s linear infinite; }
-    html[data-gk-motion="off"] #gemineko-home-emblem .gk-he-constellation,
-    html[data-gk-motion="off"] #gemineko-home-emblem .gk-ac-outer,
-    html[data-gk-motion="off"] #gemineko-home-emblem .gk-ac-mid,
+    #gemineko-home-constellation .gk-hc-trails {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      mix-blend-mode: multiply;
+      filter: invert(1) hue-rotate(195deg) saturate(1.45);
+      opacity: 0.58;
+    }
+    html[data-gk-scheme="dark"] #gemineko-home-constellation .gk-hc-trails {
+      mix-blend-mode: screen;
+      filter: saturate(1.14) brightness(1.04);
+      opacity: 0.92;
+    }
+    #gemineko-home-constellation .gk-tc-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: hidden; }
+    html[data-gk-motion="off"] #gemineko-home-constellation.gk-he-constellation,
+    html[data-gk-motion="off"] #gemineko-home-constellation .gk-tc-star,
+    html[data-gk-motion="off"] #gemineko-home-constellation .gk-tc-flare,
     html[data-gk-motion="off"] #gemineko-home-emblem .gk-he-stage { animation: none !important; }
     #gemineko-home-emblem .gk-he-stage {
       position: relative;
@@ -526,8 +519,8 @@ export function buildStartupPreviewHtml({
 
   <div class="pv-workspace" id="root">
     <div class="pv-home" id="pv-home">
+      <div id="gemineko-home-constellation" class="gk-he-constellation" aria-hidden="true"><img class="gk-hc-trails" src="${origin}/gemineko-sprites/home-constellation-trails.webp?v=1.0.0" alt="" decoding="async" />${astroSvg}</div>
       <div id="gemineko-home-emblem">
-        <div class="gk-he-constellation" aria-hidden="true">${astroSvg}</div>
         <div class="gk-he-stage"><span class="gk-he-gem"></span></div>
       </div>
       <div class="pv-greeting">欢迎回到星巢，今天想构建点什么？</div>
@@ -587,10 +580,10 @@ export function buildStartupPreviewHtml({
       };
 
       window.__GEMINEKO_CONSTELLATION_HANDOFF__ = () => {
-        const el = document.querySelector('#gemineko-home-emblem .gk-he-constellation');
+        const el = document.getElementById('gemineko-home-constellation');
         if (!el) return;
         el.classList.add('is-handoff');
-        setTimeout(() => el.classList.remove('is-handoff'), 680);
+        setTimeout(() => el.classList.remove('is-handoff'), 780);
       };
 
       const engine = initHostStartupEngine({

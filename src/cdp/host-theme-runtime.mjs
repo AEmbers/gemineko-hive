@@ -2129,85 +2129,74 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   perspective: 820px !important;
   perspective-origin: 50% 50% !important;
 }
+/* 首页全屏巨型「侧身仰望星空哈基米」星图背景层（铺满整个首页画布，脱离星钻 perspective 限制） */
+#gemineko-home-constellation.gk-he-constellation,
 #\${HOME_EMBLEM_ID} .gk-he-constellation {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 640px;
-  height: 640px;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
   pointer-events: none;
   z-index: 0;
   user-select: none;
-  transform: translate(-50%, -50%) scale(1);
-  --gk-tc-base-op: 0.27;
-  --gk-tc-peak-op: 0.39;
-  --gk-tc-line-1: #4F46E5;
-  --gk-tc-line-2: #7C3AED;
-  --gk-tc-line-3: #DB2777;
-  --gk-tc-gold-1: #D97706;
-  --gk-tc-gold-2: #4F46E5;
-  --gk-tc-star-1: #4F46E5;
-  --gk-tc-star-2: #6366F1;
-  --gk-tc-star-3: #9333EA;
-  --gk-tc-void: #F8FAFC;
+  overflow: hidden;
+  --gk-tc-base-op: 0.42;
+  --gk-tc-peak-op: 0.56;
   opacity: var(--gk-tc-base-op);
-  animation: gkConstellationBreath 13s ease-in-out infinite;
-  transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: gkConstellationBreath 15s ease-in-out infinite;
+  transition: opacity 0.72s ease, filter 0.72s ease, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
 }
+html[data-gk-scheme="dark"] #gemineko-home-constellation.gk-he-constellation,
 html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
-  --gk-tc-base-op: 0.36;
-  --gk-tc-peak-op: 0.50;
-  --gk-tc-line-1: #60A5FA;
-  --gk-tc-line-2: #C084FC;
-  --gk-tc-line-3: #F472B6;
-  --gk-tc-gold-1: #FDE68A;
-  --gk-tc-gold-2: #93C5FD;
-  --gk-tc-star-1: #FFFFFF;
-  --gk-tc-star-2: #BFDBFE;
-  --gk-tc-star-3: #FBCFE8;
-  --gk-tc-void: #0B0E1C;
-  filter: drop-shadow(0 0 8px rgba(165, 180, 252, 0.42));
+  --gk-tc-base-op: 0.72;
+  --gk-tc-peak-op: 0.86;
+  filter: saturate(1.12);
 }
+#gemineko-home-constellation.gk-he-constellation.is-handoff,
 #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
-  opacity: 0.78 !important;
-  transform: translate(-50%, -50%) scale(1.06) rotate(8deg);
-  filter: drop-shadow(0 0 20px rgba(253, 230, 138, 0.65)) drop-shadow(0 0 14px rgba(165, 180, 252, 0.75));
+  opacity: 0.96 !important;
+  transform: scale(1.018);
+  filter: brightness(1.18) drop-shadow(0 0 18px rgba(165, 180, 252, 0.55));
 }
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
+.gk-he-constellation .gk-hc-trails {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  mix-blend-mode: multiply;
+  filter: invert(1) hue-rotate(195deg) saturate(1.45) contrast(1.08);
+  opacity: 0.58;
+  pointer-events: none;
+}
+html[data-gk-scheme="dark"] .gk-he-constellation .gk-hc-trails {
+  mix-blend-mode: screen;
+  filter: saturate(1.14) brightness(1.04);
+  opacity: 0.92;
+}
+.gk-he-constellation .gk-tc-svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-  overflow: visible;
+  overflow: hidden;
+  pointer-events: none;
 }
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-outer {
-  transform-origin: 500px 500px;
-  animation: gkAstroOrbitCw 78s linear infinite;
+html:not([data-gk-scheme="dark"]) .gk-he-constellation .gk-tc-svg {
+  filter: invert(1) hue-rotate(195deg) saturate(1.5);
+  opacity: 0.65;
 }
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-mid {
-  transform-origin: 500px 500px;
-  animation: gkAstroOrbitCcw 58s linear infinite;
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-edge {
-  stroke-width: 1.35;
+.gk-he-constellation .gk-tc-edge {
   stroke-linecap: round;
-  opacity: 0.68;
 }
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star {
+.gk-he-constellation .gk-tc-star {
   animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
 }
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-1 {
-  fill: var(--gk-tc-star-1);
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-2 {
-  fill: var(--gk-tc-star-2);
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-3 {
-  fill: var(--gk-tc-star-3);
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare {
-  fill: var(--gk-tc-star-1);
-  opacity: 0.85;
-  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
+.gk-he-constellation .gk-tc-flare {
+  opacity: 0.92;
+  animation: gkConstellationTwinkle var(--gk-tc-dur, 4.6s) ease-in-out var(--gk-tc-delay, 0s) infinite;
 }
 #\${HOME_EMBLEM_ID} .gk-he-halo {
   position: absolute;
@@ -2377,10 +2366,6 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     width: 148px !important;
     height: 148px !important;
   }
-  #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 450px;
-    height: 450px;
-  }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 112px 22px -6px;
   }
@@ -2405,10 +2390,6 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
   #\${HOME_EMBLEM_ID} .gk-he-gem {
     width: 116px !important;
     height: 116px !important;
-  }
-  #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 380px;
-    height: 380px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 88px 16px -4px;
@@ -2916,11 +2897,10 @@ html[data-gk-theme]:is([data-gk-focus="1"], [data-gk-motion="off"]) :is(
   div:has(> [data-testid="overview-panel"])::before,
   [data-testid="app-icon-new-conversation-button"]::before,
   [data-testid="conversation-row-sidebar"][data-selected="true"]::after,
-  #\${HOME_EMBLEM_ID} .gk-he-constellation,
-  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-outer,
-  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-mid,
-  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star,
-  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare,
+  #gemineko-home-constellation.gk-he-constellation,
+  .gk-he-constellation,
+  .gk-he-constellation .gk-tc-star,
+  .gk-he-constellation .gk-tc-flare,
   #\${HOME_EMBLEM_ID} .gk-he-halo,
   #\${HOME_EMBLEM_ID} .gk-he-stage,
   #\${HOME_EMBLEM_ID} .gk-he-gem,
@@ -3122,10 +3102,16 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     }
 
     function syncHomeBrandEmblem() {
+      const CONSTELLATION_BG_ID = 'gemineko-home-constellation';
+      const removeHomeBg = () => {
+        const oldBg = document.getElementById(CONSTELLATION_BG_ID);
+        if (oldBg) oldBg.remove();
+      };
       const intensity = cfg.themeIntensity === 'balanced' ? 'optical-neko' : (cfg.themeIntensity || 'optical-neko');
       if (!cfg.enabled || intensity === 'minimal') {
         const old = document.getElementById(HOME_EMBLEM_ID);
         if (old) old.remove();
+        removeHomeBg();
         return;
       }
       const markEl = document.querySelector('.agy-home .home-greeting-mark, [data-testid="home-greeting"] .home-greeting-mark, [data-testid="home-greeting"] svg');
@@ -3135,6 +3121,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       if (!greetingEl && !markEl) {
         const old = document.getElementById(HOME_EMBLEM_ID);
         if (old) old.remove();
+        removeHomeBg();
         return;
       }
       const host = greetingEl || markEl?.parentElement;
@@ -3146,12 +3133,35 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         titleEl.setAttribute('data-gk-home-title', '1');
       }
 
+      // 全屏巨型「侧身仰望星空哈基米」背景星图（脱离星钻 perspective 限制，铺满整个首页视口）
+      const hasCustomWallpaper = Boolean(cfg.wallpaper?.mode && cfg.wallpaper.mode !== 'off');
+      if (hasCustomWallpaper) {
+        removeHomeBg();
+      } else {
+        const bgMount = document.querySelector('.agy-home') || document.body;
+        let bgEl = document.getElementById(CONSTELLATION_BG_ID);
+        if (!bgEl && bgMount) {
+          bgEl = document.createElement('div');
+          bgEl.id = CONSTELLATION_BG_ID;
+          bgEl.className = 'gk-he-constellation';
+          bgEl.setAttribute('aria-hidden', 'true');
+          const trailsUrl = ctx?.server ? (ctx.server + '/gemineko-sprites/home-constellation-trails.webp?v=1.0.0') : '';
+          const trailsTag = trailsUrl
+            ? '<img class="gk-hc-trails" src="' + trailsUrl + '" alt="" decoding="async" onerror="this.style.display=\\'none\\'" />'
+            : '';
+          bgEl.innerHTML = trailsTag + HOME_CONSTELLATION_SVG;
+          bgMount.prepend(bgEl);
+        } else if (bgEl && bgMount && bgEl.parentElement !== bgMount) {
+          bgMount.prepend(bgEl);
+        }
+      }
+
       let emblem = document.getElementById(HOME_EMBLEM_ID);
       if (!emblem) {
         emblem = document.createElement('div');
         emblem.id = HOME_EMBLEM_ID;
         emblem.title = 'Gemineko Hive · 基米窝';
-        emblem.innerHTML = '<div class="gk-he-constellation" aria-hidden="true">' + HOME_CONSTELLATION_SVG + '</div><span class="gk-he-halo"></span><div class="gk-he-stage"><span class="gk-he-caustic"></span><span class="gk-he-gem"></span><span class="gk-he-sheen"></span><span class="gk-he-spark gk-he-spark-a">✦</span><span class="gk-he-spark gk-he-spark-b">✦</span></div>';
+        emblem.innerHTML = '<span class="gk-he-halo"></span><div class="gk-he-stage"><span class="gk-he-caustic"></span><span class="gk-he-gem"></span><span class="gk-he-sheen"></span><span class="gk-he-spark gk-he-spark-a">✦</span><span class="gk-he-spark gk-he-spark-b">✦</span></div>';
         emblem.addEventListener('click', (e) => {
           e.stopPropagation();
           emblem.classList.remove('is-sparkling');
@@ -3164,12 +3174,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           spawnStardust(e.clientX, e.clientY, 18, 'confetti');
           onDockPoke(resolveActiveRoleId(ctx.getActivity()), e.clientX, e.clientY, emblem);
         });
-      } else if (!emblem.querySelector('.gk-he-constellation')) {
-        const cEl = document.createElement('div');
-        cEl.className = 'gk-he-constellation';
-        cEl.setAttribute('aria-hidden', 'true');
-        cEl.innerHTML = HOME_CONSTELLATION_SVG;
-        emblem.prepend(cEl);
+      } else {
+        const legacyInner = emblem.querySelector('.gk-he-constellation');
+        if (legacyInner) legacyInner.remove();
       }
       if (emblem.parentElement !== host || host.firstElementChild !== emblem) {
         host.prepend(emblem);
@@ -3177,12 +3184,12 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     }
 
     window.__GEMINEKO_CONSTELLATION_HANDOFF__ = () => {
-      const cEl = document.querySelector('#' + HOME_EMBLEM_ID + ' .gk-he-constellation');
+      const cEl = document.getElementById('gemineko-home-constellation') || document.querySelector('#' + HOME_EMBLEM_ID + ' .gk-he-constellation');
       if (!cEl) return;
       cEl.classList.add('is-handoff');
       setTimeout(() => {
         try { cEl.classList.remove('is-handoff'); } catch {}
-      }, 680);
+      }, 780);
     };
 
     function syncConvAurora() {
