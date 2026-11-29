@@ -1,6 +1,6 @@
 """
 在 Colab GPU 上运行 Qwen3-TTS-12Hz-1.7B-Base 声音克隆，基于现有 5 位角色原版配音参考音频
-生成高保真同源开机语音（齐声 3 条 ×5 + 接力 2 条 ×5 + 预览 1 条 ×5）。
+生成高保真同源开机专属语音（每角色 2 条 take，共 10 条）。
 """
 
 import argparse
@@ -9,9 +9,6 @@ import subprocess
 import torch
 import soundfile as sf
 from qwen_tts import Qwen3TTSModel
-
-CHORUS_TEXT = "欢迎回家，主人~"
-PREVIEW_TEXT = "主人，欢迎回家~今天也要一起加油哦。"
 
 ROLES = [
     {
@@ -111,15 +108,10 @@ def main() -> None:
         ref_wav = ensure_wav_ref(ref_mp3, wav_refs_dir / f"{rid}-prompt.wav")
         print(f"\n=== 开始处理角色: {rid} (seed={seed}) ===")
 
-        synth_one(model, PREVIEW_TEXT, ref_wav, ref_text, args.out_dir / f"{rid}-preview.wav", seed)
-
-        for t in range(1, 4):
-            synth_one(model, CHORUS_TEXT, ref_wav, ref_text, args.out_dir / f"{rid}-chorus-{t}.wav", seed + t)
-
         for t in range(1, 3):
             synth_one(model, role["relay_text"], ref_wav, ref_text, args.out_dir / f"{rid}-relay-{t}.wav", seed + 100 + t)
 
-    print("\n全部 30 条 Qwen3-TTS 原声克隆 WAV 生成完成！")
+    print("\n全部 10 条 Qwen3-TTS 原声克隆专属语音 WAV 生成完成！")
 
 
 if __name__ == "__main__":
