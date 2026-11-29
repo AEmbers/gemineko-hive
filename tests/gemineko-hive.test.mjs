@@ -28,7 +28,13 @@ import {
 import { applyNativePatch, getNativePatchStatus, restoreNativePatch } from '../src/native-patcher.mjs';
 import { buildHostI18nRuntimeSnippet, translateHostText } from '../src/cdp/host-i18n-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from '../src/cdp/host-theme-runtime.mjs';
-import { buildCdpOverlayScript, formatDockModelDisplay, formatDockToolDisplay } from '../src/cdp/host-injector.mjs';
+import {
+  buildCdpOverlayScript,
+  formatDockModelDisplay,
+  formatDockToolDisplay,
+  parseHostSelectedModel,
+  resolveEffectiveDockActivity,
+} from '../src/cdp/host-injector.mjs';
 import {
   buildHostMemeRuntimeSnippet,
   extractMemeMatchesFromSegments,
@@ -2944,3 +2950,181 @@ test('开源赞助、双赞赏码与原创主题定制配置完整且合规', ()
   assert.match(workshopText, /💖 爱发电/);
   assert.match(workshopText, /🎨 主题定制 \/ 赞赏/);
 });
+
+test('新版 transcript.jsonl 最终纯文本回复解析与底栏模型选择器同步 (#22)', () => {
+  // 1. 验证新版 PLANNER_RESPONSE + content 最终回复不再被跳过，清空残留工具名并恢复 turnSignature
+  const sb = createFakeSwarmSandbox();
+  try {
+    const logPath = path.join(sb.convDir, '.system_generated', 'logs', 'transcript.jsonl');
+    const now = Date.now();
+    const lines = [
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(now - 5000).toISOString(),
+        model: 'gemini-4-hydrogen-high',
+        tool_calls: [{ name: 'run_command' }],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(now - 2000).toISOString(),
+        model: 'gemini-4-hydrogen-high',
+        content: '全部命令执行完毕，测试全绿。',
+      }),
+    ];
+    fs.writeFileSync(logPath, `${lines.join('\n')}\n`, 'utf8');
+
+    const freshInfo = readConversationLiveActivity(sb.convDir, now);
+    assert.ok(freshInfo);
+    assert.equal(freshInfo.role, 'hydrogen');
+    assert.equal(freshInfo.lastTool, '');
+    assert.equal(freshInfo.turnCompleted, true);
+    assert.ok(freshInfo.turnSignature.startsWith(`${sb.convId}:`));
+    assert.ok(freshInfo.turnCompletedAt.length > 0);
+
+    // 超过活跃窗口进入待机时，即使最后一条是工具调用也不应残留工具名
+    fs.writeFileSync(logPath, `${lines[0]}\n`, 'utf8');
+    const idleInfo = readConversationLiveActivity(sb.convDir, now + 120_000);
+    assert.ok(idleInfo);
+    assert.equal(idleInfo.active, false);
+    assert.equal(idleInfo.lastTool, '');
+    assert.equal(idleInfo.turnCompleted, false);
+  } finally {
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+
+  // 2. 验证底栏模型选择器文本解析（支持英文、汉化、猫娘化前缀与无效占位符过滤）
+  assert.deepEqual(parseHostSelectedModel('Orchestrator Gemini 4 Neon High'), {
+    role: 'neon',
+    model: 'Gemini 4 Neon High',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('总管编排喵 Gemini 4 Neon High'), {
+    role: 'neon',
+    model: 'Gemini 4 Neon High',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('编排模式 Gemini 4 Carbon (High)'), {
+    role: 'carbon',
+    model: 'Gemini 4 Carbon (High)',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('Gemini 4 Hydrogen'), {
+    role: 'hydrogen',
+    model: 'Gemini 4 Hydrogen',
+    isOrchestrator: false,
+  });
+  assert.deepEqual(parseHostSelectedModel('Claude Sonnet 5.5 High'), {
+    role: 'claude',
+    model: 'Claude Sonnet 5.5 High',
+    isOrchestrator: false,
+  });
+  assert.deepEqual(parseHostSelectedModel('GPT-6.2 Sol'), {
+    role: 'gpt',
+    model: 'GPT-6.2 Sol',
+    isOrchestrator: false,
+  });
+  assert.equal(parseHostSelectedModel('Select model'), null);
+  assert.equal(parseHostSelectedModel('Models'), null);
+  assert.equal(parseHostSelectedModel(''), null);
+
+  // 3. 验证有效状态合并 4 大核心场景
+  const hostNeon = parseHostSelectedModel('总管编排喵 Gemini 4 Neon High');
+  const hostClaude = parseHostSelectedModel('Claude Sonnet 5.5 High');
+  const nowIso = new Date().toISOString();
+
+  // 场景 A：待机态，底栏选 4n 覆盖日志里的氢基米 + run_command
+  const effIdle = resolveEffectiveDockActivity(
+    {
+      active: false,
+      phase: 'idle',
+      phaseLabel: '待机中',
+      action: 'idle',
+      actionLabel: '打盹摸鱼',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-idle.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: false },
+  );
+  assert.equal(effIdle.role, 'neon');
+  assert.equal(effIdle.model, 'Gemini 4 Neon High');
+  assert.equal(effIdle.spriteFile, 'neon-idle.png');
+  assert.equal(effIdle.lastTool, '');
+  assert.equal(effIdle.active, false);
+
+  // 场景 B：回合刚完成（仍在 45s 窗口内但无取消按钮），立即回切底栏 4n 待机
+  const effFinished = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: true,
+      phase: 'executor',
+      phaseLabel: '执行模式',
+      action: 'thinking',
+      actionLabel: '思考中',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: '',
+      spriteFile: 'hydrogen-thinking.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: false },
+  );
+  assert.equal(effFinished.active, false);
+  assert.equal(effFinished.role, 'neon');
+  assert.equal(effFinished.spriteFile, 'neon-idle.png');
+
+  // 场景 C：正在生成中（有取消按钮），保持日志里真实执行模型氢基米不被底栏 4n 覆盖
+  const effRunning = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: false,
+      phase: 'executor',
+      phaseLabel: '执行模式',
+      action: 'running',
+      actionLabel: '跑终端中',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-running.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: true },
+  );
+  assert.equal(effRunning.active, true);
+  assert.equal(effRunning.role, 'hydrogen');
+  assert.equal(effRunning.spriteFile, 'hydrogen-running.png');
+  assert.equal(effRunning.lastTool, 'run_command');
+
+  // 场景 D：用户手动切换底栏模型（晚于日志更新时间且未在生成），立即切换立绘
+  const effSwitched = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: false,
+      phase: 'executor',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-running.png',
+      updatedAt: new Date(Date.now() - 5000).toISOString(),
+    },
+    hostClaude,
+    { hasDomCancelButton: false, hostModelSwitchedAt: Date.now() },
+  );
+  assert.equal(effSwitched.role, 'claude');
+  assert.equal(effSwitched.spriteFile, 'claude-idle.png');
+  assert.equal(effSwitched.lastTool, '');
+
+  // 4. 验证注入脚本包含新函数且通过 V8 语法检查
+  const overlayScript = buildCdpOverlayScript('http://127.0.0.1:19876', '');
+  assert.match(overlayScript, /parseHostSelectedModel/);
+  assert.match(overlayScript, /resolveEffectiveDockActivity/);
+  new vm.Script(overlayScript, { filename: 'gemineko-overlay-model-sync.js' });
+});
+

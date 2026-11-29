@@ -2,6 +2,11 @@
 
 ## [0.9.5] - 2026-11-29
 
+### Fixed
+- **修复悬浮立绘与底栏模型选择器不同步及新版 `transcript.jsonl` 最终回复漏解析（#22）**：
+  - **底栏模型选择器实时同步（[host-injector.mjs](src/cdp/host-injector.mjs)）**：新增 `parseHostSelectedModel` 与 `resolveEffectiveDockActivity`，在待机态、回合刚完成且停止生成、或用户手动切换 `[data-testid="model-selector-trigger"]` 模型时，立即将悬浮 Dock 立绘、模型名、动态主题色与语音角色同步为底栏当前选中的模型；实际生成/执行期间继续如实展示 `transcript.jsonl` 活跃执行模型（如 4n 编排 → 氢基米执行）。
+  - **新版日志收尾解析修复（[activity-tracker.mjs](src/activity-tracker.mjs)）**：兼容 `type: "PLANNER_RESPONSE"` 与纯文本 `content` 字段，新增 `turnCompleted` 标识并恢复 `turnSignature` / `turnCompletedAt` 触发，同时在待机与纯文本收尾态清空残留的 `lastTool`（不再一直粘着 `· run_command`）。
+
 ### Changed & Added
 - **「双子化形 × 专属迎宾」启动动画重制、首页常驻守护星座与 5 角色专属开机语音（#20）**：
   - **5 阶段 60fps 粒子化形片头（[host-startup-runtime.mjs](src/cdp/host-startup-runtime.mjs)）**：彻底替换旧「星钻 × 五哈基米」片头，实现 `0.0s–0.5s` 深邃漫天星空 → `0.5s–1.5s` 蓝紫/粉金双子星流环绕 → `1.5s–2.6s` 3300 粒子螺旋汇聚落位为双子姐姐（[startup-twin-sister.png](assets/sprites/startup-twin-sister.png)）并精准叠加怀抱 `home-star-gem` → `2.6s–3.0s` 定格绽放并触发当前选中角色专属开机语音 → `3.0s–3.8s` 双轨收尾（落入首页时怀中星钻飞落旋正至 `#gemineko-home-emblem`，姐姐化作守护星座退居其后；落入对话页则整体化作微星浮散退场）。
