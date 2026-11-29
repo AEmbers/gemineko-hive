@@ -24,7 +24,7 @@
     - `carbon`：「黑猫已归位，开始今天的征途吧，哼。」
     - `claude`：「先喝口水，再看今天的第一项需求吧。」
     - `gpt`：「白龙已展翼，今天打算写点什么大作？」
-  - 声线合成方案：使用 Gemini API Voice Design（`gemini-3.8-flash-tts`）生成 5 位角色干声并本地混音。
+  - 声线合成方案：以现有 5 角色 Qwen3-TTS 原版配音为参考，在 Colab 上用 Qwen3-TTS-12Hz-1.7B-Base 声音克隆生成，保证与应用内既有配音音色一致（MiniMax、Gemini 方案均已试听否决）。
 - **美术资产**：
   - 双子姐姐立绘（`assets/sprites/startup-twin-sister.png`）：基于用户设定图（蓝粉彩虹渐变长发、猫耳、彩虹大尾、左粉右金异色瞳、凹四角星发卡、白蓝服饰，更成熟温柔、低头垂眼、发丝与衣摆半透明星尘质感），通过 GPT `codex_image_gen` 生成并抠为 1024px 透明背景 PNG。
   - 怀抱的星钻在实现阶段使用现成 `assets/sprites/home-star-gem-{dark,light}.png` 精确叠加覆盖，保证收尾落位无缝。
@@ -36,7 +36,7 @@
 
 ## 3. 拟修改与新增模块
 - **素材与生成脚本**：
-  - 新增：`scripts/startup-assets/gen-startup-chime.py`、`scripts/startup-assets/gen-startup-voices.mjs`、`scripts/startup-assets/mix-startup-chorus.py`
+  - 新增：`scripts/startup-assets/gen-startup-chime.py`、`scripts/startup-assets/build-clone-refs.py`、`scripts/startup-assets/qwen3-tts-clone.py`、`scripts/startup-assets/gen-startup-voices.mjs`、`scripts/startup-assets/mix-startup-chorus.py`
   - 资产更新/新增：`assets/sprites/startup-twin-sister.png`、`assets/audio/startup-chime.mp3`、`assets/audio/startup-chorus.mp3`、`assets/audio/startup-relay/<role>.mp3`
 - **运行时与配置/补丁扩展**：
   - `src/cdp/host-startup-runtime.mjs`
