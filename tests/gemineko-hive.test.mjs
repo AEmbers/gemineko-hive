@@ -318,7 +318,11 @@ test('原生 Swarm 补丁器支持 25 态精灵路由、无损替换 logo.svg �
     assert.ok(st.spriteCount >= 25);
     assert.ok(fs.existsSync(path.join(sb.swarmDir, 'gemineko-hive.js')));
     assert.ok(fs.existsSync(path.join(sb.swarmDir, 'gemineko-sprites', 'gpt-idle.png')));
-    assert.match(fs.readFileSync(sb.logoSvgPath, 'utf8'), /GEMINEKO_HIVE_LOGO_V2/);
+    const logoSvgAfter = fs.readFileSync(sb.logoSvgPath, 'utf8');
+    assert.match(logoSvgAfter, /GEMINEKO_HIVE_LOGO_V2/);
+    assert.match(logoSvgAfter, /xmlns:xlink="http:\/\/www\.w3\.org\/1999\/xlink"/);
+    assert.match(logoSvgAfter, /href="data:image\/png;base64,/);
+    assert.match(logoSvgAfter, /xlink:href="data:image\/png;base64,/);
     assert.match(fs.readFileSync(path.join(sb.swarmDir, 'main.mjs'), 'utf8'), /GEMINEKO_HIVE_ROUTES_START/);
 
     // 幂等重跑不应产生重复标记块或覆盖原 logo 备份
@@ -2389,10 +2393,16 @@ test('左侧原生对话轮次导航栏恢复防误伤、4 档样式配置归一
   assert.equal(sanitizeHostThemeConfig({ navigatorStyle: 'invalid-style' }).navigatorStyle, 'prism-capsule');
   assert.equal(sanitizeHostThemeConfig({ workbench: { pawOutline: true } }).workbench.pawOutline, true);
 
-  // 2. 宿主运行时防误伤保护与 3 套样式注入校验
+  // 2. 宿主运行时精准前景层叠保护、低视口响应式首页居中与 3 套轮次导航样式校验
   const runtimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
-  assert.match(runtimeSrc, /\[data-testid="conversation-view"\]\s*>\s*:not\(#\\\$\{AURORA_HOST_ID\}\):not\(#\\\$\{WATERMARK_ID\}\):not\(\.absolute\):not\(\.fixed\)/);
-  assert.match(runtimeSrc, /\.agy-home\s*>\s*:not\(#\\\$\{AURORA_HOST_ID\}\):not\(#\\\$\{WATERMARK_ID\}\):not\(\.absolute\):not\(\.fixed\)/);
+  assert.match(runtimeSrc, /\[data-gk-fg="static"\]/);
+  assert.match(runtimeSrc, /\[data-gk-fg="rel"\]/);
+  assert.match(runtimeSrc, /function syncForegroundStacking\s*\(/);
+  assert.doesNotMatch(runtimeSrc, /\[data-testid="conversation-view"\]\s*>\s*:not\(/);
+  assert.doesNotMatch(runtimeSrc, /\.agy-home\s*>\s*:not\(/);
+  assert.match(runtimeSrc, /@media\s*\(max-height:\s*820px\)/);
+  assert.match(runtimeSrc, /function resolveHomeStageMountTarget\s*\(/);
+  assert.match(runtimeSrc, /flexDirection/);
   assert.match(runtimeSrc, /data-gk-nav/);
   assert.match(runtimeSrc, /\[data-gk-nav="prism-capsule"\]/);
   assert.match(runtimeSrc, /\[data-gk-nav="star-motif"\]/);
@@ -2400,7 +2410,17 @@ test('左侧原生对话轮次导航栏恢复防误伤、4 档样式配置归一
   assert.match(runtimeSrc, /\[data-testid="conversation-navigator-card"\]/);
   assert.doesNotMatch(runtimeSrc, /\[data-testid="conversation-navigator"\]\s*\{[^}]*display:\s*none/);
 
-  // 3. 主题工坊下拉框接入校验
+  // 3. 三视图素材全量 PNG 规范校验（不得混入 .jpg）
+  const triviewDir = path.join(REPO_ROOT, 'assets', 'triviews');
+  const triviewFiles = fs.readdirSync(triviewDir);
+  assert.ok(triviewFiles.length >= 5);
+  for (const fname of triviewFiles) {
+    assert.match(fname, /\.png$/i, `assets/triviews/${fname} 必须为 PNG`);
+    const header = fs.readFileSync(path.join(triviewDir, fname)).subarray(0, 8);
+    assert.equal(header.toString('hex'), '89504e470d0a1a0a', `assets/triviews/${fname} 必须具备合法 PNG 魔数`);
+  }
+
+  // 4. 主题工坊下拉框接入校验
   const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
   assert.match(workshopSrc, /data-ws-field="navigatorStyle"/);
   for (const val of ['prism-capsule', 'star-motif', 'subtle-tint', 'native']) {

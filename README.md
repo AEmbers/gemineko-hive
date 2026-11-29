@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="124" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v0.9.0</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v0.9.1</h1>
 
 <p align="center">
   <strong>“坏了，捅了基米窝了！”</strong><br />

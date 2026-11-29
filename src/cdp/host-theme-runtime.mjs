@@ -1057,8 +1057,11 @@ html[data-gk-wallpaper="on"] #\${AURORA_HOST_ID},
 html[data-gk-intensity="minimal"] #\${AURORA_HOST_ID} {
   opacity: 0 !important;
 }
-html[data-gk-theme] [data-testid="conversation-view"] > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}):not(.absolute):not(.fixed) {
+html[data-gk-theme] :is([data-testid="conversation-view"], .agy-home):not([data-has-browser-hole="true"]) > [data-gk-fg="static"] {
   position: relative;
+  z-index: 1;
+}
+html[data-gk-theme] :is([data-testid="conversation-view"], .agy-home):not([data-has-browser-hole="true"]) > [data-gk-fg="rel"] {
   z-index: 1;
 }
 
@@ -1332,6 +1335,8 @@ html[data-gk-smooth="1"] * { scroll-behavior: smooth; }
   position: relative;
   width: 100%;
   max-width: min(720px, 100%);
+  align-self: center;
+  flex-shrink: 0;
   margin: 0 auto 14px;
   padding: 12px 16px 10px;
   border-radius: var(--nux-radius-xl, 18px);
@@ -2081,9 +2086,54 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
   text-shadow: 0 0 8px rgba(236, 72, 153, 0.72), 0 0 14px rgba(251, 191, 36, 0.42);
   animation: gkStarTwinkle 3.8s ease-in-out 1.4s infinite;
 }
-html[data-gk-theme] .agy-home > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}):not(.absolute):not(.fixed) {
-  position: relative;
-  z-index: 1;
+/* 低视口高度（如 1080p 高缩放屏）自适应收紧首页星钻与舞台尺寸，保障输入框视觉居中 */
+@media (max-height: 820px) {
+  #\${HOME_EMBLEM_ID} {
+    width: 148px !important;
+    height: 148px !important;
+    min-width: 148px !important;
+    min-height: 148px !important;
+    margin: 0 auto 6px !important;
+  }
+  #\${HOME_EMBLEM_ID} .gk-he-gem {
+    width: 148px !important;
+    height: 148px !important;
+  }
+  #\${HOME_EMBLEM_ID} .gk-he-caustic {
+    inset: 112px 22px -6px;
+  }
+  #\${HOME_STAGE_ID} {
+    margin: 0 auto 10px;
+    padding: 8px 14px 7px;
+    gap: 4px;
+  }
+  #\${HOME_STAGE_ID} .gk-home-actor img {
+    width: calc(46px * var(--gk-host-font-scale, 1));
+    height: calc(46px * var(--gk-host-font-scale, 1));
+  }
+}
+@media (max-height: 700px) {
+  #\${HOME_EMBLEM_ID} {
+    width: 116px !important;
+    height: 116px !important;
+    min-width: 116px !important;
+    min-height: 116px !important;
+    margin: 0 auto 4px !important;
+  }
+  #\${HOME_EMBLEM_ID} .gk-he-gem {
+    width: 116px !important;
+    height: 116px !important;
+  }
+  #\${HOME_EMBLEM_ID} .gk-he-caustic {
+    inset: 88px 16px -4px;
+  }
+  #\${HOME_STAGE_ID} .gk-home-actor img {
+    width: calc(40px * var(--gk-host-font-scale, 1));
+    height: calc(40px * var(--gk-host-font-scale, 1));
+  }
+  #\${HOME_STAGE_ID} .gk-home-brand-foot {
+    display: none;
+  }
 }
 html[data-gk-theme]:not([data-gk-intensity="minimal"]) .agy-home [data-testid="home-greeting"] :is(.home-greeting-title, h1, h2),
 html[data-gk-theme]:not([data-gk-intensity="minimal"]) [data-gk-home-greeting-host="1"] :is(.home-greeting-title, h1, h2),
@@ -2707,6 +2757,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           const n = document.getElementById(id);
           if (n) n.remove();
         }
+        document.querySelectorAll('[data-gk-fg]').forEach((el) => el.removeAttribute('data-gk-fg'));
         syncWallpaperLayer();
         syncNightLamp();
         return;
@@ -2767,6 +2818,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
 
       syncCommunityPackLayer(root);
       syncConvAurora();
+      syncForegroundStacking();
       syncCornerWatermark(activity, roleId);
       syncHomeBrandEmblem();
       syncHomeStage();
@@ -2847,6 +2899,29 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       } else if (au.parentElement !== hostView) {
         hostView.prepend(au);
       }
+    }
+
+    function syncForegroundStacking() {
+      const views = document.querySelectorAll('[data-testid="conversation-view"]:not([data-has-browser-hole="true"]), .agy-home:not([data-has-browser-hole="true"])');
+      views.forEach((view) => {
+        for (const ch of view.children) {
+          if (ch.id === AURORA_HOST_ID || ch.id === WATERMARK_ID || ch.tagName === 'STYLE' || ch.tagName === 'SCRIPT') {
+            continue;
+          }
+          const curTag = ch.getAttribute('data-gk-fg');
+          const pos = getComputedStyle(ch).position;
+          if (curTag === 'static' && pos === 'relative') {
+            continue;
+          }
+          if (pos === 'static') {
+            ch.setAttribute('data-gk-fg', 'static');
+          } else if (pos === 'relative') {
+            ch.setAttribute('data-gk-fg', 'rel');
+          } else if (curTag) {
+            ch.removeAttribute('data-gk-fg');
+          }
+        }
+      });
     }
 
     function syncCornerWatermark(activity, activeRoleId) {
@@ -3192,19 +3267,52 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       }
     }
 
+    function resolveHomeStageMountTarget(inputBox) {
+      let anchorEl = inputBox;
+      let targetParent = inputBox?.parentElement || null;
+      for (let step = 0; step < 3 && targetParent; step++) {
+        const cs = getComputedStyle(targetParent);
+        const isRowFlex = /flex/i.test(cs.display || '') && /^row/i.test(cs.flexDirection || '');
+        if (!isRowFlex) {
+          return { targetParent, anchorEl };
+        }
+        const nextParent = targetParent.parentElement;
+        if (!nextParent || !nextParent.closest('.agy-home')) break;
+        anchorEl = targetParent;
+        targetParent = nextParent;
+      }
+      if (targetParent) {
+        const cs = getComputedStyle(targetParent);
+        const isRowFlex = /flex/i.test(cs.display || '') && /^row/i.test(cs.flexDirection || '');
+        if (!isRowFlex) {
+          return { targetParent, anchorEl };
+        }
+      }
+      return null;
+    }
+
     function syncHomeStage() {
       const hasTurns = document.querySelectorAll('[data-testid="user-input-step"], [data-testid="user-message-bubble"]').length > 0;
       const homeEl = document.querySelector('.agy-home, [data-testid="home-greeting"]');
+      const convEl = document.querySelector('[data-testid="conversation-view"]');
       const inputBox = document.getElementById('antigravity.agentSidePanelInputBox');
-      const isHomeView = Boolean(cfg.enabled && !hasTurns && (homeEl || (inputBox && inputBox.getBoundingClientRect().top < window.innerHeight * 0.72)));
+      const isHomeView = Boolean(
+        cfg.enabled &&
+        !hasTurns &&
+        (homeEl || (!convEl && inputBox && inputBox.getBoundingClientRect().top < window.innerHeight * 0.72))
+      );
 
       let stage = document.getElementById(HOME_STAGE_ID);
       if (!isHomeView || !inputBox) {
         if (stage) stage.remove();
         return;
       }
-      const parentWrap = inputBox.parentElement;
-      if (!parentWrap) return;
+      const mountTarget = resolveHomeStageMountTarget(inputBox);
+      if (!mountTarget) {
+        if (stage) stage.remove();
+        return;
+      }
+      const { targetParent, anchorEl } = mountTarget;
 
       if (!stage) {
         stage = document.createElement('div');
@@ -3251,9 +3359,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           }
           onDockPoke(rId, e.clientX, e.clientY, btn);
         });
-        parentWrap.insertBefore(stage, inputBox);
-      } else if (stage.nextElementSibling !== inputBox) {
-        parentWrap.insertBefore(stage, inputBox);
+        targetParent.insertBefore(stage, anchorEl);
+      } else if (stage.parentElement !== targetParent || stage.nextElementSibling !== anchorEl) {
+        targetParent.insertBefore(stage, anchorEl);
       }
       const homeQ = getSpriteQuality();
       stage.querySelectorAll('.gk-home-actor').forEach((btn, idx) => {

@@ -96,10 +96,11 @@ function listSourceSprites(spritesSourceDir) {
  */
 function buildReplacementLogoSvg(logoPngPath) {
   const b64 = fs.readFileSync(logoPngPath).toString('base64');
+  const dataUri = `data:image/png;base64,${b64}`;
   return [
     LOGO_MARKER,
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">',
-    `  <image href="data:image/png;base64,${b64}" x="0" y="0" width="256" height="256" preserveAspectRatio="xMidYMid slice"/>`,
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256" width="256" height="256">',
+    `  <image href="${dataUri}" xlink:href="${dataUri}" x="0" y="0" width="256" height="256" preserveAspectRatio="xMidYMid slice"/>`,
     '</svg>',
     '',
   ].join('\n');

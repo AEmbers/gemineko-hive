@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1] - 2026-11-29
+
+### Fixed & Improved
+- **彻底兼容第三方主题绝对定位与精准前景层叠（#15）**：将 [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) 中 `[data-testid="conversation-view"]` 与 `.agy-home` 的广域子代 `position: relative` 通配改为运行时精准打标（`syncForegroundStacking()` / `data-gk-fg`），仅提升原生静态/相对前景节点，彻底避免对 `Obsidian Prism` 等第三方主题自定义绝对定位层造成挤压偏移。
+- **空白首页低视口响应式居中与横向 Flex 守卫（#15）**：为 `max-height: 820px` 与 `700px` 等低高度视口自适应收紧首页星钻与五哈基米迎宾舞台尺寸，确保输入框始终居中可见；`syncHomeStage()` 新增横向 Flex 父容器检测与空对话加载瞬间的防误插守卫。
+- **统一三视图素材格式与 SVG 双向兼容（#15）**：将 [q-gpt.png](assets/triviews/q-gpt.png) 从 JPEG 无损统一为标准 RGB PNG，[install-local.ps1](scripts/install-local.ps1) 安装部署时跳过设计参考目录 `triviews/`，并为 [native-patcher.mjs](src/native-patcher.mjs) 生成的原生 Swarm `logo.svg` 补充 `xmlns:xlink` 与 `xlink:href` 属性兼容旧版 SVG 解析器。
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

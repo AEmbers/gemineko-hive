@@ -2116,7 +2116,7 @@ export function bootGeminekoHive() {
         </div>`
       : '';
 
-    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.0');
+    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.1');
     const activeTitleText = String(lastSidecarThemeConfig?.voice?.activeTitle || '').trim();
     const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴成就称号">👑 ${activeTitleText}</span>` : '';
 

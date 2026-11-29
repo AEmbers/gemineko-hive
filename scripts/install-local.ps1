@@ -37,12 +37,19 @@ foreach ($dir in $copyDirs) {
     New-Item -ItemType Directory -Force -Path $dstSub | Out-Null
     Get-ChildItem -Path $srcSub -Recurse -File | ForEach-Object {
         $rel = $_.FullName.Substring($srcSub.Length).TrimStart('\', '/')
+        if ($dir -eq "assets" -and $rel -match '^triviews[\\/]') { return }
         $dstFile = Join-Path $dstSub $rel
         $dstParent = Split-Path -Parent $dstFile
         if (-not (Test-Path $dstParent)) {
             New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
         }
         Copy-Item -Force $_.FullName $dstFile
+    }
+    if ($dir -eq "assets") {
+        $staleTriviews = Join-Path $dstSub "triviews"
+        if (Test-Path $staleTriviews) {
+            Remove-Item -Recurse -Force $staleTriviews
+        }
     }
 }
 
