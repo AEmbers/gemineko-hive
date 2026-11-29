@@ -16,9 +16,15 @@ function escWorkshopHtml(str) {
  * @param {{ hostApi: Function, sidecarBanner: (text: string) => void, onThemeConfigChange?: (cfg: any) => void }} deps
  */
 export function createThemeWorkshopController(deps) {
+  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : new URLSearchParams();
+  const isEmbedWorkshop = urlParams.get('embed') === 'workshop';
+  const ALLOWED_TABS = new Set(['store', 'workshop', 'achievements']);
+  const initTabParam = String(urlParams.get('tab') || '').trim().toLowerCase();
+  let userClosedManually = false;
+
   const state = {
     open: false,
-    tab: 'store',
+    tab: ALLOWED_TABS.has(initTabParam) ? initTabParam : 'store',
     config: null,
     presets: {},
     rolePalettes: {},
@@ -33,6 +39,7 @@ export function createThemeWorkshopController(deps) {
     loading: false,
     warning: '',
     exportedPack: null,
+    exportDraft: { name: '', authorName: '', description: '' },
     alchemy: null,
     hostAsar: null,
     hostAsarCmdHint: '',
@@ -362,14 +369,107 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
-  async function exportCurrentPack(meta) {
+  async function copyClipboardSafe(text) {
+    if (!text) return false;
     try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async function installFromSmartInput(rawInput) {
+    const raw = String(rawInput || '').trim();
+    if (!raw) {
+      showWorkshopToast('请先粘贴好友分享的皮肤口令（GHIVE1:...）或主题链接', true);
+      return;
+    }
+    if (/GHIVE1:[A-Za-z0-9_-]{16,16000}/.test(raw)) {
+      await installAndActivate({ shareCode: raw });
+      return;
+    }
+    if (/^https:\/\//i.test(raw)) {
+      await installAndActivate({ url: raw });
+      return;
+    }
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw);
+        await installAndActivate({ pack: parsed });
+      } catch {
+        showWorkshopToast('主题内容格式无法识别，请确认是否复制完整', true);
+      }
+      return;
+    }
+    showWorkshopToast('请粘贴好友分享的 GHIVE1 皮肤口令，或点击下方选择皮肤文件', true);
+  }
+
+  function focusEngineCard(cardId) {
+    const card = document.getElementById(cardId);
+    if (!card) return;
+    card.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('is-focus-pulse');
+    void card.offsetWidth;
+    card.classList.add('is-focus-pulse');
+    setTimeout(() => card.classList.remove('is-focus-pulse'), 1400);
+    const focusField = card.querySelector('textarea, input');
+    try { focusField?.focus?.({ preventScroll: true }); } catch {}
+  }
+
+  function readShareDraftFromDom() {
+    const root = document.getElementById('gn-theme-workshop');
+    if (!root) return { ...(state.exportDraft || {}) };
+    const getVal = (k) => String(root.querySelector(`[data-ws-exp="${k}"]`)?.value || '').trim();
+    const draft = {
+      name: getVal('name'),
+      authorName: getVal('authorName'),
+      description: getVal('description'),
+    };
+    state.exportDraft = draft;
+    return draft;
+  }
+
+  async function exportCurrentPack(meta, mode = 'file') {
+    try {
+      const payload = meta && typeof meta === 'object' ? { ...meta } : readShareDraftFromDom();
+      state.exportDraft = {
+        name: String(payload.name || ''),
+        authorName: String(payload.authorName || ''),
+        description: String(payload.description || ''),
+      };
       const data = await deps.hostApi('/api/store/export', {
         method: 'POST',
-        body: JSON.stringify(meta || {}),
+        body: JSON.stringify(payload),
       });
       if (data?.ok && data.pack) {
         state.exportedPack = data;
+        if (mode === 'code') {
+          const copyText = data.shareText || data.shareCode || JSON.stringify(data.pack, null, 2);
+          await copyClipboardSafe(copyText);
+          render();
+          showWorkshopToast('🎉 皮肤口令已复制！直接发给微信好友、小红书或评论区，别人一粘就能穿上~');
+          return;
+        }
+        if (mode === 'submit') {
+          await copyClipboardSafe(JSON.stringify(data.pack, null, 2));
+          render();
+          showWorkshopToast('🚀 皮肤配置已自动复制到剪贴板，正在打开投稿页，直接粘贴提交即可！');
+          void openExternal(data.submitUrl || state.brand?.submitThemeUrl || 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml');
+          return;
+        }
         const jsonStr = JSON.stringify(data.pack, null, 2);
         const blob = new Blob([jsonStr], { type: 'application/json' });
         const blobUrl = URL.createObjectURL(blob);
@@ -380,14 +480,14 @@ export function createThemeWorkshopController(deps) {
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
-        try { await navigator.clipboard?.writeText?.(jsonStr); } catch {}
+        await copyClipboardSafe(jsonStr);
         render();
-        showWorkshopToast(`📦 已导出 ${data.filename}（JSON 已同步复制，可直接投稿 GitHub）`);
+        showWorkshopToast(`💾 已保存皮肤文件 ${data.filename}（可发给好友拖入即用）`);
       } else {
-        showWorkshopToast(data?.error || '导出失败', true);
+        showWorkshopToast(data?.error || '生成皮肤失败', true);
       }
     } catch (err) {
-      showWorkshopToast(`导出失败: ${err?.message || err}`, true);
+      showWorkshopToast(`生成皮肤失败: ${err?.message || err}`, true);
     }
   }
 
@@ -568,7 +668,7 @@ export function createThemeWorkshopController(deps) {
     const starTxt = Number.isFinite(Number(gh.stars)) ? `⭐ ${gh.stars} Star` : '⭐ 点 Star 支持';
     const verTxt = gh.hasUpdate
       ? `🚀 发现新版 v${escWorkshopHtml(gh.latestVersion)}（当前 v${escWorkshopHtml(gh.currentVersion)}）`
-      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.1'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
+      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.2'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
     const cardsHtml = state.registry.map((t) => {
       const isActive = activePackId === t.id;
@@ -603,55 +703,75 @@ export function createThemeWorkshopController(deps) {
       `;
     }).join('');
 
+    const draftName = state.exportDraft?.name || state.exportedPack?.pack?.name || '';
+    const draftAuthor = state.exportDraft?.authorName || state.exportedPack?.pack?.author?.name || '';
+    const draftDesc = state.exportDraft?.description || state.exportedPack?.pack?.description || '';
+    const generatedShareCode = state.exportedPack?.shareCode || '';
+    const generatedShareName = state.exportedPack?.pack?.name || '当前皮肤';
+
     return `
       <div class="gn-store-hero">
         <div class="gn-store-hero-meta">
-          <span class="gn-store-hero-title">💎 社区主题画廊</span>
-          <span class="gn-store-hero-sub">${verTxt}</span>
+          <span class="gn-store-hero-title">✨ 开放主题引擎 · 社区画廊</span>
+          <span class="gn-store-hero-sub">${verTxt} · 人人都能 30 秒捏皮肤、发口令给好友一键穿上</span>
         </div>
         <div class="gn-store-hero-btns">
+          <button type="button" class="gn-pill" data-ws-act="focus-import" title="粘贴好友口令或拖入皮肤文件 1 秒穿上">🎁 装好友皮肤</button>
+          <button type="button" class="gn-pill is-primary" data-ws-act="focus-share" title="零代码生成皮肤口令发给好友或投稿">✨ 分享我的皮肤</button>
           <button type="button" class="gn-pill gn-star-pill" data-ws-ext="${escWorkshopHtml(gh.repoUrl || state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive')}">${starTxt}</button>
           <button type="button" class="gn-pill" data-ws-act="refresh-store">🔄 刷新</button>
-          <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(state.brand?.submitThemeUrl || 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml')}">🚀 投稿</button>
+          <button type="button" class="gn-pill" data-ws-act="submit-theme" title="自动打包配置后打开官方主题投稿页">🚀 投稿</button>
         </div>
       </div>
 
       <div class="gn-store-grid">${cardsHtml || '<div class="gn-ws-sub">暂无主题条目</div>'}</div>
 
-      <div class="gn-store-tools">
-        <details class="gn-store-collapse">
-          <summary>📥 导入第三方主题包（GitHub Raw / 本地 JSON）</summary>
-          <div class="gn-store-collapse-body">
-            <div class="gn-ws-row">
-              <input type="text" data-ws-import-url="1" placeholder="粘贴 GitHub / Gist Raw JSON 链接 (https://...)" />
-              <button type="button" class="gn-pill is-primary" data-ws-act="import-url">拉取安装</button>
-            </div>
-            <div class="gn-ws-row">
-              <label class="gn-pill" style="cursor:pointer;">
-                📂 选择本地 .gemineko-theme.json 导入
-                <input type="file" accept=".json,application/json" data-ws-import-file="1" style="display:none;" />
-              </label>
-            </div>
+      <div class="gn-engine-hub">
+        <section id="gn-engine-import-card" class="gn-engine-card is-import">
+          <div class="gn-engine-head">
+            <div class="gn-engine-title">🎁 穿上好友 / 社区皮肤</div>
+            <span class="gn-engine-badge">零代码导入</span>
           </div>
-        </details>
+          <div class="gn-engine-sub">复制好友发的皮肤口令贴进来，或直接挑/拖入皮肤文件，1 秒换上</div>
+          <textarea class="gn-engine-textarea" rows="2" data-ws-import-smart="1" placeholder="直接把好友发来的整段聊天/口令（GHIVE1:...）粘这里就行，也支持皮肤链接"></textarea>
+          <div class="gn-engine-actions">
+            <button type="button" class="gn-pill is-primary" data-ws-act="import-smart">✨ 立即穿上</button>
+            <label class="gn-pill" style="cursor:pointer;">
+              📂 从电脑选皮肤文件
+              <input type="file" accept=".json,application/json" data-ws-import-file="1" style="display:none;" />
+            </label>
+          </div>
+          <div class="gn-engine-tip">💡 支持整段聊天文字直接粘贴，或把 .json 皮肤文件拖进这张卡片</div>
+        </section>
 
-        <details class="gn-store-collapse">
-          <summary>📦 打包当前配色导出 &amp; 投稿到官方商店</summary>
-          <div class="gn-store-collapse-body">
-            <div class="gn-ws-row">
-              <input type="text" data-ws-exp="id" placeholder="主题ID (如 neon-sakura)" value="${escWorkshopHtml(state.exportedPack?.pack?.id || '')}" />
-              <input type="text" data-ws-exp="name" placeholder="主题名称" value="${escWorkshopHtml(state.exportedPack?.pack?.name || '')}" />
-            </div>
-            <div class="gn-ws-row">
-              <input type="text" data-ws-exp="authorName" placeholder="作者署名 (GitHub ID)" value="${escWorkshopHtml(state.exportedPack?.pack?.author?.name || '')}" />
-              <input type="text" data-ws-exp="description" placeholder="一句话介绍亮点" value="${escWorkshopHtml(state.exportedPack?.pack?.description || '')}" />
-            </div>
-            <div class="gn-ws-row">
-              <button type="button" class="gn-pill is-primary" data-ws-act="export-pack">⬇ 导出并复制 .gemineko-theme.json</button>
-              <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(state.brand?.submitThemeUrl || 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml')}">前往 GitHub 投稿 ↗</button>
+        <section id="gn-engine-share-card" class="gn-engine-card is-share">
+          <div class="gn-engine-head">
+            <div class="gn-engine-title">✨ 打包分享我的皮肤</div>
+            <span class="gn-engine-badge is-share">零代码创作</span>
+          </div>
+          <div class="gn-engine-sub">在「精细工坊」调好壁纸配色后，起个名字就能生成口令发到群里或投稿</div>
+          <div class="gn-engine-fields">
+            <input type="text" data-ws-exp="name" placeholder="给皮肤起个好听的名字（如：草莓奶霜玻璃）" value="${escWorkshopHtml(draftName)}" />
+            <div class="gn-engine-fields-row">
+              <input type="text" data-ws-exp="authorName" placeholder="你的昵称（选填）" value="${escWorkshopHtml(draftAuthor)}" />
+              <input type="text" data-ws-exp="description" placeholder="一句话介绍亮点（选填）" value="${escWorkshopHtml(draftDesc)}" />
             </div>
           </div>
-        </details>
+          <div class="gn-engine-actions">
+            <button type="button" class="gn-pill is-primary" data-ws-act="share-code">📋 一键生成并复制皮肤口令</button>
+            <button type="button" class="gn-pill" data-ws-act="export-pack">💾 存为皮肤文件</button>
+            <button type="button" class="gn-pill" data-ws-act="submit-theme">🚀 投稿上官方墙 ↗</button>
+          </div>
+          ${generatedShareCode ? `
+            <div class="gn-share-preview">
+              <div class="gn-share-preview-head">
+                <span>已生成「${escWorkshopHtml(generatedShareName)}」分享口令</span>
+                <button type="button" class="gn-pill" data-ws-act="copy-share-code">📋 再次复制口令</button>
+              </div>
+              <code class="gn-share-code-box">${escWorkshopHtml(generatedShareCode.slice(0, 88))}${generatedShareCode.length > 88 ? '...' : ''}</code>
+            </div>
+          ` : ''}
+        </section>
       </div>
     `;
   }
@@ -1149,7 +1269,7 @@ export function createThemeWorkshopController(deps) {
           <button type="button" class="gn-pill" data-ws-act="toggle-enabled">${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
           <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus">🧘 专注</button>
           <button type="button" class="gn-pill" data-ws-act="reset" title="恢复默认配置">↺</button>
-          <button type="button" class="gn-pill" data-ws-act="close" title="收起抽屉">✕</button>
+          <button type="button" class="gn-pill" data-ws-act="close" title="收起面板返回蜂巢实况">${isEmbedWorkshop ? '✕' : '✕ 返回蜂巢'}</button>
         </div>
       </div>
 
@@ -1177,6 +1297,7 @@ export function createThemeWorkshopController(deps) {
       if (tabBtn) {
         state.tab = tabBtn.getAttribute('data-ws-tab') || 'store';
         render();
+        deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
         return;
       }
       const extBtn = e.target.closest('[data-ws-ext]');
@@ -1188,7 +1309,7 @@ export function createThemeWorkshopController(deps) {
       const actBtn = e.target.closest('[data-ws-act]');
       if (actBtn) {
         const act = actBtn.getAttribute('data-ws-act');
-        if (act === 'close') setOpen(false);
+        if (act === 'close') setOpen(false, { userAction: true });
         else if (act === 'reset') void resetConfig();
         else if (act === 'refresh-store') {
           showWorkshopToast('正在连接 GitHub 刷新主题目录与最新版本号...');
@@ -1198,18 +1319,30 @@ export function createThemeWorkshopController(deps) {
         else if (act === 'toggle-focus') void savePatch({ focusMode: !c.focusMode });
         else if (act === 'pick-wp') void pickLocalWallpaper();
         else if (act === 'pick-wm') void pickLocalWatermark();
+        else if (act === 'focus-import') focusEngineCard('gn-engine-import-card');
+        else if (act === 'focus-share') focusEngineCard('gn-engine-share-card');
+        else if (act === 'import-smart') {
+          const inp = root.querySelector('[data-ws-import-smart="1"]');
+          void installFromSmartInput(inp?.value || '');
+        }
         else if (act === 'import-url') {
           const inp = root.querySelector('[data-ws-import-url="1"]');
           void installAndActivate({ url: String(inp?.value || '').trim() });
         }
-        else if (act === 'export-pack') {
-          const getVal = (k) => String(root.querySelector(`[data-ws-exp="${k}"]`)?.value || '').trim();
-          void exportCurrentPack({
-            id: getVal('id'),
-            name: getVal('name'),
-            authorName: getVal('authorName'),
-            description: getVal('description'),
+        else if (act === 'share-code') {
+          void exportCurrentPack(readShareDraftFromDom(), 'code');
+        }
+        else if (act === 'copy-share-code') {
+          const copyText = state.exportedPack?.shareText || state.exportedPack?.shareCode || '';
+          void copyClipboardSafe(copyText).then((ok) => {
+            showWorkshopToast(ok ? '📋 皮肤口令已再次复制到剪贴板！' : '复制失败，请点击重新生成口令', !ok);
           });
+        }
+        else if (act === 'submit-theme') {
+          void exportCurrentPack(readShareDraftFromDom(), 'submit');
+        }
+        else if (act === 'export-pack') {
+          void exportCurrentPack(readShareDraftFromDom(), 'file');
         }
         else if (act === 'apply-wp-path') {
           const inp = root.querySelector('[data-ws-wp-path="1"]');
@@ -1567,16 +1700,97 @@ export function createThemeWorkshopController(deps) {
         void savePatch({ dock: nextDock });
       }
     };
+
+    const importCard = document.getElementById('gn-engine-import-card');
+    if (importCard) {
+      importCard.ondragover = (e) => {
+        e.preventDefault();
+        importCard.classList.add('is-dragover');
+      };
+      importCard.ondragleave = () => {
+        importCard.classList.remove('is-dragover');
+      };
+      importCard.ondrop = (e) => {
+        e.preventDefault();
+        importCard.classList.remove('is-dragover');
+        const file = e.dataTransfer?.files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || ''));
+              void installAndActivate({ pack: parsed });
+            } catch {
+              showWorkshopToast('导入失败：拖入的文件不是有效皮肤文件', true);
+            }
+          };
+          reader.readAsText(file, 'utf8');
+          return;
+        }
+        const droppedText = e.dataTransfer?.getData?.('text/plain') || '';
+        if (droppedText.trim()) {
+          const inp = root.querySelector('[data-ws-import-smart="1"]');
+          if (inp) inp.value = droppedText;
+          void installFromSmartInput(droppedText);
+        }
+      };
+    }
   }
 
-  function setOpen(nextOpen) {
-    state.open = Boolean(nextOpen);
+  if (isEmbedWorkshop && typeof document !== 'undefined') {
+    document.documentElement?.setAttribute('data-gn-embed', 'workshop');
+  }
+
+  function setTab(nextTab) {
+    const cleanTab = ALLOWED_TABS.has(String(nextTab || '').trim().toLowerCase())
+      ? String(nextTab).trim().toLowerCase()
+      : 'store';
+    state.tab = cleanTab;
+    userClosedManually = false;
+    if (!state.open) {
+      setOpen(true);
+    } else {
+      render();
+      deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
+    }
+  }
+
+  function setOpen(nextOpen, opts = {}) {
+    if (isEmbedWorkshop && !nextOpen) {
+      state.open = true;
+      try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
+      return;
+    }
+    const next = Boolean(nextOpen);
+    if (!next && opts.userAction) {
+      userClosedManually = true;
+    } else if (next) {
+      userClosedManually = false;
+    }
+    state.open = next;
     const btn = document.getElementById('gn-workshop-toggle-btn');
     if (btn) btn.classList.toggle('is-active', state.open);
     if (state.open && (!state.config || !state.registry.length)) {
       void loadConfig();
     }
     render();
+    deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', (ev) => {
+      const msg = ev?.data;
+      if (msg && msg.type === 'gemineko:open-workshop') {
+        setTab(msg.tab || 'store');
+      }
+    });
+    if (isEmbedWorkshop) {
+      window.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && !ev.isComposing) {
+          try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
+        }
+      });
+    }
   }
 
   async function pollEvents() {
@@ -1585,11 +1799,26 @@ export function createThemeWorkshopController(deps) {
       if (data?.ok && data.seq > state.lastEventSeq && data.latest) {
         const prev = state.lastEventSeq;
         state.lastEventSeq = data.seq;
+        const ev = data.latest;
         if (prev > 0) {
-          const ev = data.latest;
           if (ev.type === 'hive-poke-burst' && ev.source === 'host') {
             deps.sidecarBanner('💥 主对话区捅了基米窝！5 位哈基米全员集结欢呼喵~');
           } else if (ev.type === 'open-workshop' && ev.source === 'host') {
+            if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
+              setTab(ev.tab);
+            } else {
+              setOpen(true);
+            }
+          }
+        } else if (
+          ev.type === 'open-workshop' &&
+          ev.source === 'host' &&
+          (!ev.ts || (Date.now() - Number(ev.ts)) <= 10000)
+        ) {
+          // 首次挂载 iframe 时，自动消费主窗口 10 秒内发出的跳转指令，防止新开侧栏被忽略
+          if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
+            setTab(ev.tab);
+          } else {
             setOpen(true);
           }
         }
@@ -1632,8 +1861,11 @@ export function createThemeWorkshopController(deps) {
 
   return {
     isOpen: () => state.open,
+    getTab: () => state.tab,
+    hasUserClosed: () => userClosedManually,
     setOpen,
-    toggle: () => setOpen(!state.open),
+    setTab,
+    toggle: () => setOpen(!state.open, { userAction: true }),
     loadConfig,
     pollEvents,
     triggerSidecarEgg,

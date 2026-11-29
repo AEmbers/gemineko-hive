@@ -292,9 +292,17 @@ export function buildHostThemeRuntimeSnippet() {
     const OUTLINE_POP_ID = 'gemineko-paw-outline-pop';
     const CTX_MENU_ID = 'gemineko-context-menu';
     const MINI_BAR_ID = 'gemineko-dock-minibar';
+    const SIDECAR_GUIDE_ID = 'gemineko-sidecar-guide';
+    const HOME_WORKSHOP_ID = 'gemineko-home-workshop';
+    const FIRST_RUN_HINT_ID = 'gemineko-first-run-hint';
+    const FIRST_RUN_HINT_KEY = 'gemineko_first_run_hint_seen_v1';
     const INTIMACY_KEY = 'gemineko_intimacy_v5';
     const NIGHT_TOAST_KEY = 'gemineko_night_lamp_toast_date';
     const OUTLINE_RATIO_KEY = 'gemineko_outline_y_ratio_v1';
+    let firstRunHintTimer = 0;
+    let firstRunAutoHideTimer = 0;
+    let sidecarGuideTimer = 0;
+    let openingSidecarBusy = false;
     let outlineRo = null;
     let outlineTrackedConv = null;
     let outlineDragging = false;
@@ -1359,11 +1367,17 @@ html[data-gk-smooth="1"] * { scroll-behavior: smooth; }
   align-items: center;
   justify-content: center;
 }
-#\${HOME_STAGE_ID} .gk-home-theme-btn {
+#\${HOME_STAGE_ID} .gk-home-head-actions {
   position: absolute;
   right: 0;
   top: 50%;
   transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#\${HOME_STAGE_ID} .gk-home-theme-btn,
+#\${HOME_STAGE_ID} .gk-home-store-btn {
   border: 1px solid color-mix(in srgb, var(--gk-role-primary) 28%, transparent);
   background: color-mix(in srgb, var(--gk-role-primary) 11%, var(--card));
   color: var(--gk-role-primary, #8b5cf6);
@@ -1372,11 +1386,28 @@ html[data-gk-smooth="1"] * { scroll-behavior: smooth; }
   font-size: calc(10.5px * var(--gk-host-font-scale, 1)) !important;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.16s var(--gk-ease-spring), background-color 0.16s ease;
+  white-space: nowrap;
+  transition: transform 0.16s var(--gk-ease-spring), background-color 0.16s ease, box-shadow 0.16s ease;
 }
-#\${HOME_STAGE_ID} .gk-home-theme-btn:hover {
-  transform: translateY(-50%) scale(1.04);
-  background: color-mix(in srgb, var(--gk-role-primary) 20%, var(--card));
+#\${HOME_STAGE_ID} .gk-home-store-btn {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gk-role-primary) 20%, var(--card)), color-mix(in srgb, var(--gk-role-accent2, var(--gk-role-primary)) 16%, var(--card)));
+  border-color: color-mix(in srgb, var(--gk-role-primary) 46%, transparent);
+  box-shadow: 0 4px 12px -6px var(--gk-role-glow);
+}
+#\${HOME_STAGE_ID} .gk-home-theme-btn:hover,
+#\${HOME_STAGE_ID} .gk-home-store-btn:hover {
+  transform: scale(1.04);
+  background: color-mix(in srgb, var(--gk-role-primary) 22%, var(--card));
+}
+@media (max-width: 680px) {
+  #\${HOME_STAGE_ID} .gk-home-stage-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #\${HOME_STAGE_ID} .gk-home-head-actions {
+    position: static;
+    transform: none;
+  }
 }
 #\${HOME_STAGE_ID}::before {
   content: "";
@@ -1773,6 +1804,147 @@ pre.gk-code-collapsed {
   color: inherit; font-size: calc(12px * var(--gk-host-font-scale, 1)) !important; cursor: pointer; display: flex; align-items: center; gap: 7px;
 }
 #\${CTX_MENU_ID} button:hover { background: var(--onyx-selected); }
+@keyframes gkSidecarFocusPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--gk-role-primary) 55%, transparent); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gk-role-primary) 72%, transparent), 0 0 26px var(--gk-role-glow); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.gk-sidecar-focus-flash {
+  animation: gkSidecarFocusPulse 0.75s ease-out !important;
+  border-radius: 12px !important;
+}
+#\${SIDECAR_GUIDE_ID} {
+  position: fixed;
+  top: 48px;
+  right: 16px;
+  z-index: 2147483644;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--gk-popover-bg, var(--glass));
+  background-image: var(--gk-surface-sheen);
+  color: var(--foreground);
+  border: 1.5px solid color-mix(in srgb, var(--gk-role-primary) 42%, var(--glass-border));
+  box-shadow: 0 16px 38px -12px var(--gk-role-glow), var(--glass-shadow);
+  backdrop-filter: blur(16px);
+  font-size: calc(12px * var(--gk-host-font-scale, 1)) !important;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: gkBubblePop 0.22s var(--gk-ease-spring);
+}
+#\${SIDECAR_GUIDE_ID}::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 26px;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: inherit;
+  border-left: 1.5px solid color-mix(in srgb, var(--gk-role-primary) 42%, var(--glass-border));
+  border-top: 1.5px solid color-mix(in srgb, var(--gk-role-primary) 42%, var(--glass-border));
+}
+#\${SIDECAR_GUIDE_ID} .gk-guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+#\${SIDECAR_GUIDE_ID} button.gk-guide-btn {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary) 34%, var(--border));
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: calc(11px * var(--gk-host-font-scale, 1)) !important;
+  font-weight: 700;
+  cursor: pointer;
+}
+#\${HOME_WORKSHOP_ID} {
+  position: fixed;
+  top: 48px;
+  right: 14px;
+  bottom: 14px;
+  width: min(460px, calc(100vw - 28px));
+  z-index: 2147483644;
+  display: none;
+}
+#\${HOME_WORKSHOP_ID}.is-open {
+  display: block;
+  animation: gkBubblePop 0.22s var(--gk-ease-spring);
+}
+#\${HOME_WORKSHOP_ID} .gk-hw-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--gk-popover-bg, var(--glass, #ffffff));
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary) 36%, var(--glass-border, var(--border)));
+  box-shadow: -10px 0 36px -12px rgba(15, 23, 42, 0.24), 0 18px 46px -16px rgba(15, 23, 42, 0.22);
+}
+#\${HOME_WORKSHOP_ID} .gk-hw-shell::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 0;
+  height: 2px;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: 999px;
+  background: var(--gk-role-gradient, linear-gradient(90deg, #38bdf8, #8b5cf6, #ec4899));
+}
+#\${HOME_WORKSHOP_ID} iframe.gk-hw-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+#\${FIRST_RUN_HINT_ID} {
+  position: fixed;
+  z-index: 2147483643;
+  max-width: min(330px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 15px;
+  background: var(--gk-popover-bg, var(--glass));
+  background-image: var(--gk-surface-sheen);
+  color: var(--foreground);
+  border: 1.5px solid color-mix(in srgb, var(--gk-role-primary) 42%, var(--glass-border));
+  box-shadow: 0 16px 38px -12px var(--gk-role-glow), var(--glass-shadow);
+  backdrop-filter: blur(16px);
+  font-size: calc(12px * var(--gk-host-font-scale, 1)) !important;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: gkBubblePop 0.24s var(--gk-ease-spring);
+}
+#\${FIRST_RUN_HINT_ID} .gk-hint-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#\${FIRST_RUN_HINT_ID} button.gk-hint-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary) 30%, var(--border));
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: calc(11px * var(--gk-host-font-scale, 1)) !important;
+  font-weight: 700;
+  cursor: pointer;
+}
+#\${FIRST_RUN_HINT_ID} button.gk-hint-btn.is-primary {
+  background: var(--gk-role-gradient, var(--gk-role-primary));
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px var(--gk-role-glow);
+}
 
 /* === 9. optical-neko 光学高定模式：纯白焦点对比 × 流动炫彩光效 × 横切黑带根治 × Brand Logo 主题化 === */
 @keyframes gkPrismHairlineFlow {
@@ -2753,7 +2925,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         root.style.removeProperty('--gk-host-font-scale');
         root.style.removeProperty('--gk-dock-cat-size');
         root.style.removeProperty('--gk-dock-badge-scale');
-        for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID]) {
+        for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID]) {
           const n = document.getElementById(id);
           if (n) n.remove();
         }
@@ -3305,6 +3477,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       let stage = document.getElementById(HOME_STAGE_ID);
       if (!isHomeView || !inputBox) {
         if (stage) stage.remove();
+        closeHomeRightWorkshop(true);
         return;
       }
       const mountTarget = resolveHomeStageMountTarget(inputBox);
@@ -3320,7 +3493,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         stage.innerHTML = \`
           <div class="gk-home-stage-head">
             <div class="gk-home-stage-sub">✦ 欢迎回到基米窝 · 5 位哈基米已就位 ✦</div>
-            <button type="button" class="gk-home-theme-btn" title="基米窝主题与汉化快切">🎨 主题/汉化</button>
+            <div class="gk-home-head-actions">
+              <button type="button" class="gk-home-theme-btn" title="基米窝主题与汉化快切">🎨 快切</button>
+              <button type="button" class="gk-home-store-btn" title="打开主题商店、精细工坊、成就殿堂与全部设置">🏪 主题商店 / 设置</button>
+            </div>
           </div>
           <div class="gk-home-cast">
             \${HOME_ROLES.map((r) => \`
@@ -3342,6 +3518,12 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         });
         stage.addEventListener('click', (e) => {
           if (e.target.closest('.gk-home-brand-foot a')) return;
+          const storeBtn = e.target.closest('.gk-home-store-btn');
+          if (storeBtn) {
+            e.stopPropagation();
+            openNativeSidecarWorkshop('store');
+            return;
+          }
           const themeBtn = e.target.closest('.gk-home-theme-btn');
           if (themeBtn) {
             e.stopPropagation();
@@ -3941,9 +4123,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       bar = document.createElement('div');
       bar.id = MINI_BAR_ID;
       bar.innerHTML = \`
-        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;gap:6px;">
           <span data-egg-rave-title="1" style="cursor:pointer;" title="连点三次试试？🎧">🎨 基米窝主题与汉化快切</span>
-          <button class="gk-mini-chip" data-act="open-workshop" title="在基米窝侧边栏打开完整工坊">完整工坊 ↗</button>
+          <button class="gk-mini-chip is-active" data-act="open-workshop" title="在右侧原生《基米窝》侧边栏打开完整主题商店与全部设置">🏪 商店与设置 ↗</button>
         </div>
         <div class="gk-mini-label">基底配色：</div>
         <div class="gk-mini-row" data-group="presets">
@@ -4000,6 +4182,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           <button class="gk-mini-chip" data-i18n="off">English</button>
         </div>
         <div class="gk-mini-row" style="margin-top:2px;">
+          <button class="gk-mini-chip" data-act="open-achievements">🏆 成就 / 皮肤</button>
           <button class="gk-mini-chip" data-act="replay-startup">✨ 重播片头</button>
           <button class="gk-mini-chip" data-act="meme-picker">😸 表情库</button>
           <button class="gk-mini-chip" data-act="toggle-focus">专注 0fps</button>
@@ -4074,9 +4257,11 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           bar.classList.remove('is-open');
           ctx.openMemePicker?.(bar);
         } else if (act === 'open-workshop') {
-          postEvent({ type: 'open-workshop', role: lastRole || 'neon', source: 'host' });
-          showSpeechBubble('已通知侧边栏「基米窝 → 主题工坊」✨', 2200);
           bar.classList.remove('is-open');
+          openNativeSidecarWorkshop('store');
+        } else if (act === 'open-achievements') {
+          bar.classList.remove('is-open');
+          openNativeSidecarWorkshop('achievements');
         }
       });
       bar.addEventListener('input', (e) => {
@@ -4166,7 +4351,396 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       if (enBtn) enBtn.classList.toggle('is-active', Boolean(cfg.enabled));
     }
 
+    function dismissFirstRunHint(persist = true) {
+      if (firstRunAutoHideTimer) {
+        clearTimeout(firstRunAutoHideTimer);
+        firstRunAutoHideTimer = 0;
+      }
+      if (persist) {
+        try { localStorage.setItem(FIRST_RUN_HINT_KEY, '1'); } catch {}
+      }
+      const hint = document.getElementById(FIRST_RUN_HINT_ID);
+      if (hint) hint.remove();
+    }
+
+    function maybeShowFirstRunHint() {
+      if (stopped || !cfg.enabled || cfg.focusMode) return;
+      let seen = false;
+      try { seen = localStorage.getItem(FIRST_RUN_HINT_KEY) === '1'; } catch {}
+      if (seen || document.getElementById(FIRST_RUN_HINT_ID)) return;
+      if (firstRunHintTimer) clearTimeout(firstRunHintTimer);
+      firstRunHintTimer = setTimeout(() => {
+        firstRunHintTimer = 0;
+        if (stopped || !cfg.enabled || cfg.focusMode) return;
+        try {
+          if (localStorage.getItem(FIRST_RUN_HINT_KEY) === '1') return;
+        } catch {}
+        if (!document.querySelector('[data-testid="sidecar-iframe"]')) {
+          const hint = document.createElement('div');
+          hint.id = FIRST_RUN_HINT_ID;
+          hint.innerHTML = '<div>✨ 点击旁边 <strong>🎨</strong> 可快切主题；右侧原生 <strong>《基米窝》</strong> 侧边栏内有完整<strong>主题商店</strong>、<strong>成就皮肤</strong>与全部设置喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 展开商店与设置</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>';
+          hint.addEventListener('click', (ev) => {
+            const btn = ev.target.closest('button');
+            if (!btn) return;
+            const act = btn.getAttribute('data-hint-act');
+            dismissFirstRunHint(true);
+            if (act === 'open-store') {
+              openNativeSidecarWorkshop('store');
+            }
+          });
+          document.body?.appendChild(hint);
+
+          const dockBtn = document.querySelector('#' + ctx.dockId + ' .gk-dock-theme-btn');
+          const box = document.getElementById('antigravity.agentSidePanelInputBox');
+          const anchorEl = dockBtn || box;
+          const r = anchorEl?.getBoundingClientRect?.();
+          const hw = hint.offsetWidth || 300;
+          const hh = hint.offsetHeight || 96;
+          if (r && r.width > 0 && r.height > 0) {
+            const left = Math.max(12, Math.min(window.innerWidth - hw - 12, Math.round(r.left)));
+            const top = Math.max(16, Math.round(r.top - hh - 12));
+            hint.style.left = left + 'px';
+            hint.style.top = top + 'px';
+          } else {
+            hint.style.right = '20px';
+            hint.style.bottom = '24px';
+          }
+          firstRunAutoHideTimer = setTimeout(() => dismissFirstRunHint(true), 14000);
+        }
+      }, 3200);
+    }
+
+    function dismissSidecarGuide() {
+      if (sidecarGuideTimer) {
+        clearTimeout(sidecarGuideTimer);
+        sidecarGuideTimer = 0;
+      }
+      const g = document.getElementById(SIDECAR_GUIDE_ID);
+      if (g) g.remove();
+    }
+
+    function showSidecarGuide(tab = 'store') {
+      dismissSidecarGuide();
+      const tabLabel = tab === 'achievements' ? '成就殿堂 / 皮肤' : (tab === 'workshop' ? '精细工坊' : '主题商店 / 设置');
+      const guide = document.createElement('div');
+      guide.id = SIDECAR_GUIDE_ID;
+      guide.innerHTML = '<div>🏪 点右上角面板图标打开 <strong>「Gemineko Hive · 基米窝」</strong> 侧边栏，即可使用<strong>' + tabLabel + '</strong>（已同步就绪 ✨）</div><div class="gk-guide-actions"><button type="button" class="gk-guide-btn" data-guide-dismiss="1">知道了</button></div>';
+      guide.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-guide-dismiss]')) {
+          dismissSidecarGuide();
+        }
+      });
+      document.body?.appendChild(guide);
+      sidecarGuideTimer = setTimeout(() => dismissSidecarGuide(), 8000);
+    }
+
+    function findGeminekoSidecarIframe() {
+      if (!ctx.server) return null;
+      let serverOrigin = '';
+      try { serverOrigin = new URL(ctx.server).origin; } catch {}
+      const frames = [...document.querySelectorAll('iframe[data-testid="sidecar-iframe"], [data-testid="sidecar-iframe-slot"] iframe')];
+      for (const fr of frames) {
+        const src = String(fr.getAttribute('src') || fr.src || '');
+        if (!src) continue;
+        try {
+          if (serverOrigin && new URL(src, window.location.href).origin !== serverOrigin) continue;
+        } catch {}
+        const r = fr.getBoundingClientRect();
+        if (r.width > 80 && r.height > 80) return fr;
+      }
+      return null;
+    }
+
+    function flashNativeSidecarContainer(iframe) {
+      const target = iframe?.closest?.('[data-testid="sidecar-iframe-slot"]') || iframe;
+      if (!target) return;
+      target.classList.remove('gk-sidecar-focus-flash');
+      void target.offsetWidth;
+      target.classList.add('gk-sidecar-focus-flash');
+      setTimeout(() => target.classList.remove('gk-sidecar-focus-flash'), 780);
+    }
+
+    function isSelfOverlayEl(el) {
+      return Boolean(el?.closest?.('#gemineko-home-stage, #gemineko-dock-minibar, #gemineko-context-menu, #gemineko-cdp-composer-dock, #' + SIDECAR_GUIDE_ID + ', #' + FIRST_RUN_HINT_ID + ', #' + HOME_WORKSHOP_ID));
+    }
+
+    function isExcludedHostRegion(el) {
+      return Boolean(
+        isSelfOverlayEl(el) ||
+        el?.closest?.('[data-testid="conversation-view"], [data-testid="autoscroll-viewport"], aside.bg-sidebar'),
+      );
+    }
+
+    function triggerMenuElement(el) {
+      if (!el) return;
+      for (const evtName of ['pointerenter', 'mouseenter', 'pointerdown', 'mousedown', 'mouseup']) {
+        try {
+          if (evtName.startsWith('pointer') && typeof PointerEvent === 'function') {
+            el.dispatchEvent(new PointerEvent(evtName, { bubbles: true, cancelable: true, view: window }));
+          } else {
+            el.dispatchEvent(new MouseEvent(evtName, { bubbles: true, cancelable: true, view: window }));
+          }
+        } catch {}
+      }
+      try {
+        el.click?.();
+      } catch {
+        try {
+          el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        } catch {}
+      }
+    }
+
+    function findNativeGeminekoTabButton() {
+      const cands = [...document.querySelectorAll('button, [role="tab"]')];
+      for (const el of cands) {
+        if (isSelfOverlayEl(el)) continue;
+        const txt = String(el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+        if (!txt || !/Gemineko Hive|基米窝/i.test(txt)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 20 && r.height > 14 && r.left > window.innerWidth * 0.45 && r.top < 110) {
+          return el;
+        }
+      }
+      return null;
+    }
+
+    function findPluginsMenuTrigger() {
+      const matchTrigger = (el, requireRightSide = true) => {
+        if (isExcludedHostRegion(el)) return false;
+        if (el.children.length > 5) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width < 32 || r.height < 18 || r.height > 64) return false;
+        if (requireRightSide && r.left < window.innerWidth * 0.42 && !el.closest('[data-testid="overview-panel"]')) return false;
+        const txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        return /^(?:Plugins|插件|猫窝插件)(?:\\s*[›>▶])?$/i.test(txt);
+      };
+
+      // 优先右侧侧边栏中的 Plugins / 猫窝插件触发器，再回退到 Overview 面板
+      const sideRoots = [...document.querySelectorAll('[data-side-panel-body], [data-testid="sidecar-iframe-slot"], aside')];
+      for (const root of sideRoots) {
+        if (root.matches('aside.bg-sidebar')) continue;
+        for (const el of root.querySelectorAll('button, [role="button"], [role="menuitem"], a, li, div')) {
+          if (matchTrigger(el, true)) return el;
+        }
+      }
+      const overviewRoots = [...document.querySelectorAll('[data-testid="overview-panel"], main')];
+      for (const root of overviewRoots) {
+        for (const el of root.querySelectorAll('button, [role="button"], [role="menuitem"], a, li, div')) {
+          if (matchTrigger(el, true)) return el;
+        }
+      }
+      for (const el of document.querySelectorAll('button, [role="button"], [role="menuitem"], a, li, div')) {
+        if (matchTrigger(el, true)) return el;
+      }
+      return null;
+    }
+
+    function findNativeSidePanelToggle() {
+      const semantic = [
+        ...document.querySelectorAll(
+          'button[data-testid*="side-panel" i], button[data-testid*="aux-pane" i], button[aria-label*="Side Panel" i], button[aria-label*="侧边" i], button[title*="Side Panel" i], button[title*="侧边" i]',
+        ),
+      ].find((el) => {
+        if (isSelfOverlayEl(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 12 && r.height > 12 && r.top < 100 && r.left > window.innerWidth * 0.4;
+      });
+      if (semantic) return semantic;
+
+      const bar = document.querySelector('[data-testid="pane-titlebar-toolbar"], [data-testid="title-menu-bar"]');
+      if (!bar) return null;
+      const btns = [...bar.querySelectorAll('button')].filter((b) => {
+        if (isSelfOverlayEl(b) || b.getAttribute('aria-haspopup') === 'menu') return false;
+        const r = b.getBoundingClientRect();
+        return r.width >= 16 && r.height >= 16 && r.left > window.innerWidth * 0.65 && r.top < 100;
+      });
+      btns.sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
+      return btns[0] || null;
+    }
+
+    function findGeminekoMenuEntry() {
+      const sels = '[role="menuitem"], [role="option"], [data-radix-collection-item], .agy-overlay button, .agy-overlay [role="button"], button, a, li, div, span';
+      const nodes = [...document.querySelectorAll(sels)];
+      const matches = [];
+      for (const el of nodes) {
+        if (isExcludedHostRegion(el)) continue;
+        if (el.children.length > 5) continue;
+        const inFloatingMenu = Boolean(el.closest('[role="menu"], [role="listbox"], .agy-overlay, [data-radix-popper-content-wrapper]'));
+        if (el.offsetParent === null && !inFloatingMenu) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 40 || r.height < 12 || r.height > 76) continue;
+        const txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        if (!txt || txt.length > 48) continue;
+        if (/^(?:Gemineko\\s*Hive(?:\\s*[·•\\-]\\s*基米窝)?|基米窝)$/i.test(txt)) {
+          const target = el.closest('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li') || el;
+          const isInteractive = Boolean(target.matches?.('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li'));
+          matches.push({ target, inFloatingMenu, isInteractive, childCount: el.children.length });
+        }
+      }
+      if (!matches.length) return null;
+      matches.sort((a, b) => Number(b.inFloatingMenu) - Number(a.inFloatingMenu) || Number(b.isInteractive) - Number(a.isInteractive) || a.childCount - b.childCount);
+      return matches[0].target;
+    }
+
+    async function waitUntil(pred, timeoutMs = 800, intervalMs = 60) {
+      const deadline = Date.now() + timeoutMs;
+      while (!stopped) {
+        const hit = pred();
+        if (hit) return hit;
+        if (Date.now() >= deadline) return null;
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+      return null;
+    }
+
+    function closeHomeRightWorkshop(removeNode = false) {
+      const box = document.getElementById(HOME_WORKSHOP_ID);
+      if (!box) return;
+      box.classList.remove('is-open');
+      if (removeNode) box.remove();
+    }
+
+    function openHomeRightWorkshop(tab = 'store') {
+      const allowedTabs = new Set(['store', 'workshop', 'achievements']);
+      const cleanTab = allowedTabs.has(String(tab || '').toLowerCase()) ? String(tab).toLowerCase() : 'store';
+      if (!ctx.server) {
+        showSpeechBubble('主题服务尚未就绪，请稍后再试✨', 2400);
+        return;
+      }
+      let box = document.getElementById(HOME_WORKSHOP_ID);
+      if (box && box.classList.contains('is-open') && box.dataset.gkTab === cleanTab) {
+        closeHomeRightWorkshop(false);
+        return;
+      }
+      if (!box) {
+        box = document.createElement('div');
+        box.id = HOME_WORKSHOP_ID;
+        box.innerHTML = '<div class="gk-hw-shell"><iframe class="gk-hw-frame" title="Gemineko Hive 主题商店"></iframe></div>';
+        document.body?.appendChild(box);
+      }
+      const frame = box.querySelector('iframe.gk-hw-frame');
+      const targetUrl = String(ctx.server).replace(/\\/+$/, '') + '/?embed=workshop&tab=' + encodeURIComponent(cleanTab);
+      if (frame) {
+        if (!frame.getAttribute('src')) {
+          frame.setAttribute('src', targetUrl);
+        } else {
+          try {
+            frame.contentWindow?.postMessage({ type: 'gemineko:open-workshop', tab: cleanTab }, '*');
+          } catch {
+            frame.setAttribute('src', targetUrl);
+          }
+        }
+      }
+      box.dataset.gkTab = cleanTab;
+      box.classList.add('is-open');
+    }
+
+    function onHostWindowMessage(ev) {
+      if (stopped) return;
+      if (ev?.data && ev.data.type === 'gemineko:close-workshop-modal') {
+        closeHomeRightWorkshop(false);
+      }
+    }
+
+    function onHomeWorkshopKeyDown(ev) {
+      if (stopped || ev.key !== 'Escape' || ev.isComposing) return;
+      const box = document.getElementById(HOME_WORKSHOP_ID);
+      if (box && box.classList.contains('is-open')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeHomeRightWorkshop(false);
+      }
+    }
+
+    async function openNativeSidecarWorkshop(tab = 'store') {
+      const allowedTabs = new Set(['store', 'workshop', 'achievements']);
+      const cleanTab = allowedTabs.has(String(tab || '').toLowerCase()) ? String(tab).toLowerCase() : 'store';
+      dismissFirstRunHint(true);
+      const miniBar = document.getElementById(MINI_BAR_ID);
+      if (miniBar) miniBar.classList.remove('is-open');
+
+      postEvent({ type: 'open-workshop', tab: cleanTab, role: lastRole || 'neon', source: 'host' });
+
+      const isHomeNoConv = Boolean(
+        document.querySelector('.agy-home, [data-testid="home-greeting"]') &&
+        !document.querySelector('[data-testid="conversation-view"]')
+      );
+      if (isHomeNoConv) {
+        dismissSidecarGuide();
+        openHomeRightWorkshop(cleanTab);
+        return;
+      }
+      closeHomeRightWorkshop(true);
+
+      const activateFrame = (fr) => {
+        if (!fr) return false;
+        dismissSidecarGuide();
+        try {
+          fr.contentWindow?.postMessage({ type: 'gemineko:open-workshop', tab: cleanTab }, '*');
+        } catch {}
+        flashNativeSidecarContainer(fr);
+        return true;
+      };
+
+      const activeFrame = findGeminekoSidecarIframe();
+      if (activateFrame(activeFrame)) return;
+
+      const tabBtn = findNativeGeminekoTabButton();
+      if (tabBtn) {
+        dismissSidecarGuide();
+        tabBtn.click();
+        const nextFrame = await waitUntil(findGeminekoSidecarIframe, 800, 60);
+        if (activateFrame(nextFrame)) return;
+      }
+
+      if (openingSidecarBusy) return;
+      openingSidecarBusy = true;
+      try {
+        let pluginTrigger = findPluginsMenuTrigger();
+        if (!pluginTrigger) {
+          const panelToggle = findNativeSidePanelToggle();
+          if (panelToggle) {
+            panelToggle.click();
+            await waitUntil(() => findGeminekoSidecarIframe() || findNativeGeminekoTabButton() || findPluginsMenuTrigger(), 600, 60);
+          }
+          const afterFrame = findGeminekoSidecarIframe();
+          if (activateFrame(afterFrame)) return;
+          const afterTab = findNativeGeminekoTabButton();
+          if (afterTab) {
+            afterTab.click();
+            const f2 = await waitUntil(findGeminekoSidecarIframe, 800, 60);
+            if (activateFrame(f2)) return;
+          }
+          pluginTrigger = findPluginsMenuTrigger();
+        }
+
+        if (pluginTrigger) {
+          triggerMenuElement(pluginTrigger);
+          const entryBtn = await waitUntil(findGeminekoMenuEntry, 1200, 60);
+          if (entryBtn) {
+            try { entryBtn.scrollIntoView?.({ block: 'nearest' }); } catch {}
+            triggerMenuElement(entryBtn);
+            dismissSidecarGuide();
+            const loadedFrame = await waitUntil(findGeminekoSidecarIframe, 2600, 70);
+            if (activateFrame(loadedFrame)) return;
+            // 已命中并点击「基米窝」菜单项，不再误弹右上角手动引导气泡；若 iframe 稍慢加载，补发一次 Tab 切换消息
+            setTimeout(() => {
+              const lateFrame = findGeminekoSidecarIframe();
+              if (lateFrame) activateFrame(lateFrame);
+            }, 600);
+            return;
+          }
+        }
+      } finally {
+        openingSidecarBusy = false;
+      }
+
+      showSidecarGuide(cleanTab);
+    }
+
     function toggleMiniBar(anchorBtn) {
+      dismissFirstRunHint(true);
       const bar = ensureMiniBar();
       syncMiniBarState();
       const open = !bar.classList.contains('is-open');
@@ -4461,6 +5035,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         <button type="button" data-c="btw">💬 /btw 侧边快问</button>
         <button type="button" data-c="copy">📋 \${selText ? '复制选中内容' : (pickedPath ? '复制识别路径' : '复制当前片段')}</button>
         <button type="button" data-c="ref">📎 作为 @引用填入输入框</button>
+        <button type="button" data-c="store">🏪 打开主题商店与完整设置</button>
         <button type="button" data-c="theme">🎨 切换基米窝皮肤 / 浓度 / 汉化</button>
         <button type="button" data-c="egg-box" style="opacity:0.72;border-top:1px dashed rgba(148,163,184,0.22);margin-top:2px;padding-top:6px;">🥚 ???（叮咚鸡盲盒）</button>
       \`;
@@ -4477,6 +5052,8 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         } else if (c === 'ref') {
           const refVal = pickedPath ? \`@\${pickedPath}\` : (selText ? \`"\${selText.slice(0, 80)}"\` : '');
           if (refVal) fillComposerText(refVal, true);
+        } else if (c === 'store') {
+          openNativeSidecarWorkshop('store');
         } else if (c === 'theme') {
           const dockBtn = document.querySelector('#' + ctx.dockId + ' .gk-dock-theme-btn');
           toggleMiniBar(dockBtn);
@@ -4613,9 +5190,12 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     document.addEventListener('contextmenu', onDocumentContextMenu);
     document.addEventListener('click', onGlobalClickCloseMenus, true);
     window.addEventListener('keydown', onKeyDownComposerOrEgg, true);
+    window.addEventListener('keydown', onHomeWorkshopKeyDown, true);
+    window.addEventListener('message', onHostWindowMessage);
 
     applyConfig(cfg);
     decorateLongCodeBlocks();
+    maybeShowFirstRunHint();
 
     const api = {
       applyConfig,
@@ -4623,6 +5203,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       onDockPoke,
       triggerEvent,
       toggleMiniBar,
+      openNativeSidecarWorkshop,
       syncAskQuestionStage,
       getSpriteQuality,
       getDockConfig,
@@ -4635,6 +5216,9 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
 
     function unmount() {
       stopped = true;
+      if (firstRunHintTimer) { clearTimeout(firstRunHintTimer); firstRunHintTimer = 0; }
+      if (firstRunAutoHideTimer) { clearTimeout(firstRunAutoHideTimer); firstRunAutoHideTimer = 0; }
+      if (sidecarGuideTimer) { clearTimeout(sidecarGuideTimer); sidecarGuideTimer = 0; }
       clearAskStage();
       clearAllOpticalRims();
       if (schemeObserver) schemeObserver.disconnect();
@@ -4656,8 +5240,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       document.removeEventListener('contextmenu', onDocumentContextMenu);
       document.removeEventListener('click', onGlobalClickCloseMenus, true);
       window.removeEventListener('keydown', onKeyDownComposerOrEgg, true);
+      window.removeEventListener('keydown', onHomeWorkshopKeyDown, true);
+      window.removeEventListener('message', onHostWindowMessage);
 
-      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, OUTLINE_FAB_ID, OUTLINE_POP_ID, CTX_MENU_ID, MINI_BAR_ID]) {
+      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, OUTLINE_FAB_ID, OUTLINE_POP_ID, CTX_MENU_ID, MINI_BAR_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID]) {
         const el = document.getElementById(id);
         if (el) el.remove();
       }

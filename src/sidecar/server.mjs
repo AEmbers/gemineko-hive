@@ -54,7 +54,7 @@ import {
   VOICE_LINES,
   VOICE_ROLES,
 } from '../theme/voice-catalog.mjs';
-import { createThemePackManager } from '../theme/theme-store.mjs';
+import { createThemePackManager, decodeThemeShareCode } from '../theme/theme-store.mjs';
 import { createAssetPackManager } from './asset-pack-manager.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 
@@ -1746,7 +1746,17 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const body = await readJsonBody(req);
       let installRes;
-      if (typeof body?.url === 'string' && body.url.trim()) {
+      if (typeof body?.shareCode === 'string' && body.shareCode.trim()) {
+        const decoded = decodeThemeShareCode(body.shareCode);
+        if (!decoded.ok) {
+          sendJson(res, 400, decoded);
+          return;
+        }
+        installRes = packManager.installPack(decoded.pack);
+        if (installRes?.ok && Array.isArray(decoded.warnings) && decoded.warnings.length > 0) {
+          installRes = { ...installRes, warnings: [...decoded.warnings, ...(installRes.warnings || [])] };
+        }
+      } else if (typeof body?.url === 'string' && body.url.trim()) {
         installRes = await packManager.installFromUrl(body.url);
       } else if (body?.pack && typeof body.pack === 'object') {
         installRes = packManager.installPack(body.pack);
@@ -1758,7 +1768,7 @@ export async function createHiveSidecarServer(options = {}) {
               : packManager.installPack(found))
           : { ok: false, error: `商店目录中未找到主题 ${body.packId}` };
       } else {
-        installRes = { ok: false, error: '请提供 url、pack 或 packId' };
+        installRes = { ok: false, error: '请提供 shareCode、url、pack 或 packId' };
       }
       if (!installRes?.ok) {
         sendJson(res, 400, installRes || { ok: false, error: '安装主题失败' });
@@ -1872,6 +1882,7 @@ export async function createHiveSidecarServer(options = {}) {
       themeEvents.latest = {
         seq: themeEvents.seq,
         type: evtType,
+        tab: String(body?.tab || '').trim(),
         eggId: String(body?.eggId || '').trim(),
         role: String(body?.role || 'neon'),
         combo: Number(body?.combo) || 0,

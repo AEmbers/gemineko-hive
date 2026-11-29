@@ -183,6 +183,7 @@ export function buildHostVoiceRuntimeSnippet() {
     let activeStartMs = 0;
     let activeSessionStartMs = Date.now();
     let lastHydrateAt = Date.now();
+    let activityBaselineSynced = false;
     const CLIENT_ID = 'host-' + Math.random().toString(36).slice(2, 10);
     let lastPassiveAt = -Infinity;
     let currentAudio = null;
@@ -216,9 +217,20 @@ export function buildHostVoiceRuntimeSnippet() {
       const mode = cfg.i18n?.mode || 'auto';
       if (mode === 'off') return true;
       if (mode === 'neko-zh' || mode === 'zh') return false;
-      const sendBtn = document.querySelector('[data-testid="send-button"], button[aria-label*="Send"], button[aria-label*="发送"]');
-      const label = (sendBtn?.getAttribute('aria-label') || document.documentElement.lang || '').toLowerCase();
-      return label.includes('send') || label.startsWith('en');
+      try {
+        const effective = window.__GEMINEKO_I18N_API__?.resolveEffectiveStyle?.();
+        if (effective === 'off') return true;
+        if (effective === 'zh' || effective === 'neko-zh') return false;
+      } catch {}
+      const navLang = String(typeof navigator !== 'undefined' ? (navigator.language || '') : '');
+      return !/^zh/i.test(navLang);
+    }
+
+    function isHomePageView() {
+      return Boolean(
+        document.querySelector('.agy-home, [data-testid="home-greeting"]') ||
+        !document.querySelector('[data-testid="conversation-view"]')
+      );
     }
 
     function pickVariant(baseId) {
@@ -292,7 +304,12 @@ export function buildHostVoiceRuntimeSnippet() {
       isSpeaking = true;
 
       if (item.subtitle && typeof ctx.showBubble === 'function') {
-        try { ctx.showBubble(item.subtitle, 4500, { role: item.role }); } catch {}
+        const isPassiveKind = item.triggerKind === 'event' || item.triggerKind === 'time' || item.triggerKind === 'swarm';
+        const dockEl = document.getElementById('gemineko-cdp-composer-dock');
+        const hasVisibleDock = Boolean(dockEl && !dockEl.classList.contains('is-hidden'));
+        if (!isPassiveKind || !isHomePageView() || hasVisibleDock) {
+          try { ctx.showBubble(item.subtitle, 4500, { role: item.role }); } catch {}
+        }
       }
 
       if (item.shouldPlayAudio && item.src) {
@@ -355,7 +372,7 @@ export function buildHostVoiceRuntimeSnippet() {
       const subtitle = isHostEnglish() ? (lineObj.en || lineObj.zh) : lineObj.zh;
       const shouldPlayAudio = Boolean(masterOn && catOn && vol > 0);
       const src = ctx.server + '/gemineko-audio/voices/' + safeRole + '/' + encodeURIComponent(voiceId) + '.mp3?v=0.9';
-      const item = { role: safeRole, voiceId, subtitle, shouldPlayAudio, src, vol };
+      const item = { role: safeRole, voiceId, triggerKind, subtitle, shouldPlayAudio, src, vol };
 
       if (mode === 'queue' && isSpeaking) {
         pendingNext = item;
@@ -596,6 +613,21 @@ export function buildHostVoiceRuntimeSnippet() {
         if (stopped || !activity) return;
         const nextRole = activity.role || 'neon';
         const isActive = Boolean(activity.active);
+        const askNow = Boolean(activity.hasAskQuestion || activity.action === 'asking');
+
+        if (!activityBaselineSynced || isHomePageView()) {
+          activityBaselineSynced = true;
+          activeRole = nextRole;
+          prevActive = isActive;
+          lastAskActive = askNow;
+          lastQuotaState = activity.quotaState || 'ok';
+          if (activity.errorSeq) lastErrorSeq = activity.errorSeq;
+          if (activity.turnSignature) lastTurnSig = activity.turnSignature;
+          if (Number(activity.contextRatio) > 0.85 && activity.conversationId) {
+            highCtxWarnedConv = activity.conversationId;
+          }
+          return;
+        }
 
         if (activeRole && nextRole !== activeRole) {
           const oldRole = activeRole;
@@ -622,7 +654,6 @@ export function buildHostVoiceRuntimeSnippet() {
           reportAchievementEvent({ type: 'error' });
         }
 
-        const askNow = Boolean(activity.hasAskQuestion || activity.action === 'asking');
         if (askNow && !lastAskActive) {
           playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('ask-question') });
           reportAchievementEvent({ type: 'ask' });

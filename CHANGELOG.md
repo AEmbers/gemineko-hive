@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.2] - 2026-11-29
+
+### Added & Improved
+- **主窗口真正一键直达《基米窝》原生侧栏 & 首页右侧留白无遮罩面板（#16）**：在 [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) 通过 `openNativeSidecarWorkshop()` 与 `triggerMenuElement()` 实现全自动直达：在对话页自动完成「切回《基米窝》原生标签页 → 展开右侧面板 → 触发 `猫窝插件 / Plugins` → 滚动定位并点击 `Gemineko Hive · 基米窝`」；[server.mjs](src/sidecar/server.mjs) `/api/theme/event` 补全 `tab` 字段持久化并在 [theme-workshop.js](src/theme/theme-workshop.js) 支持首帧 10 秒内事件消费，确保全新打开侧栏也立刻停在目标商店/工坊/成就页；在空白首页则于右侧留白零遮罩滑出纯净面板 `#gemineko-home-workshop`（离开首页自动收起），让主界面始终 100% 清晰无遮挡预览。
+- **侧边栏顶栏视觉降噪与满宽 4 格一级功能大导航卡片（#16）**：[gemineko-runtime.js](src/theme/gemineko-runtime.js) 与 [gemineko-theme.css](src/theme/gemineko-theme.css) 移除顶栏原本堆叠的状态装饰小芯片，将字号调节与原生 Swarm 换肤开关有序收纳进「⚙️ 蜂巢模式」设置面板；顶部直接呈现满宽 4 格实体大卡片导航（`🐝 蜂巢实况` / `🏪 主题商店` / `🎨 精细工坊` / `🏆 成就皮肤`，窄屏自动 2×2 响应式排布），无活跃 Swarm 协作进入空状态时自动展开商店面板。
+- **零代码「皮肤口令码 (`GHIVE1:...`)」与商店显性双大卡创作分享区（#16）**：[theme-store.mjs](src/theme/theme-store.mjs) 新增零依赖压缩编解码 `encodeThemeShareCode()` / `decodeThemeShareCode()`（支持从整段带中文安利文案的聊天文本中自动提取口令，并执行完整安全消毒与 64 KB 防解压炸弹上限校验）；商店页彻底撤掉底部暗色折叠条与 `GitHub Raw / JSON / 主题ID` 等术语，升级为高辨识度 **「🎁 穿上好友 / 社区皮肤」**（支持粘贴口令/链接/拖放文件 1 秒换装）与 **「✨ 打包分享我的皮肤」**（仅填中文名称即可一键生成复制口令、存文件或一键投稿）双大卡。
+
+### Fixed
+- **根治冷启与空白首页误弹英文 85% 上下文警告气泡（#16）**：[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs) 修复 `isHostEnglish()` 优先读取 `__GEMINEKO_I18N_API__.resolveEffectiveStyle()` 与 `navigator.language`，并新增 `activityBaselineSynced` 首帧基线静默同步与 `isHomePageView()` 门禁，阻止冷启及首页误触高上下文/报错语音气泡。
+
 ## [0.9.1] - 2026-11-29
 
 ### Fixed & Improved

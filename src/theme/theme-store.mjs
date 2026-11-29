@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BRAND_META } from '../meta/brand.mjs';
 import { ALLOWED_PRESETS, ALLOWED_THEME_INTENSITIES, ROLE_PALETTES, THEME_PRESETS } from './host-theme-config.mjs';
 
@@ -27,6 +28,9 @@ const ALLOWED_REMOTE_HOSTS = new Set([
 const MAX_CUSTOM_CSS_LEN = 12_288;
 const MAX_REMOTE_JSON_BYTES = 256 * 1024;
 const REGISTRY_CACHE_TTL_MS = 6 * 3600 * 1000;
+const SHARE_CODE_PREFIX = 'GHIVE1:';
+const SHARE_CODE_RE = /GHIVE1:([A-Za-z0-9_-]{16,16000})/;
+const MAX_SHARE_INFLATE_BYTES = 64 * 1024;
 
 function sanitizeHttpsUrl(rawUrl) {
   const s = String(rawUrl || '').trim();
@@ -234,6 +238,78 @@ export function sanitizeThemePack(rawPack, options = {}) {
   };
 
   return { ok: true, pack, warnings };
+}
+
+/**
+ * 将主题包安全编码为「皮肤口令码（GHIVE1:...）」，供零门槛社交分享与 1 秒换肤。
+ * @param {any} rawPack
+ * @returns {{ ok: boolean, shareCode?: string, shareText?: string, pack?: any, error?: string }}
+ */
+export function encodeThemeShareCode(rawPack) {
+  const res = sanitizeThemePack(rawPack, { allowOfficial: false });
+  if (!res.ok) return { ok: false, error: res.error };
+
+  const p = res.pack;
+  const compact = {
+    schemaVersion: 1,
+    id: p.id,
+    name: p.name,
+    version: p.version,
+    scheme: p.scheme,
+    author: p.author,
+    basePreset: p.basePreset,
+    themeIntensity: p.themeIntensity,
+  };
+  if (p.description) compact.description = p.description;
+  if (Array.isArray(p.tags) && p.tags.length > 0) compact.tags = p.tags;
+  if (Array.isArray(p.swatches) && p.swatches.length > 0) compact.swatches = p.swatches;
+  if (p.tokens && Object.keys(p.tokens).length > 0) compact.tokens = p.tokens;
+  if (Array.isArray(p.aurora) && p.aurora.length > 0) compact.aurora = p.aurora;
+  if (p.accent && Object.keys(p.accent).length > 0) compact.accent = p.accent;
+  if (p.customCss) compact.customCss = p.customCss;
+  if (p.watermarkText) compact.watermarkText = p.watermarkText;
+
+  const compressed = deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'), { level: 9 }).toString('base64url');
+  const shareCode = `${SHARE_CODE_PREFIX}${compressed}`;
+  const shareText = `✨ 给你安利我的基米窝皮肤「${p.name}」！复制整段到「基米窝 → 主题商店 → 穿上好友皮肤」即可 1 秒换上：\n${shareCode}`;
+
+  return {
+    ok: true,
+    shareCode,
+    shareText,
+    pack: p,
+  };
+}
+
+/**
+ * 从任意包含聊天文案的文本中提取并安全解码、消毒「GHIVE1:...」皮肤口令码。
+ * @param {string} rawInput
+ * @returns {{ ok: boolean, pack?: any, warnings?: string[], error?: string }}
+ */
+export function decodeThemeShareCode(rawInput) {
+  const input = String(rawInput || '').trim();
+  const matched = input.match(SHARE_CODE_RE);
+  if (!matched) {
+    return { ok: false, error: '未识别到有效的基米窝皮肤口令（应包含 GHIVE1: 开头字符）' };
+  }
+
+  let jsonText = '';
+  try {
+    const rawBuf = Buffer.from(matched[1], 'base64url');
+    const inflated = inflateRawSync(rawBuf, { maxOutputLength: MAX_SHARE_INFLATE_BYTES });
+    jsonText = inflated.toString('utf8');
+  } catch {
+    return { ok: false, error: '皮肤口令已损坏或被截断，请重新完整复制整段口令' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: '皮肤口令解析失败：数据格式无效' };
+  }
+
+  return sanitizeThemePack(parsed, { allowOfficial: false });
 }
 
 /**
@@ -571,11 +647,14 @@ export function createThemePackManager(options = {}) {
       engineUrl: BRAND_META.repoUrl,
       copyright: BRAND_META.copyrightLine,
     };
+    const encoded = encodeThemeShareCode(exportedPack);
     return {
       ok: true,
       pack: exportedPack,
       filename: `${exportedPack.id}.gemineko-theme.json`,
       submitUrl: BRAND_META.submitThemeUrl,
+      shareCode: encoded.ok ? encoded.shareCode : '',
+      shareText: encoded.ok ? encoded.shareText : '',
       warnings: res.warnings || [],
     };
   }

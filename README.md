@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="124" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v0.9.1</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v0.9.2</h1>
 
 <p align="center">
   <strong>“坏了，捅了基米窝了！”</strong><br />
@@ -252,9 +252,11 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 
 ## 🚀 使用方法
 
-1. **打开《基米窝》侧边栏**：在对话中点开 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`；
-   - 顶部横幅实时显示当前主对话处于 **编排模式** 还是 **执行模式**，支持一键开关 **主对话区 CDP 悬浮挂件**、**原生 Swarm 一键换肤** 与 **🎨 主题及全量汉化工坊**；
-   - 主窗口支持 **新版 3 视觉模式**（默认 **`optical-neko` 光学高定哈基米** / **`vivid` 浓郁二次元** / **`minimal` 极简专注**）、`ask_question` 提问抱臂仰头思考 + `A? B? C? D?` 轮盘舞台、**全链路猫娘表情包渲染与收工贴纸**、`Overview` 悬浮卡猫耳重绘、发光 SVG 爪印雨（`Ctrl+Shift+P`），以及 **面向中文与国际用户的可选 Antigravity 全量汉化**。
+1. **1 秒打开主题商店与零代码「皮肤口令码 (`GHIVE1:...`)」分享（纯原生侧栏 / 首页留白，不遮挡主界面）**：
+   - **侧边栏 4 格大导航**：在右上角面板打开 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，顶部直接呈现满宽 4 格功能卡片（**`🐝 蜂巢实况` / `🏪 主题商店` / `🎨 精细工坊` / `🏆 成就皮肤`**）；无活跃 Swarm 协作时自动展开商店与设置，字号及原生换肤开关统一收纳在顶栏 **「⚙️ 蜂巢模式」** 面板内。
+   - **主窗口真正一键直达**：在空白首页点击 **「🏪 主题商店 / 设置」** 会在右侧留白无遮罩滑出纯净面板（离开首页自动收起）；在对话页点击输入栏小猫旁的 **`🎨`** → **`🏪 商店与设置 ↗`** / **`🏆 成就 / 皮肤`**，或空白处 **右键** → **`🏪 打开主题商店与完整设置`**，都会自动打开并切回《基米窝》原生侧边栏，零延迟跳到对应功能页。
+   - **零代码口令分享 & 拖放试穿**：在商店底部显性双大卡中，任意玩家都可以给当前搭配起个中文名一键复制 **`GHIVE1:...` 皮肤口令** 发到群里；好友只需直接把整段聊天/口令粘进「🎁 穿上好友 / 社区皮肤」（或直接拖入 `.gemineko-theme.json` 皮肤文件），1 秒完成换肤。
+   - **原生无遮挡实时预览**：左侧主对话区始终 100% 清晰可见，支持 **新版 3 视觉模式**（默认 **`optical-neko` 光学高定哈基米** / **`vivid` 浓郁二次元** / **`minimal` 极简专注**）、`ask_question` 提问抱臂仰头思考 + `A? B? C? D?` 轮盘舞台、**全链路猫娘表情包渲染与收工贴纸**、`Overview` 悬浮卡猫耳重绘、发光 SVG 爪印雨（`Ctrl+Shift+P`），以及 **面向中文与国际用户的可选 Antigravity 全量汉化**。
 2. **CLI 命令行控制（可选）**：
    ```bash
    node bin/gemineko-hive.mjs status             # 检查原生 Swarm 换肤状态、精灵数与 logo 替换状态

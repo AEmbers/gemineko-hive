@@ -26,6 +26,7 @@ import {
 } from '../src/activity-tracker.mjs';
 import { applyNativePatch, getNativePatchStatus, restoreNativePatch } from '../src/native-patcher.mjs';
 import { buildHostI18nRuntimeSnippet, translateHostText } from '../src/cdp/host-i18n-runtime.mjs';
+import { buildHostThemeRuntimeSnippet } from '../src/cdp/host-theme-runtime.mjs';
 import { buildCdpOverlayScript, formatDockModelDisplay, formatDockToolDisplay } from '../src/cdp/host-injector.mjs';
 import {
   buildHostMemeRuntimeSnippet,
@@ -54,6 +55,8 @@ import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
 import {
   createThemePackManager,
+  decodeThemeShareCode,
+  encodeThemeShareCode,
   normalizeRemoteThemeUrl,
   sanitizeThemePack,
 } from '../src/theme/theme-store.mjs';
@@ -1004,6 +1007,29 @@ test('开放主题引擎安全门禁：CSS 注入拦截、GitHub Raw URL 规范�
     assert.equal(exported.pack.engine, BRAND_META.engineName);
     assert.ok(exported.pack.copyright.includes('AEmbers'));
     assert.ok(exported.submitUrl.includes('theme-submission'));
+    assert.ok(exported.shareCode.startsWith('GHIVE1:'));
+    assert.ok(exported.shareText.includes(exported.shareCode));
+
+    // 皮肤口令码往返校验（含从中文安利文案中自动提取口令）
+    const decodedFromText = decodeThemeShareCode(exported.shareText);
+    assert.equal(decodedFromText.ok, true);
+    assert.equal(decodedFromText.pack.id, 'exported-cat');
+    assert.equal(decodedFromText.pack.name, '导出测试');
+    assert.equal(decodedFromText.pack.accent.primary, exported.pack.accent.primary);
+
+    // 恶意与损坏口令防护
+    assert.equal(decodeThemeShareCode('随便写点不包含口令的文本').ok, false);
+    assert.equal(decodeThemeShareCode('GHIVE1:not_valid_compressed_payload_123456').ok, false);
+    const dirtyShare = encodeThemeShareCode({
+      schemaVersion: 1,
+      id: 'share-xss-test',
+      name: '口令消毒测试',
+      customCss: '@import url("https://evil.com/a.css"); body { color: pink; }',
+    });
+    assert.equal(dirtyShare.ok, true);
+    const decodedClean = decodeThemeShareCode(`安利一波：\n${dirtyShare.shareCode}\n快来试`);
+    assert.equal(decodedClean.ok, true);
+    assert.ok(!/@import/i.test(decodedClean.pack.customCss));
 
     assert.equal(mgr.uninstallPack('official-gemineko').ok, false);
     assert.equal(mgr.uninstallPack('moonlight-cat').ok, true);
@@ -1096,11 +1122,23 @@ test('Sidecar 社区商店接口、GitHub Star 与版本更新推送缓存闭环
       method: 'POST',
       url: '/api/store/export',
       headers: { 'x-sidecar-token': 'test-store-secret', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'my-test-pack', name: '我的分享包', authorName: 'AEmbers' }),
+      body: JSON.stringify({ name: '草莓奶霜玻璃', authorName: '小花猫' }),
     });
     assert.equal(expRes.statusCode, 200);
-    assert.equal(expRes.json().pack.id, 'my-test-pack');
-    assert.equal(expRes.json().filename, 'my-test-pack.gemineko-theme.json');
+    assert.match(expRes.json().pack.id, /^my-gemineko-theme-[a-z0-9]+$/);
+    assert.equal(expRes.json().pack.name, '草莓奶霜玻璃');
+    assert.ok(expRes.json().shareCode.startsWith('GHIVE1:'));
+    assert.ok(expRes.json().shareText.includes(expRes.json().shareCode));
+
+    const instCodeRes = await srv.inject({
+      method: 'POST',
+      url: '/api/store/install',
+      headers: { 'x-sidecar-token': 'test-store-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shareCode: expRes.json().shareText, activate: true }),
+    });
+    assert.equal(instCodeRes.statusCode, 200);
+    assert.equal(instCodeRes.json().pack.id, expRes.json().pack.id);
+    assert.equal(instCodeRes.json().config.activeThemePackId, expRes.json().pack.id);
 
     const badExt = await srv.inject({
       method: 'POST',
@@ -2426,4 +2464,86 @@ test('左侧原生对话轮次导航栏恢复防误伤、4 档样式配置归一
   for (const val of ['prism-capsule', 'star-motif', 'subtle-tint', 'native']) {
     assert.match(workshopSrc, new RegExp(`value="${val}"`));
   }
+});
+
+test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首页语音防误触发回归', () => {
+  const voiceRuntimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-voice-runtime.mjs'), 'utf8');
+  assert.match(voiceRuntimeSrc, /__GEMINEKO_I18N_API__/);
+  assert.match(voiceRuntimeSrc, /navigator\.language/);
+  assert.match(voiceRuntimeSrc, /activityBaselineSynced/);
+  assert.match(voiceRuntimeSrc, /function isHomePageView\s*\(/);
+
+  const hostRuntimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  assert.match(hostRuntimeSrc, /async function openNativeSidecarWorkshop\s*\(/);
+  assert.match(hostRuntimeSrc, /function findPluginsMenuTrigger\s*\(/);
+  assert.match(hostRuntimeSrc, /function triggerMenuElement\s*\(/);
+  assert.match(hostRuntimeSrc, /scrollIntoView/);
+  assert.match(hostRuntimeSrc, /function openHomeRightWorkshop\s*\(/);
+  assert.match(hostRuntimeSrc, /HOME_WORKSHOP_ID/);
+  assert.match(hostRuntimeSrc, /SIDECAR_GUIDE_ID/);
+  assert.match(hostRuntimeSrc, /gk-sidecar-focus-flash/);
+  assert.match(hostRuntimeSrc, /gemineko:open-workshop/);
+  assert.match(hostRuntimeSrc, /FIRST_RUN_HINT_KEY/);
+  assert.match(hostRuntimeSrc, /\.gk-home-store-btn/);
+  assert.match(hostRuntimeSrc, /data-c="store"/);
+  assert.match(hostRuntimeSrc, /data-act="open-achievements"/);
+  assert.doesNotMatch(hostRuntimeSrc, /WORKSHOP_MODAL_ID/);
+
+  // 校验模板字符串生成出来的真实运行时正则（避免单反斜杠被模板吞掉）
+  const generatedHostRuntime = buildHostThemeRuntimeSnippet({ server: 'http://127.0.0.1:1', token: 'test' });
+  assert.doesNotMatch(generatedHostRuntime, /replace\(\/s\+\//);
+  assert.doesNotMatch(generatedHostRuntime, /Geminekos\*Hive/);
+  assert.match(generatedHostRuntime, /replace\(\/\\s\+\/g/);
+  assert.match(generatedHostRuntime, /Gemineko\\s\*Hive/);
+
+  const pluginMatch = generatedHostRuntime.match(/return \/\^([^\n]+)\$\/i\.test\(txt\);/);
+  assert.ok(pluginMatch, '应能从生成运行时提取 Plugins 匹配正则');
+  const pluginRe = new RegExp(`^${pluginMatch[1]}$`, 'i');
+  assert.ok(pluginRe.test('Plugins'));
+  assert.ok(pluginRe.test('猫窝插件'));
+
+  const entryMatch = generatedHostRuntime.match(/if \(\/\^(\(\?:Gemineko[^\n]+)\$\/i\.test\(txt\)\)/);
+  assert.ok(entryMatch, '应能从生成运行时提取基米窝菜单项匹配正则');
+  const entryRe = new RegExp(`^${entryMatch[1]}$`, 'i');
+  assert.ok(entryRe.test('Gemineko Hive · 基米窝'));
+  assert.ok(entryRe.test('基米窝'));
+
+  const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+  assert.match(workshopSrc, /gemineko:open-workshop/);
+  assert.match(workshopSrc, /hasUserClosed/);
+  assert.match(workshopSrc, /data-gn-embed/);
+  assert.match(workshopSrc, /onWorkshopStateChange/);
+  assert.match(workshopSrc, /getTab:\s*\(\)\s*=>/);
+  assert.match(workshopSrc, /prev\s*===\s*0|10000/);
+  assert.match(workshopSrc, /gn-engine-hub/);
+  assert.match(workshopSrc, /gn-engine-card/);
+  assert.match(workshopSrc, /import-smart/);
+  assert.match(workshopSrc, /share-code/);
+  assert.match(workshopSrc, /穿上好友 \/ 社区皮肤/);
+  assert.match(workshopSrc, /打包分享我的皮肤/);
+  assert.doesNotMatch(workshopSrc, /GitHub Raw \/ 本地 JSON/);
+
+  const serverSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/sidecar/server.mjs'), 'utf8');
+  assert.match(serverSrc, /tab:\s*String\(body\?\.tab\s*\|\|\s*''\)\.trim\(\)/);
+
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+  assert.match(cssSrc, /\.gn-primary-nav/);
+  assert.match(cssSrc, /\.gn-nav-card/);
+  assert.match(cssSrc, /\.gn-nav-card\.gn-store-cta/);
+  assert.match(cssSrc, /\.gn-settings-quick-row/);
+  assert.match(cssSrc, /data-gn-embed/);
+
+  const sidecarRuntimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-runtime.js'), 'utf8');
+  assert.match(sidecarRuntimeSrc, /gn-primary-nav/);
+  assert.match(sidecarRuntimeSrc, /gn-nav-card/);
+  assert.match(sidecarRuntimeSrc, /nav-hive/);
+  assert.match(sidecarRuntimeSrc, /nav-store/);
+  assert.match(sidecarRuntimeSrc, /nav-workshop/);
+  assert.match(sidecarRuntimeSrc, /nav-achievements/);
+  assert.match(sidecarRuntimeSrc, /蜂巢实况/);
+  assert.match(sidecarRuntimeSrc, /主题商店/);
+  assert.match(sidecarRuntimeSrc, /精细工坊/);
+  assert.match(sidecarRuntimeSrc, /成就皮肤/);
+  assert.match(sidecarRuntimeSrc, /'embed'\)\s*===\s*'workshop'/);
+  assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
 });

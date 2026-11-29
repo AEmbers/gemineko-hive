@@ -2067,13 +2067,18 @@ export function bootGeminekoHive() {
       ? `<button type="button" class="gn-pill is-demo" data-gn-act="exit-demo">${L.exitDemo}</button>`
       : '';
 
-    const roleText = prefs.roleMode === 'ai-girls' ? L.roleAi : L.roleHachimi;
-    const artText = prefs.artStyle === 'chibi' ? L.artChibi : L.artPixel;
-    const nickText = prefs.memeNicknames ? L.nickOn : L.nickOff;
-    const themeText = prefs.themeMode === 'starry-hive' ? L.themeHive : L.themeMin;
-
+    const sidecarFontSizeVal = Math.max(11, Math.min(22, Math.round(Number(lastSidecarThemeConfig?.typography?.sidecarFontSize) || 14)));
     const settingsHtml = prefs.settingsOpen
       ? `<div class="gn-settings-panel">
+          ${window.__GEMINEKO_SIDECAR_MODE__ ? `<div class="gn-settings-quick-row">
+            <span class="gn-setting-label">侧栏字号</span>
+            <span class="gn-font-step-group" title="当前侧栏字号 ${sidecarFontSizeVal}px">
+              <button type="button" class="gn-pill" data-gn-act="font-dec" aria-label="减小字号">A-</button>
+              <span class="gn-font-val">${sidecarFontSizeVal}px</span>
+              <button type="button" class="gn-pill" data-gn-act="font-inc" aria-label="增大字号">A+</button>
+            </span>
+            ${nativeBtnHtml}
+          </div>` : ''}
           ${renderSegmentedRow('角色宇宙', 'roleMode', [
             { value: 'ai-girls', label: L.roleAi },
             { value: 'all-hachimi', label: L.roleHachimi },
@@ -2103,8 +2108,8 @@ export function bootGeminekoHive() {
       : '';
 
     const starCountText = Number.isFinite(Number(lastGithubPulse?.stars))
-      ? `⭐ ${lastGithubPulse.stars} Star`
-      : '⭐ Star 支持';
+      ? `⭐ ${lastGithubPulse.stars}`
+      : '⭐ Star';
     const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && lastGithubPulse?.hasUpdate && !updateBannerDismissed)
       ? `<div class="gn-update-banner">
           <span>🚀 发现新版本 <strong>v${lastGithubPulse.latestVersion}</strong>（当前 v${lastGithubPulse.currentVersion}）</span>
@@ -2116,9 +2121,36 @@ export function bootGeminekoHive() {
         </div>`
       : '';
 
-    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.1');
+    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.2');
     const activeTitleText = String(lastSidecarThemeConfig?.voice?.activeTitle || '').trim();
     const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴成就称号">👑 ${activeTitleText}</span>` : '';
+
+    const wsOpen = Boolean(workshop?.isOpen?.());
+    const wsTab = workshop?.getTab?.() || 'store';
+    const rawAchUnlocked = lastSidecarThemeConfig?.achievements?.unlocked;
+    const achUnlocked = Array.isArray(rawAchUnlocked)
+      ? rawAchUnlocked.length
+      : Object.keys(rawAchUnlocked || {}).length;
+    const primaryNavHtml = window.__GEMINEKO_SIDECAR_MODE__
+      ? `<div class="gn-primary-nav" role="tablist" aria-label="基米窝主功能导航">
+          <button type="button" class="gn-nav-card ${!wsOpen ? 'is-active' : ''}" data-gn-act="nav-hive" title="查看当前蜂巢总览、成员状态与实时事件流">
+            <span class="gn-nav-card-title">🐝 蜂巢实况</span>
+            <span class="gn-nav-card-sub">成员 · 总览</span>
+          </button>
+          <button type="button" id="gn-workshop-toggle-btn" class="gn-nav-card gn-store-cta ${wsOpen && wsTab === 'store' ? 'is-active' : ''}" data-gn-act="nav-store" title="打开《Gemineko Hive · 基米窝》主题商店、预设皮肤与全部设置">
+            <span class="gn-nav-card-title">🏪 主题商店</span>
+            <span class="gn-nav-card-sub">一键换肤 · 商店与设置</span>
+          </button>
+          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'workshop' ? 'is-active' : ''}" data-gn-act="nav-workshop" title="自定义背景壁纸、立绘透明、光学模式与角色语音">
+            <span class="gn-nav-card-title">🎨 精细工坊</span>
+            <span class="gn-nav-card-sub">壁纸 · 光学 · 语音</span>
+          </button>
+          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'achievements' ? 'is-active' : ''}" data-gn-act="nav-achievements" title="查看成就徽章与已解锁专属称号皮肤">
+            <span class="gn-nav-card-title">🏆 成就皮肤</span>
+            <span class="gn-nav-card-sub">已解锁 ${achUnlocked}/17</span>
+          </button>
+        </div>`
+      : '';
 
     bar.innerHTML = `
       <div class="gn-bar-top">
@@ -2128,28 +2160,15 @@ export function bootGeminekoHive() {
         </span>
         ${titleBadgeHtml}
         <div class="gn-top-actions">
-          ${window.__GEMINEKO_SIDECAR_MODE__ ? `<button type="button" id="gn-workshop-toggle-btn" class="gn-pill ${workshop?.isOpen?.() ? 'is-active' : ''}" data-gn-act="toggle-workshop" title="打开《Gemineko Hive · 基米窝》社区主题商店与精细工坊">🏪 主题商店</button>
-          <span class="gn-font-step-group" title="当前侧栏字号 ${Math.max(11, Math.min(22, Math.round(Number(lastSidecarThemeConfig?.typography?.sidecarFontSize) || 14)))}px">
-            <button type="button" class="gn-pill" data-gn-act="font-dec" aria-label="减小字号">A-</button>
-            <span class="gn-font-val">${Math.max(11, Math.min(22, Math.round(Number(lastSidecarThemeConfig?.typography?.sidecarFontSize) || 14)))}px</span>
-            <button type="button" class="gn-pill" data-gn-act="font-inc" aria-label="增大字号">A+</button>
-          </span>` : ''}
           <button type="button" class="gn-pill gn-star-pill" data-gn-act="open-star" title="前往 GitHub 仓库 AEmbers/gemineko-hive 点亮 Star 支持作者">${starCountText}</button>
-          <button type="button" class="gn-pill ${prefs.settingsOpen ? 'is-active' : ''}" data-gn-act="toggle-settings" title="展开或收起各项模式明确开关">⚙️ ${L.settingsBtn} ${prefs.settingsOpen ? '▴' : '▾'}</button>
           <button type="button" class="gn-pill is-poke" data-gn-act="poke">🐾 ${L.poke}</button>
-          ${nativeBtnHtml}
+          <button type="button" class="gn-pill ${prefs.settingsOpen ? 'is-active' : ''}" data-gn-act="toggle-settings" title="展开或收起蜂巢宇宙、画风、字号与原生换肤设置">⚙️ 蜂巢模式 ${prefs.settingsOpen ? '▴' : '▾'}</button>
           ${exitDemoHtml}
           <button type="button" class="gn-pill gn-collapse-btn" data-gn-act="collapse" aria-label="折叠工具栏">${prefs.collapsed ? '展开 ▾' : '收起 ▴'}</button>
         </div>
       </div>
+      ${primaryNavHtml}
       ${updateBannerHtml}
-      <div class="gn-chips-row">
-        <button type="button" class="gn-chip" data-gn-act="toggle-settings" title="当前生效角色（点击下方展开开关切换）"><span class="gn-chip-k">角色</span><span class="gn-chip-v">${roleText}</span></button>
-        <button type="button" class="gn-chip" data-gn-act="toggle-settings" title="当前生效画风"><span class="gn-chip-k">画风</span><span class="gn-chip-v">${artText}</span></button>
-        <button type="button" class="gn-chip" data-gn-act="toggle-settings" title="当前成员名称显示方式"><span class="gn-chip-k">名称</span><span class="gn-chip-v">${nickText}</span></button>
-        <button type="button" class="gn-chip" data-gn-act="toggle-settings" title="当前视觉主题模式"><span class="gn-chip-k">皮肤</span><span class="gn-chip-v">${themeText}</span></button>
-        <button type="button" class="gn-chip" data-gn-act="toggle-settings" title="当前界面语言"><span class="gn-chip-k">语言</span><span class="gn-chip-v">${L.locLabel}</span></button>
-      </div>
       ${settingsHtml}
       ${renderLiveBannerHtml()}
     `;
@@ -2177,6 +2196,22 @@ export function bootGeminekoHive() {
         const act = btn.getAttribute('data-gn-act');
         if (act === 'collapse') {
           prefs.collapsed = !prefs.collapsed;
+        } else if (act === 'nav-hive') {
+          workshop?.setOpen?.(false, { userAction: true });
+          renderToolbar();
+          return;
+        } else if (act === 'nav-store') {
+          workshop?.setTab?.('store');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-workshop') {
+          workshop?.setTab?.('workshop');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-achievements') {
+          workshop?.setTab?.('achievements');
+          renderToolbar();
+          return;
         } else if (act === 'toggle-workshop') {
           workshop?.toggle?.();
           return;
@@ -2458,6 +2493,9 @@ export function bootGeminekoHive() {
       onThemeConfigChange: (nextCfg, hostScheme) => {
         syncSidecarHostTheme(nextCfg, hostScheme);
       },
+      onWorkshopStateChange: () => {
+        try { renderToolbar(); } catch {}
+      },
       onWorkshopEggUnlock: (eggId, label) => {
         if (!playSidecarRoleVoice(lastLiveActivity?.role || 'neon', eggId || 'workshop-alchemy', 'easterEggs', { bypassCooldown: true, fallbackVariant: 'alchemy', suppressBubble: true })) {
           playMeow('alchemy');
@@ -2509,6 +2547,27 @@ export function bootGeminekoHive() {
     enhanceDomSprites();
 
     if (window.__GEMINEKO_SIDECAR_MODE__) {
+      try {
+        if (new URLSearchParams(window.location.search || '').get('embed') === 'workshop') {
+          workshop?.setOpen?.(true);
+        }
+      } catch {}
+      let autoOpenedWorkshopOnce = false;
+      function maybeAutoOpenWorkshopForEmptyState() {
+        if (autoOpenedWorkshopOnce || demoActive || !workshop) return;
+        if (workshop.isOpen?.() || workshop.hasUserClosed?.()) return;
+        const boardEl = document.getElementById('board');
+        const emptyEl = document.getElementById('empty');
+        const loadingEl = document.getElementById('loading');
+        const loadingDone = !loadingEl || loadingEl.classList.contains('hidden');
+        const boardHidden = !boardEl || boardEl.classList.contains('hidden');
+        const emptyVisible = emptyEl && !emptyEl.classList.contains('hidden');
+        if (loadingDone && boardHidden && emptyVisible) {
+          autoOpenedWorkshopOnce = true;
+          workshop.setOpen?.(true);
+        }
+      }
+
       const syncBanner = () => {
         renderToolbar();
         const nbtn = document.querySelector('#gn-empty-native-row button');
@@ -2517,6 +2576,7 @@ export function bootGeminekoHive() {
             ? '✅ 原生 Swarm 已换肤（点此还原）'
             : '🎨 给官方原生 Swarm 面板换上《基米窝》皮肤';
         }
+        maybeAutoOpenWorkshopForEmptyState();
       };
       fetchSidecarMeta(syncBanner);
 
@@ -2525,7 +2585,10 @@ export function bootGeminekoHive() {
         const loadingEl = document.getElementById('loading');
         const boardEl = document.getElementById('board');
         const emptyEl = document.getElementById('empty');
-        if (!loadingEl || loadingEl.classList.contains('hidden')) return;
+        if (!loadingEl || loadingEl.classList.contains('hidden')) {
+          maybeAutoOpenWorkshopForEmptyState();
+          return;
+        }
         const boardHidden = !boardEl || boardEl.classList.contains('hidden');
         const emptyHidden = !emptyEl || emptyEl.classList.contains('hidden');
         if (!boardHidden || !emptyHidden) return;
@@ -2554,7 +2617,10 @@ export function bootGeminekoHive() {
                 if (emptyEl) emptyEl.classList.remove('hidden');
                 ensureEmptyStateDemoButton();
                 renderToolbar();
+                maybeAutoOpenWorkshopForEmptyState();
               }
+            } else {
+              maybeAutoOpenWorkshopForEmptyState();
             }
           })
           .catch(() => {});
