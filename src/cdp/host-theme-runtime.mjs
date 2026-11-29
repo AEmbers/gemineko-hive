@@ -288,6 +288,7 @@ export function buildHostThemeRuntimeSnippet() {
     const HOME_GEM_LIGHT_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-light.png?v=' + homeGemVer + '")';
     const HOME_GEM_DARK_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-dark.png?v=' + homeGemVer + '")';
     const THEME_STYLE_ID = 'gemineko-host-theme-v5';
+    const THEME_STYLE_VERSION = '0.9.8-bubble-lock';
     const COMMUNITY_PACK_STYLE_ID = 'gemineko-community-pack-style';
     const WP_LAYER_ID = 'gemineko-wallpaper-layer';
     const AURORA_HOST_ID = 'gemineko-conv-aurora';
@@ -316,6 +317,7 @@ export function buildHostThemeRuntimeSnippet() {
     let outlineDragging = false;
     let outlineDragMoved = false;
     let outlineRaf = 0;
+    let activeBubbleCleanup = null;
 
     const ROLE_POKE_LINES = {
       neon: [
@@ -564,9 +566,12 @@ export function buildHostThemeRuntimeSnippet() {
 
     function ensureThemeStyleTag() {
       let st = document.getElementById(THEME_STYLE_ID);
-      if (st) return st;
-      st = document.createElement('style');
-      st.id = THEME_STYLE_ID;
+      if (st && st.dataset.gkThemeStyleVer === THEME_STYLE_VERSION) return st;
+      if (!st) {
+        st = document.createElement('style');
+        st.id = THEME_STYLE_ID;
+      }
+      st.dataset.gkThemeStyleVer = THEME_STYLE_VERSION;
       st.textContent = \`
 \${buildPresetCssRules()}
 html[data-gk-theme] {
@@ -1669,8 +1674,9 @@ html[data-gk-scheme="dark"] #\${NIGHT_LAYER_ID} {
 }
 .gk-hiss-shake { animation: gkHissShake 0.45s ease-in-out; }
 .gk-speech-bubble {
-  position: fixed; z-index: 2147483642; max-width: min(calc(300px * max(var(--gk-host-font-scale, 1), var(--gk-dock-badge-scale, 1.15))), calc(100vw - 24px)); padding: calc(8px * var(--gk-dock-badge-scale, 1.15)) calc(12px * var(--gk-dock-badge-scale, 1.15)); border-radius: 14px;
+  position: fixed; z-index: 2147483642; box-sizing: border-box; width: max-content; max-width: min(calc(300px * max(var(--gk-host-font-scale, 1), var(--gk-dock-badge-scale, 1.15))), calc(100vw - 24px)); padding: calc(8px * var(--gk-dock-badge-scale, 1.15)) calc(12px * var(--gk-dock-badge-scale, 1.15)); border-radius: 14px;
   font-size: calc(12px * max(var(--gk-host-font-scale, 1), var(--gk-dock-badge-scale, 1.15))) !important; line-height: 1.45; color: var(--foreground, #1e1b4b); font-weight: 500;
+  word-break: break-word; overflow-wrap: anywhere;
   background: var(--gk-popover-bg, var(--glass)); border: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
   box-shadow: 0 12px 28px -8px var(--gk-role-glow), var(--glass-shadow); pointer-events: auto;
   text-rendering: geometricPrecision;
@@ -4053,40 +4059,171 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       sweep.classList.add('is-sweeping');
     }
 
-    function showSpeechBubble(text, duration = 2600, anchor = null) {
-      document.querySelectorAll('.gk-speech-bubble').forEach((n) => n.remove());
-      const el = anchor && typeof anchor.getBoundingClientRect === 'function' ? anchor : anchor?.el;
-      const roleKey = anchor && typeof anchor === 'object' && anchor.role ? anchor.role : '';
-      let anchorX = null;
-      let anchorTop = null;
-      let anchorBottom = null;
+    function isBubbleAnchorVisible(el, vw, vh) {
+      if (!el || !el.isConnected || typeof el.getBoundingClientRect !== 'function') return null;
+      if (el.classList?.contains('is-hidden') || el.closest?.('.is-hidden')) return null;
+      try {
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) return null;
+      } catch {}
+      const r = el.getBoundingClientRect();
+      if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.top)) return null;
+      if (r.width <= 4 || r.height <= 4) return null;
+      if (r.right <= 2 || r.left >= vw - 2 || r.bottom <= 2 || r.top >= vh - 2) return null;
+      return r;
+    }
 
-      if (el && typeof el.getBoundingClientRect === 'function') {
-        const er = el.getBoundingClientRect();
-        if (er.width > 0 || er.height > 0) {
-          anchorX = er.left + er.width / 2;
-          anchorTop = er.top;
-          anchorBottom = er.bottom;
+    function refineBubbleAnchorEl(el) {
+      if (!el || !el.isConnected) return null;
+      if (el.id === HOME_EMBLEM_ID) {
+        return el.querySelector?.('.gk-he-stage') || el;
+      }
+      if (el.id === ctx.dockId) {
+        return el.querySelector?.('.gk-dock-cat') || el;
+      }
+      return el;
+    }
+
+    function resolveBubbleAnchorTarget(anchor, roleKey, vw, vh) {
+      const explicitEl = refineBubbleAnchorEl(
+        anchor && typeof anchor.getBoundingClientRect === 'function' ? anchor : anchor?.el
+      );
+      const explicitRect = isBubbleAnchorVisible(explicitEl, vw, vh);
+      if (explicitRect) {
+        return {
+          el: explicitEl,
+          x: explicitRect.left + explicitRect.width / 2,
+          top: explicitRect.top,
+          bottom: explicitRect.bottom,
+          dynamic: false,
+        };
+      }
+
+      if (
+        anchor &&
+        typeof anchor.x === 'number' &&
+        typeof anchor.y === 'number' &&
+        Number.isFinite(anchor.x) &&
+        Number.isFinite(anchor.y) &&
+        (anchor.x > 4 || anchor.y > 4) &&
+        anchor.x >= 0 && anchor.x <= vw &&
+        anchor.y >= 0 && anchor.y <= vh
+      ) {
+        return {
+          el: null,
+          x: anchor.x,
+          top: anchor.y - 14,
+          bottom: anchor.y + 14,
+          dynamic: false,
+        };
+      }
+
+      // 1. 优先锁定可见 Dock 中的小猫本体（无论左/右停靠、任意尺寸均严格对准猫头中心）
+      const dock = document.getElementById(ctx.dockId);
+      if (dock && dock.isConnected && !dock.classList.contains('is-hidden')) {
+        const cat = dock.querySelector?.('.gk-dock-cat') || dock;
+        const dr = isBubbleAnchorVisible(cat, vw, vh);
+        if (dr && !(Math.abs(dr.left) < 1 && Math.abs(dr.top) < 1)) {
+          return {
+            el: cat,
+            x: dr.left + dr.width / 2,
+            top: dr.top,
+            bottom: dr.bottom,
+            dynamic: true,
+          };
         }
       }
-      if (anchorX === null && anchor && typeof anchor.x === 'number' && typeof anchor.y === 'number' && (anchor.x > 0 || anchor.y > 0)) {
-        anchorX = anchor.x;
-        anchorTop = anchor.y - 16;
-        anchorBottom = anchor.y + 16;
-      }
-      if (anchorX === null) {
-        const dock = document.getElementById(ctx.dockId);
-        const dr = dock && !dock.classList.contains('is-hidden') ? dock.getBoundingClientRect() : null;
-        if (dr && dr.width > 0) {
-          anchorX = dr.left + Math.min(dr.width / 2, 110);
-          anchorTop = dr.top;
-          anchorBottom = dr.bottom;
-        } else {
-          anchorX = window.innerWidth / 2;
-          anchorTop = window.innerHeight - 120;
-          anchorBottom = anchorTop + 32;
+
+      // 2. ask_question 提问舞台激活（Dock 隐藏）时，锁定思考小猫本体
+      const askStage = document.querySelector?.('[data-gk-ask-stage="1"]');
+      if (askStage && askStage.isConnected) {
+        const askTarget = askStage.querySelector?.('.gk-ask-ponder-img') || askStage.querySelector?.('.gk-ask-thought-bubble') || askStage;
+        const ar = isBubbleAnchorVisible(askTarget, vw, vh);
+        if (ar) {
+          return {
+            el: askTarget,
+            x: ar.left + ar.width / 2,
+            top: ar.top,
+            bottom: ar.bottom,
+            dynamic: true,
+          };
         }
       }
+
+      // 3. 首页舞台激活时，锁定正在说话的对应角色小猫
+      const homeStage = document.getElementById(HOME_STAGE_ID);
+      if (homeStage && homeStage.isConnected) {
+        const actor = (roleKey && homeStage.querySelector?.('.gk-home-actor[data-home-role="' + roleKey + '"]'))
+          || homeStage.querySelector?.('.gk-home-actor')
+          || homeStage;
+        const hr = isBubbleAnchorVisible(actor, vw, vh);
+        if (hr) {
+          return {
+            el: actor,
+            x: hr.left + hr.width / 2,
+            top: hr.top,
+            bottom: hr.bottom,
+            dynamic: true,
+          };
+        }
+      }
+
+      // 4. 首页星钻可见时，锁定星钻核心
+      const emblem = document.getElementById(HOME_EMBLEM_ID);
+      if (emblem && emblem.isConnected) {
+        const gemStage = emblem.querySelector?.('.gk-he-stage') || emblem;
+        const er = isBubbleAnchorVisible(gemStage, vw, vh);
+        if (er) {
+          return {
+            el: gemStage,
+            x: er.left + er.width / 2,
+            top: er.top,
+            bottom: er.bottom,
+            dynamic: true,
+          };
+        }
+      }
+
+      // 5. 输入栏可见时，对齐输入栏安全上沿（跟随 Dock 左右习惯）
+      const inputBox = document.getElementById('antigravity.agentSidePanelInputBox');
+      const composer = inputBox?.closest?.('.surface-composer-card, .surface-composer') || inputBox;
+      const cr = isBubbleAnchorVisible(composer, vw, vh);
+      if (cr) {
+        const dockCfg = getDockConfig();
+        const cx = dockCfg.side === 'right'
+          ? Math.max(cr.left + 48, cr.right - 72)
+          : Math.min(cr.right - 48, cr.left + 72);
+        return {
+          el: composer,
+          x: cx,
+          top: cr.top,
+          bottom: cr.bottom,
+          dynamic: true,
+          composerSide: dockCfg.side === 'right' ? 'right' : 'left',
+        };
+      }
+
+      // 6. 最终兜底：优先使用主聊天/首页视口中心（避免因左侧边栏导致视觉偏左）
+      const mainPane = document.querySelector?.('[data-testid="conversation-view"], .agy-home');
+      const mr = isBubbleAnchorVisible(mainPane, vw, vh);
+      const fallbackX = mr ? mr.left + mr.width / 2 : vw / 2;
+      const fallbackTop = Math.max(96, vh - 120);
+      return {
+        el: null,
+        x: fallbackX,
+        top: fallbackTop,
+        bottom: Math.min(vh - 24, fallbackTop + 32),
+        dynamic: true,
+      };
+    }
+
+    function showSpeechBubble(text, duration = 2600, anchor = null) {
+      if (typeof activeBubbleCleanup === 'function') {
+        try { activeBubbleCleanup(); } catch {}
+        activeBubbleCleanup = null;
+      }
+      document.querySelectorAll('.gk-speech-bubble').forEach((n) => n.remove());
+      const roleKey = anchor && typeof anchor === 'object' && anchor.role ? String(anchor.role) : '';
 
       const b = document.createElement('div');
       b.className = 'gk-speech-bubble';
@@ -4097,23 +4234,168 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       b.style.visibility = 'hidden';
       b.style.left = '0px';
       b.style.top = '0px';
-      b.addEventListener('click', () => b.remove());
       document.body?.appendChild(b);
 
-      const bw = b.offsetWidth || 200;
-      const bh = b.offsetHeight || 42;
-      const left = Math.max(12, Math.min(window.innerWidth - bw - 12, Math.round(anchorX - bw / 2)));
-      let top = Math.round(anchorTop - bh - 12);
-      if (top < 14) {
-        top = Math.min(window.innerHeight - bh - 14, Math.round(anchorBottom + 12));
-        b.classList.add('is-below');
+      let trackedEl = null;
+      let isDynamicAnchor = false;
+      let composerSide = '';
+      let lastTarget = null;
+      let disposed = false;
+      let rafSyncId = 0;
+      let settleRaf1 = 0;
+      let settleRaf2 = 0;
+      let hideTimer = 0;
+      let ro = null;
+
+      function applyBubblePosition(target) {
+        if (disposed || !b.isConnected || !target) return;
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const padX = 12;
+        const topSafe = 44;
+        const bottomSafe = 14;
+        const gap = 12;
+
+        // 先重置位置到原点以获取自然单行/多行宽度，再落地后二阶段校验防止靠边折行砸穿锚点
+        b.style.left = '0px';
+        b.style.top = '0px';
+        const r1 = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+        let bw = Math.ceil((r1 && r1.width) || b.offsetWidth || 200);
+        let bh = Math.ceil((r1 && r1.height) || b.offsetHeight || 42);
+        bw = Math.min(Math.max(48, bw), Math.max(48, vw - padX * 2));
+
+        const anchorX = Math.max(padX, Math.min(vw - padX, target.x));
+        let left = Math.max(padX, Math.min(Math.max(padX, vw - bw - padX), Math.round(anchorX - bw / 2)));
+        b.style.left = left + 'px';
+
+        // 二阶段防折行校验：写入目标 left 后重测真实宽高，保证靠右时不会因换行变高盖住锚点
+        const r2 = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+        const finalW = Math.ceil((r2 && r2.width) || b.offsetWidth || bw);
+        const finalH = Math.ceil((r2 && r2.height) || b.offsetHeight || bh);
+        if (finalW !== bw || left + finalW > vw - padX) {
+          left = Math.max(padX, Math.min(Math.max(padX, vw - finalW - padX), Math.round(anchorX - finalW / 2)));
+          b.style.left = left + 'px';
+        }
+
+        let top = Math.round(target.top - finalH - gap);
+        let placeBelow = false;
+        if (top < topSafe) {
+          const belowTop = Math.round(target.bottom + gap);
+          if (belowTop + finalH <= vh - bottomSafe || (vh - belowTop) >= (target.top - topSafe)) {
+            top = Math.max(topSafe, Math.min(Math.max(topSafe, vh - finalH - bottomSafe), belowTop));
+            placeBelow = true;
+          } else {
+            top = Math.max(topSafe, Math.min(Math.max(topSafe, vh - finalH - bottomSafe), top));
+          }
+        } else if (top + finalH > vh - bottomSafe) {
+          top = Math.max(topSafe, vh - finalH - bottomSafe);
+        }
+
+        b.classList.toggle('is-below', placeBelow);
+        const tailX = Math.max(16, Math.min(Math.max(16, finalW - 16), Math.round(anchorX - left)));
+        b.style.top = top + 'px';
+        b.style.setProperty('--gk-tail-x', tailX + 'px');
+        lastTarget = target;
       }
-      const tailX = Math.max(16, Math.min(bw - 16, Math.round(anchorX - left)));
-      b.style.left = left + 'px';
-      b.style.top = top + 'px';
-      b.style.setProperty('--gk-tail-x', tailX + 'px');
+
+      function computeLiveTarget() {
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        if (trackedEl) {
+          const tr = isBubbleAnchorVisible(trackedEl, vw, vh);
+          if (tr && !(trackedEl.classList?.contains('gk-dock-cat') && Math.abs(tr.left) < 1 && Math.abs(tr.top) < 1)) {
+            const x = composerSide
+              ? (composerSide === 'right' ? Math.max(tr.left + 48, tr.right - 72) : Math.min(tr.right - 48, tr.left + 72))
+              : (tr.left + tr.width / 2);
+            return { el: trackedEl, x, top: tr.top, bottom: tr.bottom, dynamic: isDynamicAnchor, composerSide };
+          }
+          if (isDynamicAnchor) {
+            const next = resolveBubbleAnchorTarget(null, roleKey, vw, vh);
+            if (next && next.el) {
+              trackedEl = next.el;
+              composerSide = next.composerSide || '';
+              return next;
+            }
+          }
+          return lastTarget;
+        }
+        if (isDynamicAnchor) {
+          const next = resolveBubbleAnchorTarget(null, roleKey, vw, vh);
+          if (next) {
+            if (next.el) {
+              trackedEl = next.el;
+              composerSide = next.composerSide || '';
+            }
+            return next;
+          }
+        }
+        return lastTarget;
+      }
+
+      function scheduleReposition() {
+        if (disposed || rafSyncId) return;
+        if (typeof requestAnimationFrame === 'function') {
+          rafSyncId = requestAnimationFrame(() => {
+            rafSyncId = 0;
+            if (disposed || !b.isConnected) return;
+            const next = computeLiveTarget();
+            if (next) applyBubblePosition(next);
+          });
+        } else {
+          const next = computeLiveTarget();
+          if (next) applyBubblePosition(next);
+        }
+      }
+
+      function cleanup() {
+        if (disposed) return;
+        disposed = true;
+        if (hideTimer) clearTimeout(hideTimer);
+        if (rafSyncId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafSyncId);
+        if (settleRaf1 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(settleRaf1);
+        if (settleRaf2 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(settleRaf2);
+        try { window.removeEventListener('resize', scheduleReposition); } catch {}
+        try { window.removeEventListener('scroll', scheduleReposition, true); } catch {}
+        try { ro?.disconnect?.(); } catch {}
+        ro = null;
+        if (b.isConnected) b.remove();
+        if (activeBubbleCleanup === cleanup) activeBubbleCleanup = null;
+      }
+
+      activeBubbleCleanup = cleanup;
+      b.addEventListener('click', cleanup);
+
+      const vw0 = window.innerWidth || 1280;
+      const vh0 = window.innerHeight || 800;
+      const initialTarget = resolveBubbleAnchorTarget(anchor, roleKey, vw0, vh0);
+      trackedEl = initialTarget.el || null;
+      isDynamicAnchor = Boolean(initialTarget.dynamic);
+      composerSide = initialTarget.composerSide || '';
+      applyBubblePosition(initialTarget);
       b.style.visibility = '';
-      setTimeout(() => { if (b.isConnected) b.remove(); }, duration);
+
+      try { window.addEventListener('resize', scheduleReposition, { passive: true }); } catch {}
+      try { window.addEventListener('scroll', scheduleReposition, { capture: true, passive: true }); } catch {}
+      if (typeof ResizeObserver === 'function' && trackedEl) {
+        try {
+          ro = new ResizeObserver(scheduleReposition);
+          ro.observe(trackedEl);
+          const dockParent = trackedEl.closest?.('#' + ctx.dockId);
+          if (dockParent && dockParent !== trackedEl) ro.observe(dockParent);
+        } catch {}
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        settleRaf1 = requestAnimationFrame(() => {
+          settleRaf1 = 0;
+          scheduleReposition();
+          settleRaf2 = requestAnimationFrame(() => {
+            settleRaf2 = 0;
+            scheduleReposition();
+          });
+        });
+      }
+
+      hideTimer = setTimeout(cleanup, duration);
     }
 
     /** 释放高可见度彩色发光 SVG 爪印/星芒/晶棱星尘雨 */
@@ -5531,6 +5813,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         if (el) el.remove();
       }
       document.querySelectorAll('[data-gk-home-greeting-host]').forEach((n) => n.removeAttribute('data-gk-home-greeting-host'));
+      if (typeof activeBubbleCleanup === 'function') {
+        try { activeBubbleCleanup(); } catch {}
+        activeBubbleCleanup = null;
+      }
       document.querySelectorAll('.gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-parade-overlay, .gk-parade-banner').forEach((n) => n.remove());
       const box = document.getElementById('antigravity.agentSidePanelInputBox');
       if (box) {

@@ -26,6 +26,7 @@ import {
   resolveSpriteFile,
 } from '../src/activity-tracker.mjs';
 import { applyNativePatch, getNativePatchStatus, restoreNativePatch } from '../src/native-patcher.mjs';
+import { buildHostEasterEggsRuntimeSnippet } from '../src/cdp/host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet, translateHostText } from '../src/cdp/host-i18n-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from '../src/cdp/host-theme-runtime.mjs';
 import {
@@ -3131,4 +3132,366 @@ test('新版 transcript.jsonl 最终纯文本回复解析与底栏模型选择�
   assert.match(overlayScript, /resolveEffectiveDockActivity/);
   new vm.Script(overlayScript, { filename: 'gemineko-overlay-model-sync.js' });
 });
+
+test('主窗口与彩蛋字幕气泡全场景精准定位回归（右停靠 Dock / ask_question / 首页角色 / 防折行 / 星钻实时重测）', () => {
+  function createBubbleMockEnv({ vw = 1280, vh = 800 } = {}) {
+    const byId = new Map();
+    const selectors = new Map();
+    const bodyChildren = [];
+    const timers = [];
+    let nextTimerId = 1;
+
+    function makeClassList(initial = []) {
+      const set = new Set(initial);
+      return {
+        add(...cls) { cls.forEach((c) => c && set.add(c)); },
+        remove(...cls) { cls.forEach((c) => set.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return Boolean(force);
+        },
+        contains(c) { return set.has(c); },
+      };
+    }
+
+    function makeEl(tag, opts = {}) {
+      const props = new Map();
+      const attrs = new Map();
+      const children = [];
+      let rect = opts.rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      const el = {
+        tagName: String(tag || 'div').toUpperCase(),
+        id: opts.id || '',
+        className: opts.className || '',
+        classList: makeClassList((opts.className || '').split(/\s+/).filter(Boolean)),
+        dataset: {},
+        style: {
+          left: '',
+          top: '',
+          visibility: '',
+          setProperty(k, v) { props.set(k, String(v)); },
+          getPropertyValue(k) { return props.get(k) || ''; },
+          removeProperty(k) { props.delete(k); },
+        },
+        isConnected: opts.connected !== false,
+        parentElement: opts.parent || null,
+        children,
+        textContent: '',
+        innerHTML: '',
+        offsetWidth: opts.offsetWidth || 220,
+        offsetHeight: opts.offsetHeight || 40,
+        setRect(next) { rect = next; },
+        getBoundingClientRect() {
+          if (typeof opts.getRect === 'function') return opts.getRect(el);
+          return rect;
+        },
+        appendChild(child) {
+          child.parentElement = el;
+          child.isConnected = true;
+          children.push(child);
+          return child;
+        },
+        prepend(child) {
+          child.parentElement = el;
+          child.isConnected = true;
+          children.unshift(child);
+          return child;
+        },
+        remove() {
+          el.isConnected = false;
+          const idx = bodyChildren.indexOf(el);
+          if (idx >= 0) bodyChildren.splice(idx, 1);
+        },
+        querySelector(sel) { return opts.queryMap?.[sel] || null; },
+        querySelectorAll(sel) { return opts.queryAllMap?.[sel] || []; },
+        closest(sel) { return opts.closestMap?.[sel] || null; },
+        addEventListener() {},
+        removeEventListener() {},
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) || null; },
+        removeAttribute(k) { attrs.delete(k); },
+      };
+      return el;
+    }
+
+    const head = makeEl('head');
+    const body = makeEl('body');
+    body.appendChild = (child) => {
+      child.parentElement = body;
+      child.isConnected = true;
+      bodyChildren.push(child);
+      return child;
+    };
+    const docEl = makeEl('html');
+
+    let nextBubbleMeasure = null;
+    const doc = {
+      head,
+      body,
+      documentElement: docEl,
+      getElementById(id) { return byId.get(id) || null; },
+      querySelector(sel) { return selectors.get(sel) || null; },
+      querySelectorAll(sel) {
+        if (sel.includes('.gk-speech-bubble')) {
+          return bodyChildren.filter((c) => String(c.className).includes('gk-speech-bubble'));
+        }
+        if (sel.includes('.gk-egg-crystal-bubble')) {
+          return bodyChildren.filter((c) => String(c.className).includes('gk-egg-crystal-bubble'));
+        }
+        return selectors.get(sel) ? [selectors.get(sel)] : [];
+      },
+      createElement(tag) {
+        const created = makeEl(tag, {
+          connected: false,
+          getRect(self) {
+            if (typeof nextBubbleMeasure === 'function') return nextBubbleMeasure(self);
+            return { left: parseFloat(self.style.left) || 0, top: parseFloat(self.style.top) || 0, width: self.offsetWidth, height: self.offsetHeight, right: (parseFloat(self.style.left) || 0) + self.offsetWidth, bottom: (parseFloat(self.style.top) || 0) + self.offsetHeight };
+          },
+        });
+        return created;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    const win = {
+      innerWidth: vw,
+      innerHeight: vh,
+      document: doc,
+      localStorage: { getItem: () => null, setItem: () => {} },
+      matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+      fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve(null) }),
+      setTimeout(fn, ms) {
+        const id = nextTimerId++;
+        timers.push({ id, fn, ms: Number(ms) || 0, cleared: false });
+        return id;
+      },
+      clearTimeout(id) {
+        const t = timers.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+      setInterval: () => 0,
+      clearInterval() {},
+      requestAnimationFrame: null,
+      cancelAnimationFrame() {},
+    };
+
+    return {
+      win,
+      doc,
+      byId,
+      selectors,
+      bodyChildren,
+      makeEl,
+      setBubbleMeasure(fn) { nextBubbleMeasure = fn; },
+      runTimers(maxMs = Infinity) {
+        for (const t of [...timers]) {
+          if (!t.cleared && t.ms <= maxMs) {
+            t.cleared = true;
+            t.fn();
+          }
+        }
+      },
+    };
+  }
+
+  // 1. 测试主窗口 showSpeechBubble 全场景
+  const env = createBubbleMockEnv({ vw: 1280, vh: 800 });
+  const themeCode = buildHostThemeRuntimeSnippet() + '\ninitHostThemeSuite;';
+  const initHostThemeSuite = vm.runInNewContext(themeCode, {
+    window: env.win,
+    document: env.doc,
+    localStorage: env.win.localStorage,
+    getComputedStyle: env.win.getComputedStyle,
+    fetch: env.win.fetch,
+    setTimeout: env.win.setTimeout,
+    clearTimeout: env.win.clearTimeout,
+    setInterval: env.win.setInterval,
+    clearInterval: env.win.clearInterval,
+    console,
+    MutationObserver: class { observe() {} disconnect() {} },
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    encodeURIComponent,
+    URL,
+  });
+
+  const suite = initHostThemeSuite({
+    server: 'http://127.0.0.1:19876',
+    token: 'tok',
+    dockId: 'gemineko-cdp-composer-dock',
+    initialConfig: { enabled: true },
+    getActivity: () => ({ role: 'neon', active: false }),
+  });
+
+  // 场景 1：Dock 右停靠（is-right），猫本体在 [1120, 1220]，气泡与箭头必须对准猫头中心 1170（而非 Dock 左侧 900+110）
+  const catRight = env.makeEl('div', {
+    className: 'gk-dock-cat',
+    rect: { left: 1120, top: 640, right: 1220, bottom: 740, width: 100, height: 100 },
+  });
+  const dockRight = env.makeEl('div', {
+    id: 'gemineko-cdp-composer-dock',
+    className: 'is-right',
+    rect: { left: 900, top: 640, right: 1220, bottom: 740, width: 320, height: 100 },
+    queryMap: { '.gk-dock-cat': catRight },
+  });
+  env.byId.set('gemineko-cdp-composer-dock', dockRight);
+
+  suite.showSpeechBubble('右停靠测试字幕', 3000, { role: 'neon' });
+  let bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.ok(bubble, '应渲染字幕气泡');
+  // 宽 220，右边缘安全留白 12 -> left = 1280 - 220 - 12 = 1048；猫中心 1170 -> tailX = 1170 - 1048 = 122
+  assert.equal(bubble.style.left, '1048px');
+  assert.equal(bubble.style.top, '588px'); // 640 - 40 - 12
+  assert.equal(bubble.style.getPropertyValue('--gk-tail-x'), '122px');
+  assert.equal(bubble.classList.contains('is-below'), false);
+
+  // 场景 2：靠右二次折行防砸穿（left=0 测高 38，移到右侧后重测变高 66 -> top 必须按 66 重新上移）
+  env.setBubbleMeasure((self) => {
+    const l = parseFloat(self.style.left) || 0;
+    const h = l > 500 ? 66 : 38;
+    return { left: l, top: parseFloat(self.style.top) || 0, width: 220, height: h, right: l + 220, bottom: (parseFloat(self.style.top) || 0) + h };
+  });
+  suite.showSpeechBubble('靠右长字幕防折行校验', 3000, { role: 'hydrogen' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.style.top, '562px', '二次折行变高后 top 应同步上移至 640 - 66 - 12 = 562px');
+  env.setBubbleMeasure(null);
+
+  // 场景 3：ask_question 舞台激活导致 Dock 隐藏 -> 自动锚定思考小猫 .gk-ask-ponder-img，不掉到底部
+  dockRight.classList.add('is-hidden');
+  const ponderCat = env.makeEl('img', {
+    className: 'gk-ask-ponder-img',
+    rect: { left: 320, top: 410, right: 400, bottom: 490, width: 80, height: 80 },
+  });
+  const askStage = env.makeEl('div', {
+    rect: { left: 300, top: 380, right: 900, bottom: 520, width: 600, height: 140 },
+    queryMap: { '.gk-ask-ponder-img': ponderCat },
+  });
+  env.selectors.set('[data-gk-ask-stage="1"]', askStage);
+  suite.showSpeechBubble('主人选哪个方案喵？', 3000, { role: 'claude' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  // ponderCat 中心 360 -> left = 360 - 110 = 250，top = 410 - 40 - 12 = 358
+  assert.equal(bubble.style.left, '250px');
+  assert.equal(bubble.style.top, '358px');
+  assert.equal(bubble.style.getPropertyValue('--gk-tail-x'), '110px');
+
+  // 场景 4：首页舞台激活且 Dock 隐藏 -> 精准锚定对应角色（claude）按钮正上方
+  env.selectors.delete('[data-gk-ask-stage="1"]');
+  const claudeActor = env.makeEl('button', {
+    className: 'gk-home-actor',
+    rect: { left: 740, top: 470, right: 820, bottom: 560, width: 80, height: 90 },
+  });
+  const homeStage = env.makeEl('div', {
+    id: 'gemineko-home-stage',
+    rect: { left: 340, top: 440, right: 980, bottom: 580, width: 640, height: 140 },
+    queryMap: { '.gk-home-actor[data-home-role="claude"]': claudeActor },
+  });
+  env.byId.set('gemineko-home-stage', homeStage);
+  suite.showSpeechBubble('优雅审查就位喵', 3000, { role: 'claude' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.style.left, '670px'); // 780 - 110
+  assert.equal(bubble.style.top, '418px');  // 470 - 40 - 12
+
+  // 场景 5：Dock 处于未定位 (0,0) 时被过滤，且锚点贴近顶部菜单栏（top = 34）时自动翻转 is-below 避开标题栏
+  env.byId.delete('gemineko-home-stage');
+  const topAnchor = env.makeEl('div', {
+    rect: { left: 500, top: 34, right: 560, bottom: 70, width: 60, height: 36 },
+  });
+  suite.showSpeechBubble('贴顶自动下翻测试', 3000, { el: topAnchor, role: 'neon' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.classList.contains('is-below'), true, '顶部空间不足 44px 时应翻转至下方');
+  assert.equal(bubble.style.top, '82px', '应在锚点底部 70 + 12 = 82px 处弹出');
+
+  suite.unmount();
+
+  // 2. 测试首页星钻 10 连击「晶中梦呓」气泡 480ms 后实时重测 .gk-he-stage 与切页取消
+  const eggEnv = createBubbleMockEnv({ vw: 1280, vh: 800 });
+  const eggCode = buildHostEasterEggsRuntimeSnippet() + '\ninitHostEasterEggs;';
+  const initHostEasterEggs = vm.runInNewContext(eggCode, {
+    window: eggEnv.win,
+    document: eggEnv.doc,
+    localStorage: eggEnv.win.localStorage,
+    getComputedStyle: eggEnv.win.getComputedStyle,
+    fetch: eggEnv.win.fetch,
+    setTimeout: eggEnv.win.setTimeout,
+    clearTimeout: eggEnv.win.clearTimeout,
+    setInterval: eggEnv.win.setInterval,
+    clearInterval: eggEnv.win.clearInterval,
+    console,
+    MutationObserver: class { observe() {} disconnect() {} },
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    encodeURIComponent,
+  });
+
+  const eggApi = initHostEasterEggs({
+    server: 'http://127.0.0.1:19876',
+    token: 'tok',
+    dockId: 'gemineko-cdp-composer-dock',
+    initialConfig: { enabled: true, focusMode: false, easterEggs: { soundEnabled: false, unlocked: [] } },
+    showSpeechBubble: () => {},
+    spawnStardust: () => {},
+  });
+
+  const gemStage = eggEnv.makeEl('div', {
+    className: 'gk-he-stage',
+    rect: { left: 540, top: 220, right: 740, bottom: 420, width: 200, height: 200 },
+  });
+  const emblem = eggEnv.makeEl('div', {
+    id: 'gemineko-home-emblem',
+    rect: { left: 540, top: 220, right: 740, bottom: 420, width: 200, height: 200 },
+    queryMap: { '.gk-he-stage': gemStage },
+  });
+  eggEnv.byId.set('gemineko-home-emblem', emblem);
+
+  // 连续轻戳 10 下触发晶中梦呓
+  for (let i = 0; i < 10; i++) {
+    eggApi.onHomeEmblemTap({ el: emblem, x: 640, y: 320 });
+  }
+  // 在 480ms 延迟内模拟侧栏展开导致星钻右移至 [680, 880] 且上移至 top=180
+  gemStage.setRect({ left: 680, top: 180, right: 880, bottom: 380, width: 200, height: 200 });
+  eggEnv.runTimers(500);
+
+  const crystalBubble = eggEnv.bodyChildren.find((n) => String(n.className).includes('gk-egg-crystal-bubble'));
+  assert.ok(crystalBubble, '480ms 后应弹出晶中梦呓气泡');
+  // 新中心 780，宽 220 -> left = 780 - 110 = 670；top = 180 - 40 - 12 = 128
+  assert.equal(crystalBubble.style.left, '670px', '应按 480ms 后重测的最新星钻位置居中');
+  assert.equal(crystalBubble.style.top, '128px', '应紧贴最新星钻尖顶上方');
+  assert.equal(crystalBubble.style.getPropertyValue('--gk-tail-x'), '110px');
+
+  // 跑完 6800ms 冷却后，再触发一次但在 480ms 前模拟切离首页（emblem 断开）-> 绝不弹孤儿气泡
+  eggEnv.runTimers(8000);
+  for (let i = 0; i < 10; i++) {
+    eggApi.onHomeEmblemTap({ el: emblem, x: 780, y: 280 });
+  }
+  emblem.isConnected = false;
+  eggEnv.byId.delete('gemineko-home-emblem');
+  eggEnv.runTimers(500);
+  const orphanBubble = eggEnv.bodyChildren.find((n) => String(n.className).includes('gk-egg-crystal-bubble'));
+  assert.equal(orphanBubble, undefined, '切离首页后不应弹出孤儿晶中梦呓气泡');
+
+  eggApi.unmount();
+});
+
 

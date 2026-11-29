@@ -664,6 +664,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     dock = document.createElement('div');
     dock.id = DOCK_ID;
+    dock.classList.add('is-hidden');
     if (collapsed) dock.classList.add('is-collapsed');
 
     dock.innerHTML = \`
@@ -837,13 +838,13 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       return;
     }
 
-    dock.classList.remove('is-hidden');
     if (measuredW > 20 && measuredH > 20) {
       lastDockW = measuredW;
       lastDockH = measuredH;
     }
     if (dock.style.left !== left + 'px') dock.style.left = left + 'px';
     if (dock.style.top !== top + 'px') dock.style.top = top + 'px';
+    dock.classList.remove('is-hidden');
   }
 
   function actionClassFor(action) {

@@ -811,6 +811,7 @@ body.gn-poked .gn-sprite-img {
   pointer-events: none;
   padding: 6px 12px;
   border-radius: 999px;
+  width: max-content;
   max-width: calc(100vw - 20px);
   box-sizing: border-box;
   background: linear-gradient(135deg, rgba(49, 46, 129, 0.94), rgba(109, 40, 217, 0.94));

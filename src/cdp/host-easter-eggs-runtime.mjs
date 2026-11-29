@@ -22,7 +22,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
   return `
   function initHostEasterEggs(ctx) {
     const STYLE_ID = 'gemineko-host-eggs-style-v1';
-    const STYLE_VERSION = '0.8.2-bubble-fix';
+    const STYLE_VERSION = '0.8.3-bubble-lock';
     const TOAST_ID = 'gemineko-egg-unlock-toast';
     const OVERLAY_CLASS = 'gk-egg-temp-fx';
     const CATALOG = ${catalogJson};
@@ -51,6 +51,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
     const outlineFlipHistory = [];
     let spinoTimer = null;
     let maodieTimer = null;
+    let activeCrystalBubbleCleanup = null;
 
     const FORTUNE_QUOTES = [
       '上上签：今日代码零报错，南北绿豆浆管饱 🫛',
@@ -280,6 +281,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   position: fixed;
   z-index: 2147483646;
   pointer-events: none;
+  box-sizing: border-box;
+  width: max-content;
   min-width: 196px;
   max-width: min(300px, calc(100vw - 24px));
   padding: 10px 14px 11px;
@@ -288,15 +291,16 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   background: linear-gradient(145deg, rgba(19, 24, 52, 0.94), rgba(49, 28, 78, 0.92));
   color: #f5f3ff;
   opacity: 1;
+  word-break: break-word;
+  overflow-wrap: anywhere;
   box-shadow: 0 16px 38px rgba(59, 130, 246, 0.42), 0 0 24px rgba(167, 139, 250, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   backdrop-filter: blur(14px);
-  transform: translate(-50%, -100%);
   animation: gkCrystalBubbleIn 0.36s cubic-bezier(.22,1.3,.36,1) forwards;
 }
 .gk-egg-crystal-bubble::after {
   content: '';
   position: absolute;
-  left: 50%;
+  left: var(--gk-tail-x, 50%);
   bottom: -7px;
   width: 12px;
   height: 12px;
@@ -304,6 +308,14 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   border-right: 1.5px solid rgba(167, 139, 250, 0.72);
   border-bottom: 1.5px solid rgba(167, 139, 250, 0.72);
   transform: translateX(-50%) rotate(45deg);
+}
+.gk-egg-crystal-bubble.is-below::after {
+  bottom: auto;
+  top: -7px;
+  border-right: none;
+  border-bottom: none;
+  border-left: 1.5px solid rgba(167, 139, 250, 0.72);
+  border-top: 1.5px solid rgba(167, 139, 250, 0.72);
 }
 .gk-egg-crystal-ch {
   font-size: calc(10px * var(--gk-host-font-scale, 1)) !important;
@@ -331,8 +343,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   animation: gkCrystalCharIn 0.28s ease forwards;
 }
 @keyframes gkCrystalBubbleIn {
-  0% { opacity: 0; transform: translate(-50%, calc(-100% + 14px)) scale(0.84); }
-  100% { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+  0% { opacity: 0; transform: translateY(10px) scale(0.88); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes gkCrystalCharIn {
   to { opacity: 1; transform: translateY(0); }
@@ -786,8 +798,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         .catch(() => {});
     }
 
-    function spawnFloatingMsg(x, y, text, role = 'neon') {
-      ctx.showSpeechBubble?.(text, 2800, { x, y, role });
+    function spawnFloatingMsg(x, y, text, role = 'neon', el = null) {
+      ctx.showSpeechBubble?.(text, 2800, { el, x, y, role });
     }
 
     function restoreDockSpinosaurus() {
@@ -838,8 +850,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     function runDockSpinosaurus(anchor) {
       ensureStyle();
       const dock = document.getElementById(ctx.dockId);
-      const r = dock ? dock.getBoundingClientRect() : { left: 80, top: window.innerHeight - 130, width: 200 };
-      const x = anchor?.x || r.left + 52;
+      const catEl = dock && !dock.classList.contains('is-hidden') ? (dock.querySelector('.gk-dock-cat') || dock) : null;
+      const rawR = catEl ? catEl.getBoundingClientRect() : null;
+      const r = rawR && rawR.width > 12 && rawR.height > 12 ? rawR : { left: 80, top: window.innerHeight - 130, width: 100 };
+      const x = anchor?.x || r.left + r.width / 2;
       const y = anchor?.y || r.top;
 
       if (dock) {
@@ -960,6 +974,18 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       });
     }
 
+    function resolveCrystalStageTarget(preferredEl = null) {
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const emblem = (preferredEl && preferredEl.isConnected ? preferredEl : null) || document.getElementById('gemineko-home-emblem');
+      if (!emblem || !emblem.isConnected || emblem.classList?.contains('is-hidden')) return null;
+      const stageEl = emblem.querySelector?.('.gk-he-stage') || emblem;
+      const rect = stageEl.getBoundingClientRect ? stageEl.getBoundingClientRect() : null;
+      if (!rect || rect.width <= 16 || rect.height <= 16) return null;
+      if (rect.right <= 2 || rect.left >= vw - 2 || rect.bottom <= 2 || rect.top >= vh - 2) return null;
+      return { emblem, stageEl, rect };
+    }
+
     function runEmblemCrystalRescue(anchor = {}) {
       ensureStyle();
       const ch = activeCrystalStory || {
@@ -970,13 +996,18 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         voiceAudio: 'crystal-ch1-help.mp3',
         voiceAudios: ['crystal-ch1-help.mp3', 'crystal-ch1-sleep-pout.mp3'],
       };
-      const emblem = (anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem');
-      const er = emblem ? emblem.getBoundingClientRect() : null;
-      const cx = Math.max(120, Math.min(window.innerWidth - 120, Math.round(er ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2))));
-      const cy = Math.max(130, Math.min(window.innerHeight - 120, Math.round(er ? er.top + 14 : (anchor?.y || window.innerHeight * 0.34))));
-      const coreCy = er ? er.top + er.height / 2 : (cy + 40);
+      const initTarget = resolveCrystalStageTarget(anchor?.el || null);
+      const emblem = initTarget?.emblem || ((anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem'));
+      const er = initTarget?.rect || (emblem ? emblem.getBoundingClientRect() : null);
+      const hasValidEr = Boolean(er && er.width > 16 && er.height > 16);
+      const cx = Math.max(80, Math.min((window.innerWidth || 1280) - 80, Math.round(hasValidEr ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2))));
+      const coreCy = Math.round(hasValidEr ? er.top + er.height / 2 : (anchor?.y || window.innerHeight * 0.36));
 
       crystalRescuing = true;
+      if (typeof activeCrystalBubbleCleanup === 'function') {
+        try { activeCrystalBubbleCleanup(); } catch {}
+        activeCrystalBubbleCleanup = null;
+      }
       document.querySelectorAll('.gk-egg-crystal-bubble').forEach((n) => n.remove());
 
       // 第一拍：水晶轻颤 + 宏大 5 重液态光学共鸣水波纹荡遍全屏
@@ -990,13 +1021,22 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       spawnCrystalSparks(cx, coreCy, 10);
       playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.90, fallbackSfx: 'crystal-rattle' });
 
-      // 第二拍（480ms 后）：柔和气泡与逐字梦呓「主人，喵喵在睡觉呀」+ 原版哈基米双变体困倦语音随机播放
+      // 第二拍（480ms 后）：实时重测星钻实体坐标，柔和气泡与逐字梦呓「主人，喵喵在睡觉呀」+ 双变体困倦语音随机播放
       setManagedTimeout(() => {
         if (stopped) return;
+        const liveTarget = resolveCrystalStageTarget(emblem);
+        const isReplayFallback = !emblem && Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y);
+        if (!liveTarget && !isReplayFallback) {
+          // 480ms 内用户已切离首页，不再弹出孤儿气泡
+          crystalRescuing = false;
+          return;
+        }
+
         const bubble = document.createElement('div');
         bubble.className = 'gk-egg-crystal-bubble ' + OVERLAY_CLASS;
-        bubble.style.left = cx + 'px';
-        bubble.style.top = Math.max(96, cy - 10) + 'px';
+        bubble.style.visibility = 'hidden';
+        bubble.style.left = '0px';
+        bubble.style.top = '0px';
 
         const header = document.createElement('div');
         header.className = 'gk-egg-crystal-ch';
@@ -1017,7 +1057,102 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         bubble.appendChild(lineEl);
         document.body?.appendChild(bubble);
 
-        spawnCrystalSparks(cx, cy + 20, 12);
+        let bubbleDisposed = false;
+        let syncRaf = 0;
+
+        function positionCrystalBubble() {
+          if (bubbleDisposed || !bubble.isConnected) return false;
+          const vw = window.innerWidth || 1280;
+          const vh = window.innerHeight || 800;
+          const padX = 12;
+          const topSafe = 44;
+          const bottomSafe = 14;
+          const gap = 12;
+
+          const curTarget = resolveCrystalStageTarget(emblem);
+          if (!curTarget && !isReplayFallback) {
+            cleanupCrystalBubble();
+            return false;
+          }
+          const tr = curTarget
+            ? curTarget.rect
+            : { left: (anchor?.x || vw / 2) - 40, right: (anchor?.x || vw / 2) + 40, top: (anchor?.y || vh * 0.36) - 40, bottom: (anchor?.y || vh * 0.36) + 40, width: 80, height: 80 };
+
+          bubble.style.left = '0px';
+          bubble.style.top = '0px';
+          const r1 = bubble.getBoundingClientRect ? bubble.getBoundingClientRect() : null;
+          let bw = Math.ceil((r1 && r1.width) || bubble.offsetWidth || 210);
+          let bh = Math.ceil((r1 && r1.height) || bubble.offsetHeight || 62);
+          bw = Math.min(Math.max(120, bw), Math.max(120, vw - padX * 2));
+
+          const targetCx = Math.max(padX, Math.min(vw - padX, tr.left + tr.width / 2));
+          let left = Math.max(padX, Math.min(Math.max(padX, vw - bw - padX), Math.round(targetCx - bw / 2)));
+          bubble.style.left = left + 'px';
+
+          const r2 = bubble.getBoundingClientRect ? bubble.getBoundingClientRect() : null;
+          const finalW = Math.ceil((r2 && r2.width) || bubble.offsetWidth || bw);
+          const finalH = Math.ceil((r2 && r2.height) || bubble.offsetHeight || bh);
+          if (finalW !== bw || left + finalW > vw - padX) {
+            left = Math.max(padX, Math.min(Math.max(padX, vw - finalW - padX), Math.round(targetCx - finalW / 2)));
+            bubble.style.left = left + 'px';
+          }
+
+          let top = Math.round(tr.top - finalH - gap);
+          let placeBelow = false;
+          if (top < topSafe) {
+            const belowTop = Math.round(tr.bottom + gap + 2);
+            if (belowTop + finalH <= vh - bottomSafe || (vh - belowTop) >= (tr.top - topSafe)) {
+              top = Math.max(topSafe, Math.min(Math.max(topSafe, vh - finalH - bottomSafe), belowTop));
+              placeBelow = true;
+            } else {
+              top = Math.max(topSafe, Math.min(Math.max(topSafe, vh - finalH - bottomSafe), top));
+            }
+          } else if (top + finalH > vh - bottomSafe) {
+            top = Math.max(topSafe, vh - finalH - bottomSafe);
+          }
+
+          bubble.classList.toggle('is-below', placeBelow);
+          const tailX = Math.max(18, Math.min(Math.max(18, finalW - 18), Math.round(targetCx - left)));
+          bubble.style.top = top + 'px';
+          bubble.style.setProperty('--gk-tail-x', tailX + 'px');
+          return true;
+        }
+
+        function onViewportMove() {
+          if (bubbleDisposed || syncRaf) return;
+          if (typeof requestAnimationFrame === 'function') {
+            syncRaf = requestAnimationFrame(() => {
+              syncRaf = 0;
+              positionCrystalBubble();
+            });
+          } else {
+            positionCrystalBubble();
+          }
+        }
+
+        function cleanupCrystalBubble() {
+          if (bubbleDisposed) return;
+          bubbleDisposed = true;
+          if (syncRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(syncRaf);
+          try { window.removeEventListener('resize', onViewportMove); } catch {}
+          try { window.removeEventListener('scroll', onViewportMove, true); } catch {}
+          if (bubble.isConnected) bubble.remove();
+          if (activeCrystalBubbleCleanup === cleanupCrystalBubble) activeCrystalBubbleCleanup = null;
+        }
+
+        activeCrystalBubbleCleanup = cleanupCrystalBubble;
+        if (positionCrystalBubble()) {
+          bubble.style.visibility = '';
+          try { window.addEventListener('resize', onViewportMove, { passive: true }); } catch {}
+          try { window.addEventListener('scroll', onViewportMove, { capture: true, passive: true }); } catch {}
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => { if (!bubbleDisposed) positionCrystalBubble(); });
+          }
+        }
+
+        const sparkCx = liveTarget ? Math.round(liveTarget.rect.left + liveTarget.rect.width / 2) : cx;
+        const sparkCy = liveTarget ? Math.round(liveTarget.rect.top + liveTarget.rect.height / 2) : coreCy;
+        spawnCrystalSparks(sparkCx, sparkCy, 12);
         const voicePool = Array.isArray(ch.voiceAudios) && ch.voiceAudios.length > 0
           ? ch.voiceAudios.filter(Boolean)
           : [ch.voiceAudio || 'crystal-ch1-help.mp3'];
@@ -1026,7 +1161,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         unlockEgg('emblem-crystal-rescue');
 
         setManagedTimeout(() => {
-          if (bubble.isConnected) bubble.remove();
+          cleanupCrystalBubble();
           crystalRescuing = false;
         }, 6800);
       }, 480);
@@ -1043,10 +1178,12 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       }
       crystalLastTapAt = now;
 
-      const emblem = (anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem');
-      const er = emblem ? emblem.getBoundingClientRect() : null;
-      const centerX = er ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2);
-      const centerY = er ? er.top + er.height / 2 : (anchor?.y || window.innerHeight * 0.36);
+      const target = resolveCrystalStageTarget(anchor?.el || null);
+      const emblem = target?.emblem || ((anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem'));
+      const er = target?.rect || (emblem ? emblem.getBoundingClientRect() : null);
+      const hasValidEr = Boolean(er && er.width > 16 && er.height > 16);
+      const centerX = hasValidEr ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2);
+      const centerY = hasValidEr ? er.top + er.height / 2 : (anchor?.y || window.innerHeight * 0.36);
 
       // 即使在彩蛋播报冷却期内，轻戳星钻也始终回应全屏液态光学水面涟漪
       if (crystalRescuing) {
@@ -1085,9 +1222,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         setManagedTimeout(() => stage.classList.remove('gk-egg-mambo-dance'), 3300);
       }
       const sr = stage ? stage.getBoundingClientRect() : null;
-      const sx = sr ? sr.left + sr.width / 2 : window.innerWidth / 2;
-      const sy = sr ? sr.top : window.innerHeight * 0.55;
-      spawnFloatingMsg(sx, sy, '🎵 曼波~ 哈基米曼波~ 阿西嘎！（全员合唱模式开启）', 'hydrogen');
+      const hasStage = Boolean(sr && sr.width > 12 && sr.height > 12);
+      const sx = hasStage ? sr.left + sr.width / 2 : window.innerWidth / 2;
+      const sy = hasStage ? sr.top : window.innerHeight * 0.55;
+      spawnFloatingMsg(sx, sy, '🎵 曼波~ 哈基米曼波~ 阿西嘎！（全员合唱模式开启）', 'hydrogen', hasStage ? stage : null);
       ctx.spawnStardust?.(sx, sy, 22, 'confetti', 'hydrogen');
       playRoleEggVoice('stage-mambo-choir', 'egg-mambo-choir.mp3', { volume: 0.88, fallbackSfx: 'mambo-choir' });
       unlockEgg('stage-mambo-choir');
@@ -1103,7 +1241,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         btn.classList.add('gk-egg-note-lit');
         setManagedTimeout(() => btn.classList.remove('gk-egg-note-lit'), 700);
       }
-      spawnFloatingMsg(clientX, clientY, \`\${note} \${String(roleId || 'neon').toUpperCase()} 入列曼波合唱团\`, roleId || 'neon');
+      spawnFloatingMsg(clientX, clientY, \`\${note} \${String(roleId || 'neon').toUpperCase()} 入列曼波合唱团\`, roleId || 'neon', btn || null);
       const now = Date.now();
       mamboHits = mamboHits.filter((it) => now - it.ts <= 6000);
       mamboHits.push({ role: roleId, ts: now });
@@ -1142,7 +1280,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           restoreWatermarkMaodie();
         }, 3400);
         const wr = wm.getBoundingClientRect();
-        spawnFloatingMsg(wr.left + wr.width / 2, wr.top, '阁下也是来挑战博古架的？哈气预警！😾', 'claude');
+        const hasWm = wr && wr.width > 12 && wr.height > 12;
+        spawnFloatingMsg(hasWm ? wr.left + wr.width / 2 : null, hasWm ? wr.top : null, '阁下也是来挑战博古架的？哈气预警！😾', 'claude', hasWm ? wm : null);
       } else {
         const card = document.createElement('div');
         card.className = 'gk-egg-maodie-card ' + OVERLAY_CLASS;
@@ -1152,7 +1291,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         \`;
         document.body?.appendChild(card);
         setManagedTimeout(() => { if (card.isConnected) card.remove(); }, 3400);
-        spawnFloatingMsg(window.innerWidth - 130, window.innerHeight - 235, '阁下也是来挑战博古架的？哈气预警！😾', 'claude');
+        spawnFloatingMsg(window.innerWidth - 130, window.innerHeight - 235, '阁下也是来挑战博古架的？哈气预警！😾', 'claude', card);
       }
       playRoleEggVoice('watermark-maodie', 'egg-maodie-boss.mp3', { volume: 0.9, fallbackSfx: 'maodie' });
       unlockEgg('watermark-maodie');
@@ -1161,7 +1300,9 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     function runOutlineLiquidCat() {
       ensureStyle();
       const fab = document.getElementById('gemineko-paw-outline-fab');
-      const fr = fab ? fab.getBoundingClientRect() : { left: window.innerWidth - 52, top: window.innerHeight * 0.48, width: 38 };
+      const rawFr = fab && fab.isConnected ? fab.getBoundingClientRect() : null;
+      const hasFab = Boolean(rawFr && rawFr.width > 8 && rawFr.height > 8);
+      const fr = hasFab ? rawFr : { left: window.innerWidth - 52, top: window.innerHeight * 0.48, width: 38 };
       if (fab) {
         fab.classList.remove('gk-egg-liquid-stretch');
         void fab.offsetWidth;
@@ -1179,7 +1320,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           setManagedTimeout(() => { if (paw.isConnected) paw.remove(); }, 1550);
         }, i * 70);
       }
-      spawnFloatingMsg(fr.left, fr.top, '别拽啦！哈基米已经流成一滩液体猫了喵💧', 'neon');
+      spawnFloatingMsg(hasFab ? fr.left : null, hasFab ? fr.top : null, '别拽啦！哈基米已经流成一滩液体猫了喵💧', 'neon', hasFab ? fab : null);
       playRoleEggVoice('outline-liquid-cat', 'egg-liquid-cat.mp3', { volume: 0.88, fallbackSfx: 'boing' });
       unlockEgg('outline-liquid-cat');
     }
@@ -1211,7 +1352,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           if (step > totalSteps) {
             clearManagedInterval(iv);
             const br = bubble.getBoundingClientRect();
-            spawnFloatingMsg(br.left + br.width / 2, br.top, \`🐾 哈基米抓阄就选「\${letters[finalIdx]}」啦！（仅供参考不代点）\`, 'carbon');
+            spawnFloatingMsg(br.left + br.width / 2, br.top, \`🐾 哈基米抓阄就选「\${letters[finalIdx]}」啦！（仅供参考不代点）\`, 'carbon', bubble);
             playRoleEggVoice('ask-claw-lottery', 'egg-claw-lottery.mp3', { volume: 0.88, fallbackSfx: 'lottery-win' });
             setManagedTimeout(() => optEls.forEach((n) => n.classList.remove('gk-egg-lottery-pick')), 3500);
           }
@@ -1255,7 +1396,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
       if (targetBar) {
         const br = targetBar.getBoundingClientRect();
-        spawnFloatingMsg(br.left + 80, br.top, '🐾 哈基米正在踩奶质检代码…', 'claude');
+        const hasBar = br && br.width > 12 && br.height > 8;
+        spawnFloatingMsg(hasBar ? br.left + 80 : null, hasBar ? br.top : null, '🐾 哈基米正在踩奶质检代码…', 'claude', hasBar ? targetBar : null);
         targetBar.querySelectorAll('.gk-egg-code-stamp').forEach((s) => s.remove());
         setManagedTimeout(() => {
           if (!targetBar.isConnected) return;
@@ -1573,6 +1715,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     function unmount() {
       stopped = true;
       crystalRescuing = false;
+      if (typeof activeCrystalBubbleCleanup === 'function') {
+        try { activeCrystalBubbleCleanup(); } catch {}
+        activeCrystalBubbleCleanup = null;
+      }
       for (const a of activeAudios) {
         try { a.pause(); a.src = ''; } catch {}
       }
