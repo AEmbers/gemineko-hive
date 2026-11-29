@@ -1915,6 +1915,9 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   const cdpFull = buildCdpOverlayScript('http://127.0.0.1:19876', '', { sideToken: 'tk' });
   assert.match(cdpFull, /initHostStartupEngine/);
   assert.match(cdpFull, /data-act="replay-startup"/);
+  const wsSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'theme', 'theme-workshop.js'), 'utf8');
+  assert.match(wsSrc, /actBtn\.getAttribute\('data-style'\)/);
+  assert.match(wsSrc, /actBtn\.getAttribute\('data-role'\)/);
 
   // 3. 合成含第三方补丁（汉化 + agy-meme）的模拟 app.asar 并验证无损叠加/剥离与既有 .bak 保护
   const tmpResDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-asar-test-'));

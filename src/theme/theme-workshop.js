@@ -1414,8 +1414,8 @@ export function createThemeWorkshopController(deps) {
           }).catch(() => showWorkshopToast('重播请求失败', true));
         }
         else if (act === 'preview-startup-style') {
-          const style = el.getAttribute('data-style') === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
-          void savePatch({ startup: { ...(state.config?.startup || {}), style } }).then(() =>
+          const style = actBtn.getAttribute('data-style') === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
+          void savePatch({ startup: { ...(c.startup || {}), style } }).then(() =>
             deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style }) }),
           ).then((r) => {
             showWorkshopToast(
@@ -1427,7 +1427,7 @@ export function createThemeWorkshopController(deps) {
           }).catch(() => showWorkshopToast('试播请求失败', true));
         }
         else if (act === 'preview-startup-role') {
-          const role = String(el.getAttribute('data-role') || 'neon');
+          const role = String(actBtn.getAttribute('data-role') || 'neon');
           void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'role-awakening', role }) }).then((r) => {
             showWorkshopToast(r?.replayed ? `⚡ 正在试播 ${role.toUpperCase()} 专属变身大招！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
           }).catch(() => showWorkshopToast('角色大招试播失败', true));
