@@ -810,15 +810,30 @@ export function buildHostStartupRuntimeSnippet() {
         };
       });
 
+      // 外围 6 组极淡宇宙伴星小星座（拉远后整片 2K 天穹都是连绵不绝的活星图，彻底消除四周空旷感）
+      const outerClusters = [
+        [[-1.18, -0.58], [-1.02, -0.66], [-0.88, -0.54], [-0.94, -0.36], [-1.14, -0.40]],
+        [[0.92, -0.62], [1.10, -0.54], [1.22, -0.38], [1.05, -0.32], [0.88, -0.44]],
+        [[-1.24, 0.24], [-1.06, 0.16], [-0.92, 0.34], [-1.08, 0.52], [-1.26, 0.44]],
+        [[0.96, 0.22], [1.14, 0.14], [1.28, 0.32], [1.12, 0.48], [0.94, 0.40]],
+        [[-0.64, -0.82], [-0.46, -0.88], [-0.30, -0.76], [-0.48, -0.68]],
+        [[0.46, 0.78], [0.68, 0.84], [0.86, 0.72], [0.66, 0.66]],
+      ];
+
+      // 预计算每颗星到星晶匣中心的归一化径向距离（用于 3.45s 径向星潮共振波！）
+      const starGemDist = mapStars.map((s) =>
+        Math.hypot(s[0] - SISTER_GEM_ANCHOR.cx, s[1] - SISTER_GEM_ANCHOR.cy),
+      );
+
       // 把拓扑 tNorm ∈ [0, 1] 精确映射到物理秒数：
-      // ear 组 (tNorm <= 0.28) 分布在 [0.14s, earHoldSec - 0.08s]，
-      // 其余全身 (0.28 < tNorm <= 1.0) 分布在 [earHoldSec - 0.02s, tPullEnd - 0.08s]
+      // ear 组 (tNorm <= 0.27) 分布在 [0.12s, earHoldSec - 0.06s]，
+      // 其余全身 234 颗星 (0.27 < tNorm <= 1.0) 如瀑布般在 [earHoldSec - 0.02s, tPullEnd - 0.08s] 连锁点亮！
       const starTimes = mapStars.map((s) => {
         const tn = s[3];
-        if (tn <= 0.28) {
-          return 0.14 + (tn / 0.28) * Math.max(0.35, earHoldSec - 0.22);
+        if (tn <= 0.27) {
+          return 0.12 + (tn / 0.27) * Math.max(0.35, earHoldSec - 0.18);
         }
-        return (earHoldSec - 0.02) + ((tn - 0.28) / 0.72) * Math.max(0.55, pullDurSec - 0.06);
+        return (earHoldSec - 0.02) + ((tn - 0.27) / 0.73) * Math.max(0.55, pullDurSec - 0.06);
       });
 
       // 预计算触发轻柔星鸣的精选主星索引（仅猫耳阶段前 6 颗星，清脆不刷屏）
@@ -829,20 +844,37 @@ export function buildHostStartupRuntimeSnippet() {
       const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
       const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
-      // 绘制一颗真正刀锋锐利的光学衍射矢量恒星（绝非扁平圆饼）
-      const drawOpticalStar = (px, py, tier, birthAge, pulseBoost, alphaMul, sec) => {
-        if (alphaMul <= 0.01) return;
-        const pop = birthAge < 0.24 ? (1 + 0.55 * Math.sin((birthAge / 0.24) * Math.PI)) : 1;
+      // 绘制一颗真正刀锋锐利的 4 级星等光学衍射矢量恒星（主次分明、绝非刺猬或扁平圆饼）
+      const drawOpticalStar = (px, py, tier, birthAge, localPulse, alphaMul, sec) => {
+        if (alphaMul <= 0.012) return;
+        // 4 等星走超轻量钻石微核快路径，保证 278 颗星在 2K 144Hz 下极度流畅
+        if (tier >= 4) {
+          const r4 = (0.78 + localPulse * 0.65) * starScale;
+          const a4 = Math.min(1, alphaMul * (0.72 + localPulse * 0.45));
+          ctx2d.fillStyle = \`rgba(218,232,255,\${a4.toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r4, 0, Math.PI * 2);
+          ctx2d.fill();
+          if (localPulse > 0.35) {
+            ctx2d.fillStyle = \`rgba(255,255,255,\${(a4 * 0.85).toFixed(3)})\`;
+            ctx2d.beginPath();
+            ctx2d.arc(px, py, r4 * 1.65, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
+          return;
+        }
+
+        const pop = birthAge < 0.22 ? (1 + 0.52 * Math.sin((birthAge / 0.22) * Math.PI)) : 1;
         const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
-        const coreR = (tier === 1 ? 2.15 : (tier === 2 ? 1.45 : 0.95)) * starScale * (1 + pulseBoost * 0.42);
-        const haloR = coreR * (tier === 1 ? 7.5 : (tier === 2 ? 5.6 : 4.2)) * pop;
-        const rayLen = (tier === 1 ? 16.5 : (tier === 2 ? 8.5 : 0)) * starScale * pop * (1 + pulseBoost * 0.85);
+        const coreR = (tier === 1 ? 2.1 : (tier === 2 ? 1.38 : 0.96)) * starScale * (1 + localPulse * 0.46);
+        const haloR = coreR * (tier === 1 ? 7.2 : (tier === 2 ? 5.2 : 3.8)) * pop;
+        const rayLen = (tier === 1 ? 17.5 : (tier === 2 ? 9.0 : (localPulse > 0.25 ? 5.5 : 0))) * starScale * pop * (1 + localPulse * 0.95);
 
         // 1. 柔和空气色散微晕
         const grad = ctx2d.createRadialGradient(px, py, 0, px, py, haloR);
-        const haloRgb = tier === 1 ? '196,181,253' : '165,216,255';
+        const haloRgb = tier === 1 ? '196,181,253' : (tier === 2 ? '165,216,255' : '199,210,254');
         grad.addColorStop(0, \`rgba(255,255,255,\${(0.92 * alphaMul * twinkle).toFixed(3)})\`);
-        grad.addColorStop(0.24, \`rgba(\${haloRgb},\${(0.46 * alphaMul * twinkle).toFixed(3)})\`);
+        grad.addColorStop(0.24, \`rgba(\${haloRgb},\${(0.45 * alphaMul * twinkle).toFixed(3)})\`);
         grad.addColorStop(1, 'rgba(165,180,252,0)');
         ctx2d.fillStyle = grad;
         ctx2d.beginPath();
@@ -850,7 +882,7 @@ export function buildHostStartupRuntimeSnippet() {
         ctx2d.fill();
 
         // 2. 针尖状渐隐光学十字衍射星芒
-        if (rayLen > 2) {
+        if (rayLen > 2.2) {
           ctx2d.save();
           ctx2d.lineCap = 'round';
           const drawSpike = (dx, dy, len, lw, op) => {
@@ -867,28 +899,28 @@ export function buildHostStartupRuntimeSnippet() {
             ctx2d.lineTo(px + dx * len, py + dy * len);
             ctx2d.stroke();
           };
-          const spikeOp = Math.min(1, 0.88 * alphaMul * twinkle * (1 + pulseBoost * 0.5));
-          drawSpike(1, 0, rayLen, tier === 1 ? 1.25 : 0.85, spikeOp);
-          drawSpike(0, 1, rayLen * 0.88, tier === 1 ? 1.25 : 0.85, spikeOp);
+          const spikeOp = Math.min(1, 0.88 * alphaMul * twinkle * (1 + localPulse * 0.55));
+          drawSpike(1, 0, rayLen, tier === 1 ? 1.25 : 0.82, spikeOp);
+          drawSpike(0, 1, rayLen * 0.88, tier === 1 ? 1.25 : 0.82, spikeOp);
           if (tier === 1) {
-            drawSpike(0.707, 0.707, rayLen * 0.44, 0.7, spikeOp * 0.65);
-            drawSpike(0.707, -0.707, rayLen * 0.44, 0.7, spikeOp * 0.65);
+            drawSpike(0.707, 0.707, rayLen * 0.44, 0.68, spikeOp * 0.62);
+            drawSpike(0.707, -0.707, rayLen * 0.44, 0.68, spikeOp * 0.62);
           }
           ctx2d.restore();
         }
 
         // 3. 极锐利纯白炽核
-        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, alphaMul * (0.95 + pulseBoost * 0.2)).toFixed(3)})\`;
+        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, alphaMul * (0.95 + localPulse * 0.25)).toFixed(3)})\`;
         ctx2d.beginPath();
         ctx2d.arc(px, py, coreR, 0, Math.PI * 2);
         ctx2d.fill();
 
-        // 4. 点亮瞬间极细 1px 扩散星光涟漪
-        if (birthAge >= 0 && birthAge < 0.34) {
-          const rp = easeOutCubic(birthAge / 0.34);
-          const ringR = (coreR * 2 + (tier === 1 ? 26 : 14) * starScale) * rp;
-          ctx2d.strokeStyle = \`rgba(224,231,255,\${((1 - rp) * 0.55 * alphaMul).toFixed(3)})\`;
-          ctx2d.lineWidth = 0.85;
+        // 4. 点亮瞬间极细 1px 扩散星光涟漪（仅 1/2 等星，克制优雅）
+        if (tier <= 2 && birthAge >= 0 && birthAge < 0.30) {
+          const rp = easeOutCubic(birthAge / 0.30);
+          const ringR = (coreR * 2 + (tier === 1 ? 24 : 12) * starScale) * rp;
+          ctx2d.strokeStyle = \`rgba(224,231,255,\${((1 - rp) * 0.52 * alphaMul).toFixed(3)})\`;
+          ctx2d.lineWidth = 0.82;
           ctx2d.beginPath();
           ctx2d.arc(px, py, ringR, 0, Math.PI * 2);
           ctx2d.stroke();
@@ -1054,16 +1086,56 @@ export function buildHostStartupRuntimeSnippet() {
           }
         }
 
-        // === 5. 投影全部 72 颗星座星点到屏幕坐标 ===
+        // === 4b. 外围 6 组极淡宇宙伴星小星座（拉远后整片 2K 天穹都是连绵星图，彻底告别四周空旷感） ===
+        if (camZoom < 2.6 && dockFade > 0.02) {
+          const clusterOp = clamp01((2.6 - camZoom) / 1.45) * (0.15 + pulseBoost * 0.12) * (1 - revealFade * 0.55) * dockFade;
+          if (clusterOp > 0.01) {
+            const pScale = 1 + (camZoom - 1) * 0.34;
+            ctx2d.save();
+            ctx2d.lineWidth = 0.65;
+            ctx2d.strokeStyle = \`rgba(196,181,253,\${clusterOp.toFixed(3)})\`;
+            ctx2d.fillStyle = \`rgba(224,231,255,\${(clusterOp * 2.1).toFixed(3)})\`;
+            for (let cIdx = 0; cIdx < outerClusters.length; cIdx++) {
+              const pts = outerClusters[cIdx];
+              ctx2d.beginPath();
+              for (let k = 0; k < pts.length; k++) {
+                const px = cx + (pts[k][0] * heroSize * 0.88 - camX * 0.42) * pScale;
+                const py = cy + (pts[k][1] * heroSize * 0.88 - camY * 0.42) * pScale;
+                if (k === 0) ctx2d.moveTo(px, py);
+                else ctx2d.lineTo(px, py);
+              }
+              ctx2d.stroke();
+              for (let k = 0; k < pts.length; k++) {
+                const px = cx + (pts[k][0] * heroSize * 0.88 - camX * 0.42) * pScale;
+                const py = cy + (pts[k][1] * heroSize * 0.88 - camY * 0.42) * pScale;
+                ctx2d.beginPath();
+                ctx2d.arc(px, py, k % 2 === 0 ? 1.55 : 1.05, 0, Math.PI * 2);
+                ctx2d.fill();
+              }
+            }
+            ctx2d.restore();
+          }
+        }
+
+        // === 5. 投影全部 278 颗星座星点到屏幕坐标，并计算每颗星的径向星潮共振脉冲 ===
         const proj = new Array(mapStars.length);
+        const starPulse = new Float32Array(mapStars.length);
+        const pAgeGlobal = sec >= tPulse ? (sec - tPulse) : -1;
+        // 星潮波前半径（归一化距离 0 -> 0.82，用 320ms 横扫整座 278 颗恒星）
+        const waveFront = pAgeGlobal >= 0 ? (pAgeGlobal / 0.32) * 0.82 : -1;
         for (let i = 0; i < mapStars.length; i++) {
           const s = mapStars[i];
           const wx = (s[0] - 0.5) * heroSize;
           const wy = (s[1] - 0.5) * heroSize;
           proj[i] = [cx + (wx - camX) * camZoom, cy + (wy - camY) * camZoom];
+          if (pAgeGlobal >= 0 && pAgeGlobal < 0.82) {
+            const distDelta = Math.abs(starGemDist[i] - waveFront);
+            const ripple = Math.exp(-(distDelta * distDelta) / 0.016) * Math.max(0, 1 - pAgeGlobal / 0.68) * 1.45 * pulsePower;
+            starPulse[i] = pulseBoost * 0.65 + ripple;
+          }
         }
 
-        // === 6. 绘制 110 条定向星轨连线（逐段丝滑流星生长 + 全星座共振亮一下） ===
+        // === 6. 绘制 470 条 3 级精密定向星轨连线（逐段流星生长 + 径向星潮共振亮一下） ===
         if (constellationLineFade > 0.01 && dockFade > 0.01) {
           ctx2d.save();
           ctx2d.lineCap = 'round';
@@ -1071,53 +1143,58 @@ export function buildHostStartupRuntimeSnippet() {
             const e = mapEdges[i];
             const aIdx = e[0];
             const bIdx = e[1];
-            const isMain = e[2] === 1;
+            const kind = e[2]; // 2=主骨架星轨, 1=精密轮廓星丝, 0=织锦微丝
             const tA = starTimes[aIdx];
-            const tB = Math.max(tA + 0.14, starTimes[bIdx]);
+            const tB = Math.max(tA + 0.10, starTimes[bIdx]);
             if (sec < tA) continue;
 
-            const grow = clamp01((sec - tA) / Math.max(0.14, tB - tA));
+            const grow = clamp01((sec - tA) / Math.max(0.10, tB - tA));
             const ge = easeOutCubic(grow);
             const pA = proj[aIdx];
             const pB = proj[bIdx];
             const x1 = pA[0], y1 = pA[1];
             const x2 = x1 + (pB[0] - x1) * ge;
             const y2 = y1 + (pB[1] - y1) * ge;
+            if (Math.max(x1, x2) < -30 || Math.min(x1, x2) > w + 30 || Math.max(y1, y2) < -30 || Math.min(y1, y2) > h + 30) {
+              continue;
+            }
 
-            const baseOp = (isMain ? 0.62 : 0.28) * lineGlow * constellationLineFade * dockFade;
-            const finalOp = Math.min(1, baseOp * (1 + pulseBoost * 1.15));
+            const localP = Math.max(starPulse[aIdx], starPulse[bIdx]);
+            const kindBase = kind === 2 ? 0.68 : (kind === 1 ? 0.42 : 0.24);
+            const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.25));
             if (finalOp <= 0.01) continue;
 
-            // 柔光外晕线 + 极锐利银白紫主星线
-            if (isMain) {
+            // 主骨架星轨带柔和蓝紫空气光晕，1/0 级保持如雕版般纤细锐利，绝不糊成蜘蛛网
+            if (kind === 2) {
               ctx2d.strokeStyle = \`rgba(165,180,252,\${(finalOp * 0.34).toFixed(3)})\`;
-              ctx2d.lineWidth = (2.8 + pulseBoost * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
+              ctx2d.lineWidth = (2.6 + localP * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
               ctx2d.beginPath();
               ctx2d.moveTo(x1, y1);
               ctx2d.lineTo(x2, y2);
               ctx2d.stroke();
             }
-            ctx2d.strokeStyle = isMain
-              ? \`rgba(232,240,255,\${finalOp.toFixed(3)})\`
-              : \`rgba(196,181,253,\${finalOp.toFixed(3)})\`;
-            ctx2d.lineWidth = (isMain ? 1.05 : 0.62) * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + pulseBoost * 0.35);
+            ctx2d.strokeStyle = kind === 2
+              ? \`rgba(236,244,255,\${finalOp.toFixed(3)})\`
+              : (kind === 1 ? \`rgba(205,222,255,\${finalOp.toFixed(3)})\` : \`rgba(180,192,252,\${finalOp.toFixed(3)})\`);
+            const baseLw = kind === 2 ? 1.05 : (kind === 1 ? 0.72 : 0.48);
+            ctx2d.lineWidth = baseLw * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + localP * 0.38);
             ctx2d.beginPath();
             ctx2d.moveTo(x1, y1);
             ctx2d.lineTo(x2, y2);
             ctx2d.stroke();
 
             // 正在生长的星轨笔尖带一颗柔和流星亮头
-            if (grow > 0.04 && grow < 0.98) {
+            if (grow > 0.04 && grow < 0.96) {
               ctx2d.fillStyle = \`rgba(255,255,255,\${(0.92 * constellationLineFade * dockFade).toFixed(3)})\`;
               ctx2d.beginPath();
-              ctx2d.arc(x2, y2, isMain ? 1.8 : 1.15, 0, Math.PI * 2);
+              ctx2d.arc(x2, y2, kind === 2 ? 1.75 : (kind === 1 ? 1.25 : 0.9), 0, Math.PI * 2);
               ctx2d.fill();
             }
           }
           ctx2d.restore();
         }
 
-        // === 7. 渲染 72 颗光学衍射星座恒星（逐颗点亮 + 轻柔星鸣音符） ===
+        // === 7. 渲染 278 颗 4 级星等光学衍射恒星（逐颗点亮 + 径向星潮脉冲 + 轻柔星鸣） ===
         if (constellationStarFade > 0.01 && dockFade > 0.01) {
           for (let i = 0; i < mapStars.length; i++) {
             const tOn = starTimes[i];
@@ -1125,24 +1202,24 @@ export function buildHostStartupRuntimeSnippet() {
             const birthAge = sec - tOn;
             const tier = mapStars[i][2];
 
-            // 猫耳微距前 6 颗关键星点亮时，轻敲一声极柔玻璃竖琴星鸣
-            if (audioOpts?.playSound && !pingedStars.has(i) && i < 12 && tier <= 2 && pingCount < 6) {
+            // 猫耳微距前 7 颗关键星点亮时，轻敲一声极柔玻璃竖琴星鸣
+            if (audioOpts?.playSound && !pingedStars.has(i) && i < 12 && tier <= 2 && pingCount < 7) {
               pingedStars.add(i);
               playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
             }
 
             const p = proj[i];
             if (p[0] < -40 || p[0] > w + 40 || p[1] < -40 || p[1] > h + 40) continue;
-            const appear = clamp01(birthAge / 0.16);
-            // 原画显影后仅保留主星做极其温柔的环绕星尘
-            const tierMul = revealFade > 0.05 && tier === 3 ? (1 - revealFade) : 1;
+            const appear = clamp01(birthAge / 0.14);
+            // 原画显影后淡出 3/4 等细星，仅留 1/2 等主星化作极柔微光环绕少女
+            const tierMul = revealFade > 0.04 && tier >= 3 ? Math.max(0, 1 - revealFade * 1.4) : 1;
             const drift = revealFade > 0.01 ? (revealFade * 8 * Math.sin(sec * 1.4 + i)) : 0;
             drawOpticalStar(
               p[0] + drift * 0.4,
               p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
               tier,
               birthAge,
-              pulseBoost,
+              starPulse[i],
               appear * constellationStarFade * tierMul * dockFade,
               sec,
             );
