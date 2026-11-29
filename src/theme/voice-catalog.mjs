@@ -2267,8 +2267,8 @@ export const VOICE_LINES = {
  * 5 位角色位统一呈现双子星穹女神的空灵圣谕，切换角色不破画风；与 VOICE_LINES（v0.9 角色配音工坊）独立导出，互不污染完整性校验。
  */
 const ASTRAL_GODDESS_LINE = Object.freeze({
-  zh: '群星已归位。这一次，由我为你重塑引力。',
-  en: 'The stars have aligned. This time, I shall reshape gravity for you.',
+  zh: '群星归位，为你重塑引力。',
+  en: 'Stars aligned. Gravity, reshaped for you.',
 });
 
 export const STARTUP_RELAY_VOICES = Object.freeze({
