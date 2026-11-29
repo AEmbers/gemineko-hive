@@ -509,6 +509,10 @@ export function buildStartupPreviewHtml({
       <input type="range" id="rng-pulsePower" min="0.5" max="1.8" step="0.05" value="1.0" />
     </div>
     <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>流动银河星云浓度</span><span id="val-nebulaDensity">1.00</span></div>
+      <input type="range" id="rng-nebulaDensity" min="0.2" max="1.8" step="0.05" value="1.0" />
+    </div>
+    <div class="pv-tuner-row">
       <div class="pv-tuner-lbl"><span>夜空底色</span><span id="val-skyTheme">深靛紫(主界面同色)</span></div>
       <div class="pv-tuner-actions">
         <button class="pv-btn is-active" data-sky="indigo">🌌 深靛紫</button>
@@ -548,6 +552,7 @@ export function buildStartupPreviewHtml({
         lineGlow: 1.0,
         starScale: 1.0,
         pulsePower: 1.0,
+        nebulaDensity: 1.0,
         skyTheme: 'indigo',
       };
       const state = {
@@ -576,6 +581,7 @@ export function buildStartupPreviewHtml({
         setPair('lineGlow', t.lineGlow.toFixed(2));
         setPair('starScale', t.starScale.toFixed(2));
         setPair('pulsePower', t.pulsePower.toFixed(2));
+        setPair('nebulaDensity', t.nebulaDensity.toFixed(2));
         const skyVal = document.getElementById('val-skyTheme');
         if (skyVal) skyVal.textContent = t.skyTheme === 'obsidian' ? '极净纯黑' : '深靛紫(主界面同色)';
         document.querySelectorAll('[data-sky]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-sky') === t.skyTheme));
@@ -651,7 +657,7 @@ export function buildStartupPreviewHtml({
           document.exitFullscreen?.().catch(() => {});
         }
       });
-      ['startZoom', 'earHoldSec', 'pullDurSec', 'burstDurSec', 'lineGlow', 'starScale', 'pulsePower'].forEach((k) => {
+      ['startZoom', 'earHoldSec', 'pullDurSec', 'burstDurSec', 'lineGlow', 'starScale', 'pulsePower', 'nebulaDensity'].forEach((k) => {
         const el = document.getElementById('rng-' + k);
         if (!el) return;
         el.addEventListener('input', () => {

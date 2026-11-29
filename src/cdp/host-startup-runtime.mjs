@@ -144,11 +144,20 @@ export function buildHostStartupRuntimeSnippet() {
 #\${STAGE_ID} .gk-sk-backdrop {
   position: absolute;
   inset: 0;
-  background: radial-gradient(66% 62% at 50% 48%, #121633 0%, #090b1d 54%, #050712 100%);
+  background: radial-gradient(72% 66% at 50% 48%, #0e132d 0%, #070a1a 56%, #03050d 100%);
   transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #\${STAGE_ID}[data-gk-sky="obsidian"] .gk-sk-backdrop {
-  background: radial-gradient(62% 58% at 50% 48%, #090d1b 0%, #03050b 60%, #010206 100%);
+  background: radial-gradient(64% 60% at 50% 48%, #070b17 0%, #02040a 60%, #010205 100%);
+}
+#\${STAGE_ID} .gk-sk-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 560ms ease;
 }
 #\${STAGE_ID} .gk-st-canvas {
   position: absolute;
@@ -288,6 +297,7 @@ export function buildHostStartupRuntimeSnippet() {
 
 /* 预设一双轨收尾 */
 #\${STAGE_ID}.is-docking .gk-sk-backdrop,
+#\${STAGE_ID}.is-docking .gk-sk-bg-canvas,
 #\${STAGE_ID}.is-docking .gk-st-canvas,
 #\${STAGE_ID}.is-docking .gk-sk-subtitles,
 #\${STAGE_ID}.is-docking .gk-st-skip-hint {
@@ -300,6 +310,7 @@ export function buildHostStartupRuntimeSnippet() {
   transition: opacity 420ms ease, filter 420ms ease !important;
 }
 #\${STAGE_ID}.is-disperse .gk-sk-backdrop,
+#\${STAGE_ID}.is-disperse .gk-sk-bg-canvas,
 #\${STAGE_ID}.is-disperse .gk-st-canvas,
 #\${STAGE_ID}.is-disperse .gk-sk-hero,
 #\${STAGE_ID}.is-disperse .gk-sk-subtitles,
@@ -727,10 +738,43 @@ export function buildHostStartupRuntimeSnippet() {
       let h = (typeof window !== 'undefined' && window.innerHeight) || 720;
       let heroSize = Math.min(740, h * 0.84, w * 0.92);
 
-      const { heroEl, lineartEl, colorEl } = domRefs || {};
-      const focus = CONSTELLATION_MAP.focus || { x: 0.5658, y: 0.1035 };
+      const { bgCanvas, heroEl, lineartEl, colorEl } = domRefs || {};
+      const hasBgCanvas = Boolean(bgCanvas && typeof bgCanvas.getContext === 'function');
+      const bgCtx = hasBgCanvas ? (bgCanvas.getContext('2d') || ctx2d) : ctx2d;
+      const separateBg = bgCtx !== ctx2d;
+
+      const focus = CONSTELLATION_MAP.focus || { x: 0.562, y: 0.102 };
       const mapStars = CONSTELLATION_MAP.stars || [];
       const mapEdges = CONSTELLATION_MAP.edges || [];
+
+      // 10 色哈基米天文级炫彩星光调色盘（高明度克制粉彩 + 纯白热核，拒绝廉价 RGB 霓虹）
+      const defaultPalette = [
+        '132,198,255', // 0: 极光星蓝
+        '118,236,255', // 1: 天青冰蓝
+        '196,162,255', // 2: 薰衣草星紫
+        '226,152,255', // 3: 梦幻紫罗兰
+        '255,162,214', // 4: 樱花星粉
+        '255,188,168', // 5: 珊瑚玫瑰金
+        '255,228,158', // 6: 香槟暖星金
+        '138,246,216', // 7: 翡翠薄荷青
+        '255,212,134', // 8: 琥珀琉璃黄
+        '234,242,255', // 9: 月华虹彩白
+      ];
+      const starPalette = Array.isArray(CONSTELLATION_MAP.palette) && CONSTELLATION_MAP.palette.length >= 10
+        ? CONSTELLATION_MAP.palette
+        : defaultPalette;
+      const paletteRgb = starPalette.map((s) => {
+        const parts = String(s).split(',').map((n) => Math.max(0, Math.min(255, Number(n) || 220)));
+        return [parts[0] ?? 220, parts[1] ?? 230, parts[2] ?? 255];
+      });
+      const mixRgbStr = (a, b, whiteRatio) => {
+        const wr = whiteRatio || 0;
+        const mr = Math.round(((a[0] + b[0]) * 0.5) * (1 - wr) + 255 * wr);
+        const mg = Math.round(((a[1] + b[1]) * 0.5) * (1 - wr) + 255 * wr);
+        const mb = Math.round(((a[2] + b[2]) * 0.5) * (1 - wr) + 255 * wr);
+        return \`\${mr},\${mg},\${mb}\`;
+      };
+      const paletteCore = paletteRgb.map((c) => mixRgbStr(c, c, 0.44));
 
       const startZoom = Math.max(2.2, Math.min(6.5, Number(tuner?.startZoom) || 4.5));
       const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.15));
@@ -739,6 +783,7 @@ export function buildHostStartupRuntimeSnippet() {
       const lineGlow = Math.max(0.4, Math.min(2.0, Number(tuner?.lineGlow) || 1.0));
       const starScale = Math.max(0.5, Math.min(2.0, Number(tuner?.starScale) || 1.0));
       const pulsePower = Math.max(0.4, Math.min(2.0, Number(tuner?.pulsePower) || 1.0));
+      const nebulaDensity = Math.max(0.2, Math.min(1.8, Number(tuner?.nebulaDensity) || 1.0));
       const isObsidian = tuner?.skyTheme === 'obsidian';
 
       const tPullStart = earHoldSec;
@@ -764,52 +809,225 @@ export function buildHostStartupRuntimeSnippet() {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
         ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (separateBg && bgCanvas) {
+          bgCanvas.width = Math.round(w * dpr);
+          bgCanvas.height = Math.round(h * dpr);
+          bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
         syncHeroBox();
       };
       resize();
       window.addEventListener?.('resize', resize);
 
-      // 620 颗 3 层深度 3D 视差深空银河微星（绝无土气大黄点，纯冷银/淡紫/暖白光学微星）
-      const bgStars = Array.from({ length: 620 }, (_, i) => {
-        const layer = i % 3;
-        const depth = layer === 0 ? 0.16 : (layer === 1 ? 0.44 : 0.86);
-        // 45% 分布在优雅斜向银河带附近，55% 均匀分布全空
+      // === 程序化离屏璀璨银河 + 流动炫彩星云贴图（仅初始化绘制 ~5ms，主循环 0 掉帧丝滑流动！） ===
+      const buildNebulaTextures = () => {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+          return { milky: null, flow: null };
+        }
+        const nw = 960;
+        const nh = 540;
+        let seed = 20291129;
+        const rand = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+
+        // 1) 主银河大斜带贴图（斜贯 -24° 的深邃绚烂星云带 + 尘埃暗缝 + 银河尘埃光斑）
+        const milky = document.createElement('canvas');
+        milky.width = nw;
+        milky.height = nh;
+        const mctx = milky.getContext && milky.getContext('2d');
+        if (!mctx) return { milky: null, flow: null };
+
+        mctx.save();
+        mctx.translate(nw * 0.5, nh * 0.5);
+        mctx.rotate(-0.40);
+
+        // 底层宏大银河深空雾带
+        const bandPuffs = [
+          [-380, -25, 290, 125, '38,76,178', 0.24],
+          [-210, 14, 270, 130, '109,52,218', 0.26],
+          [-40, -16, 320, 145, '66,138,245', 0.24],
+          [145, 18, 290, 135, '168,78,236', 0.25],
+          [320, -18, 275, 120, '219,78,168', 0.20],
+          [-110, 35, 240, 110, '34,176,204', 0.17],
+          [240, -34, 230, 105, '244,126,184', 0.17],
+          [40, 26, 260, 105, '124,96,248', 0.22],
+        ];
+        mctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < bandPuffs.length; i++) {
+          const [px, py, rx, ry, rgb, op] = bandPuffs[i];
+          mctx.save();
+          mctx.translate(px, py);
+          mctx.scale(1, ry / rx);
+          const g = mctx.createRadialGradient(0, 0, rx * 0.04, 0, 0, rx);
+          g.addColorStop(0, \`rgba(\${rgb},\${op})\`);
+          g.addColorStop(0.45, \`rgba(\${rgb},\${(op * 0.48).toFixed(3)})\`);
+          g.addColorStop(1, \`rgba(\${rgb},0)\`);
+          mctx.fillStyle = g;
+          mctx.beginPath();
+          mctx.arc(0, 0, rx, 0, Math.PI * 2);
+          mctx.fill();
+          mctx.restore();
+        }
+
+        // 中层 34 团炫彩星云云团（冰蓝/天青/星紫/樱粉/玫瑰金/香槟星金自然交融）
+        const nebulaColors = [
+          '76,162,255',
+          '56,216,248',
+          '156,104,255',
+          '216,106,246',
+          '248,118,192',
+          '255,168,148',
+          '255,212,132',
+          '72,226,200',
+        ];
+        for (let i = 0; i < 34; i++) {
+          const u = (rand() - 0.5) * nw * 1.15;
+          const v = (rand() + rand() - 1) * nh * 0.25;
+          const rx = 62 + rand() * 140;
+          const ry = rx * (0.38 + rand() * 0.45);
+          const rot = (rand() - 0.5) * 0.85;
+          const rgb = nebulaColors[i % nebulaColors.length];
+          const op = (0.065 + rand() * 0.095) * (isObsidian ? 0.58 : 1.0);
+          mctx.save();
+          mctx.translate(u, v);
+          mctx.rotate(rot);
+          mctx.scale(1, ry / rx);
+          const g = mctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+          g.addColorStop(0, \`rgba(\${rgb},\${op.toFixed(3)})\`);
+          g.addColorStop(0.5, \`rgba(\${rgb},\${(op * 0.36).toFixed(3)})\`);
+          g.addColorStop(1, \`rgba(\${rgb},0)\`);
+          mctx.fillStyle = g;
+          mctx.beginPath();
+          mctx.arc(0, 0, rx, 0, Math.PI * 2);
+          mctx.fill();
+          mctx.restore();
+        }
+
+        // 天文级银河暗尘脊梁（极克制 destination-out 刻出星云立体明暗纹理）
+        mctx.globalCompositeOperation = 'destination-out';
+        for (let i = 0; i < 8; i++) {
+          const u = -360 + i * 105 + (rand() - 0.5) * 35;
+          const v = (rand() - 0.5) * 44;
+          const rx = 75 + rand() * 70;
+          const ry = 18 + rand() * 22;
+          mctx.save();
+          mctx.translate(u, v);
+          mctx.rotate((rand() - 0.5) * 0.35);
+          mctx.scale(1, ry / rx);
+          const g = mctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+          g.addColorStop(0, 'rgba(0,0,0,0.28)');
+          g.addColorStop(0.65, 'rgba(0,0,0,0.10)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          mctx.fillStyle = g;
+          mctx.beginPath();
+          mctx.arc(0, 0, rx, 0, Math.PI * 2);
+          mctx.fill();
+          mctx.restore();
+        }
+
+        // 360 粒极细腻微光银河尘埃光斑，铺出实拍级星河肌理
+        mctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 360; i++) {
+          const u = (rand() - 0.5) * nw * 1.18;
+          const v = (rand() + rand() + rand() - 1.5) * nh * 0.24;
+          const r = 0.6 + rand() * 2.2;
+          const rgb = starPalette[i % starPalette.length];
+          const op = 0.08 + rand() * 0.22;
+          mctx.fillStyle = \`rgba(\${rgb},\${op.toFixed(3)})\`;
+          mctx.beginPath();
+          mctx.arc(u, v, r, 0, Math.PI * 2);
+          mctx.fill();
+        }
+        mctx.restore();
+
+        // 2) 流动星云极光光缕层（在主循环里缓慢漂移 + 呼吸旋转，让整片星云真正活起来！）
+        const flow = document.createElement('canvas');
+        flow.width = nw;
+        flow.height = nh;
+        const fctx = flow.getContext && flow.getContext('2d');
+        if (fctx) {
+          fctx.save();
+          fctx.translate(nw * 0.5, nh * 0.5);
+          fctx.rotate(-0.34);
+          fctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < 16; i++) {
+            const u = (rand() - 0.5) * nw * 0.95;
+            const v = (rand() - 0.5) * nh * 0.62;
+            const rx = 110 + rand() * 170;
+            const ry = 28 + rand() * 52;
+            const rgb = nebulaColors[(i * 3 + 1) % nebulaColors.length];
+            const op = (0.075 + rand() * 0.085) * (isObsidian ? 0.50 : 1.0);
+            fctx.save();
+            fctx.translate(u, v);
+            fctx.rotate((rand() - 0.5) * 0.55);
+            fctx.scale(1, ry / rx);
+            const g = fctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+            g.addColorStop(0, \`rgba(\${rgb},\${op.toFixed(3)})\`);
+            g.addColorStop(0.55, \`rgba(\${rgb},\${(op * 0.34).toFixed(3)})\`);
+            g.addColorStop(1, \`rgba(\${rgb},0)\`);
+            fctx.fillStyle = g;
+            fctx.beginPath();
+            fctx.arc(0, 0, rx, 0, Math.PI * 2);
+            fctx.fill();
+            fctx.restore();
+          }
+          fctx.restore();
+        }
+        return { milky, flow };
+      };
+      const nebulaTex = buildNebulaTextures();
+
+      // === 1250 颗真实星河级多彩深空繁星（每颗星亮度不一、颜色各异，56% 沿银河带绵密汇聚） ===
+      const bgStars = Array.from({ length: 1250 }, (_, i) => {
+        const layer = i % 4; // 0:极远尘星 1:远景微星 2:中景炫彩星 3:近景璀璨星
+        const depth = layer === 0 ? 0.12 : (layer === 1 ? 0.28 : (layer === 2 ? 0.54 : 0.88));
         let gx, gy;
-        if (i % 9 < 4) {
-          const u = (Math.random() - 0.5) * 2.4;
-          const v = (Math.random() - 0.5) * 0.72 * (0.45 + Math.random() * 0.55);
-          const ang = -0.34;
+        if (i % 16 < 9) {
+          // 沿斜向 -24° 银河主带呈类高斯聚集
+          const u = (Math.random() - 0.5) * 2.55;
+          const v = (Math.random() + Math.random() + Math.random() - 1.5) * 0.44;
+          const ang = -0.40;
           gx = u * Math.cos(ang) - v * Math.sin(ang);
           gy = u * Math.sin(ang) + v * Math.cos(ang);
         } else {
-          gx = (Math.random() - 0.5) * 2.6;
-          gy = (Math.random() - 0.5) * 2.2;
+          gx = (Math.random() - 0.5) * 2.75;
+          gy = (Math.random() - 0.5) * 2.35;
         }
-        const tints = isObsidian
-          ? ['241,245,249', '191,219,254', '224,231,255']
-          : ['238,242,255', '196,181,253', '165,216,255', '254,243,199'];
+        // 真实天文幂律星等：大量柔和微星 + 错落中亮星 + ~48 颗带纤细微芒的璀璨星河亮星
+        const mag = Math.pow(Math.random(), 2.55);
+        const isHeroBg = layer >= 2 && mag > 0.72;
+        const cIdx = (i * 7 + Math.floor(Math.random() * 10)) % starPalette.length;
+        const rBase = isHeroBg
+          ? (1.28 + mag * 0.85)
+          : (layer === 0 ? (0.36 + mag * 0.52) : (0.52 + mag * 0.92));
         return {
           gx,
           gy,
           depth,
-          r: layer === 2 ? (0.85 + Math.random() * 0.95) : (0.4 + Math.random() * 0.65),
+          r: rBase,
           phase: Math.random() * Math.PI * 2,
-          twinkle: 1.1 + Math.random() * 2.4,
-          tint: tints[i % tints.length],
-          baseAlpha: layer === 2 ? (0.42 + Math.random() * 0.42) : (0.20 + Math.random() * 0.36),
+          twinkle: 0.9 + Math.random() * 2.9,
+          tint: starPalette[cIdx],
+          coreTint: paletteCore[cIdx],
+          baseAlpha: isHeroBg
+            ? (0.72 + mag * 0.26)
+            : (0.16 + mag * 0.62 + (layer === 3 ? 0.12 : 0)),
+          isHeroBg,
         };
       });
 
-      // 共振脉冲后逸出的 56 粒细腻二次元浮游微光星尘
-      const bloomMotes = Array.from({ length: 56 }, (_, i) => {
-        const ang = (i / 56) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
-        const spd = 48 + Math.random() * 145;
+      // 共振脉冲后逸出的 72 粒绚丽多色二次元浮游微光星尘
+      const bloomMotes = Array.from({ length: 72 }, (_, i) => {
+        const ang = (i / 72) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const spd = 48 + Math.random() * 160;
         return {
           ang,
           spd,
-          r: 0.9 + Math.random() * 1.6,
-          driftY: -(12 + Math.random() * 26),
-          tint: i % 3 === 0 ? '254,243,199' : (i % 2 === 0 ? '196,181,253' : '224,242,254'),
+          r: 0.9 + Math.random() * 1.7,
+          driftY: -(12 + Math.random() * 28),
+          tint: starPalette[i % starPalette.length],
           phase: Math.random() * Math.PI * 2,
         };
       });
@@ -824,17 +1042,37 @@ export function buildHostStartupRuntimeSnippet() {
         [[0.46, 0.78], [0.68, 0.84], [0.86, 0.72], [0.66, 0.66]],
       ];
 
-      // 预计算每颗星到星晶匣中心的归一化径向距离（用于 3.45s 径向星潮共振波！）
-      const starGemDist = mapStars.map((s) =>
-        Math.hypot(s[0] - SISTER_GEM_ANCHOR.cx, s[1] - SISTER_GEM_ANCHOR.cy),
-      );
+      // 预计算每颗星的：原画色相索引、自然星等亮度微扰、以及到星晶匣中心的归一化径向距离
+      const starCount = mapStars.length;
+      const starGemDist = new Float32Array(starCount);
+      const starColorIdx = new Uint8Array(starCount);
+      const starMagJitter = new Float32Array(starCount);
+      const starDormantPhase = new Float32Array(starCount);
+      for (let i = 0; i < starCount; i++) {
+        const s = mapStars[i];
+        starGemDist[i] = Math.hypot(s[0] - SISTER_GEM_ANCHOR.cx, s[1] - SISTER_GEM_ANCHOR.cy);
+        const ci = typeof s[4] === 'number' ? (s[4] % starPalette.length) : (i % starPalette.length);
+        starColorIdx[i] = ci;
+        // 每颗星拥有各自微妙的自然亮暗星等起伏（0.82~1.18），杜绝死板均一亮度
+        starMagJitter[i] = 0.82 + (((i * 53 + 17) % 100) / 100) * 0.36;
+        starDormantPhase[i] = ((i * 29) % 628) * 0.01;
+      }
+
+      // 预计算每条星轨的两端炫彩混色（主循环 0 字符串拼接开销，144Hz 极速渲染）
+      const edgeTint = new Array(mapEdges.length);
+      const edgeCore = new Array(mapEdges.length);
+      for (let i = 0; i < mapEdges.length; i++) {
+        const e = mapEdges[i];
+        const ca = paletteRgb[starColorIdx[e[0]]] || [200, 220, 255];
+        const cb = paletteRgb[starColorIdx[e[1]]] || [200, 220, 255];
+        edgeTint[i] = mixRgbStr(ca, cb, 0.06);
+        edgeCore[i] = mixRgbStr(ca, cb, e[2] === 2 ? 0.46 : 0.30);
+      }
 
       // === 多源并发波前时序算法（Multi-Seed Concurrent Wavefront） ===
-      // 1) 猫耳微距组 (tn <= 0.27)：只在 [0.10s, earHoldSec - 0.08s] 逐星连完猫耳这一小块；
-      // 2) 全身其余 430+ 颗星：绝不在拉远前偷跑！等视野拉远铺开到全景瞬间，
-      //    从全身 8 大星域枢纽同时点火（星晶匣、左发、右发、左袖、右袖、双腿、短靴、彩虹猫尾），
-      //    通过多源 BFS 并发蔓延，让观众亲眼看到 8 个局部同时狂飙连线并在全景里彼此扣合！
-      const starCount = mapStars.length;
+      // 1) 猫耳微距组 (tn <= 0.27)：只在 [0.10s, earHoldSec - 0.08s] 从流动星海中逐星骤亮连完猫耳；
+      // 2) 全身其余 431 颗星：原本安静隐匿在璀璨银河繁星里，绝不在拉远前偷跑！
+      //    等视野拉远铺开到全景瞬间，从全身 8 大星域枢纽同时骤然变亮，多源 BFS 并发蔓延连成哈基米！
       const starTimes = new Float32Array(starCount);
       const isEarStar = new Uint8Array(starCount);
       for (let i = 0; i < starCount; i++) {
@@ -911,11 +1149,10 @@ export function buildHostStartupRuntimeSnippet() {
         if (bfsHop[i] >= 0) {
           const own = seedOwner[i] >= 0 ? seedOwner[i] : 0;
           const seedStagger = (own % 4) * 0.055; // 8 个星区极短错峰点燃，既有节奏又万星齐发！
-          // 大骨架主星(tier<=2)略早 0.06s 领跑撑起立体骨架，暗层边缘小星紧随勾勒剪影
-          const layerDelay = mapStars[i][2] <= 2 ? 0.0 : 0.075;
+          // 大骨架主星(tier<=2)略早领跑撑起立体骨架，柔和边缘小星紧随勾勒炫彩剪影
+          const layerDelay = mapStars[i][2] <= 2 ? 0.0 : 0.065;
           prog = Math.min(1, (bfsHop[i] / Math.max(1, maxHop)) * 0.84 + seedStagger + layerDelay);
         } else {
-          // 极少数未连通孤立星按距最近种子距离落入中后段
           let minD = 1;
           for (let k = 0; k < seedIndices.length; k++) {
             const si = seedIndices[k];
@@ -927,7 +1164,7 @@ export function buildHostStartupRuntimeSnippet() {
         starTimes[i] = tBurstStart + prog * burstWindow;
       }
 
-      // 预计算触发轻柔星鸣的精选主星索引（仅猫耳阶段前 6 颗星，清脆不刷屏）
+      // 预计算触发轻柔星鸣的精选主星索引（仅猫耳阶段前 7 颗星，清脆不刷屏）
       const pingedStars = new Set();
       let pingCount = 0;
 
@@ -935,64 +1172,92 @@ export function buildHostStartupRuntimeSnippet() {
       const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
       const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
-      // 绘制一颗真正刀锋锐利的光学衍射矢量恒星（针对 459 颗星做 144Hz 分层快路径，锐利清澈且 0 掉帧）
-      const drawOpticalStar = (px, py, tier, birthAge, localPulse, alphaMul, sec) => {
+      // 绘制一颗真正刀锋锐利的炫彩光学衍射矢量恒星（收窄 4 阶星等亮度差，平滑过渡且星光各异！）
+      const drawOpticalStar = (px, py, tier, cIdx, magJit, birthAge, localPulse, alphaMul, sec) => {
         if (alphaMul <= 0.012) return;
-        const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
-        const aBase = Math.min(1, alphaMul * twinkle);
+        const tint = starPalette[cIdx] || '224,238,255';
+        const coreCol = paletteCore[cIdx] || '248,250,255';
+        const twinkle = 0.86 + 0.14 * Math.sin(sec * (2.2 + tier * 0.65) + px * 0.028 + cIdx * 1.1);
+        const aBase = Math.min(1, alphaMul * twinkle * magJit);
 
-        // 3/4 等暗层边缘小星：柔和退后半层，衬托明层主体大骨架的 3D 立体纵深
+        // 3/4 等边缘轮廓星：收窄与大骨架的亮度差（0.82 / 0.70），带各自炫彩柔光晕 + 纤巧微芒！
         if (tier >= 3) {
-          const r3 = (tier === 3 ? 0.92 : 0.68) * starScale * (1 + localPulse * 0.55);
-          const dimOp = tier === 3 ? 0.56 : 0.40;
-          ctx2d.fillStyle = \`rgba(165,180,252,\${Math.min(1, aBase * dimOp * (1 + localPulse * 0.9)).toFixed(3)})\`;
+          const pop3 = birthAge < 0.24 ? (1 + 0.52 * Math.sin((birthAge / 0.24) * Math.PI)) : 1;
+          const r3 = (tier === 3 ? 1.12 : 0.90) * starScale * (0.9 + magJit * 0.14) * (1 + localPulse * 0.45) * pop3;
+          const dimOp = tier === 3 ? 0.84 : 0.72;
+          const a3 = Math.min(1, aBase * dimOp * (1 + localPulse * 0.65));
+
+          // 柔和炫彩外光晕
+          ctx2d.fillStyle = \`rgba(\${tint},\${(a3 * 0.28).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r3 * (tier === 3 ? 3.2 : 2.6), 0, Math.PI * 2);
+          ctx2d.fill();
+
+          // 3 等外轮廓星带极纤细炫彩微芒，让边缘星同样熠熠生辉、与大骨架自然衔接
+          if (tier === 3 || localPulse > 0.22) {
+            const ray3 = (tier === 3 ? 4.0 : 2.6) * starScale * pop3 * (1 + localPulse * 0.65);
+            ctx2d.strokeStyle = \`rgba(\${tint},\${(a3 * 0.52).toFixed(3)})\`;
+            ctx2d.lineWidth = 0.62;
+            ctx2d.beginPath();
+            ctx2d.moveTo(px - ray3, py);
+            ctx2d.lineTo(px + ray3, py);
+            ctx2d.moveTo(px, py - ray3 * 0.9);
+            ctx2d.lineTo(px, py + ray3 * 0.9);
+            ctx2d.stroke();
+          }
+
+          // 明亮炫彩星芯 + 白热中心微点
+          ctx2d.fillStyle = \`rgba(\${coreCol},\${a3.toFixed(3)})\`;
           ctx2d.beginPath();
           ctx2d.arc(px, py, r3, 0, Math.PI * 2);
           ctx2d.fill();
-          if (localPulse > 0.35) {
-            ctx2d.fillStyle = \`rgba(224,236,255,\${Math.min(1, aBase * 0.65).toFixed(3)})\`;
-            ctx2d.beginPath();
-            ctx2d.arc(px, py, r3 * 1.65, 0, Math.PI * 2);
-            ctx2d.fill();
-          }
+          ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, a3 * 0.92).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r3 * 0.56, 0, Math.PI * 2);
+          ctx2d.fill();
           return;
         }
 
-        // 2 等亮星（296 颗沿全部流畅曲线分布）：超高速双层柔和微晕 + 锋利纤细光学十字星芒
+        // 2 等骨架亮星：双层炫彩柔晕 + 锋利炫彩十字星芒 + 白热星核
         if (tier === 2) {
-          const pop = birthAge < 0.20 ? (1 + 0.45 * Math.sin((birthAge / 0.20) * Math.PI)) : 1;
-          const r2 = 1.28 * starScale * (1 + localPulse * 0.42);
-          const haloR = r2 * 4.2 * pop;
-          const ray = (6.2 + localPulse * 6.5) * starScale * pop;
-          ctx2d.fillStyle = \`rgba(165,216,255,\${(aBase * 0.22).toFixed(3)})\`;
+          const pop = birthAge < 0.24 ? (1 + 0.55 * Math.sin((birthAge / 0.24) * Math.PI)) : 1;
+          const r2 = 1.36 * starScale * (0.9 + magJit * 0.14) * (1 + localPulse * 0.42);
+          const haloR = r2 * 4.3 * pop;
+          const ray = (7.6 + localPulse * 6.5) * starScale * pop;
+          ctx2d.fillStyle = \`rgba(\${tint},\${(aBase * 0.26).toFixed(3)})\`;
           ctx2d.beginPath();
           ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
           ctx2d.fill();
-          ctx2d.strokeStyle = \`rgba(224,238,255,\${Math.min(1, aBase * (0.68 + localPulse * 0.4)).toFixed(3)})\`;
-          ctx2d.lineWidth = 0.75;
+          ctx2d.strokeStyle = \`rgba(\${tint},\${Math.min(1, aBase * (0.74 + localPulse * 0.35)).toFixed(3)})\`;
+          ctx2d.lineWidth = 0.78;
           ctx2d.beginPath();
           ctx2d.moveTo(px - ray, py);
           ctx2d.lineTo(px + ray, py);
           ctx2d.moveTo(px, py - ray * 0.9);
           ctx2d.lineTo(px, py + ray * 0.9);
           ctx2d.stroke();
-          ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.94 + localPulse * 0.2)).toFixed(3)})\`;
+          ctx2d.fillStyle = \`rgba(\${coreCol},\${Math.min(1, aBase * 0.94).toFixed(3)})\`;
           ctx2d.beginPath();
-          ctx2d.arc(px, py, r2, 0, Math.PI * 2);
+          ctx2d.arc(px, py, r2 * 1.15, 0, Math.PI * 2);
+          ctx2d.fill();
+          ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.96 + localPulse * 0.15)).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, r2 * 0.78, 0, Math.PI * 2);
           ctx2d.fill();
           return;
         }
 
-        // 1 等灵魂主星（58 颗均匀分布于全身灵魂拐点）：完整光学空气色散晕 + 八芒渐隐针尖星芒 + 点亮涟漪
-        const pop = birthAge < 0.22 ? (1 + 0.55 * Math.sin((birthAge / 0.22) * Math.PI)) : 1;
-        const coreR = 2.05 * starScale * (1 + localPulse * 0.46);
-        const haloR = coreR * 6.8 * pop;
-        const rayLen = 16.5 * starScale * pop * (1 + localPulse * 0.95);
+        // 1 等灵魂主星：炫彩光学空气色散晕 + 八芒渐隐彩锋针尖星芒 + 骤亮扩散星环
+        const pop = birthAge < 0.26 ? (1 + 0.62 * Math.sin((birthAge / 0.26) * Math.PI)) : 1;
+        const coreR = 1.88 * starScale * (0.92 + magJit * 0.12) * (1 + localPulse * 0.44);
+        const haloR = coreR * 6.0 * pop;
+        const rayLen = 14.5 * starScale * pop * (1 + localPulse * 0.88);
 
         const grad = ctx2d.createRadialGradient(px, py, 0, px, py, haloR);
-        grad.addColorStop(0, \`rgba(255,255,255,\${(0.94 * aBase).toFixed(3)})\`);
-        grad.addColorStop(0.24, \`rgba(196,181,253,\${(0.46 * aBase).toFixed(3)})\`);
-        grad.addColorStop(1, 'rgba(165,180,252,0)');
+        grad.addColorStop(0, \`rgba(255,255,255,\${(0.95 * aBase).toFixed(3)})\`);
+        grad.addColorStop(0.24, \`rgba(\${tint},\${(0.52 * aBase).toFixed(3)})\`);
+        grad.addColorStop(0.62, \`rgba(\${tint},\${(0.16 * aBase).toFixed(3)})\`);
+        grad.addColorStop(1, \`rgba(\${tint},0)\`);
         ctx2d.fillStyle = grad;
         ctx2d.beginPath();
         ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
@@ -1003,11 +1268,11 @@ export function buildHostStartupRuntimeSnippet() {
           ctx2d.lineCap = 'round';
           const drawSpike = (dx, dy, len, lw, op) => {
             const g = ctx2d.createLinearGradient(px - dx * len, py - dy * len, px + dx * len, py + dy * len);
-            g.addColorStop(0, 'rgba(224,231,255,0)');
-            g.addColorStop(0.42, \`rgba(224,231,255,\${(op * 0.55).toFixed(3)})\`);
+            g.addColorStop(0, \`rgba(\${tint},0)\`);
+            g.addColorStop(0.36, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
             g.addColorStop(0.5, \`rgba(255,255,255,\${op.toFixed(3)})\`);
-            g.addColorStop(0.58, \`rgba(224,231,255,\${(op * 0.55).toFixed(3)})\`);
-            g.addColorStop(1, 'rgba(224,231,255,0)');
+            g.addColorStop(0.64, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
+            g.addColorStop(1, \`rgba(\${tint},0)\`);
             ctx2d.strokeStyle = g;
             ctx2d.lineWidth = lw;
             ctx2d.beginPath();
@@ -1015,24 +1280,24 @@ export function buildHostStartupRuntimeSnippet() {
             ctx2d.lineTo(px + dx * len, py + dy * len);
             ctx2d.stroke();
           };
-          const spikeOp = Math.min(1, 0.90 * aBase * (1 + localPulse * 0.55));
-          drawSpike(1, 0, rayLen, 1.2, spikeOp);
-          drawSpike(0, 1, rayLen * 0.88, 1.2, spikeOp);
+          const spikeOp = Math.min(1, 0.88 * aBase * (1 + localPulse * 0.52));
+          drawSpike(1, 0, rayLen, 1.15, spikeOp);
+          drawSpike(0, 1, rayLen * 0.88, 1.15, spikeOp);
           drawSpike(0.707, 0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
           drawSpike(0.707, -0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
           ctx2d.restore();
         }
 
-        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.96 + localPulse * 0.2)).toFixed(3)})\`;
+        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.96 + localPulse * 0.18)).toFixed(3)})\`;
         ctx2d.beginPath();
         ctx2d.arc(px, py, coreR, 0, Math.PI * 2);
         ctx2d.fill();
 
-        if (birthAge >= 0 && birthAge < 0.30) {
-          const rp = easeOutCubic(birthAge / 0.30);
-          const ringR = (coreR * 2 + 22 * starScale) * rp;
-          ctx2d.strokeStyle = \`rgba(224,231,255,\${((1 - rp) * 0.52 * alphaMul).toFixed(3)})\`;
-          ctx2d.lineWidth = 0.82;
+        if (birthAge >= 0 && birthAge < 0.34) {
+          const rp = easeOutCubic(birthAge / 0.34);
+          const ringR = (coreR * 2 + 24 * starScale) * rp;
+          ctx2d.strokeStyle = \`rgba(\${tint},\${((1 - rp) * 0.58 * alphaMul).toFixed(3)})\`;
+          ctx2d.lineWidth = 0.85;
           ctx2d.beginPath();
           ctx2d.arc(px, py, ringR, 0, Math.PI * 2);
           ctx2d.stroke();
@@ -1056,13 +1321,11 @@ export function buildHostStartupRuntimeSnippet() {
         let camY = fy;
 
         if (sec < tPullStart) {
-          // 微距悬念段：极轻微电影漂移，聚焦猫耳 + 四角星发饰
           const p = clamp01(sec / Math.max(0.1, tPullStart));
           camZoom = startZoom * (1 - 0.07 * easeInOutCubic(p));
           camX = fx + Math.sin(p * Math.PI * 0.5) * 4;
           camY = fy + p * 8;
         } else if (sec < tPullEnd) {
-          // 史诗宇宙级对数变焦大拉远！视觉缩放倍率恒定丝滑
           const p = clamp01((sec - tPullStart) / Math.max(0.1, pullDurSec));
           const zp = easeInOutCubic(p);
           const zStart = startZoom * 0.93;
@@ -1071,7 +1334,6 @@ export function buildHostStartupRuntimeSnippet() {
           camX = (fx + 4) * (1 - posP);
           camY = (fy + 8) * (1 - posP);
         } else {
-          // 全貌定格 + 轻盈零重力呼吸微推
           const afterP = clamp01((sec - tPullEnd) / 2.2);
           camZoom = 1.0 + 0.024 * easeOutCubic(afterP);
           camX = 0;
@@ -1119,50 +1381,125 @@ export function buildHostStartupRuntimeSnippet() {
           }
         }
 
-        // 星座星线在原画显影后温柔淡隐，主星留作细腻微尘呼吸环绕
         const revealFade = sec >= tReveal ? clamp01((sec - tReveal) / 0.62) : 0;
         const constellationLineFade = 1 - easeOutCubic(revealFade);
-        const constellationStarFade = 1 - easeOutCubic(revealFade) * 0.72;
+        const constellationStarFade = 1 - easeOutCubic(revealFade) * 0.70;
         const dockFade = sec >= tDock ? (1 - clamp01((sec - tDock) / 0.36)) : 1;
 
         ctx2d.clearRect(0, 0, w, h);
+        if (separateBg) bgCtx.clearRect(0, 0, w, h);
         const cx = w * 0.5;
         const cy = h * 0.5;
-        const span = Math.max(w, h) * 0.62;
+        const span = Math.max(w, h) * 0.64;
 
-        // === 3. 渲染三层 3D 视差深空星海 ===
+        // === 3a. 渲染底层浩瀚流动银河与炫彩星云（置于原画背后 z-index:1，人物永远清晰锐利！） ===
+        if (dockFade > 0.01) {
+          const nebBase = (isObsidian ? 0.52 : 0.96) * nebulaDensity * dockFade * (1 + pulseBoost * 0.18);
+          if (nebulaTex.milky) {
+            const nScale = (1.16 + (camZoom - 1) * 0.15) * (Math.max(w / 960, h / 540));
+            const driftX = Math.sin(sec * 0.26) * 26 + sec * 7.5;
+            const driftY = Math.cos(sec * 0.21) * 18 - sec * 4.2;
+            bgCtx.save();
+            bgCtx.globalAlpha = Math.min(1, nebBase * (0.88 + 0.12 * Math.sin(sec * 0.65)));
+            bgCtx.translate(cx - camX * 0.14 + driftX, cy - camY * 0.14 + driftY);
+            bgCtx.rotate(Math.sin(sec * 0.14) * 0.025);
+            bgCtx.scale(nScale, nScale);
+            bgCtx.drawImage(nebulaTex.milky, -480, -270, 960, 540);
+            bgCtx.restore();
+          }
+          if (nebulaTex.flow) {
+            const fScale = (1.24 + (camZoom - 1) * 0.24) * (Math.max(w / 960, h / 540));
+            const flowX = Math.cos(sec * 0.32 + 0.8) * 44 - sec * 13;
+            const flowY = Math.sin(sec * 0.27) * 28 + sec * 6.5;
+            bgCtx.save();
+            bgCtx.globalCompositeOperation = 'screen';
+            bgCtx.globalAlpha = Math.min(1, nebBase * 0.84 * (0.82 + 0.18 * Math.cos(sec * 0.9)));
+            bgCtx.translate(cx - camX * 0.24 + flowX, cy - camY * 0.24 + flowY);
+            bgCtx.rotate(sec * 0.012);
+            bgCtx.scale(fScale, fScale);
+            bgCtx.drawImage(nebulaTex.flow, -480, -270, 960, 540);
+            bgCtx.restore();
+          }
+
+          // 两团大尺度实时游走的炫彩流光极光云，让整片银河持续呼吸流淌
+          bgCtx.save();
+          bgCtx.globalCompositeOperation = 'screen';
+          const auroraNodes = [
+            { x: cx + Math.sin(sec * 0.42) * w * 0.22, y: cy + Math.cos(sec * 0.33) * h * 0.18, r: Math.max(w, h) * 0.34, c: '96,165,250', op: 0.11 },
+            { x: cx + Math.cos(sec * 0.36 + 1.5) * w * 0.26, y: cy + Math.sin(sec * 0.29 + 0.7) * h * 0.20, r: Math.max(w, h) * 0.30, c: '244,114,182', op: 0.095 },
+            { x: cx + Math.sin(sec * 0.31 + 3.1) * w * 0.24, y: cy - Math.cos(sec * 0.38) * h * 0.19, r: Math.max(w, h) * 0.28, c: '52,211,196', op: 0.08 },
+          ];
+          for (let k = 0; k < auroraNodes.length; k++) {
+            const an = auroraNodes[k];
+            const op = an.op * nebBase;
+            if (op <= 0.005) continue;
+            const ag = bgCtx.createRadialGradient(an.x, an.y, 0, an.x, an.y, an.r);
+            ag.addColorStop(0, \`rgba(\${an.c},\${op.toFixed(3)})\`);
+            ag.addColorStop(0.55, \`rgba(\${an.c},\${(op * 0.34).toFixed(3)})\`);
+            ag.addColorStop(1, \`rgba(\${an.c},0)\`);
+            bgCtx.fillStyle = ag;
+            bgCtx.beginPath();
+            bgCtx.arc(an.x, an.y, an.r, 0, Math.PI * 2);
+            bgCtx.fill();
+          }
+          bgCtx.restore();
+        }
+
+        // === 3b. 渲染 1250 颗 4 层深度 3D 视差多彩银河繁星（每颗星亮度不一、颜色各异） ===
         for (let i = 0; i < bgStars.length; i++) {
           const s = bgStars[i];
-          const pScale = 1 + (camZoom - 1) * s.depth * 0.52;
-          const sx = cx + (s.gx * span - camX * s.depth * 0.75) * pScale;
-          const sy = cy + (s.gy * span - camY * s.depth * 0.75) * pScale;
-          if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
-          const tw = 0.55 + 0.45 * Math.sin(sec * s.twinkle + s.phase);
+          const pScale = 1 + (camZoom - 1) * s.depth * 0.50;
+          const sx = cx + (s.gx * span - camX * s.depth * 0.72) * pScale;
+          const sy = cy + (s.gy * span - camY * s.depth * 0.72) * pScale;
+          if (sx < -22 || sx > w + 22 || sy < -22 || sy > h + 22) continue;
+          const tw = 0.52 + 0.48 * Math.sin(sec * s.twinkle + s.phase);
           const a = s.baseAlpha * tw * dockFade;
           if (a <= 0.02) continue;
 
-          // 高速宇宙拉远时给近景微星加 1~4px 极克制径向星轨微拖尾，空间纵深爆表
-          if (s.depth > 0.6 && zoomVel > 0.08) {
+          // 高速宇宙拉远时给近景炫彩星加对应星色的径向微拖尾
+          if (s.depth > 0.50 && zoomVel > 0.08) {
             const vx = sx - cx;
             const vy = sy - cy;
             const vlen = Math.hypot(vx, vy) || 1;
-            const streak = Math.min(7, zoomVel * 6.5 * (vlen / span));
-            ctx2d.strokeStyle = \`rgba(\${s.tint},\${(a * 0.72).toFixed(3)})\`;
-            ctx2d.lineWidth = s.r * 0.9;
-            ctx2d.beginPath();
-            ctx2d.moveTo(sx, sy);
-            ctx2d.lineTo(sx + (vx / vlen) * streak, sy + (vy / vlen) * streak);
-            ctx2d.stroke();
+            const streak = Math.min(8, zoomVel * 6.8 * (vlen / span));
+            bgCtx.strokeStyle = \`rgba(\${s.tint},\${(a * 0.68).toFixed(3)})\`;
+            bgCtx.lineWidth = s.r * 0.85;
+            bgCtx.beginPath();
+            bgCtx.moveTo(sx, sy);
+            bgCtx.lineTo(sx + (vx / vlen) * streak, sy + (vy / vlen) * streak);
+            bgCtx.stroke();
           }
-          ctx2d.fillStyle = \`rgba(\${s.tint},\${a.toFixed(3)})\`;
-          ctx2d.beginPath();
-          ctx2d.arc(sx, sy, s.r, 0, Math.PI * 2);
-          ctx2d.fill();
+
+          // 银河中自带微芒的 48 颗璀璨背景亮星
+          if (s.isHeroBg) {
+            bgCtx.fillStyle = \`rgba(\${s.tint},\${(a * 0.24).toFixed(3)})\`;
+            bgCtx.beginPath();
+            bgCtx.arc(sx, sy, s.r * 3.1, 0, Math.PI * 2);
+            bgCtx.fill();
+            const br = s.r * 3.4;
+            bgCtx.strokeStyle = \`rgba(\${s.tint},\${(a * 0.52).toFixed(3)})\`;
+            bgCtx.lineWidth = 0.6;
+            bgCtx.beginPath();
+            bgCtx.moveTo(sx - br, sy);
+            bgCtx.lineTo(sx + br, sy);
+            bgCtx.moveTo(sx, sy - br * 0.9);
+            bgCtx.lineTo(sx, sy + br * 0.9);
+            bgCtx.stroke();
+            bgCtx.fillStyle = \`rgba(\${s.coreTint},\${a.toFixed(3)})\`;
+            bgCtx.beginPath();
+            bgCtx.arc(sx, sy, s.r * 0.92, 0, Math.PI * 2);
+            bgCtx.fill();
+          } else {
+            bgCtx.fillStyle = \`rgba(\${s.tint},\${a.toFixed(3)})\`;
+            bgCtx.beginPath();
+            bgCtx.arc(sx, sy, s.r, 0, Math.PI * 2);
+            bgCtx.fill();
+          }
         }
 
         // === 4. 随着镜头拉远，优雅浮现极细占星坐标星盘（呼应首页 640px 旋转占星法阵） ===
         if (camZoom < 2.35 && dockFade > 0.02) {
-          const astroOp = clamp01((2.35 - camZoom) / 1.25) * (0.13 + pulseBoost * 0.14) * (1 - revealFade * 0.45) * dockFade;
+          const astroOp = clamp01((2.35 - camZoom) / 1.25) * (0.14 + pulseBoost * 0.14) * (1 - revealFade * 0.45) * dockFade;
           if (astroOp > 0.008) {
             const gemWx = (SISTER_GEM_ANCHOR.cx - 0.5) * heroSize;
             const gemWy = (SISTER_GEM_ANCHOR.cy - 0.5) * heroSize;
@@ -1170,70 +1507,69 @@ export function buildHostStartupRuntimeSnippet() {
             const ay = cy + (gemWy - camY) * camZoom;
             const rOuter = heroSize * 0.54 * camZoom;
             const rMid = heroSize * 0.41 * camZoom;
-            ctx2d.save();
-            ctx2d.translate(ax, ay);
-            ctx2d.rotate(sec * 0.045);
-            ctx2d.strokeStyle = \`rgba(196,181,253,\${astroOp.toFixed(3)})\`;
-            ctx2d.lineWidth = 0.85;
-            ctx2d.beginPath();
-            ctx2d.arc(0, 0, rOuter, 0, Math.PI * 2);
-            ctx2d.stroke();
-            ctx2d.setLineDash([3, 8]);
-            ctx2d.strokeStyle = \`rgba(253,230,138,\${(astroOp * 0.85).toFixed(3)})\`;
-            ctx2d.beginPath();
-            ctx2d.arc(0, 0, rMid, 0, Math.PI * 2);
-            ctx2d.stroke();
-            ctx2d.setLineDash([]);
-            // 24 道极细天文星盘刻度
+            bgCtx.save();
+            bgCtx.translate(ax, ay);
+            bgCtx.rotate(sec * 0.045);
+            bgCtx.strokeStyle = \`rgba(196,181,253,\${astroOp.toFixed(3)})\`;
+            bgCtx.lineWidth = 0.85;
+            bgCtx.beginPath();
+            bgCtx.arc(0, 0, rOuter, 0, Math.PI * 2);
+            bgCtx.stroke();
+            bgCtx.setLineDash([3, 8]);
+            bgCtx.strokeStyle = \`rgba(253,230,138,\${(astroOp * 0.85).toFixed(3)})\`;
+            bgCtx.beginPath();
+            bgCtx.arc(0, 0, rMid, 0, Math.PI * 2);
+            bgCtx.stroke();
+            bgCtx.setLineDash([]);
             for (let k = 0; k < 24; k++) {
               const rad = (k * 15 * Math.PI) / 180;
               const tLen = k % 6 === 0 ? 14 : 6;
-              ctx2d.strokeStyle = \`rgba(224,231,255,\${(astroOp * (k % 6 === 0 ? 1.1 : 0.65)).toFixed(3)})\`;
-              ctx2d.beginPath();
-              ctx2d.moveTo(Math.cos(rad) * (rOuter - tLen), Math.sin(rad) * (rOuter - tLen));
-              ctx2d.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
-              ctx2d.stroke();
+              bgCtx.strokeStyle = \`rgba(224,231,255,\${(astroOp * (k % 6 === 0 ? 1.1 : 0.65)).toFixed(3)})\`;
+              bgCtx.beginPath();
+              bgCtx.moveTo(Math.cos(rad) * (rOuter - tLen), Math.sin(rad) * (rOuter - tLen));
+              bgCtx.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
+              bgCtx.stroke();
             }
-            ctx2d.restore();
+            bgCtx.restore();
           }
         }
 
-        // === 4b. 外围 6 组极淡宇宙伴星小星座（拉远后整片 2K 天穹都是连绵星图，彻底告别四周空旷感） ===
+        // === 4b. 外围 6 组极淡宇宙伴星小星座（拉远后整片 2K 天穹都是连绵星图） ===
         if (camZoom < 2.6 && dockFade > 0.02) {
-          const clusterOp = clamp01((2.6 - camZoom) / 1.45) * (0.15 + pulseBoost * 0.12) * (1 - revealFade * 0.55) * dockFade;
+          const clusterOp = clamp01((2.6 - camZoom) / 1.45) * (0.14 + pulseBoost * 0.11) * (1 - revealFade * 0.55) * dockFade;
           if (clusterOp > 0.01) {
             const pScale = 1 + (camZoom - 1) * 0.34;
-            ctx2d.save();
-            ctx2d.lineWidth = 0.65;
-            ctx2d.strokeStyle = \`rgba(196,181,253,\${clusterOp.toFixed(3)})\`;
-            ctx2d.fillStyle = \`rgba(224,231,255,\${(clusterOp * 2.1).toFixed(3)})\`;
+            bgCtx.save();
+            bgCtx.lineWidth = 0.65;
             for (let cIdx = 0; cIdx < outerClusters.length; cIdx++) {
               const pts = outerClusters[cIdx];
-              ctx2d.beginPath();
+              const ctint = starPalette[(cIdx * 2) % starPalette.length];
+              bgCtx.strokeStyle = \`rgba(\${ctint},\${clusterOp.toFixed(3)})\`;
+              bgCtx.fillStyle = \`rgba(\${ctint},\${(clusterOp * 2.2).toFixed(3)})\`;
+              bgCtx.beginPath();
               for (let k = 0; k < pts.length; k++) {
                 const px = cx + (pts[k][0] * heroSize * 0.88 - camX * 0.42) * pScale;
                 const py = cy + (pts[k][1] * heroSize * 0.88 - camY * 0.42) * pScale;
-                if (k === 0) ctx2d.moveTo(px, py);
-                else ctx2d.lineTo(px, py);
+                if (k === 0) bgCtx.moveTo(px, py);
+                else bgCtx.lineTo(px, py);
               }
-              ctx2d.stroke();
+              bgCtx.stroke();
               for (let k = 0; k < pts.length; k++) {
                 const px = cx + (pts[k][0] * heroSize * 0.88 - camX * 0.42) * pScale;
                 const py = cy + (pts[k][1] * heroSize * 0.88 - camY * 0.42) * pScale;
-                ctx2d.beginPath();
-                ctx2d.arc(px, py, k % 2 === 0 ? 1.55 : 1.05, 0, Math.PI * 2);
-                ctx2d.fill();
+                bgCtx.beginPath();
+                bgCtx.arc(px, py, k % 2 === 0 ? 1.55 : 1.05, 0, Math.PI * 2);
+                bgCtx.fill();
               }
             }
-            ctx2d.restore();
+            bgCtx.restore();
           }
         }
 
-        // === 5. 投影全部 278 颗星座星点到屏幕坐标，并计算每颗星的径向星潮共振脉冲 ===
+        // === 5. 投影全部 472 颗星座星点到屏幕坐标，并计算每颗星的径向星潮共振脉冲 ===
         const proj = new Array(mapStars.length);
         const starPulse = new Float32Array(mapStars.length);
         const pAgeGlobal = sec >= tPulse ? (sec - tPulse) : -1;
-        // 星潮波前半径（归一化距离 0 -> 0.82，用 320ms 横扫整座 278 颗恒星）
         const waveFront = pAgeGlobal >= 0 ? (pAgeGlobal / 0.32) * 0.82 : -1;
         for (let i = 0; i < mapStars.length; i++) {
           const s = mapStars[i];
@@ -1247,7 +1583,7 @@ export function buildHostStartupRuntimeSnippet() {
           }
         }
 
-        // === 6. 「一明一暗」双遍分层绘制 582 条星轨（先暗层轮廓小骨架，再明层璀璨主体大骨架，打造浮雕立体感） ===
+        // === 6. 「一明一暗 · 和谐立体」双遍分层绘制 582 条炫彩星轨（明暗比收窄至 ~1.5x~1.8x，丝滑通透！） ===
         if (constellationLineFade > 0.01 && dockFade > 0.01) {
           ctx2d.save();
           ctx2d.lineCap = 'round';
@@ -1280,41 +1616,54 @@ export function buildHostStartupRuntimeSnippet() {
               }
 
               const localP = Math.max(starPulse[aIdx], starPulse[bIdx]);
-              // 一明一暗鲜明立体比：明层大骨架(0.84) 立体浮出，暗层边缘小骨架(0.36 / 0.22) 退居半层衬托
-              const kindBase = kind === 2 ? 0.84 : (kind === 1 ? 0.36 : 0.22);
-              const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.25));
+              // 收窄明暗差距：明层大骨架(0.78) vs 暗层外轮廓(0.56) vs 内星丝(0.44)，立体层次自然不割裂！
+              const kindBase = kind === 2 ? 0.78 : (kind === 1 ? 0.56 : 0.44);
+              const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.15));
               if (finalOp <= 0.01) continue;
 
+              const eTint = edgeTint[i];
+              const eCore = edgeCore[i];
+
               if (drawBrightMacro) {
-                ctx2d.strokeStyle = \`rgba(165,188,255,\${(finalOp * 0.32).toFixed(3)})\`;
-                ctx2d.lineWidth = (2.8 + localP * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
+                ctx2d.strokeStyle = \`rgba(\${eTint},\${(finalOp * 0.30).toFixed(3)})\`;
+                ctx2d.lineWidth = (2.5 + localP * 1.6) * Math.min(1.25, 0.85 + lineGlow * 0.25);
                 ctx2d.beginPath();
                 ctx2d.moveTo(x1, y1);
                 ctx2d.lineTo(x2, y2);
                 ctx2d.stroke();
 
-                ctx2d.strokeStyle = \`rgba(242,248,255,\${finalOp.toFixed(3)})\`;
-                ctx2d.lineWidth = 1.18 * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + localP * 0.40);
+                ctx2d.strokeStyle = \`rgba(\${eCore},\${finalOp.toFixed(3)})\`;
+                ctx2d.lineWidth = 1.12 * Math.min(1.38, 0.72 + lineGlow * 0.28) * (1 + localP * 0.38);
                 ctx2d.beginPath();
                 ctx2d.moveTo(x1, y1);
                 ctx2d.lineTo(x2, y2);
                 ctx2d.stroke();
               } else {
-                ctx2d.strokeStyle = kind === 1
-                  ? \`rgba(176,194,252,\${finalOp.toFixed(3)})\`
-                  : \`rgba(155,172,242,\${finalOp.toFixed(3)})\`;
-                ctx2d.lineWidth = (kind === 1 ? 0.66 : 0.48) * Math.min(1.35, 0.7 + lineGlow * 0.3) * (1 + localP * 0.35);
+                if (kind === 1) {
+                  ctx2d.strokeStyle = \`rgba(\${eTint},\${(finalOp * 0.24).toFixed(3)})\`;
+                  ctx2d.lineWidth = 1.85 * Math.min(1.25, 0.8 + lineGlow * 0.2);
+                  ctx2d.beginPath();
+                  ctx2d.moveTo(x1, y1);
+                  ctx2d.lineTo(x2, y2);
+                  ctx2d.stroke();
+                }
+                ctx2d.strokeStyle = \`rgba(\${eCore},\${finalOp.toFixed(3)})\`;
+                ctx2d.lineWidth = (kind === 1 ? 0.86 : 0.68) * Math.min(1.35, 0.72 + lineGlow * 0.28) * (1 + localP * 0.34);
                 ctx2d.beginPath();
                 ctx2d.moveTo(x1, y1);
                 ctx2d.lineTo(x2, y2);
                 ctx2d.stroke();
               }
 
-              // 正在生长的星轨笔尖带一颗柔和流星亮头
+              // 正在生长的星轨笔尖带一颗对应炫彩星光的流星亮头
               if (grow > 0.04 && grow < 0.96) {
-                ctx2d.fillStyle = \`rgba(255,255,255,\${((drawBrightMacro ? 0.95 : 0.62) * constellationLineFade * dockFade).toFixed(3)})\`;
+                ctx2d.fillStyle = \`rgba(\${eTint},\${((drawBrightMacro ? 0.55 : 0.38) * constellationLineFade * dockFade).toFixed(3)})\`;
                 ctx2d.beginPath();
-                ctx2d.arc(x2, y2, drawBrightMacro ? 1.85 : 1.0, 0, Math.PI * 2);
+                ctx2d.arc(x2, y2, drawBrightMacro ? 3.4 : 2.2, 0, Math.PI * 2);
+                ctx2d.fill();
+                ctx2d.fillStyle = \`rgba(255,255,255,\${((drawBrightMacro ? 0.95 : 0.78) * constellationLineFade * dockFade).toFixed(3)})\`;
+                ctx2d.beginPath();
+                ctx2d.arc(x2, y2, drawBrightMacro ? 1.65 : 1.05, 0, Math.PI * 2);
                 ctx2d.fill();
               }
             }
@@ -1322,8 +1671,27 @@ export function buildHostStartupRuntimeSnippet() {
           ctx2d.restore();
         }
 
-        // === 7. 双遍分层渲染 472 颗星（先暗层 3/4 等边缘细星，再明层 1/2 等璀璨主星） ===
+        // === 7. 渲染 472 颗星座恒星：「原本隐匿于流动星海 → 骤然变亮成炫彩哈基米星座！」 ===
         if (constellationStarFade > 0.01 && dockFade > 0.01) {
+          // 7a. 潜伏星海态：尚未被点燃的星座星以微弱多色微星自然隐匿在银河繁星中，等待骤亮瞬间！
+          if (revealFade < 0.25) {
+            const dormVis = (1 - revealFade * 4) * dockFade;
+            for (let i = 0; i < mapStars.length; i++) {
+              if (sec >= starTimes[i]) continue;
+              const p = proj[i];
+              if (p[0] < -16 || p[0] > w + 16 || p[1] < -16 || p[1] > h + 16) continue;
+              const ci = starColorIdx[i];
+              const tw = 0.55 + 0.45 * Math.sin(sec * (1.8 + (i % 5) * 0.45) + starDormantPhase[i]);
+              const da = (0.20 + (i % 6) * 0.028) * tw * dormVis;
+              const dr = (0.58 + (i % 5) * 0.13) * Math.min(1.25, starScale);
+              ctx2d.fillStyle = \`rgba(\${starPalette[ci]},\${da.toFixed(3)})\`;
+              ctx2d.beginPath();
+              ctx2d.arc(p[0], p[1], dr, 0, Math.PI * 2);
+              ctx2d.fill();
+            }
+          }
+
+          // 7b. 已苏醒星座恒星：先画 3/4 等柔彩轮廓星，再画 1/2 等璀璨骨架主星
           for (let pass = 0; pass < 2; pass++) {
             const drawBrightStars = pass === 1;
             for (let i = 0; i < mapStars.length; i++) {
@@ -1333,7 +1701,6 @@ export function buildHostStartupRuntimeSnippet() {
               if (sec < tOn) continue;
               const birthAge = sec - tOn;
 
-              // 猫耳微距前 7 颗关键主星点亮时，轻敲一声极柔玻璃竖琴星鸣
               if (drawBrightStars && audioOpts?.playSound && !pingedStars.has(i) && i < 12 && pingCount < 7) {
                 pingedStars.add(i);
                 playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
@@ -1348,6 +1715,8 @@ export function buildHostStartupRuntimeSnippet() {
                 p[0] + drift * 0.4,
                 p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
                 tier,
+                starColorIdx[i],
+                starMagJitter[i],
                 birthAge,
                 starPulse[i],
                 appear * constellationStarFade * tierMul * dockFade,
@@ -1357,7 +1726,7 @@ export function buildHostStartupRuntimeSnippet() {
           }
         }
 
-        // === 8. 3.45s 共振高潮：从星晶匣中心荡开的通透星辉波环 + 56 粒细腻二次元浮游星尘 ===
+        // === 8. 共振高潮：从星晶匣中心荡开的虹彩星辉波环 + 72 粒绚丽多色浮游星尘 ===
         if (sec >= tPulse && dockFade > 0.01) {
           const pAge = sec - tPulse;
           const gemWx = (SISTER_GEM_ANCHOR.cx - 0.5) * heroSize;
@@ -1370,10 +1739,15 @@ export function buildHostStartupRuntimeSnippet() {
             const ringR = heroSize * 0.72 * rp;
             const ringOp = (1 - rp) * 0.58 * pulsePower * dockFade;
             ctx2d.save();
-            ctx2d.strokeStyle = \`rgba(224,231,255,\${ringOp.toFixed(3)})\`;
-            ctx2d.lineWidth = 1.4 * (1 - rp * 0.6);
+            ctx2d.strokeStyle = \`rgba(226,200,255,\${ringOp.toFixed(3)})\`;
+            ctx2d.lineWidth = 1.6 * (1 - rp * 0.6);
             ctx2d.beginPath();
             ctx2d.arc(gx, gy, ringR, 0, Math.PI * 2);
+            ctx2d.stroke();
+            ctx2d.strokeStyle = \`rgba(132,216,255,\${(ringOp * 0.65).toFixed(3)})\`;
+            ctx2d.lineWidth = 0.9 * (1 - rp * 0.5);
+            ctx2d.beginPath();
+            ctx2d.arc(gx, gy, ringR * 0.92, 0, Math.PI * 2);
             ctx2d.stroke();
             ctx2d.restore();
           }
@@ -1387,7 +1761,7 @@ export function buildHostStartupRuntimeSnippet() {
               const mx = gx + Math.cos(m.ang) * d;
               const my = gy + Math.sin(m.ang) * d + m.driftY * pAge;
               const tw = 0.6 + 0.4 * Math.sin(sec * 4.5 + m.phase);
-              ctx2d.fillStyle = \`rgba(\${m.tint},\${(moteOp * tw * 0.85).toFixed(3)})\`;
+              ctx2d.fillStyle = \`rgba(\${m.tint},\${(moteOp * tw * 0.88).toFixed(3)})\`;
               ctx2d.beginPath();
               ctx2d.arc(mx, my, m.r * (1 - mp * 0.35), 0, Math.PI * 2);
               ctx2d.fill();
@@ -1712,6 +2086,7 @@ export function buildHostStartupRuntimeSnippet() {
 
       stage.innerHTML = \`
         <div class="gk-sk-backdrop"></div>
+        <canvas class="gk-sk-bg-canvas"></canvas>
         <canvas class="gk-st-canvas"></canvas>
         <div class="gk-sk-hero">
           <img class="gk-sk-lineart" src="\${lineartSrc}" alt="" decoding="async" />
@@ -1757,6 +2132,7 @@ export function buildHostStartupRuntimeSnippet() {
       const beginStarlightTimeline = () => {
         if (run.stopped || activeRun !== run) return;
 
+        const bgCanvas = stage.querySelector('.gk-sk-bg-canvas');
         const canvas = stage.querySelector('.gk-st-canvas');
         const heroEl = stage.querySelector('.gk-sk-hero');
         const lineartEl = stage.querySelector('.gk-sk-lineart');
@@ -1764,7 +2140,7 @@ export function buildHostStartupRuntimeSnippet() {
 
         run.stopCanvas = startConstellationAwakeningEngine(
           canvas,
-          { heroEl, lineartEl, colorEl },
+          { bgCanvas, heroEl, lineartEl, colorEl },
           { tPulseSec, tRevealSec, tDockSec },
           { ...tuner, earHoldSec, pullDurSec, burstDurSec, skyTheme },
           { playSound, acRef: run.rhineAudioRef, vol: rawVol * nightMul },

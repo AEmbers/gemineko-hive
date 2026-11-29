@@ -7,6 +7,7 @@
 - 暗层（kind=1/0，柔和边缘小骨架）：保留 OpenCV 提取的 ~320 颗边缘轮廓星 × ~360 条纤细柔暗轮廓星丝，
   退居半层衬托明亮大骨架，形成惊艳的「一明一暗」3D 浮雕立体感！
 """
+import colorsys
 import json
 import math
 from collections import deque
@@ -21,6 +22,21 @@ DST_SISTER = ROOT / "assets/sprites/startup-twin-sister.png"
 DST_LINEART = ROOT / "assets/sprites/startup-twin-sister-lineart.png"
 REVIEW_OUT = Path("C:/Users/Administrator/.gemini/antigravity/brain/59d631e5-1643-4a50-b33c-c2eb98a9c08e/pv-review/constellation-layered-verify.png")
 TOPO_OUT = ROOT / "tmp/startup-assets/constellation-topology.json"
+JS_MAP_OUT = ROOT / "src/cdp/startup-constellation-map.mjs"
+
+# 10 色哈基米天文炫彩星光调色盘（高明度克制粉彩，白热星核+炫彩晕边，绝非低级霓虹）
+STAR_PALETTE = [
+    (132, 198, 255),  # 0: 极光星蓝
+    (118, 236, 255),  # 1: 天青冰蓝
+    (196, 162, 255),  # 2: 薰衣草星紫
+    (226, 152, 255),  # 3: 梦幻紫罗兰
+    (255, 162, 214),  # 4: 樱花星粉
+    (255, 188, 168),  # 5: 珊瑚玫瑰金
+    (255, 228, 158),  # 6: 香槟暖星金
+    (138, 246, 216),  # 7: 翡翠薄荷青
+    (255, 212, 134),  # 8: 琥珀琉璃黄
+    (234, 242, 255),  # 9: 月华虹彩白
+]
 
 src_pil = Image.open(DST_SISTER).convert("RGBA")
 line_pil = Image.open(DST_LINEART).convert("RGBA")
@@ -413,8 +429,90 @@ for (a, b), kind in all_edges.items():
         oriented_edges.append([b, a, kind])
 oriented_edges.sort(key=lambda e: (t_norm[e[0]], t_norm[e[1]]))
 
+def sample_star_color_idx(px, py, idx_seed, tier):
+    """
+    从 1254×1254 原画在 (px, py) 周围 13×13 窗口采样主色调，
+    保留原画蓝发/星紫/樱粉/彩虹尾/暖金星饰的真实色相，
+    并引入细腻色温微跃迁，避免成片单调同色，呈现出真实星河与炫彩哈基米的星光层次。
+    """
+    ix = int(round(min(W - 1, max(0, px))))
+    iy = int(round(min(H - 1, max(0, py))))
+    x0, x1 = max(0, ix - 6), min(W, ix + 7)
+    y0, y1 = max(0, iy - 6), min(H, iy + 7)
+    patch = src_rgba[y0:y1, x0:x1]
+    a = patch[:, :, 3]
+    valid = patch[a > 40]
+    h_val = 0.62
+    s_val = 0.0
+    v_val = 0.9
+    if valid.shape[0] > 0:
+        rgb = valid[:, :3].astype(np.float32) / 255.0
+        cmax = rgb.max(axis=1)
+        cmin = rgb.min(axis=1)
+        sat = np.where(cmax > 1e-4, (cmax - cmin) / np.maximum(cmax, 1e-4), 0.0)
+        # 按饱和度与亮度加权，优先捕捉发丝高光、彩虹尾与星饰的炫彩色相
+        weights = (sat ** 1.35 + 0.08) * (0.35 + cmax * 0.65)
+        wsum = float(weights.sum())
+        if wsum > 1e-5:
+            avg_rgb = (rgb * weights[:, None]).sum(axis=0) / wsum
+            h_val, s_val, v_val = colorsys.rgb_to_hsv(float(avg_rgb[0]), float(avg_rgb[1]), float(avg_rgb[2]))
+
+    # 确定性星温微偏移，让真实同区域星群也像天文星河照片那样错落多彩
+    jitter = ((idx_seed * 37 + ix * 13 + iy * 7) % 100) / 100.0
+    if s_val < 0.14:
+        # 白色蕾丝 / 高光星晶 / 极暗发丝区：错落分配虹彩白、冰蓝、星紫、樱粉、香槟金
+        low_sat_pool = [9, 0, 1, 2, 4, 6, 7, 9, 3, 5]
+        return low_sat_pool[(idx_seed + (0 if tier <= 2 else 3)) % len(low_sat_pool)]
+
+    deg = (h_val * 360.0 + (jitter - 0.5) * 28.0) % 360.0
+    if deg < 26.0 or deg >= 338.0:
+        return 5 if jitter < 0.55 else 4   # 珊瑚玫瑰金 / 樱花星粉
+    if deg < 64.0:
+        return 6 if jitter < 0.65 else 8   # 香槟暖星金 / 琥珀琉璃黄
+    if deg < 156.0:
+        return 7 if jitter < 0.72 else 1   # 翡翠薄荷青 / 天青冰蓝
+    if deg < 204.0:
+        return 1 if jitter < 0.68 else 7   # 天青冰蓝 / 薄荷青
+    if deg < 248.0:
+        # 原画蓝发面积最大：适当散射出星蓝、天青、薰衣草紫与适度暖金/薄荷青/樱粉星辉，模拟真实星河冷暖交响
+        if jitter < 0.36:
+            return 0  # 极光星蓝
+        if jitter < 0.56:
+            return 1  # 天青冰蓝
+        if jitter < 0.70:
+            return 2  # 薰衣草星紫
+        if jitter < 0.80:
+            return 7  # 翡翠薄荷青
+        if jitter < 0.90:
+            return 6 if tier <= 2 else 8  # 香槟暖星金 / 琥珀琉璃黄
+        return 4  # 樱花星粉点缀
+    if deg < 288.0:
+        if jitter < 0.44:
+            return 2  # 薰衣草星紫
+        if jitter < 0.74:
+            return 3  # 梦幻紫罗兰
+        if jitter < 0.86:
+            return 4  # 樱花星粉
+        if jitter < 0.94:
+            return 6  # 香槟暖星金点缀
+        return 9      # 月华虹彩白
+    if jitter < 0.58:
+        return 4      # 樱花星粉
+    if jitter < 0.78:
+        return 3      # 梦幻紫罗兰
+    if jitter < 0.90:
+        return 5      # 珊瑚玫瑰金
+    return 6          # 香槟暖星金点缀
+
+
 out_stars = [
-    [round(all_stars[i][0] / W, 4), round(all_stars[i][1] / H, 4), all_stars[i][2], t_norm[i]]
+    [
+        round(all_stars[i][0] / W, 4),
+        round(all_stars[i][1] / H, 4),
+        all_stars[i][2],
+        t_norm[i],
+        sample_star_color_idx(all_stars[i][0], all_stars[i][1], i, all_stars[i][2]),
+    ]
     for i in range(N)
 ]
 
@@ -425,19 +523,36 @@ c_t4 = sum(1 for s in all_stars if s[2] == 4)
 c_k2 = sum(1 for e in oriented_edges if e[2] == 2)
 c_k1 = sum(1 for e in oriented_edges if e[2] == 1)
 c_k0 = sum(1 for e in oriented_edges if e[2] == 0)
+color_hist = [sum(1 for s in out_stars if s[4] == ci) for ci in range(len(STAR_PALETTE))]
 
 topo = {
     "focus": {"x": 0.562, "y": 0.102},
+    "palette": [f"{r},{g},{b}" for (r, g, b) in STAR_PALETTE],
     "stars": out_stars,
     "edges": oriented_edges,
 }
-TOPO_OUT.write_text(json.dumps(topo, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+topo_json = json.dumps(topo, ensure_ascii=False, separators=(",", ":"))
+TOPO_OUT.parent.mkdir(parents=True, exist_ok=True)
+TOPO_OUT.write_text(topo_json, encoding="utf-8")
+
+js_content = (
+    "/**\n"
+    " * @file 2K/4K 满帧矢量「巨型哈基米星座觉醒」双层立体炫彩星图拓扑数据。\n"
+    " * 由 scripts/startup-assets/extract-constellation-topology.py 自动基于 1254×1254 原画生成。\n"
+    " * stars: [x, y, tier(1..4), tNorm, colorIdx(0..9)]\n"
+    " * edges: [aIdx, bIdx, kind(2=明层大骨架, 1=暗层外轮廓, 0=暗层内星丝)]\n"
+    " */\n"
+    f"export const STARTUP_CONSTELLATION_MAP = Object.freeze({topo_json});\n"
+)
+JS_MAP_OUT.write_text(js_content, encoding="utf-8")
+
 print(
-    f"layered 3D constellation ready: {N} stars (t1={c_t1}, t2={c_t2}, t3={c_t3}, t4={c_t4}, ear={len(ear_idx)}), "
-    f"{len(oriented_edges)} edges (bright_macro={c_k2}, dim_outline={c_k1}, dim_inner={c_k0}), size={TOPO_OUT.stat().st_size} bytes"
+    f"layered 3D prism constellation ready: {N} stars (t1={c_t1}, t2={c_t2}, t3={c_t3}, t4={c_t4}, ear={len(ear_idx)}), "
+    f"{len(oriented_edges)} edges (bright_macro={c_k2}, dim_outline={c_k1}, dim_inner={c_k0}), "
+    f"palette_dist={color_hist}, js_size={JS_MAP_OUT.stat().st_size} bytes"
 )
 
-# === 真实「一明一暗」立体对比视觉核验图 ===
+# === 真实「一明一暗 · 炫彩星光」立体视觉核验图 ===
 bg_pure = Image.new("RGBA", (W, H), (7, 9, 23, 255))
 bg_over = Image.new("RGBA", (W, H), (7, 9, 23, 255))
 dim_src = Image.fromarray((src_rgba.astype(np.float32) * np.array([0.38, 0.38, 0.44, 0.52])).astype(np.uint8), "RGBA")
@@ -445,48 +560,59 @@ bg_over.alpha_composite(dim_src)
 
 for canvas in (bg_pure, bg_over):
     dr = ImageDraw.Draw(canvas, "RGBA")
-    # 先画暗层边缘小骨架（柔暗淡紫蓝，退居背景半层）
+    # 先画暗层边缘小骨架（收窄亮度差：柔和炫彩清晰可见）
     for a, b, kind in oriented_edges:
         if kind == 2:
             continue
         x1, y1 = all_stars[a][0], all_stars[a][1]
         x2, y2 = all_stars[b][0], all_stars[b][1]
-        col = (145, 165, 235, 112) if kind == 1 else (130, 148, 220, 72)
+        ca = STAR_PALETTE[out_stars[a][4]]
+        cb = STAR_PALETTE[out_stars[b][4]]
+        mr, mg, mb = (ca[0] + cb[0]) // 2, (ca[1] + cb[1]) // 2, (ca[2] + cb[2]) // 2
+        col = (mr, mg, mb, 148) if kind == 1 else (mr, mg, mb, 112)
         dr.line([(x1, y1), (x2, y2)], fill=col, width=1)
-    # 再画明层主体大骨架（璀璨银白高亮，立体浮出！）
+    # 再画明层主体大骨架（柔彩晕边 + 亮彩星芯）
     for a, b, kind in oriented_edges:
         if kind != 2:
             continue
         x1, y1 = all_stars[a][0], all_stars[a][1]
         x2, y2 = all_stars[b][0], all_stars[b][1]
-        dr.line([(x1, y1), (x2, y2)], fill=(165, 190, 255, 95), width=4)
-        dr.line([(x1, y1), (x2, y2)], fill=(238, 246, 255, 235), width=2)
-    # 暗层边缘细星
+        ca = STAR_PALETTE[out_stars[a][4]]
+        cb = STAR_PALETTE[out_stars[b][4]]
+        mr, mg, mb = (ca[0] + cb[0]) // 2, (ca[1] + cb[1]) // 2, (ca[2] + cb[2]) // 2
+        dr.line([(x1, y1), (x2, y2)], fill=(mr, mg, mb, 95), width=4)
+        cr = min(255, int(mr * 0.52 + 255 * 0.48))
+        cg = min(255, int(mg * 0.52 + 255 * 0.48))
+        cb_ = min(255, int(mb * 0.52 + 255 * 0.48))
+        dr.line([(x1, y1), (x2, y2)], fill=(cr, cg, cb_, 218), width=2)
+    # 暗层边缘细星（收窄亮度差 + 彩色星光）
     for i, s in enumerate(all_stars):
         if s[2] < 3:
             continue
         px, py = s[0], s[1]
-        r = 1.9 if s[2] == 3 else 1.3
-        col = (175, 192, 245, 160) if s[2] == 3 else (155, 170, 230, 115)
-        dr.ellipse([px - r, py - r, px + r, py + r], fill=col)
-    # 明层璀璨主星
+        c = STAR_PALETTE[out_stars[i][4]]
+        r = 2.4 if s[2] == 3 else 1.8
+        dr.ellipse([px - r * 2.0, py - r * 2.0, px + r * 2.0, py + r * 2.0], fill=(c[0], c[1], c[2], 78))
+        dr.ellipse([px - r, py - r, px + r, py + r], fill=(min(255, c[0] + 45), min(255, c[1] + 45), min(255, c[2] + 45), 220))
+    # 明层璀璨主星（炫彩外芒 + 纯白星核）
     for i, s in enumerate(all_stars):
         if s[2] >= 3:
             continue
         px, py = s[0], s[1]
         t = s[2]
-        r = 4.6 if t == 1 else 2.9
-        col = (255, 248, 230, 255) if t == 1 else (228, 242, 255, 245)
+        c = STAR_PALETTE[out_stars[i][4]]
+        r = 4.2 if t == 1 else 2.8
         if t == 1:
-            dr.line([(px - 15, py), (px + 15, py)], fill=col, width=2)
-            dr.line([(px, py - 15), (px, py + 15)], fill=col, width=2)
+            dr.line([(px - 14, py), (px + 14, py)], fill=(c[0], c[1], c[2], 230), width=2)
+            dr.line([(px, py - 14), (px, py + 14)], fill=(c[0], c[1], c[2], 230), width=2)
         else:
-            dr.line([(px - 8, py), (px + 8, py)], fill=col, width=1)
-            dr.line([(px, py - 8), (px, py + 8)], fill=col, width=1)
-        dr.ellipse([px - r, py - r, px + r, py + r], fill=col)
+            dr.line([(px - 8, py), (px + 8, py)], fill=(c[0], c[1], c[2], 215), width=1)
+            dr.line([(px, py - 8), (px, py + 8)], fill=(c[0], c[1], c[2], 215), width=1)
+        dr.ellipse([px - r * 1.9, py - r * 1.9, px + r * 1.9, py + r * 1.9], fill=(c[0], c[1], c[2], 105))
+        dr.ellipse([px - r, py - r, px + r, py + r], fill=(255, 255, 255, 255))
 
 pair = Image.new("RGB", (W, H // 2), (7, 9, 23))
 pair.paste(bg_pure.convert("RGB").resize((W // 2, H // 2), Image.Resampling.LANCZOS), (0, 0))
 pair.paste(bg_over.convert("RGB").resize((W // 2, H // 2), Image.Resampling.LANCZOS), (W // 2, 0))
 pair.save(REVIEW_OUT)
-print(f"saved layered 3D verification -> {REVIEW_OUT}")
+print(f"saved layered 3D prism verification -> {REVIEW_OUT}")
