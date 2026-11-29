@@ -12,7 +12,7 @@
  */
 
 import { STARTUP_RELAY_VOICES } from '../theme/voice-catalog.mjs';
-import { SISTER_GEM_ANCHOR } from './twin-constellation.mjs';
+import { SISTER_GEM_ANCHOR, STARTUP_CONSTELLATION_MAP } from './twin-constellation.mjs';
 
 /**
  * 构建主窗口 CDP 可直接执行的三合一启动动画引擎片段（定义 initHostStartupEngine）。
@@ -21,6 +21,7 @@ import { SISTER_GEM_ANCHOR } from './twin-constellation.mjs';
 export function buildHostStartupRuntimeSnippet() {
   const relayVoicesJson = JSON.stringify(STARTUP_RELAY_VOICES);
   const gemAnchorJson = JSON.stringify(SISTER_GEM_ANCHOR);
+  const constellationMapJson = JSON.stringify(STARTUP_CONSTELLATION_MAP);
 
   return `
   function initHostStartupEngine(ctx) {
@@ -30,6 +31,7 @@ export function buildHostStartupRuntimeSnippet() {
     const ZERO_MS_ID = 'gemineko-0ms-splash';
     const RELAY_VOICES = ${relayVoicesJson};
     const SISTER_GEM_ANCHOR = ${gemAnchorJson};
+    const CONSTELLATION_MAP = ${constellationMapJson};
     const VALID_ROLES = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
     const VALID_STYLES = ['starlight-sketch', 'rhine-terminal', 'custom-video'];
 
@@ -137,13 +139,16 @@ export function buildHostStartupRuntimeSnippet() {
 }
 
 /* ================================================================
-   预设一：starlight-sketch（纯黑星穹 × 双子星辉线稿 → 十字星芒点亮）
+   预设一：starlight-sketch（2K/4K 满帧矢量「巨型哈基米星座觉醒」→ 无损原画显影）
    ================================================================ */
 #\${STAGE_ID} .gk-sk-backdrop {
   position: absolute;
   inset: 0;
-  background: radial-gradient(62% 58% at 50% 48%, #0a0f22 0%, #04060d 62%, #020308 100%);
-  transition: opacity 560ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(66% 62% at 50% 48%, #121633 0%, #090b1d 54%, #050712 100%);
+  transition: opacity 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#\${STAGE_ID}[data-gk-sky="obsidian"] .gk-sk-backdrop {
+  background: radial-gradient(62% 58% at 50% 48%, #090d1b 0%, #03050b 60%, #010206 100%);
 }
 #\${STAGE_ID} .gk-st-canvas {
   position: absolute;
@@ -151,7 +156,8 @@ export function buildHostStartupRuntimeSnippet() {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  transition: opacity 520ms ease;
+  z-index: 4;
+  transition: opacity 560ms ease;
 }
 #\${STAGE_ID} .gk-sk-hero {
   position: relative;
@@ -161,11 +167,9 @@ export function buildHostStartupRuntimeSnippet() {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  transform: scale(0.955);
-  transition: transform 2.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-#\${STAGE_ID}.is-sketch-in .gk-sk-hero {
-  transform: scale(1.015);
+  z-index: 2;
+  will-change: transform;
+  transform-origin: 50% 50%;
 }
 #\${STAGE_ID} .gk-sk-lineart {
   position: absolute;
@@ -174,16 +178,13 @@ export function buildHostStartupRuntimeSnippet() {
   height: 100%;
   object-fit: contain;
   opacity: 0;
-  filter: drop-shadow(0 0 14px rgba(129, 140, 248, 0.72)) drop-shadow(0 0 28px rgba(96, 165, 250, 0.38));
-  transition: opacity 640ms cubic-bezier(0.22, 1, 0.36, 1), filter 420ms ease;
-}
-#\${STAGE_ID}.is-sketch-in .gk-sk-lineart {
-  opacity: 1;
-  animation: gkLineartBreath 2.4s ease-in-out infinite;
+  pointer-events: none;
+  filter: drop-shadow(0 0 10px rgba(165, 180, 252, 0.65)) drop-shadow(0 0 22px rgba(129, 140, 248, 0.30));
+  will-change: opacity, filter;
 }
 #\${STAGE_ID}.is-illuminated .gk-sk-lineart {
-  opacity: 0;
-  transition: opacity 320ms ease 60ms;
+  opacity: 0 !important;
+  transition: opacity 420ms ease;
 }
 #\${STAGE_ID} .gk-sk-color {
   position: absolute;
@@ -192,12 +193,12 @@ export function buildHostStartupRuntimeSnippet() {
   height: 100%;
   object-fit: contain;
   opacity: 0;
-  filter: brightness(1.45) contrast(1.06) drop-shadow(0 0 28px rgba(147, 197, 253, 0.62));
-  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1), filter 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  filter: drop-shadow(0 0 24px rgba(165, 180, 252, 0.32));
+  will-change: opacity, filter;
 }
 #\${STAGE_ID}.is-illuminated .gk-sk-color {
   opacity: 1;
-  filter: brightness(1.02) contrast(1.02) drop-shadow(0 0 24px rgba(129, 140, 248, 0.38));
 }
 #\${STAGE_ID} .gk-st-gem-overlay {
   position: absolute;
@@ -208,8 +209,9 @@ export function buildHostStartupRuntimeSnippet() {
   transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(1);
   opacity: 0;
   pointer-events: none;
+  z-index: 6;
   will-change: transform, opacity;
-  transition: opacity 140ms ease, transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 160ms ease, transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 #\${STAGE_ID} .gk-st-gem-img {
   width: 100%;
@@ -219,7 +221,7 @@ export function buildHostStartupRuntimeSnippet() {
   filter: drop-shadow(0 0 22px rgba(147, 197, 253, 0.78)) drop-shadow(0 0 12px rgba(244, 114, 182, 0.45));
 }
 
-/* 1.95s 锐利冰蓝白炽十字星芒爆闪（锚定星钻中心） */
+/* 保留温和柔光核心节点（克制、通透，不再使用刺眼长条硬光束） */
 #\${STAGE_ID} .gk-sk-cross-flare {
   position: absolute;
   left: \${(SISTER_GEM_ANCHOR.cx * 100).toFixed(2)}%;
@@ -228,43 +230,21 @@ export function buildHostStartupRuntimeSnippet() {
   height: 10px;
   transform: translate(-50%, -50%);
   pointer-events: none;
-  z-index: 6;
+  z-index: 5;
 }
-#\${STAGE_ID} .gk-sk-flare-h,
-#\${STAGE_ID} .gk-sk-flare-v,
 #\${STAGE_ID} .gk-sk-flare-core {
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%) scale(0);
-  opacity: 0;
-}
-#\${STAGE_ID} .gk-sk-flare-h {
-  width: 150vw;
-  height: 4px;
-  background: linear-gradient(90deg, transparent 0%, rgba(96, 165, 250, 0.65) 34%, #ffffff 50%, rgba(167, 139, 250, 0.65) 66%, transparent 100%);
-  box-shadow: 0 0 22px #93c5fd, 0 0 46px rgba(129, 140, 248, 0.85);
-}
-#\${STAGE_ID} .gk-sk-flare-v {
-  width: 4px;
-  height: 130vh;
-  background: linear-gradient(180deg, transparent 0%, rgba(96, 165, 250, 0.65) 34%, #ffffff 50%, rgba(167, 139, 250, 0.65) 66%, transparent 100%);
-  box-shadow: 0 0 22px #93c5fd, 0 0 46px rgba(129, 140, 248, 0.85);
-}
-#\${STAGE_ID} .gk-sk-flare-core {
-  width: 340px;
-  height: 340px;
+  width: 380px;
+  height: 380px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.98) 0%, rgba(186, 230, 253, 0.72) 26%, rgba(129, 140, 248, 0.28) 54%, transparent 76%);
-}
-#\${STAGE_ID}.is-illuminated .gk-sk-flare-h {
-  animation: gkCrossBeamH 880ms cubic-bezier(0.12, 0.9, 0.25, 1) forwards;
-}
-#\${STAGE_ID}.is-illuminated .gk-sk-flare-v {
-  animation: gkCrossBeamV 880ms cubic-bezier(0.12, 0.9, 0.25, 1) forwards;
+  transform: translate(-50%, -50%) scale(0.12);
+  opacity: 0;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.88) 0%, rgba(224, 231, 255, 0.52) 26%, rgba(167, 139, 250, 0.18) 54%, transparent 76%);
 }
 #\${STAGE_ID}.is-illuminated .gk-sk-flare-core {
-  animation: gkCrossCore 820ms cubic-bezier(0.12, 0.9, 0.25, 1) forwards;
+  animation: gkCrossCore 780ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* 电影级思源宋体居中双语字幕（纯正剧场版质感，无廉价胶囊边框） */
@@ -703,14 +683,76 @@ export function buildHostStartupRuntimeSnippet() {
       audio.addEventListener('error', cleanup);
     }
 
-    /** 预设一专用：极简纯净星穹微星 Canvas（干净高级、零花哨彩虹雾） */
-    function startMinimalStarfieldCanvas(canvas) {
+    /** 预设一专用：单颗启明星点亮时的轻柔玻璃竖琴高音星鸣（五声音阶，克制不吵耳） */
+    function playStarChimePing(acRef, noteIdx, vol = 0.4) {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!acRef.current) acRef.current = new AudioCtx();
+        const ac = acRef.current;
+        if (ac.state === 'suspended') { try { ac.resume?.(); } catch {} }
+        const scale = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32];
+        const freq = scale[noteIdx % scale.length];
+        const now = ac.currentTime;
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.004, 0.024 * vol), now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+        osc.connect(g);
+        g.connect(ac.destination);
+        osc.start(now);
+        osc.stop(now + 0.46);
+      } catch {}
+    }
+
+    /**
+     * 预设一核心引擎：2K/4K 满帧 DPR 原生矢量 3D 摄像机「巨型哈基米星座觉醒」。
+     * 完整闭环：
+     * 1. [0 → earHold] 4.5x 极近微距锁定右猫耳与四角星发饰，恒星逐颗点亮并用纤细星轨连出局部轮廓；
+     * 2. [earHold → earHold + pullDur] 对数变焦丝滑宇宙级大拉远 + 620 颗 3 层深度视差星海 + 极细占星坐标盘浮现，
+     *    72 颗精确对齐原画的恒星与 110 条定向星轨按骨架瀑布蔓延，揭示巨型哈基米星座全貌；
+     * 3. [tPulse] 全星座所有星点与星轨齐声共振脉冲闪亮一下，从星晶匣中心荡开一圈通透柔光星环；
+     * 4. [tReveal → end] 0 像素错位径向柔光羽化显影 1254px 无损高清原画，星座化作细腻微尘呼吸环绕。
+     */
+    function startConstellationAwakeningEngine(canvas, domRefs, timeline, tuner, audioOpts) {
       if (!canvas || typeof canvas.getContext !== 'function') return () => {};
       const ctx2d = canvas.getContext('2d');
       if (!ctx2d) return () => {};
-      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+
+      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 3);
       let w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
       let h = (typeof window !== 'undefined' && window.innerHeight) || 720;
+      let heroSize = Math.min(740, h * 0.84, w * 0.92);
+
+      const { heroEl, lineartEl, colorEl } = domRefs || {};
+      const focus = CONSTELLATION_MAP.focus || { x: 0.5658, y: 0.1035 };
+      const mapStars = CONSTELLATION_MAP.stars || [];
+      const mapEdges = CONSTELLATION_MAP.edges || [];
+
+      const startZoom = Math.max(2.2, Math.min(6.5, Number(tuner?.startZoom) || 4.5));
+      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.35));
+      const pullDurSec = Math.max(0.9, Math.min(3.5, Number(tuner?.pullDurSec) || 2.05));
+      const lineGlow = Math.max(0.4, Math.min(2.0, Number(tuner?.lineGlow) || 1.0));
+      const starScale = Math.max(0.5, Math.min(2.0, Number(tuner?.starScale) || 1.0));
+      const pulsePower = Math.max(0.4, Math.min(2.0, Number(tuner?.pulsePower) || 1.0));
+      const isObsidian = tuner?.skyTheme === 'obsidian';
+
+      const tPullStart = earHoldSec;
+      const tPullEnd = earHoldSec + pullDurSec;
+      const tPulse = timeline.tPulseSec;
+      const tReveal = timeline.tRevealSec;
+      const tDock = timeline.tDockSec;
+
+      const syncHeroBox = () => {
+        heroSize = Math.min(740, h * 0.84, w * 0.92);
+        if (heroEl) {
+          heroEl.style.width = \`\${Math.round(heroSize)}px\`;
+          heroEl.style.height = \`\${Math.round(heroSize)}px\`;
+        }
+      };
 
       const resize = () => {
         w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
@@ -718,38 +760,433 @@ export function buildHostStartupRuntimeSnippet() {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
         ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        syncHeroBox();
       };
       resize();
       window.addEventListener?.('resize', resize);
 
-      const stars = Array.from({ length: 150 }, (_, i) => ({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        r: i % 11 === 0 ? 1.65 : (0.55 + Math.random() * 0.9),
-        vy: i % 4 === 0 ? -(0.14 + Math.random() * 0.28) : -0.04,
-        phase: Math.random() * Math.PI * 2,
-        speed: 1.2 + Math.random() * 2.0,
-        tint: i % 5 === 0 ? '147,197,253' : (i % 7 === 0 ? '196,181,253' : '241,245,249'),
-      }));
+      // 620 颗 3 层深度 3D 视差深空银河微星（绝无土气大黄点，纯冷银/淡紫/暖白光学微星）
+      const bgStars = Array.from({ length: 620 }, (_, i) => {
+        const layer = i % 3;
+        const depth = layer === 0 ? 0.16 : (layer === 1 ? 0.44 : 0.86);
+        // 45% 分布在优雅斜向银河带附近，55% 均匀分布全空
+        let gx, gy;
+        if (i % 9 < 4) {
+          const u = (Math.random() - 0.5) * 2.4;
+          const v = (Math.random() - 0.5) * 0.72 * (0.45 + Math.random() * 0.55);
+          const ang = -0.34;
+          gx = u * Math.cos(ang) - v * Math.sin(ang);
+          gy = u * Math.sin(ang) + v * Math.cos(ang);
+        } else {
+          gx = (Math.random() - 0.5) * 2.6;
+          gy = (Math.random() - 0.5) * 2.2;
+        }
+        const tints = isObsidian
+          ? ['241,245,249', '191,219,254', '224,231,255']
+          : ['238,242,255', '196,181,253', '165,216,255', '254,243,199'];
+        return {
+          gx,
+          gy,
+          depth,
+          r: layer === 2 ? (0.85 + Math.random() * 0.95) : (0.4 + Math.random() * 0.65),
+          phase: Math.random() * Math.PI * 2,
+          twinkle: 1.1 + Math.random() * 2.4,
+          tint: tints[i % tints.length],
+          baseAlpha: layer === 2 ? (0.42 + Math.random() * 0.42) : (0.20 + Math.random() * 0.36),
+        };
+      });
+
+      // 共振脉冲后逸出的 56 粒细腻二次元浮游微光星尘
+      const bloomMotes = Array.from({ length: 56 }, (_, i) => {
+        const ang = (i / 56) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const spd = 48 + Math.random() * 145;
+        return {
+          ang,
+          spd,
+          r: 0.9 + Math.random() * 1.6,
+          driftY: -(12 + Math.random() * 26),
+          tint: i % 3 === 0 ? '254,243,199' : (i % 2 === 0 ? '196,181,253' : '224,242,254'),
+          phase: Math.random() * Math.PI * 2,
+        };
+      });
+
+      // 把拓扑 tNorm ∈ [0, 1] 精确映射到物理秒数：
+      // ear 组 (tNorm <= 0.28) 分布在 [0.14s, earHoldSec - 0.08s]，
+      // 其余全身 (0.28 < tNorm <= 1.0) 分布在 [earHoldSec - 0.02s, tPullEnd - 0.08s]
+      const starTimes = mapStars.map((s) => {
+        const tn = s[3];
+        if (tn <= 0.28) {
+          return 0.14 + (tn / 0.28) * Math.max(0.35, earHoldSec - 0.22);
+        }
+        return (earHoldSec - 0.02) + ((tn - 0.28) / 0.72) * Math.max(0.55, pullDurSec - 0.06);
+      });
+
+      // 预计算触发轻柔星鸣的精选主星索引（仅猫耳阶段前 6 颗星，清脆不刷屏）
+      const pingedStars = new Set();
+      let pingCount = 0;
+
+      const clamp01 = (v) => (v <= 0 ? 0 : (v >= 1 ? 1 : v));
+      const easeOutCubic = (x) => 1 - Math.pow(1 - x, 3);
+      const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+      // 绘制一颗真正刀锋锐利的光学衍射矢量恒星（绝非扁平圆饼）
+      const drawOpticalStar = (px, py, tier, birthAge, pulseBoost, alphaMul, sec) => {
+        if (alphaMul <= 0.01) return;
+        const pop = birthAge < 0.24 ? (1 + 0.55 * Math.sin((birthAge / 0.24) * Math.PI)) : 1;
+        const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
+        const coreR = (tier === 1 ? 2.15 : (tier === 2 ? 1.45 : 0.95)) * starScale * (1 + pulseBoost * 0.42);
+        const haloR = coreR * (tier === 1 ? 7.5 : (tier === 2 ? 5.6 : 4.2)) * pop;
+        const rayLen = (tier === 1 ? 16.5 : (tier === 2 ? 8.5 : 0)) * starScale * pop * (1 + pulseBoost * 0.85);
+
+        // 1. 柔和空气色散微晕
+        const grad = ctx2d.createRadialGradient(px, py, 0, px, py, haloR);
+        const haloRgb = tier === 1 ? '196,181,253' : '165,216,255';
+        grad.addColorStop(0, \`rgba(255,255,255,\${(0.92 * alphaMul * twinkle).toFixed(3)})\`);
+        grad.addColorStop(0.24, \`rgba(\${haloRgb},\${(0.46 * alphaMul * twinkle).toFixed(3)})\`);
+        grad.addColorStop(1, 'rgba(165,180,252,0)');
+        ctx2d.fillStyle = grad;
+        ctx2d.beginPath();
+        ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
+        ctx2d.fill();
+
+        // 2. 针尖状渐隐光学十字衍射星芒
+        if (rayLen > 2) {
+          ctx2d.save();
+          ctx2d.lineCap = 'round';
+          const drawSpike = (dx, dy, len, lw, op) => {
+            const g = ctx2d.createLinearGradient(px - dx * len, py - dy * len, px + dx * len, py + dy * len);
+            g.addColorStop(0, 'rgba(224,231,255,0)');
+            g.addColorStop(0.42, \`rgba(224,231,255,\${(op * 0.55).toFixed(3)})\`);
+            g.addColorStop(0.5, \`rgba(255,255,255,\${op.toFixed(3)})\`);
+            g.addColorStop(0.58, \`rgba(224,231,255,\${(op * 0.55).toFixed(3)})\`);
+            g.addColorStop(1, 'rgba(224,231,255,0)');
+            ctx2d.strokeStyle = g;
+            ctx2d.lineWidth = lw;
+            ctx2d.beginPath();
+            ctx2d.moveTo(px - dx * len, py - dy * len);
+            ctx2d.lineTo(px + dx * len, py + dy * len);
+            ctx2d.stroke();
+          };
+          const spikeOp = Math.min(1, 0.88 * alphaMul * twinkle * (1 + pulseBoost * 0.5));
+          drawSpike(1, 0, rayLen, tier === 1 ? 1.25 : 0.85, spikeOp);
+          drawSpike(0, 1, rayLen * 0.88, tier === 1 ? 1.25 : 0.85, spikeOp);
+          if (tier === 1) {
+            drawSpike(0.707, 0.707, rayLen * 0.44, 0.7, spikeOp * 0.65);
+            drawSpike(0.707, -0.707, rayLen * 0.44, 0.7, spikeOp * 0.65);
+          }
+          ctx2d.restore();
+        }
+
+        // 3. 极锐利纯白炽核
+        ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, alphaMul * (0.95 + pulseBoost * 0.2)).toFixed(3)})\`;
+        ctx2d.beginPath();
+        ctx2d.arc(px, py, coreR, 0, Math.PI * 2);
+        ctx2d.fill();
+
+        // 4. 点亮瞬间极细 1px 扩散星光涟漪
+        if (birthAge >= 0 && birthAge < 0.34) {
+          const rp = easeOutCubic(birthAge / 0.34);
+          const ringR = (coreR * 2 + (tier === 1 ? 26 : 14) * starScale) * rp;
+          ctx2d.strokeStyle = \`rgba(224,231,255,\${((1 - rp) * 0.55 * alphaMul).toFixed(3)})\`;
+          ctx2d.lineWidth = 0.85;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, ringR, 0, Math.PI * 2);
+          ctx2d.stroke();
+        }
+      };
 
       let stopped = false;
       let rafId = 0;
+      let prevZoom = startZoom;
       const startAt = nowMs();
 
       const tick = (now) => {
         if (stopped) return;
-        const sec = ((Number.isFinite(now) ? now : nowMs()) - startAt) * 0.001;
+        const sec = Math.max(0, ((Number.isFinite(now) ? now : nowMs()) - startAt) * 0.001);
+
+        // === 1. 计算对数焦距 3D 摄像机 (camX, camY, camZoom) ===
+        const fx = (focus.x - 0.5) * heroSize;
+        const fy = (focus.y - 0.5) * heroSize;
+        let camZoom = startZoom;
+        let camX = fx;
+        let camY = fy;
+
+        if (sec < tPullStart) {
+          // 微距悬念段：极轻微电影漂移，聚焦猫耳 + 四角星发饰
+          const p = clamp01(sec / Math.max(0.1, tPullStart));
+          camZoom = startZoom * (1 - 0.07 * easeInOutCubic(p));
+          camX = fx + Math.sin(p * Math.PI * 0.5) * 4;
+          camY = fy + p * 8;
+        } else if (sec < tPullEnd) {
+          // 史诗宇宙级对数变焦大拉远！视觉缩放倍率恒定丝滑
+          const p = clamp01((sec - tPullStart) / Math.max(0.1, pullDurSec));
+          const zp = easeInOutCubic(p);
+          const zStart = startZoom * 0.93;
+          camZoom = Math.exp(Math.log(zStart) + (Math.log(1.0) - Math.log(zStart)) * zp);
+          const posP = easeOutCubic(p);
+          camX = (fx + 4) * (1 - posP);
+          camY = (fy + 8) * (1 - posP);
+        } else {
+          // 全貌定格 + 轻盈零重力呼吸微推
+          const afterP = clamp01((sec - tPullEnd) / 2.2);
+          camZoom = 1.0 + 0.024 * easeOutCubic(afterP);
+          camX = 0;
+          camY = 0;
+        }
+        const zoomVel = Math.max(0, (prevZoom - camZoom) * 18);
+        prevZoom = camZoom;
+
+        // 0 像素错位同步 .gk-sk-hero（1254px 线稿 + 1254px 无损原画）
+        if (heroEl && sec < tDock) {
+          const tx = -camX * camZoom;
+          const ty = -camY * camZoom;
+          heroEl.style.transform = \`translate3d(\${tx.toFixed(2)}px, \${ty.toFixed(2)}px, 0) scale(\${camZoom.toFixed(4)})\`;
+        }
+
+        // === 2. 计算全星座共振脉冲 & 原画径向无损显影进度 ===
+        let pulseBoost = 0;
+        if (sec >= tPulse && sec < tPulse + 0.72) {
+          const pp = (sec - tPulse) / 0.72;
+          pulseBoost = Math.sin(Math.min(1, pp / 0.26) * Math.PI * 0.5) * Math.pow(1 - pp, 1.45) * 1.45 * pulsePower;
+        }
+
+        // 1254px 精细星辉线稿随镜头拉远柔和浮现于星轨之下
+        if (lineartEl && sec < tReveal) {
+          const lineStart = tPullStart + pullDurSec * 0.28;
+          const lp = clamp01((sec - lineStart) / Math.max(0.3, pullDurSec * 0.68));
+          const baseLineOp = easeOutCubic(lp) * 0.44 + pulseBoost * 0.32;
+          lineartEl.style.opacity = Math.min(0.95, baseLineOp).toFixed(3);
+        }
+
+        // 1254px 无损原画通过径向羽化光罩从星晶匣中心丝滑无损点亮（0 像素错位、0 模糊）
+        if (colorEl && sec >= tReveal && sec < tDock) {
+          const rp = clamp01((sec - tReveal) / 0.72);
+          const re = easeOutCubic(rp);
+          colorEl.style.opacity = '1';
+          if (rp < 0.995) {
+            const inner = (re * 112).toFixed(1);
+            const outer = (re * 145 + 14).toFixed(1);
+            const maskStr = \`radial-gradient(circle at \${(SISTER_GEM_ANCHOR.cx * 100).toFixed(1)}% \${(SISTER_GEM_ANCHOR.cy * 100).toFixed(1)}%, #000 0%, #000 \${inner}%, rgba(0,0,0,0) \${outer}%)\`;
+            colorEl.style.webkitMaskImage = maskStr;
+            colorEl.style.maskImage = maskStr;
+          } else if (colorEl.style.maskImage) {
+            colorEl.style.webkitMaskImage = '';
+            colorEl.style.maskImage = '';
+          }
+        }
+
+        // 星座星线在原画显影后温柔淡隐，主星留作细腻微尘呼吸环绕
+        const revealFade = sec >= tReveal ? clamp01((sec - tReveal) / 0.62) : 0;
+        const constellationLineFade = 1 - easeOutCubic(revealFade);
+        const constellationStarFade = 1 - easeOutCubic(revealFade) * 0.72;
+        const dockFade = sec >= tDock ? (1 - clamp01((sec - tDock) / 0.36)) : 1;
+
         ctx2d.clearRect(0, 0, w, h);
-        for (let i = 0; i < stars.length; i++) {
-          const s = stars[i];
-          s.y += s.vy;
-          if (s.y < -6) { s.y = h + 6; s.x = Math.random() * w; }
-          const a = 0.22 + 0.58 * (0.5 + 0.5 * Math.sin(sec * s.speed + s.phase));
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const span = Math.max(w, h) * 0.62;
+
+        // === 3. 渲染三层 3D 视差深空星海 ===
+        for (let i = 0; i < bgStars.length; i++) {
+          const s = bgStars[i];
+          const pScale = 1 + (camZoom - 1) * s.depth * 0.52;
+          const sx = cx + (s.gx * span - camX * s.depth * 0.75) * pScale;
+          const sy = cy + (s.gy * span - camY * s.depth * 0.75) * pScale;
+          if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+          const tw = 0.55 + 0.45 * Math.sin(sec * s.twinkle + s.phase);
+          const a = s.baseAlpha * tw * dockFade;
+          if (a <= 0.02) continue;
+
+          // 高速宇宙拉远时给近景微星加 1~4px 极克制径向星轨微拖尾，空间纵深爆表
+          if (s.depth > 0.6 && zoomVel > 0.08) {
+            const vx = sx - cx;
+            const vy = sy - cy;
+            const vlen = Math.hypot(vx, vy) || 1;
+            const streak = Math.min(7, zoomVel * 6.5 * (vlen / span));
+            ctx2d.strokeStyle = \`rgba(\${s.tint},\${(a * 0.72).toFixed(3)})\`;
+            ctx2d.lineWidth = s.r * 0.9;
+            ctx2d.beginPath();
+            ctx2d.moveTo(sx, sy);
+            ctx2d.lineTo(sx + (vx / vlen) * streak, sy + (vy / vlen) * streak);
+            ctx2d.stroke();
+          }
           ctx2d.fillStyle = \`rgba(\${s.tint},\${a.toFixed(3)})\`;
           ctx2d.beginPath();
-          ctx2d.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx2d.arc(sx, sy, s.r, 0, Math.PI * 2);
           ctx2d.fill();
         }
+
+        // === 4. 随着镜头拉远，优雅浮现极细占星坐标星盘（呼应首页 640px 旋转占星法阵） ===
+        if (camZoom < 2.35 && dockFade > 0.02) {
+          const astroOp = clamp01((2.35 - camZoom) / 1.25) * (0.13 + pulseBoost * 0.14) * (1 - revealFade * 0.45) * dockFade;
+          if (astroOp > 0.008) {
+            const gemWx = (SISTER_GEM_ANCHOR.cx - 0.5) * heroSize;
+            const gemWy = (SISTER_GEM_ANCHOR.cy - 0.5) * heroSize;
+            const ax = cx + (gemWx - camX) * camZoom;
+            const ay = cy + (gemWy - camY) * camZoom;
+            const rOuter = heroSize * 0.54 * camZoom;
+            const rMid = heroSize * 0.41 * camZoom;
+            ctx2d.save();
+            ctx2d.translate(ax, ay);
+            ctx2d.rotate(sec * 0.045);
+            ctx2d.strokeStyle = \`rgba(196,181,253,\${astroOp.toFixed(3)})\`;
+            ctx2d.lineWidth = 0.85;
+            ctx2d.beginPath();
+            ctx2d.arc(0, 0, rOuter, 0, Math.PI * 2);
+            ctx2d.stroke();
+            ctx2d.setLineDash([3, 8]);
+            ctx2d.strokeStyle = \`rgba(253,230,138,\${(astroOp * 0.85).toFixed(3)})\`;
+            ctx2d.beginPath();
+            ctx2d.arc(0, 0, rMid, 0, Math.PI * 2);
+            ctx2d.stroke();
+            ctx2d.setLineDash([]);
+            // 24 道极细天文星盘刻度
+            for (let k = 0; k < 24; k++) {
+              const rad = (k * 15 * Math.PI) / 180;
+              const tLen = k % 6 === 0 ? 14 : 6;
+              ctx2d.strokeStyle = \`rgba(224,231,255,\${(astroOp * (k % 6 === 0 ? 1.1 : 0.65)).toFixed(3)})\`;
+              ctx2d.beginPath();
+              ctx2d.moveTo(Math.cos(rad) * (rOuter - tLen), Math.sin(rad) * (rOuter - tLen));
+              ctx2d.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
+              ctx2d.stroke();
+            }
+            ctx2d.restore();
+          }
+        }
+
+        // === 5. 投影全部 72 颗星座星点到屏幕坐标 ===
+        const proj = new Array(mapStars.length);
+        for (let i = 0; i < mapStars.length; i++) {
+          const s = mapStars[i];
+          const wx = (s[0] - 0.5) * heroSize;
+          const wy = (s[1] - 0.5) * heroSize;
+          proj[i] = [cx + (wx - camX) * camZoom, cy + (wy - camY) * camZoom];
+        }
+
+        // === 6. 绘制 110 条定向星轨连线（逐段丝滑流星生长 + 全星座共振亮一下） ===
+        if (constellationLineFade > 0.01 && dockFade > 0.01) {
+          ctx2d.save();
+          ctx2d.lineCap = 'round';
+          for (let i = 0; i < mapEdges.length; i++) {
+            const e = mapEdges[i];
+            const aIdx = e[0];
+            const bIdx = e[1];
+            const isMain = e[2] === 1;
+            const tA = starTimes[aIdx];
+            const tB = Math.max(tA + 0.14, starTimes[bIdx]);
+            if (sec < tA) continue;
+
+            const grow = clamp01((sec - tA) / Math.max(0.14, tB - tA));
+            const ge = easeOutCubic(grow);
+            const pA = proj[aIdx];
+            const pB = proj[bIdx];
+            const x1 = pA[0], y1 = pA[1];
+            const x2 = x1 + (pB[0] - x1) * ge;
+            const y2 = y1 + (pB[1] - y1) * ge;
+
+            const baseOp = (isMain ? 0.62 : 0.28) * lineGlow * constellationLineFade * dockFade;
+            const finalOp = Math.min(1, baseOp * (1 + pulseBoost * 1.15));
+            if (finalOp <= 0.01) continue;
+
+            // 柔光外晕线 + 极锐利银白紫主星线
+            if (isMain) {
+              ctx2d.strokeStyle = \`rgba(165,180,252,\${(finalOp * 0.34).toFixed(3)})\`;
+              ctx2d.lineWidth = (2.8 + pulseBoost * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
+              ctx2d.beginPath();
+              ctx2d.moveTo(x1, y1);
+              ctx2d.lineTo(x2, y2);
+              ctx2d.stroke();
+            }
+            ctx2d.strokeStyle = isMain
+              ? \`rgba(232,240,255,\${finalOp.toFixed(3)})\`
+              : \`rgba(196,181,253,\${finalOp.toFixed(3)})\`;
+            ctx2d.lineWidth = (isMain ? 1.05 : 0.62) * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + pulseBoost * 0.35);
+            ctx2d.beginPath();
+            ctx2d.moveTo(x1, y1);
+            ctx2d.lineTo(x2, y2);
+            ctx2d.stroke();
+
+            // 正在生长的星轨笔尖带一颗柔和流星亮头
+            if (grow > 0.04 && grow < 0.98) {
+              ctx2d.fillStyle = \`rgba(255,255,255,\${(0.92 * constellationLineFade * dockFade).toFixed(3)})\`;
+              ctx2d.beginPath();
+              ctx2d.arc(x2, y2, isMain ? 1.8 : 1.15, 0, Math.PI * 2);
+              ctx2d.fill();
+            }
+          }
+          ctx2d.restore();
+        }
+
+        // === 7. 渲染 72 颗光学衍射星座恒星（逐颗点亮 + 轻柔星鸣音符） ===
+        if (constellationStarFade > 0.01 && dockFade > 0.01) {
+          for (let i = 0; i < mapStars.length; i++) {
+            const tOn = starTimes[i];
+            if (sec < tOn) continue;
+            const birthAge = sec - tOn;
+            const tier = mapStars[i][2];
+
+            // 猫耳微距前 6 颗关键星点亮时，轻敲一声极柔玻璃竖琴星鸣
+            if (audioOpts?.playSound && !pingedStars.has(i) && i < 12 && tier <= 2 && pingCount < 6) {
+              pingedStars.add(i);
+              playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
+            }
+
+            const p = proj[i];
+            if (p[0] < -40 || p[0] > w + 40 || p[1] < -40 || p[1] > h + 40) continue;
+            const appear = clamp01(birthAge / 0.16);
+            // 原画显影后仅保留主星做极其温柔的环绕星尘
+            const tierMul = revealFade > 0.05 && tier === 3 ? (1 - revealFade) : 1;
+            const drift = revealFade > 0.01 ? (revealFade * 8 * Math.sin(sec * 1.4 + i)) : 0;
+            drawOpticalStar(
+              p[0] + drift * 0.4,
+              p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
+              tier,
+              birthAge,
+              pulseBoost,
+              appear * constellationStarFade * tierMul * dockFade,
+              sec,
+            );
+          }
+        }
+
+        // === 8. 3.45s 共振高潮：从星晶匣中心荡开的通透星辉波环 + 56 粒细腻二次元浮游星尘 ===
+        if (sec >= tPulse && dockFade > 0.01) {
+          const pAge = sec - tPulse;
+          const gemWx = (SISTER_GEM_ANCHOR.cx - 0.5) * heroSize;
+          const gemWy = (SISTER_GEM_ANCHOR.cy - 0.5) * heroSize;
+          const gx = cx + (gemWx - camX) * camZoom;
+          const gy = cy + (gemWy - camY) * camZoom;
+
+          if (pAge < 1.05) {
+            const rp = easeOutCubic(pAge / 1.05);
+            const ringR = heroSize * 0.72 * rp;
+            const ringOp = (1 - rp) * 0.58 * pulsePower * dockFade;
+            ctx2d.save();
+            ctx2d.strokeStyle = \`rgba(224,231,255,\${ringOp.toFixed(3)})\`;
+            ctx2d.lineWidth = 1.4 * (1 - rp * 0.6);
+            ctx2d.beginPath();
+            ctx2d.arc(gx, gy, ringR, 0, Math.PI * 2);
+            ctx2d.stroke();
+            ctx2d.restore();
+          }
+
+          if (pAge < 2.2) {
+            const mp = pAge / 2.2;
+            const moteOp = Math.sin(Math.min(1, pAge / 0.25) * Math.PI * 0.5) * (1 - mp * 0.75) * dockFade;
+            for (let i = 0; i < bloomMotes.length; i++) {
+              const m = bloomMotes[i];
+              const d = m.spd * easeOutCubic(Math.min(1, pAge / 1.35)) + 16;
+              const mx = gx + Math.cos(m.ang) * d;
+              const my = gy + Math.sin(m.ang) * d + m.driftY * pAge;
+              const tw = 0.6 + 0.4 * Math.sin(sec * 4.5 + m.phase);
+              ctx2d.fillStyle = \`rgba(\${m.tint},\${(moteOp * tw * 0.85).toFixed(3)})\`;
+              ctx2d.beginPath();
+              ctx2d.arc(mx, my, m.r * (1 - mp * 0.35), 0, Math.PI * 2);
+              ctx2d.fill();
+            }
+          }
+        }
+
         if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
       };
       if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
@@ -1054,12 +1491,16 @@ export function buildHostStartupRuntimeSnippet() {
       }
 
       // ================================================================
-      // 分支 C（默认）：纯黑星穹 × 双子线稿十字星芒点亮 (starlight-sketch)
+      // 分支 C（默认）：2K/4K 满帧矢量「巨型哈基米星座觉醒」→ 无损原画显影 (starlight-sketch)
       // ================================================================
-      const lineartSrc = \`\${ctx.server}/gemineko-sprites/startup-twin-sister-lineart.png?v=0.9.5\`;
-      const sisterSrc = \`\${ctx.server}/gemineko-sprites/startup-twin-sister.png?v=0.9.5\`;
+      const tuner = opts?.tuner && typeof opts.tuner === 'object' ? opts.tuner : {};
+      const skyTheme = tuner.skyTheme === 'obsidian' ? 'obsidian' : 'indigo';
+      stage.setAttribute?.('data-gk-sky', skyTheme);
+
+      const lineartSrc = \`\${ctx.server}/gemineko-sprites/startup-twin-sister-lineart.png?v=0.9.6\`;
+      const sisterSrc = \`\${ctx.server}/gemineko-sprites/startup-twin-sister.png?v=0.9.6\`;
       const gemFile = dark ? 'home-star-gem-dark.png' : 'home-star-gem-light.png';
-      const gemSrc = \`\${ctx.server}/gemineko-sprites/\${gemFile}?v=0.9.5\`;
+      const gemSrc = \`\${ctx.server}/gemineko-sprites/\${gemFile}?v=0.9.6\`;
 
       stage.innerHTML = \`
         <div class="gk-sk-backdrop"></div>
@@ -1071,8 +1512,6 @@ export function buildHostStartupRuntimeSnippet() {
             <img class="gk-st-gem-img" src="\${gemSrc}" alt="Gemineko Star Gem" decoding="async" />
           </div>
           <div class="gk-sk-cross-flare">
-            <div class="gk-sk-flare-h"></div>
-            <div class="gk-sk-flare-v"></div>
             <div class="gk-sk-flare-core"></div>
           </div>
         </div>
@@ -1084,8 +1523,6 @@ export function buildHostStartupRuntimeSnippet() {
       \`;
 
       (document.body || document.documentElement)?.appendChild(stage);
-      const canvas = stage.querySelector('.gk-st-canvas');
-      run.stopCanvas = startMinimalStarfieldCanvas(canvas);
 
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => { if (!run.stopped) stage.classList.add('is-visible'); });
@@ -1093,34 +1530,59 @@ export function buildHostStartupRuntimeSnippet() {
         stage.classList.add('is-visible');
       }
 
-      const headOffset = zeroInfo.hadSplash ? 120 : 0;
-      const mul = isSubtle ? 0.64 : 1.0;
-      const tSketchIn = Math.max(80, Math.round((240 - headOffset * 0.5) * mul));
-      const tSubVoice = Math.max(380, Math.round((720 - headOffset * 0.5) * mul));
-      const tIlluminate = Math.max(1150, Math.round((1950 - headOffset) * mul));
-      const tDock = Math.max(2050, Math.round((3300 - headOffset) * mul));
-      const tEnd = tDock + Math.round(880 * mul);
+      const mul = isSubtle ? 0.68 : 1.0;
+      const earHoldSec = Math.max(0.6, Math.min(2.4, Number(tuner?.earHoldSec) || 1.35)) * mul;
+      const pullDurSec = Math.max(0.9, Math.min(3.5, Number(tuner?.pullDurSec) || 2.05)) * mul;
+      const tPulseSec = earHoldSec + pullDurSec + 0.08 * mul;
+      const tRevealSec = tPulseSec + 0.14 * mul;
+      const tDockSec = tRevealSec + 1.65 * mul;
+      const tEndSec = tDockSec + 0.88 * mul;
+
+      const tSketchIn = Math.max(80, Math.round(220 * mul));
+      const tPulseMs = Math.round(tPulseSec * 1000);
+      const tIlluminate = Math.round(tRevealSec * 1000);
+      const tSubVoice = Math.round((tPulseSec + 0.18 * mul) * 1000);
+      const tDock = Math.round(tDockSec * 1000);
+      const tEnd = Math.round(tEndSec * 1000);
 
       const beginStarlightTimeline = () => {
         if (run.stopped || activeRun !== run) return;
 
+        const canvas = stage.querySelector('.gk-st-canvas');
+        const heroEl = stage.querySelector('.gk-sk-hero');
+        const lineartEl = stage.querySelector('.gk-sk-lineart');
+        const colorEl = stage.querySelector('.gk-sk-color');
+
+        run.stopCanvas = startConstellationAwakeningEngine(
+          canvas,
+          { heroEl, lineartEl, colorEl },
+          { tPulseSec, tRevealSec, tDockSec },
+          { ...tuner, earHoldSec, pullDurSec, skyTheme },
+          { playSound, acRef: run.rhineAudioRef, vol: rawVol * nightMul },
+        );
+
         addTimer(() => markSessionPlayed(run), 420);
-        // 0.24s：白炽蓝紫发光线稿温柔浮现
         addTimer(() => stage.classList.add('is-sketch-in'), tSketchIn);
-        // 0.72s：思源宋体居中双语字幕浮现 + 角色专属开机语音清脆响起
+
+        // 全星座齐亮脉冲高潮：奏响清澈星晶和弦
+        addTimer(() => {
+          if (playSound) {
+            run.synthCtx = playCrystalIlluminateTone(rawVol * nightMul);
+          }
+        }, tPulseMs);
+
+        // 0 像素错位径向柔光显影 1254px 无损原画
+        addTimer(() => {
+          stage.classList.add('is-illuminated');
+        }, tIlluminate);
+
+        // 思源宋体电影居中双语字幕浮现 + 角色专属开机语音清脆响起
         addTimer(() => {
           stage.classList.add('is-sub-on');
           triggerRoleVoice();
         }, tSubVoice);
-        // 1.95s：核爆高潮！锐利冰蓝白炽十字星芒劈亮屏幕，0.18s 内线稿瞬间点亮着色成全彩高清真身！
-        addTimer(() => {
-          stage.classList.add('is-illuminated');
-          if (playSound) {
-            run.synthCtx = playCrystalIlluminateTone(rawVol * nightMul);
-          }
-        }, tIlluminate);
 
-        // 3.30s：双轨优雅收尾（首页星钻对接 + 占星法阵亮起 / 对话页星尘淡出）
+        // 双轨优雅收尾（首页星钻对接 + 占星法阵亮起 / 对话页星尘淡出）
         addTimer(() => {
           const gemOverlay = stage.querySelector('.gk-st-gem-overlay');
           const targetEmblem = document.getElementById('gemineko-home-emblem');

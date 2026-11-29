@@ -391,6 +391,55 @@ export function buildStartupPreviewHtml({
       opacity: 0.72;
       z-index: 10;
     }
+    .pv-tuner {
+      position: fixed;
+      top: 66px;
+      right: 16px;
+      z-index: 2147483500;
+      width: 288px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: rgba(11, 15, 34, 0.86);
+      border: 1px solid rgba(165, 180, 252, 0.30);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 12px 36px rgba(2, 6, 23, 0.52);
+      color: #e2e8f0;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .pv-tuner.is-open { display: flex; }
+    .pv-tuner-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 12.5px;
+      color: #f8fafc;
+    }
+    .pv-tuner-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pv-tuner-lbl {
+      display: flex;
+      justify-content: space-between;
+      color: #cbd5e1;
+      font-size: 11.5px;
+    }
+    .pv-tuner input[type="range"] {
+      width: 100%;
+      accent-color: #818cf8;
+      cursor: pointer;
+    }
+    .pv-tuner-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .pv-tuner-actions .pv-btn { flex: 1; text-align: center; }
     @keyframes pvSpinCw { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
     @keyframes pvSpinCcw { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
     @keyframes pvFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
@@ -402,9 +451,12 @@ export function buildStartupPreviewHtml({
 </head>
 <body>
   <div class="pv-toolbar">
-    <button class="pv-btn is-primary" id="btn-play-sketch">✨ 纯黑星穹·线稿点亮</button>
+    <button class="pv-btn is-primary" id="btn-play-sketch">🌌 巨型星座觉醒 (2K满帧)</button>
     <button class="pv-btn is-primary" id="btn-play-rhine">🏛️ 莱茵生命·科研终端</button>
     <button class="pv-btn" id="btn-play-video">🎬 自定义 MP4</button>
+    <span class="pv-sep"></span>
+    <button class="pv-btn" id="btn-toggle-tuner">🎛️ 星座微调</button>
+    <button class="pv-btn" id="btn-fullscreen" title="进入 2K/4K 真全屏体验满帧视网膜锐度">⛶ 全屏看</button>
     <span class="pv-sep"></span>
     <button class="pv-btn" data-role="neon">💙 Neon</button>
     <button class="pv-btn" data-role="hydrogen">🩵 Hydrogen</button>
@@ -413,14 +465,56 @@ export function buildStartupPreviewHtml({
     <button class="pv-btn" data-role="gpt">🤍 GPT</button>
     <span class="pv-sep"></span>
     <button class="pv-btn is-active" data-scene="home">🏠 首页对接</button>
-    <button class="pv-btn" data-scene="conv">💬 对话页掀屏</button>
+    <button class="pv-btn" data-scene="conv">💬 对话页</button>
     <button class="pv-btn is-active" data-scheme="dark">🌌 深色</button>
     <button class="pv-btn" data-scheme="light">☀️ 浅色</button>
-    <button class="pv-btn is-active" data-motion="standard">60fps 标准</button>
-    <button class="pv-btn" data-motion="subtle">柔和 2.6s</button>
+    <button class="pv-btn is-active" data-motion="standard">满帧标准</button>
+    <button class="pv-btn" data-motion="subtle">柔和快进</button>
     <button class="pv-btn" data-motion="off">静默</button>
     <span class="pv-sep"></span>
     <button class="pv-btn" id="btn-reload-disk" title="直接从磁盘重新编译最新动画源码并刷新">🔄 读最新源码</button>
+  </div>
+
+  <div class="pv-tuner" id="pv-tuner">
+    <div class="pv-tuner-head">
+      <span>🎛️ 星座导演实时微调台</span>
+      <button class="pv-btn" id="btn-tuner-reset" style="padding:2px 8px;font-size:11px;">重置</button>
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>初始猫耳微距倍率</span><span id="val-startZoom">4.5×</span></div>
+      <input type="range" id="rng-startZoom" min="2.4" max="6.2" step="0.1" value="4.5" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>猫耳逐星悬念时长</span><span id="val-earHoldSec">1.35s</span></div>
+      <input type="range" id="rng-earHoldSec" min="0.7" max="2.2" step="0.05" value="1.35" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>宇宙级大拉远时长</span><span id="val-pullDurSec">2.05s</span></div>
+      <input type="range" id="rng-pullDurSec" min="1.0" max="3.2" step="0.05" value="2.05" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>星轨连线亮度</span><span id="val-lineGlow">1.00</span></div>
+      <input type="range" id="rng-lineGlow" min="0.5" max="1.8" step="0.05" value="1.0" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>恒星光学星芒尺寸</span><span id="val-starScale">1.00</span></div>
+      <input type="range" id="rng-starScale" min="0.6" max="1.7" step="0.05" value="1.0" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>全星座齐亮脉冲强度</span><span id="val-pulsePower">1.00</span></div>
+      <input type="range" id="rng-pulsePower" min="0.5" max="1.8" step="0.05" value="1.0" />
+    </div>
+    <div class="pv-tuner-row">
+      <div class="pv-tuner-lbl"><span>夜空底色</span><span id="val-skyTheme">深靛紫(主界面同色)</span></div>
+      <div class="pv-tuner-actions">
+        <button class="pv-btn is-active" data-sky="indigo">🌌 深靛紫</button>
+        <button class="pv-btn" data-sky="obsidian">🖤 极净纯黑</button>
+      </div>
+    </div>
+    <div class="pv-tuner-actions">
+      <button class="pv-btn is-primary" id="btn-tuner-play">🚀 立即重播</button>
+      <button class="pv-btn" id="btn-tuner-copy">📋 复制参数</button>
+    </div>
   </div>
 
   <div class="pv-workspace" id="root">
@@ -442,6 +536,15 @@ export function buildStartupPreviewHtml({
   <script>
     ${safeSnippet}
     (function bootPreview() {
+      const DEFAULT_TUNER = {
+        startZoom: 4.5,
+        earHoldSec: 1.35,
+        pullDurSec: 2.05,
+        lineGlow: 1.0,
+        starScale: 1.0,
+        pulsePower: 1.0,
+        skyTheme: 'indigo',
+      };
       const state = {
         style: ${JSON.stringify(safeStyle)},
         role: ${JSON.stringify(safeRole)},
@@ -449,6 +552,27 @@ export function buildStartupPreviewHtml({
         scene: 'home',
         scheme: 'dark',
         motionLevel: 'standard',
+        tuner: { ...DEFAULT_TUNER },
+      };
+
+      const tunerPanel = document.getElementById('pv-tuner');
+      const syncTunerUi = () => {
+        const t = state.tuner;
+        const setPair = (key, text) => {
+          const r = document.getElementById('rng-' + key);
+          const v = document.getElementById('val-' + key);
+          if (r) r.value = String(t[key]);
+          if (v) v.textContent = text;
+        };
+        setPair('startZoom', t.startZoom.toFixed(1) + '×');
+        setPair('earHoldSec', t.earHoldSec.toFixed(2) + 's');
+        setPair('pullDurSec', t.pullDurSec.toFixed(2) + 's');
+        setPair('lineGlow', t.lineGlow.toFixed(2));
+        setPair('starScale', t.starScale.toFixed(2));
+        setPair('pulsePower', t.pulsePower.toFixed(2));
+        const skyVal = document.getElementById('val-skyTheme');
+        if (skyVal) skyVal.textContent = t.skyTheme === 'obsidian' ? '极净纯黑' : '深靛紫(主界面同色)';
+        document.querySelectorAll('[data-sky]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-sky') === t.skyTheme));
       };
 
       window.__GEMINEKO_CONSTELLATION_HANDOFF__ = () => {
@@ -499,16 +623,55 @@ export function buildStartupPreviewHtml({
           statusEl.textContent = '当前为静默档（off）：不播片头，首页仅展示静态占星法阵';
           return;
         }
-        engine.replay({ manual: true, style: state.style, role: state.role });
+        engine.replay({ manual: true, style: state.style, role: state.role, tuner: { ...state.tuner } });
       }
 
       document.getElementById('btn-play-sketch').addEventListener('click', () => playNow('starlight-sketch'));
       document.getElementById('btn-play-rhine').addEventListener('click', () => playNow('rhine-terminal'));
       document.getElementById('btn-play-video').addEventListener('click', () => {
         if (!state.customVideoPath) {
-          statusEl.textContent = '尚未在工坊选择本地 MP4 开机视频，已自动回退预览「纯黑星穹·线稿点亮」';
+          statusEl.textContent = '尚未在工坊选择本地 MP4 开机视频，已自动回退预览「巨型星座觉醒」';
         }
         playNow('custom-video');
+      });
+      document.getElementById('btn-toggle-tuner').addEventListener('click', () => {
+        const open = tunerPanel.classList.toggle('is-open');
+        document.getElementById('btn-toggle-tuner').classList.toggle('is-active', open);
+      });
+      document.getElementById('btn-fullscreen').addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      });
+      ['startZoom', 'earHoldSec', 'pullDurSec', 'lineGlow', 'starScale', 'pulsePower'].forEach((k) => {
+        const el = document.getElementById('rng-' + k);
+        if (!el) return;
+        el.addEventListener('input', () => {
+          state.tuner[k] = Number(el.value);
+          syncTunerUi();
+        });
+      });
+      document.querySelectorAll('[data-sky]').forEach((b) => b.addEventListener('click', () => {
+        state.tuner.skyTheme = b.getAttribute('data-sky') || 'indigo';
+        syncTunerUi();
+        playNow('starlight-sketch');
+      }));
+      document.getElementById('btn-tuner-play').addEventListener('click', () => playNow('starlight-sketch'));
+      document.getElementById('btn-tuner-reset').addEventListener('click', () => {
+        state.tuner = { ...DEFAULT_TUNER };
+        syncTunerUi();
+        playNow('starlight-sketch');
+      });
+      document.getElementById('btn-tuner-copy').addEventListener('click', async () => {
+        const json = JSON.stringify(state.tuner);
+        try {
+          await navigator.clipboard?.writeText(json);
+          statusEl.textContent = '已复制当前星座微调参数：' + json;
+        } catch {
+          statusEl.textContent = '参数：' + json;
+        }
       });
       document.getElementById('btn-reload-disk').addEventListener('click', () => {
         const u = new URL(location.href);
@@ -534,6 +697,7 @@ export function buildStartupPreviewHtml({
         syncUi();
       }));
 
+      syncTunerUi();
       syncUi();
     })();
   </script>
