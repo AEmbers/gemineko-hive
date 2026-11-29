@@ -1894,11 +1894,22 @@ export function buildHostStartupRuntimeSnippet() {
       const curHr = new Date().getHours();
       const nightMul = (curHr >= 23 || curHr < 5) ? 0.45 : 1;
 
+      let preloadedVoice = null;
+      if (playVoice && ctx?.server && typeof Audio === 'function') {
+        try {
+          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.7\`;
+          preloadedVoice = new Audio(voiceSrc);
+          preloadedVoice.preload = 'auto';
+          preloadedVoice.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
+        } catch {}
+      }
+
       const triggerRoleVoice = () => {
         if (!playVoice || !ctx?.server) return;
         try {
-          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.5\`;
-          const v = new Audio(voiceSrc);
+          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.7\`;
+          const v = preloadedVoice || new Audio(voiceSrc);
+          preloadedVoice = null;
           v.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
           attachAudioAutoRelease(v);
           run.voiceAudio = v;
@@ -2099,8 +2110,8 @@ export function buildHostStartupRuntimeSnippet() {
           </div>
         </div>
         <div class="gk-sk-subtitles">
-          <div class="gk-sk-sub-zh">\${relayEntry?.zh || '今天也一起加油喵~'}</div>
-          <div class="gk-sk-sub-en">\${relayEntry?.en || "Let's do our best together today, meow~"}</div>
+          <div class="gk-sk-sub-zh">\${relayEntry?.zh || '群星已归位。这一次，由我为你重塑引力。'}</div>
+          <div class="gk-sk-sub-en">\${relayEntry?.en || 'The stars have aligned. This time, I shall reshape gravity for you.'}</div>
         </div>
         <div class="gk-st-skip-hint">\${skipText}</div>
       \`;
@@ -2119,13 +2130,13 @@ export function buildHostStartupRuntimeSnippet() {
       const burstDurSec = Math.max(0.7, Math.min(2.6, Number(tuner?.burstDurSec) || 1.35)) * mul;
       const tPulseSec = earHoldSec + pullDurSec + burstDurSec + 0.06 * mul;
       const tRevealSec = tPulseSec + 0.14 * mul;
-      const tDockSec = tRevealSec + 1.65 * mul;
+      const tDockSec = tRevealSec + 2.35 * mul;
       const tEndSec = tDockSec + 0.88 * mul;
 
       const tSketchIn = Math.max(80, Math.round(220 * mul));
       const tPulseMs = Math.round(tPulseSec * 1000);
       const tIlluminate = Math.round(tRevealSec * 1000);
-      const tSubVoice = Math.round((tPulseSec + 0.18 * mul) * 1000);
+      const tSubVoice = Math.max(120, Math.round((tPulseSec - 0.04 * mul) * 1000));
       const tDock = Math.round(tDockSec * 1000);
       const tEnd = Math.round(tEndSec * 1000);
 

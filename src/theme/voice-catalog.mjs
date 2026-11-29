@@ -2263,33 +2263,38 @@ export const VOICE_LINES = {
 };
 
 /**
- * 双子化形启动动画 2.6s 定格绽放时播出的 5 角色专属开机短句（独立存放在 startup-relay/<role>.mp3）。
- * 与 VOICE_LINES（v0.9 角色配音工坊 83/395 条剧本）独立导出，互不污染完整性校验。
+ * 「巨型哈基米星座觉醒」启动动画定格降临时播出的「双子星穹女神」统一专属神圣台词（存放在 startup-relay/<role>.mp3）。
+ * 5 位角色位统一呈现双子星穹女神的空灵圣谕，切换角色不破画风；与 VOICE_LINES（v0.9 角色配音工坊）独立导出，互不污染完整性校验。
  */
+const ASTRAL_GODDESS_LINE = Object.freeze({
+  zh: '群星已归位。这一次，由我为你重塑引力。',
+  en: 'The stars have aligned. This time, I shall reshape gravity for you.',
+});
+
 export const STARTUP_RELAY_VOICES = Object.freeze({
   neon: {
-    zh: '今天也一起加油喵~',
-    en: "Let's do our best together today, meow~",
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/neon.mp3',
   },
   hydrogen: {
-    zh: '充能百分百，光速起飞啦！',
-    en: 'Charged to 100%, launching at lightspeed!',
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/hydrogen.mp3',
   },
   carbon: {
-    zh: '黑猫已归位，开始今天的征途吧，哼。',
-    en: 'Obsidian cat in position—let the journey begin today, hmph.',
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/carbon.mp3',
   },
   claude: {
-    zh: '先喝口水，再看今天的第一项需求吧。',
-    en: 'Take a sip of water first, then let us look at today’s first task.',
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/claude.mp3',
   },
   gpt: {
-    zh: '白龙已展翼，今天打算写点什么大作？',
-    en: 'White Dragon wings unfurled—what masterpiece are we writing today?',
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/gpt.mp3',
   },
 });
