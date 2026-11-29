@@ -50,7 +50,7 @@ import {
   matchKeywordRule,
 } from '../src/cdp/host-voice-runtime.mjs';
 import { ACHIEVEMENT_CATALOG, evaluateAchievements } from '../src/theme/achievement-catalog.mjs';
-import { VOICE_KEYWORD_RULES, VOICE_LINES } from '../src/theme/voice-catalog.mjs';
+import { STARTUP_RELAY_VOICES, VOICE_KEYWORD_RULES, VOICE_LINES, getVoiceLineEntry } from '../src/theme/voice-catalog.mjs';
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
@@ -1878,17 +1878,28 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     voiceEnabled: false,
   });
 
-  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing）
+  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，且彻底移除旧星钻×五哈基米代码）
   const startupSnippet = buildHostStartupRuntimeSnippet();
   assert.doesNotMatch(startupSnippet, /cursor:\s*grabbing/);
+  assert.doesNotMatch(startupSnippet, /gk-st-roster|is-wave-out/);
   assert.match(startupSnippet, /gemineko-startup-stage/);
   assert.match(startupSnippet, /__GEMINEKO_0MS_SPLASH__/);
   assert.match(startupSnippet, /__GEMINEKO_REPLAY_STARTUP__/);
+  assert.match(startupSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
   assert.match(startupSnippet, /startup-chime\.mp3/);
-  assert.match(startupSnippet, /startup-welcome\.mp3/);
+  assert.match(startupSnippet, /startup-twin-sister\.png/);
+  assert.match(startupSnippet, /startup-relay\//);
   assert.match(startupSnippet, /is-docking/);
-  assert.match(startupSnippet, /is-wave-out/);
+  assert.match(startupSnippet, /is-disperse/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
+
+  // 2b. 首页常驻双子姐姐守护星座与 motionLevel=off 静态规则验证
+  const themeSnippet = buildHostThemeRuntimeSnippet();
+  assert.match(themeSnippet, /gk-he-constellation/);
+  assert.match(themeSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
+  assert.match(themeSnippet, /\[data-gk-motion="off"\][\s\S]*?\.gk-he-constellation/);
+  assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 5);
+  assert.equal(getVoiceLineEntry('gpt', 'startup-relay')?.existingFile, 'startup-relay/gpt.mp3');
 
   const cdpFull = buildCdpOverlayScript('http://127.0.0.1:19876', '', { sideToken: 'tk' });
   assert.match(cdpFull, /initHostStartupEngine/);
@@ -1933,6 +1944,8 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     assert.ok(patchedPreload.includes(locMarker), '必须完整保留汉化补丁');
     assert.ok(patchedPreload.includes(memeMarker), '必须完整保留表情包补丁');
     assert.ok(patchedPreload.includes('__GEMINEKO_0MS_SPLASH__'));
+    assert.ok(patchedPreload.includes('#060812'), '0ms 首帧占位必须统一为深色夜空背景');
+    assert.ok(!patchedPreload.includes('#F4F7FF'), '0ms 首帧占位不应再包含浅色白底');
 
     const ap2 = applyStartupAsarPatch({ resourcesDir: tmpResDir, allowKillRunning: false, noRestart: true });
     assert.equal(ap2.ok, true);
@@ -1947,7 +1960,7 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     assert.ok(restoredPreload.includes(locMarker));
     assert.ok(restoredPreload.includes(memeMarker));
 
-    // 4. Sidecar 音频与启动动画接口校验
+    // 4. Sidecar 音频与启动动画接口校验（含 5 角色 startup-relay 语音与双子姐姐立绘静态直出）
     const sb = createFakeSwarmSandbox();
     const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-startup-cfg-'));
     const srv = await createHiveSidecarServer({
@@ -1971,6 +1984,22 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
       assert.equal(welcomeRes.statusCode, 200);
       assert.equal(welcomeRes.headers['content-type'], 'audio/mpeg');
       assert.ok(Number(welcomeRes.headers['content-length']) > 5000);
+
+      for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+        const relayRes = await srv.inject({ url: `/gemineko-audio/startup-relay/${role}.mp3` });
+        assert.equal(relayRes.statusCode, 200, `${role} 开机语音路由应返回 200`);
+        assert.equal(relayRes.headers['content-type'], 'audio/mpeg');
+        assert.ok(Number(relayRes.headers['content-length']) > 5000);
+      }
+      const badRelay1 = await srv.inject({ url: '/gemineko-audio/startup-relay/unknown.mp3' });
+      assert.equal(badRelay1.statusCode, 400);
+      const badRelay2 = await srv.inject({ url: '/gemineko-audio/startup-relay/..%2Fneon.mp3' });
+      assert.equal(badRelay2.statusCode, 400);
+
+      const sisterRes = await srv.inject({ url: '/gemineko-sprites/startup-twin-sister.png' });
+      assert.equal(sisterRes.statusCode, 200);
+      assert.equal(sisterRes.headers['content-type'], 'image/png');
+      assert.equal(sisterRes.headers['x-gemineko-sprite-cache'], 'static-startup');
 
       const asarStRes = await srv.inject({ url: '/api/startup-asar/status' });
       assert.equal(asarStRes.statusCode, 200);
@@ -2114,6 +2143,13 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
   await new Promise((r) => setTimeout(r, 480));
   assert.equal(envReady.store.get('__gemineko_startup_played_v1__'), '1');
   engReady.unmount();
+
+  // 2c. motionLevel === 'off' 时禁止自动播出片头
+  const envOff = makeMockEnv('', false);
+  const engOff = envOff.init({ server: '', initialConfig: { enabled: true, motionLevel: 'off' } });
+  assert.equal(engOff.maybeAutoPlay(), false);
+  assert.equal(envOff.addedEls.length, 0);
+  engOff.unmount();
 
   // 3. 验证 native-asar SSE 在线时 POST /api/startup/replay 通过 SSE 广播触发
   const { outPath: bundlePath } = buildGeminekoBundle();

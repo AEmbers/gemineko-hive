@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.5] - 2026-11-29
+
+### Changed & Added
+- **「双子化形 × 专属迎宾」启动动画重制、首页常驻守护星座与 5 角色专属开机语音（#20）**：
+  - **5 阶段 60fps 粒子化形片头（[host-startup-runtime.mjs](src/cdp/host-startup-runtime.mjs)）**：彻底替换旧「星钻 × 五哈基米」片头，实现 `0.0s–0.5s` 深邃漫天星空 → `0.5s–1.5s` 蓝紫/粉金双子星流环绕 → `1.5s–2.6s` 3300 粒子螺旋汇聚落位为双子姐姐（[startup-twin-sister.png](assets/sprites/startup-twin-sister.png)）并精准叠加怀抱 `home-star-gem` → `2.6s–3.0s` 定格绽放并触发当前选中角色专属开机语音 → `3.0s–3.8s` 双轨收尾（落入首页时怀中星钻飞落旋正至 `#gemineko-home-emblem`，姐姐化作守护星座退居其后；落入对话页则整体化作微星浮散退场）。
+  - **性能与动效分档**：支持 `standard`（3300 粒子 / ~3.8s + 前 10 帧 `< 45fps` 自动减半降级）、`subtle`（1650 粒子 / 省略双星流 / ~2.2s）与 `off`（不播片头，首页仅展示静态守护星座）；正常跨场收尾保持专属短句自然播完，仅手动跳过或卸载时执行 180ms 音频淡出与 220ms 舞台退场。
+  - **首页常驻双子姐姐守护星座（[twin-constellation.mjs](src/cdp/twin-constellation.mjs) & [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs)）**：以 34 星点与星轨连线在 `#gemineko-home-emblem` 后方呈现 `20%–22%` 柔和透明度守望姿态（深色为星光色、浅色为蓝紫渐变细线），带错峰微闪与偶发呼吸亮起，离开首页自动移除。
+  - **0ms 补丁、音频路由与台词清单同步**：[startup-asar-patcher.mjs](src/startup-asar-patcher.mjs) 统一将 0ms 占位层改为深色夜空以无缝衔接浅/深色宿主进入星空第一帧；[server.mjs](src/sidecar/server.mjs) 放行 `/gemineko-audio/startup-relay/<role>.mp3`（带 Neon 兜底与路径穿越校验）与 `/gemineko-sprites/startup-twin-sister.png` 原图直出；[voice-catalog.mjs](src/theme/voice-catalog.mjs) 注册 `STARTUP_RELAY_VOICES` 5 角色开机短句真相源。
+
 ## [0.9.4] - 2026-11-29
 
 ### Added

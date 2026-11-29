@@ -935,6 +935,40 @@ export async function createHiveSidecarServer(options = {}) {
         res.end(buf);
         return;
       }
+      if (rel.startsWith('startup-relay/')) {
+        const sm = /^startup-relay\/(neon|hydrogen|carbon|claude|gpt)\.mp3$/i.exec(rel);
+        if (!sm || rel.includes('..')) {
+          res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid startup relay audio path');
+          return;
+        }
+        const role = sm[1].toLowerCase();
+        let absRelay = path.join(audioSourceDir, 'startup-relay', `${role}.mp3`);
+        let fallbackRole = '';
+        if (!fs.existsSync(absRelay) && role !== 'neon') {
+          const neonFallback = path.join(audioSourceDir, 'startup-relay', 'neon.mp3');
+          if (fs.existsSync(neonFallback)) {
+            absRelay = neonFallback;
+            fallbackRole = 'neon';
+          }
+        }
+        if (!fs.existsSync(absRelay)) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Startup relay audio not found');
+          return;
+        }
+        const buf = fs.readFileSync(absRelay);
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': buf.length,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+          ...(fallbackRole ? { 'X-Gemineko-Voice-Fallback': fallbackRole } : {}),
+        });
+        res.end(buf);
+        return;
+      }
       if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(mp3|wav|ogg)$/i.test(rel)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid audio name');
@@ -965,6 +999,27 @@ export async function createHiveSidecarServer(options = {}) {
       if (!/^[a-z0-9_-]+\.png$/i.test(fileName)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid sprite name');
+        return;
+      }
+      const isStaticStartupAsset =
+        fileName === 'startup-twin-sister.png' ||
+        fileName === 'home-star-gem-dark.png' ||
+        fileName === 'home-star-gem-light.png';
+      if (isStaticStartupAsset) {
+        const absStatic = path.join(swarmPaths.spritesSourceDir, fileName);
+        if (!fs.existsSync(absStatic)) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Startup sprite not found');
+          return;
+        }
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'image/png',
+          'Cache-Control': 'no-cache',
+          'X-Gemineko-Sprite-Quality': '1024',
+          'X-Gemineko-Sprite-Cache': 'static-startup',
+        });
+        res.end(fs.readFileSync(absStatic));
         return;
       }
       const requestedSkin = String(urlObj.searchParams.get('skin') || themeStore.get()?.voice?.activeSkin || 'default')

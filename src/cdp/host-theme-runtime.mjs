@@ -5,6 +5,7 @@
 
 import { BRAND_META } from '../meta/brand.mjs';
 import { DEFAULT_HOST_THEME_CONFIG, ROLE_PALETTES, THEME_PRESETS } from '../theme/host-theme-config.mjs';
+import { SISTER_GEM_ANCHOR, buildConstellationSvgMarkup } from './twin-constellation.mjs';
 
 function pawGroupSvg(x, y, rot, scale = 1) {
   return [
@@ -262,6 +263,11 @@ export function buildHostThemeRuntimeSnippet() {
   const pawSpinnersJson = JSON.stringify(buildPawSpinnerSvgMap());
   const topBrandPawJson = JSON.stringify(buildTopBrandPawUri());
   const homeGemMaskJson = JSON.stringify(buildHomeGemMaskUri());
+  const homeConstellationJson = JSON.stringify(buildConstellationSvgMarkup('gk-tc'));
+  const homeConstellationAnchorJson = JSON.stringify({
+    txPct: (-SISTER_GEM_ANCHOR.cx * 100).toFixed(2),
+    tyPct: (-SISTER_GEM_ANCHOR.cy * 100).toFixed(2),
+  });
   const brandMetaJson = JSON.stringify(BRAND_META);
 
   return `
@@ -276,6 +282,8 @@ export function buildHostThemeRuntimeSnippet() {
     const PAW_SPINNERS = ${pawSpinnersJson};
     const TOP_BRAND_PAW_URI = ${topBrandPawJson};
     const HOME_GEM_MASK_URI = ${homeGemMaskJson};
+    const HOME_CONSTELLATION_SVG = ${homeConstellationJson};
+    const HOME_CONSTELLATION_OFFSET = ${homeConstellationAnchorJson};
     const homeGemVer = encodeURIComponent((BRAND && BRAND.version) || '0.7.5') + '-1024';
     const HOME_GEM_LIGHT_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-light.png?v=' + homeGemVer + '")';
     const HOME_GEM_DARK_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-dark.png?v=' + homeGemVer + '")';
@@ -1997,6 +2005,14 @@ pre.gk-code-collapsed {
   0%, 100% { opacity: 0.45; transform: translateZ(28px) scale(0.84) rotate(0deg); }
   50% { opacity: 1; transform: translateZ(28px) scale(1.16) rotate(16deg); }
 }
+@keyframes gkConstellationTwinkle {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 1; }
+}
+@keyframes gkConstellationBreath {
+  0%, 72%, 100% { opacity: 0.21; filter: drop-shadow(0 0 4px rgba(99, 102, 241, 0.22)); }
+  86% { opacity: 0.31; filter: drop-shadow(0 0 11px rgba(129, 140, 248, 0.45)); }
+}
 @keyframes gkAuroraFlowDriftA {
   0%, 100% { transform: translate3d(-4%, 2%, 0) scale(0.96, 1.0); filter: blur(36px) saturate(145%) hue-rotate(-8deg); }
   50% { transform: translate3d(5%, -3%, 0) scale(1.06, 1.08); filter: blur(38px) saturate(155%) hue-rotate(14deg); }
@@ -2105,9 +2121,72 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   perspective: 820px !important;
   perspective-origin: 50% 50% !important;
 }
+#\${HOME_EMBLEM_ID} .gk-he-constellation {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 460px;
+  height: 460px;
+  pointer-events: none;
+  z-index: 0;
+  user-select: none;
+  transform: translate(\${HOME_CONSTELLATION_OFFSET.txPct}%, \${HOME_CONSTELLATION_OFFSET.tyPct}%);
+  opacity: 0.20;
+  --gk-tc-line-1: #3B82F6;
+  --gk-tc-line-2: #6366F1;
+  --gk-tc-line-3: #A855F7;
+  --gk-tc-star-1: #4F46E5;
+  --gk-tc-star-2: #6366F1;
+  --gk-tc-star-3: #9333EA;
+  animation: gkConstellationBreath 14s ease-in-out infinite;
+  transition: opacity 0.65s ease, filter 0.65s ease;
+}
+html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
+  opacity: 0.22;
+  --gk-tc-line-1: #93C5FD;
+  --gk-tc-line-2: #E0E7FF;
+  --gk-tc-line-3: #F9A8D4;
+  --gk-tc-star-1: #FFFFFF;
+  --gk-tc-star-2: #BFDBFE;
+  --gk-tc-star-3: #FBCFE8;
+  filter: drop-shadow(0 0 6px rgba(165, 180, 252, 0.45));
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
+  opacity: 0.48 !important;
+  filter: drop-shadow(0 0 14px rgba(165, 180, 252, 0.72));
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-edge {
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  opacity: 0.68;
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star {
+  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-1 {
+  fill: var(--gk-tc-star-1);
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-2 {
+  fill: var(--gk-tc-star-2);
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-3 {
+  fill: var(--gk-tc-star-3);
+}
+#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare {
+  fill: var(--gk-tc-star-1);
+  opacity: 0.85;
+  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
+}
 #\${HOME_EMBLEM_ID} .gk-he-halo {
   position: absolute;
   inset: 14px;
+  z-index: 1;
   border-radius: 999px;
   pointer-events: none;
   filter: blur(30px);
@@ -2127,6 +2206,7 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID}:hover .gk-he-halo {
 }
 #\${HOME_EMBLEM_ID} .gk-he-stage {
   position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
@@ -2271,6 +2351,10 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     width: 148px !important;
     height: 148px !important;
   }
+  #\${HOME_EMBLEM_ID} .gk-he-constellation {
+    width: 330px;
+    height: 330px;
+  }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 112px 22px -6px;
   }
@@ -2295,6 +2379,10 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
   #\${HOME_EMBLEM_ID} .gk-he-gem {
     width: 116px !important;
     height: 116px !important;
+  }
+  #\${HOME_EMBLEM_ID} .gk-he-constellation {
+    width: 300px;
+    height: 300px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 88px 16px -4px;
@@ -2802,6 +2890,9 @@ html[data-gk-theme]:is([data-gk-focus="1"], [data-gk-motion="off"]) :is(
   div:has(> [data-testid="overview-panel"])::before,
   [data-testid="app-icon-new-conversation-button"]::before,
   [data-testid="conversation-row-sidebar"][data-selected="true"]::after,
+  #\${HOME_EMBLEM_ID} .gk-he-constellation,
+  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star,
+  #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare,
   #\${HOME_EMBLEM_ID} .gk-he-halo,
   #\${HOME_EMBLEM_ID} .gk-he-stage,
   #\${HOME_EMBLEM_ID} .gk-he-gem,
@@ -3032,7 +3123,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         emblem = document.createElement('div');
         emblem.id = HOME_EMBLEM_ID;
         emblem.title = 'Gemineko Hive · 基米窝';
-        emblem.innerHTML = '<span class="gk-he-halo"></span><div class="gk-he-stage"><span class="gk-he-caustic"></span><span class="gk-he-gem"></span><span class="gk-he-sheen"></span><span class="gk-he-spark gk-he-spark-a">✦</span><span class="gk-he-spark gk-he-spark-b">✦</span></div>';
+        emblem.innerHTML = '<div class="gk-he-constellation" aria-hidden="true">' + HOME_CONSTELLATION_SVG + '</div><span class="gk-he-halo"></span><div class="gk-he-stage"><span class="gk-he-caustic"></span><span class="gk-he-gem"></span><span class="gk-he-sheen"></span><span class="gk-he-spark gk-he-spark-a">✦</span><span class="gk-he-spark gk-he-spark-b">✦</span></div>';
         emblem.addEventListener('click', (e) => {
           e.stopPropagation();
           emblem.classList.remove('is-sparkling');
@@ -3045,11 +3136,26 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
           spawnStardust(e.clientX, e.clientY, 18, 'confetti');
           onDockPoke(resolveActiveRoleId(ctx.getActivity()), e.clientX, e.clientY, emblem);
         });
+      } else if (!emblem.querySelector('.gk-he-constellation')) {
+        const cEl = document.createElement('div');
+        cEl.className = 'gk-he-constellation';
+        cEl.setAttribute('aria-hidden', 'true');
+        cEl.innerHTML = HOME_CONSTELLATION_SVG;
+        emblem.prepend(cEl);
       }
       if (emblem.parentElement !== host || host.firstElementChild !== emblem) {
         host.prepend(emblem);
       }
     }
+
+    window.__GEMINEKO_CONSTELLATION_HANDOFF__ = () => {
+      const cEl = document.querySelector('#' + HOME_EMBLEM_ID + ' .gk-he-constellation');
+      if (!cEl) return;
+      cEl.classList.add('is-handoff');
+      setTimeout(() => {
+        try { cEl.classList.remove('is-handoff'); } catch {}
+      }, 680);
+    };
 
     function syncConvAurora() {
       if (!cfg.enabled || cfg.focusMode || cfg.themeIntensity === 'minimal' || (cfg.wallpaper?.mode && cfg.wallpaper.mode !== 'off')) {
@@ -5360,6 +5466,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         }
       }
       window.__GEMINEKO_THEME_API__ = null;
+      try { delete window.__GEMINEKO_CONSTELLATION_HANDOFF__; } catch {}
     }
 
     return api;

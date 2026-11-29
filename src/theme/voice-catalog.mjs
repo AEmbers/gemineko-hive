@@ -2263,6 +2263,38 @@ export const VOICE_LINES = {
 };
 
 /**
+ * 双子化形启动动画 2.6s 定格绽放时播出的 5 角色专属开机短句（独立存放在 startup-relay/<role>.mp3）。
+ * 与 VOICE_LINES（v0.9 角色配音工坊 83/395 条剧本）独立导出，互不污染完整性校验。
+ */
+export const STARTUP_RELAY_VOICES = Object.freeze({
+  neon: {
+    zh: '今天也一起加油喵~',
+    en: "Let's do our best together today, meow~",
+    file: 'startup-relay/neon.mp3',
+  },
+  hydrogen: {
+    zh: '充能百分百，光速起飞啦！',
+    en: 'Charged to 100%, launching at lightspeed!',
+    file: 'startup-relay/hydrogen.mp3',
+  },
+  carbon: {
+    zh: '黑猫已归位，开始今天的征途吧，哼。',
+    en: 'Obsidian cat in position—let the journey begin today, hmph.',
+    file: 'startup-relay/carbon.mp3',
+  },
+  claude: {
+    zh: '先喝口水，再看今天的第一项需求吧。',
+    en: 'Take a sip of water first, then let us look at today’s first task.',
+    file: 'startup-relay/claude.mp3',
+  },
+  gpt: {
+    zh: '白龙已展翼，今天打算写点什么大作？',
+    en: 'White Dragon wings unfurled—what masterpiece are we writing today?',
+    file: 'startup-relay/gpt.mp3',
+  },
+});
+
+/**
  * 解析指定角色与语音 ID 的台词条目；支持传入基础事件名（如 switch-in）或具体变体 ID（如 switch-in-1）。
  * @param {string} role
  * @param {string} voiceId
@@ -2270,6 +2302,17 @@ export const VOICE_LINES = {
  */
 export function getVoiceLineEntry(role = 'neon', voiceId = '') {
   const safeRole = VOICE_ROLES[role] ? role : 'neon';
+  if (voiceId === 'startup-relay') {
+    const line = STARTUP_RELAY_VOICES[safeRole] || STARTUP_RELAY_VOICES.neon;
+    return {
+      id: 'startup-relay',
+      category: 'startup',
+      role: safeRole,
+      zh: line.zh,
+      en: line.en,
+      existingFile: line.file,
+    };
+  }
   const entry = VOICE_LINES[voiceId];
   if (!entry) return null;
   const line = entry.roles?.[safeRole] || entry.roles?.neon;

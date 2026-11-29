@@ -1,13 +1,18 @@
 /**
- * @file Gemineko Hive v0.9.0 剧场级 60fps「星钻 × 五哈基米」反重力启动动画引擎。
+ * @file Gemineko Hive v0.9.5「双子化形 × 专属迎宾」60fps 反重力启动动画引擎。
  * 特性：
- * 1. 零外部依赖注入主窗口 DOM，支持 Canvas 2D 反重力星尘光丝 + 1024px 棱镜星钻 + 5 角色真动态 APNG 星轨；
- * 2. 自动接力 0ms app.asar 预热幕布 (#gemineko-0ms-splash)，消除双段闪烁；
- * 3. 智能双轨无缝收尾：首页飞入融合到 #gemineko-home-emblem，对话页化作反重力棱镜光浪向上浮散；
- * 4. 严格遵守 cfg.enabled / cfg.focusMode / cfg.motionLevel / cfg.startup / easterEggs.soundEnabled。
+ * 1. 全程 5 阶段星辰叙事：漫天星空 → 蓝紫/粉金双子星流 → 3300 粒子螺旋化形双子姐姐 → 定格绽放并触发角色专属开机语音 → 化作守护星座退居首页或粒子浮散退场；
+ * 2. 使用现成 home-star-gem-{dark,light}.png 精准叠盖于姐姐怀中星钻位置，收尾平滑飞落并旋正融合到 #gemineko-home-emblem；
+ * 3. 自动接力 0ms app.asar 深色夜空预热幕布 (#gemineko-0ms-splash)，消除冷启明暗闪屏；
+ * 4. 内建前 10 帧帧率检测自动降级与 subtle/off 动效档位适配；正常跨场收尾绝不切断专属开机语音，仅手动跳过/卸载时 180ms 淡出。
  */
 
 import { ROLE_PALETTES } from '../theme/host-theme-config.mjs';
+import {
+  SISTER_GEM_ANCHOR,
+  TWIN_CONSTELLATION_STARS,
+  TWIN_CONSTELLATION_EDGES,
+} from './twin-constellation.mjs';
 
 /**
  * 构建主窗口 CDP 可直接执行的启动动画引擎片段（定义 initHostStartupEngine）。
@@ -28,6 +33,9 @@ export function buildHostStartupRuntimeSnippet() {
       ]),
     ),
   );
+  const gemAnchorJson = JSON.stringify(SISTER_GEM_ANCHOR);
+  const starsJson = JSON.stringify(TWIN_CONSTELLATION_STARS);
+  const edgesJson = JSON.stringify(TWIN_CONSTELLATION_EDGES);
 
   return `
   function initHostStartupEngine(ctx) {
@@ -36,19 +44,39 @@ export function buildHostStartupRuntimeSnippet() {
     const SESSION_KEY = '__gemineko_startup_played_v1__';
     const ZERO_MS_ID = 'gemineko-0ms-splash';
     const STARTUP_PALETTES = ${palettesJson};
-
-    const ROSTER = [
-      { id: 'neon', label: 'Neon', file: 'neon-thinking.png', x: -214, y: 14, rot: -6 },
-      { id: 'hydrogen', label: 'Hydrogen', file: 'hydrogen-idle.png', x: -110, y: 42, rot: -3 },
-      { id: 'carbon', label: 'Carbon', file: 'carbon-thinking.png', x: 0, y: 54, rot: 0 },
-      { id: 'claude', label: 'Claude', file: 'claude-thinking.png', x: 110, y: 42, rot: 3 },
-      { id: 'gpt', label: 'GPT', file: 'gpt-idle.png', x: 214, y: 14, rot: 6 },
-    ];
+    const SISTER_GEM_ANCHOR = ${gemAnchorJson};
+    const CONSTELLATION_STARS = ${starsJson};
+    const CONSTELLATION_EDGES = ${edgesJson};
+    const VALID_ROLES = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
 
     let cfg = ctx?.initialConfig || {};
     let activeRun = null;
     let unmounted = false;
     let cancelPendingWait = null;
+
+    function nowMs() {
+      return typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    }
+
+    function clamp01(v) {
+      return v <= 0 ? 0 : (v >= 1 ? 1 : v);
+    }
+
+    function lerp(a, b, t) {
+      return a + (b - a) * t;
+    }
+
+    function easeOutCubic(t) {
+      const k = 1 - clamp01(t);
+      return 1 - k * k * k;
+    }
+
+    function easeInOutCubic(t) {
+      const x = clamp01(t);
+      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    }
 
     function isHostReadyForStartup() {
       if (typeof document === 'undefined') return false;
@@ -78,15 +106,22 @@ export function buildHostStartupRuntimeSnippet() {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     }
 
-    function resolveSpriteQ() {
-      const q = String(cfg?.spriteQuality || '1024');
-      return q === '384' || q === '512' || q === '1024' ? q : '1024';
-    }
-
     function resolvePalette() {
       const accent = cfg?.accentMode;
       const roleKey = accent && STARTUP_PALETTES[accent] ? accent : 'neon';
       return STARTUP_PALETTES[roleKey] || STARTUP_PALETTES.neon;
+    }
+
+    function resolveActiveRole() {
+      const candidates = [
+        cfg?.voice?.lastRole,
+        ctx?.getActivity?.()?.role,
+        cfg?.accentMode,
+      ];
+      for (const r of candidates) {
+        if (VALID_ROLES.includes(r)) return r;
+      }
+      return 'neon';
     }
 
     function shouldAutoPlay() {
@@ -120,8 +155,9 @@ export function buildHostStartupRuntimeSnippet() {
   opacity: 0;
   transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
   --gk-st-c1: #3B82F6;
-  --gk-st-c2: #EC4899;
-  --gk-st-c3: #22D3EE;
+  --gk-st-c2: #A855F7;
+  --gk-st-c3: #F472B6;
+  --gk-hero-size: min(540px, 68vh, 88vw);
 }
 #\${STAGE_ID}.is-visible {
   opacity: 1;
@@ -129,34 +165,24 @@ export function buildHostStartupRuntimeSnippet() {
 #\${STAGE_ID} .gk-st-backdrop {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(62% 58% at 50% 42%, rgba(255, 255, 255, 0.96), rgba(244, 247, 255, 0.93) 56%, rgba(235, 241, 255, 0.96) 100%),
-    linear-gradient(135deg, rgba(59, 130, 246, 0.14), rgba(236, 72, 153, 0.12), rgba(34, 211, 238, 0.14));
-  backdrop-filter: blur(18px) saturate(135%);
-  transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID}.is-dark .gk-st-backdrop {
-  background:
-    radial-gradient(64% 60% at 50% 42%, rgba(24, 29, 54, 0.94), rgba(11, 14, 28, 0.97) 58%, rgba(6, 8, 18, 0.99) 100%),
-    linear-gradient(135deg, rgba(59, 130, 246, 0.16), rgba(168, 85, 247, 0.16), rgba(34, 211, 238, 0.14));
+  background: radial-gradient(64% 60% at 50% 44%, #181D36 0%, #0B0E1C 62%, #060812 100%);
+  transition: opacity 560ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #\${STAGE_ID} .gk-st-aurora {
   position: absolute;
-  inset: -18%;
+  inset: -16%;
   pointer-events: none;
   background:
-    radial-gradient(circle at 38% 36%, var(--gk-st-c1), transparent 46%),
-    radial-gradient(circle at 64% 40%, var(--gk-st-c2), transparent 44%),
-    radial-gradient(circle at 50% 66%, var(--gk-st-c3), transparent 48%);
-  opacity: 0.18;
-  filter: blur(54px);
-  transform: scale(0.92);
-  transition: opacity 420ms ease, transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID}.is-dark .gk-st-aurora {
-  opacity: 0.28;
+    radial-gradient(circle at 36% 36%, rgba(96, 165, 250, 0.24), transparent 46%),
+    radial-gradient(circle at 64% 42%, rgba(244, 114, 182, 0.20), transparent 44%),
+    radial-gradient(circle at 50% 66%, rgba(168, 85, 247, 0.22), transparent 50%);
+  opacity: 0.72;
+  filter: blur(56px);
+  transform: scale(0.94);
+  transition: opacity 520ms ease, transform 900ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 #\${STAGE_ID}.is-bloom .gk-st-aurora {
+  opacity: 0.92;
   transform: scale(1.06);
 }
 #\${STAGE_ID} .gk-st-canvas {
@@ -165,175 +191,81 @@ export function buildHostStartupRuntimeSnippet() {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  transition: opacity 380ms ease;
+  transition: opacity 420ms ease;
 }
-#\${STAGE_ID} .gk-st-center {
+#\${STAGE_ID} .gk-st-hero {
   position: relative;
-  width: min(680px, 94vw);
-  height: 460px;
+  width: var(--gk-hero-size);
+  height: var(--gk-hero-size);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-}
-#\${STAGE_ID} .gk-st-gem-wrap {
-  position: relative;
-  width: 184px;
-  height: 184px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform: translate3d(0, 12px, 0) scale(0.24) rotate(-14deg);
-  opacity: 0;
-  will-change: transform, opacity;
-  transition:
-    transform 680ms cubic-bezier(0.18, 1.12, 0.32, 1),
-    opacity 360ms ease;
-}
-#\${STAGE_ID}.is-bloom .gk-st-gem-wrap {
-  transform: translate3d(0, -34px, 0) scale(1) rotate(0deg);
-  opacity: 1;
-}
-#\${STAGE_ID} .gk-st-ring {
-  position: absolute;
-  inset: -18px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(99, 102, 241, 0.38);
-  box-shadow: 0 0 28px rgba(59, 130, 246, 0.32), inset 0 0 18px rgba(236, 72, 153, 0.22);
-  opacity: 0;
-  transform: scale(0.55);
-  transition: transform 950ms cubic-bezier(0.16, 1, 0.3, 1), opacity 600ms ease;
-}
-#\${STAGE_ID}.is-bloom .gk-st-ring-a {
-  opacity: 0.72;
-  transform: scale(1.22);
-}
-#\${STAGE_ID}.is-bloom .gk-st-ring-b {
-  opacity: 0.45;
-  transform: scale(1.56);
-  transition-delay: 110ms;
-}
-#\${STAGE_ID} .gk-st-flare {
-  position: absolute;
-  width: 340px;
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--gk-st-c3), #ffffff, var(--gk-st-c2), transparent);
-  opacity: 0;
-  transform: scaleX(0.15);
-  filter: blur(0.6px);
-  transition: transform 720ms cubic-bezier(0.22, 1, 0.36, 1) 140ms, opacity 420ms ease 140ms;
-}
-#\${STAGE_ID}.is-bloom .gk-st-flare {
-  opacity: 0.92;
-  transform: scaleX(1.08);
-}
-#\${STAGE_ID} .gk-st-gem-img {
-  position: relative;
-  width: 168px;
-  height: 168px;
-  object-fit: contain;
-  filter: drop-shadow(0 16px 38px rgba(59, 130, 246, 0.42)) drop-shadow(0 0 22px rgba(236, 72, 153, 0.36));
-  animation: gkStartupFloat 2.8s ease-in-out infinite;
-}
-#\${STAGE_ID} .gk-st-roster {
-  position: relative;
-  width: 540px;
-  max-width: 92vw;
-  height: 118px;
-  margin-top: -12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: opacity 320ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID} .gk-st-cat {
-  position: absolute;
-  left: 50%;
-  top: 12px;
-  width: 82px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  opacity: 0;
-  transform: translate3d(calc(-50% + var(--cat-x, 0px)), calc(var(--cat-y, 0px) + 34px), 0) scale(0.55) rotate(var(--cat-rot, 0deg));
-  transition:
-    transform 560ms cubic-bezier(0.2, 1.18, 0.34, 1),
-    opacity 320ms ease;
-}
-#\${STAGE_ID}.is-roster .gk-st-cat {
-  opacity: 1;
-  transform: translate3d(calc(-50% + var(--cat-x, 0px)), var(--cat-y, 0px), 0) scale(1) rotate(0deg);
-}
-#\${STAGE_ID} .gk-st-cat-halo {
-  position: absolute;
-  top: 12px;
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  background: var(--cat-color, #3B82F6);
-  opacity: 0.24;
-  filter: blur(12px);
-}
-#\${STAGE_ID} .gk-st-cat img {
-  position: relative;
-  width: 72px;
-  height: 72px;
-  object-fit: contain;
-  filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.26));
-}
-#\${STAGE_ID} .gk-st-cat-name {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 1px 7px;
-  border-radius: 999px;
-  color: #1E293B;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(99, 102, 241, 0.24);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
-}
-#\${STAGE_ID}.is-dark .gk-st-cat-name {
-  color: #F8FAFC;
-  background: rgba(15, 23, 42, 0.72);
-  border-color: rgba(165, 180, 252, 0.28);
-}
-#\${STAGE_ID} .gk-st-titles {
-  margin-top: 28px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  opacity: 0;
-  transform: translate3d(0, 18px, 0);
-  transition: opacity 420ms ease, transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID}.is-titles .gk-st-titles {
-  opacity: 1;
   transform: translate3d(0, 0, 0);
 }
-#\${STAGE_ID} .gk-st-brand {
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  font-size: clamp(19px, 2.5vw, 25px);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  background: linear-gradient(105deg, var(--gk-st-c1), var(--gk-st-c2), var(--gk-st-c3), var(--gk-st-c1));
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: gkStartupShimmer 2.4s linear infinite;
+#\${STAGE_ID} .gk-st-sister-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transform: scale(0.955);
+  filter: drop-shadow(0 0 28px rgba(129, 140, 248, 0.42)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.28));
+  will-change: opacity, transform, filter;
+  transition:
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 460ms ease;
 }
-#\${STAGE_ID} .gk-st-sub {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: rgba(30, 41, 59, 0.84);
+#\${STAGE_ID}.is-bloom .gk-st-sister-img {
+  opacity: 1;
+  transform: scale(1);
 }
-#\${STAGE_ID}.is-dark .gk-st-sub {
-  color: rgba(226, 232, 240, 0.88);
+#\${STAGE_ID} .gk-st-gem-overlay {
+  position: absolute;
+  left: \${(SISTER_GEM_ANCHOR.cx * 100).toFixed(2)}%;
+  top: \${(SISTER_GEM_ANCHOR.cy * 100).toFixed(2)}%;
+  width: \${(SISTER_GEM_ANCHOR.sizeRatio * 100).toFixed(2)}%;
+  height: \${(SISTER_GEM_ANCHOR.sizeRatio * 100).toFixed(2)}%;
+  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(0.76);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#\${STAGE_ID}.is-forming .gk-st-gem-overlay {
+  opacity: 0.45;
+  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(0.92);
+}
+#\${STAGE_ID}.is-bloom .gk-st-gem-overlay {
+  opacity: 1;
+  transform: translate(-50%, -50%) rotate(\${SISTER_GEM_ANCHOR.rotateDeg}deg) scale(1);
+}
+#\${STAGE_ID} .gk-st-gem-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.65)) drop-shadow(0 0 14px rgba(244, 114, 182, 0.50));
+}
+#\${STAGE_ID} .gk-st-bloom-flash {
+  position: absolute;
+  left: \${(SISTER_GEM_ANCHOR.cx * 100).toFixed(2)}%;
+  top: \${(SISTER_GEM_ANCHOR.cy * 100).toFixed(2)}%;
+  width: 64%;
+  height: 64%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.35);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.85) 0%, rgba(165, 180, 252, 0.48) 34%, rgba(244, 114, 182, 0.22) 60%, transparent 78%);
+  opacity: 0;
+  pointer-events: none;
+  filter: blur(8px);
+}
+#\${STAGE_ID}.is-bloom .gk-st-bloom-flash {
+  animation: gkTwinBloomPulse 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 #\${STAGE_ID} .gk-st-skip-hint {
   position: fixed;
@@ -344,69 +276,56 @@ export function buildHostStartupRuntimeSnippet() {
   letter-spacing: 0.04em;
   padding: 4px 12px;
   border-radius: 999px;
-  color: rgba(51, 65, 85, 0.72);
-  background: rgba(255, 255, 255, 0.56);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: rgba(226, 232, 240, 0.82);
+  background: rgba(15, 23, 42, 0.54);
+  border: 1px solid rgba(165, 180, 252, 0.24);
   backdrop-filter: blur(8px);
-  transition: opacity 240ms ease;
-}
-#\${STAGE_ID}.is-dark .gk-st-skip-hint {
-  color: rgba(203, 213, 225, 0.78);
-  background: rgba(15, 23, 42, 0.52);
-  border-color: rgba(148, 163, 184, 0.22);
+  transition: opacity 260ms ease;
 }
 #\${STAGE_ID}.is-docking .gk-st-backdrop,
 #\${STAGE_ID}.is-docking .gk-st-aurora,
-#\${STAGE_ID}.is-docking .gk-st-canvas,
-#\${STAGE_ID}.is-docking .gk-st-roster,
-#\${STAGE_ID}.is-docking .gk-st-titles,
 #\${STAGE_ID}.is-docking .gk-st-skip-hint {
   opacity: 0 !important;
 }
-#\${STAGE_ID}.is-docking .gk-st-roster {
-  transform: translate3d(0, -18px, 0) scale(1.06);
+#\${STAGE_ID}.is-docking .gk-st-sister-img {
+  opacity: 0 !important;
+  transform: scale(1.03);
+  filter: blur(6px) brightness(1.3);
+  transition: opacity 380ms ease, transform 460ms ease, filter 420ms ease;
 }
-#\${STAGE_ID}.is-wave-out .gk-st-backdrop {
+#\${STAGE_ID}.is-docking .gk-st-canvas {
+  opacity: 0.92;
+  transition: opacity 420ms ease 260ms;
+}
+#\${STAGE_ID}.is-disperse .gk-st-backdrop,
+#\${STAGE_ID}.is-disperse .gk-st-aurora,
+#\${STAGE_ID}.is-disperse .gk-st-skip-hint {
+  opacity: 0 !important;
+  transition: opacity 560ms ease;
+}
+#\${STAGE_ID}.is-disperse .gk-st-sister-img,
+#\${STAGE_ID}.is-disperse .gk-st-gem-overlay {
+  opacity: 0 !important;
+  transform: translate(-50%, -58%) scale(1.05);
+  filter: blur(8px);
+  transition: opacity 440ms ease, transform 580ms ease, filter 440ms ease;
+}
+#\${STAGE_ID}.is-disperse .gk-st-sister-img {
+  transform: translate3d(0, -14px, 0) scale(1.04);
+}
+#\${STAGE_ID}.is-disperse .gk-st-canvas {
   opacity: 0;
-  transform: translate3d(0, -28px, 0) scale(1.04);
-}
-#\${STAGE_ID}.is-wave-out .gk-st-center,
-#\${STAGE_ID}.is-wave-out .gk-st-canvas,
-#\${STAGE_ID}.is-wave-out .gk-st-aurora,
-#\${STAGE_ID}.is-wave-out .gk-st-skip-hint {
-  opacity: 0;
-  transform: translate3d(0, -44px, 0) scale(1.03);
-  transition: opacity 420ms ease, transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-#\${STAGE_ID} .gk-st-wave-band {
-  position: absolute;
-  left: -10%;
-  right: -10%;
-  bottom: -140px;
-  height: 180px;
-  border-radius: 50%;
-  background: linear-gradient(90deg, transparent, var(--gk-st-c1), var(--gk-st-c2), var(--gk-st-c3), transparent);
-  opacity: 0;
-  filter: blur(28px);
-  pointer-events: none;
-}
-#\${STAGE_ID}.is-wave-out .gk-st-wave-band {
-  opacity: 0.42;
-  transform: translate3d(0, -110vh, 0) scaleY(1.4);
-  transition: transform 640ms cubic-bezier(0.22, 1, 0.36, 1), opacity 520ms ease;
+  transition: opacity 560ms ease 140ms;
 }
 #\${STAGE_ID}.is-skipped {
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 220ms ease !important;
 }
-@keyframes gkStartupFloat {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(0, -5px, 0); }
-}
-@keyframes gkStartupShimmer {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 220% 50%; }
+@keyframes gkTwinBloomPulse {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.32); }
+  28% { opacity: 0.92; transform: translate(-50%, -50%) scale(1.08); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.52); }
 }
 \`;
       document.head?.appendChild(st);
@@ -425,7 +344,7 @@ export function buildHostStartupRuntimeSnippet() {
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, now + idx * 0.085);
           gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
-          gain.gain.exponentialRampToValueAtTime(0.055, now + idx * 0.085 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.05, now + idx * 0.085 + 0.02);
           gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 1.1);
           osc.connect(gain);
           gain.connect(ac.destination);
@@ -460,115 +379,434 @@ export function buildHostStartupRuntimeSnippet() {
       if (!audio) return;
       try {
         const startVol = Number(audio.volume || 0.85);
-        const startAt = performance.now();
+        const startAt = nowMs();
         const step = () => {
-          const p = Math.min(1, (performance.now() - startAt) / Math.max(40, ms));
+          const p = Math.min(1, (nowMs() - startAt) / Math.max(40, ms));
           try {
             audio.volume = Math.max(0, startVol * (1 - p));
           } catch {}
-          if (p < 1) {
+          if (p < 1 && typeof requestAnimationFrame === 'function') {
             requestAnimationFrame(step);
           } else {
             try { audio.pause(); audio.src = ''; } catch {}
           }
         };
-        requestAnimationFrame(step);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(step);
+        } else {
+          try { audio.pause(); audio.src = ''; } catch {}
+        }
       } catch {
         try { audio.pause(); } catch {}
       }
     }
 
-    function startParticleCanvas(canvas, palette, dark, isClosingRef) {
+    function attachAudioAutoRelease(audio) {
+      if (!audio || typeof audio.addEventListener !== 'function') return;
+      const cleanup = () => {
+        try {
+          audio.removeEventListener('ended', cleanup);
+          audio.removeEventListener('error', cleanup);
+        } catch {}
+      };
+      audio.addEventListener('ended', cleanup);
+      audio.addEventListener('error', cleanup);
+    }
+
+    /**
+     * 从加载完毕的 sisterImg 采样 3300（或 subtle 1650）个立绘粒子目标点与真实像素色；
+     * 若图片尚未完成或处于无 2D context 的测试桩环境，自动退回按双子星座与光弧生成的点阵。
+     */
+    function buildParticleDeck(totalCount, heroCx, heroCy, heroSize, sisterImg) {
+      const blueStreamColors = ['#60A5FA', '#818CF8', '#A855F7', '#C084FC'];
+      const pinkGoldColors = ['#F472B6', '#FBBF24', '#FDE68A', '#FB7185'];
+      const hexToRgb = (hex) => {
+        const h = hex.replace('#', '');
+        return [
+          parseInt(h.slice(0, 2), 16),
+          parseInt(h.slice(2, 4), 16),
+          parseInt(h.slice(4, 6), 16),
+        ];
+      };
+
+      const sampledPoints = [];
+      try {
+        if (sisterImg && sisterImg.complete && sisterImg.naturalWidth > 0 && typeof document !== 'undefined') {
+          const grid = 192;
+          const off = document.createElement('canvas');
+          off.width = grid;
+          off.height = grid;
+          const octx = off.getContext && off.getContext('2d');
+          if (octx) {
+            octx.clearRect(0, 0, grid, grid);
+            octx.drawImage(sisterImg, 0, 0, grid, grid);
+            const imgData = octx.getImageData(0, 0, grid, grid).data;
+            const candidates = [];
+            for (let py = 0; py < grid; py += 2) {
+              for (let px = 0; px < grid; px += 2) {
+                const idx = (py * grid + px) * 4;
+                const a = imgData[idx + 3];
+                if (a > 48) {
+                  candidates.push([
+                    (px + (Math.random() - 0.5) * 1.6) / grid,
+                    (py + (Math.random() - 0.5) * 1.6) / grid,
+                    imgData[idx],
+                    imgData[idx + 1],
+                    imgData[idx + 2],
+                  ]);
+                }
+              }
+            }
+            if (candidates.length > 60) {
+              for (let i = 0; i < totalCount; i++) {
+                const pick = candidates[Math.floor((i * 2654435761) % candidates.length)];
+                sampledPoints.push(pick);
+              }
+            }
+          }
+        }
+      } catch {}
+
+      const w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      const h = (typeof window !== 'undefined' && window.innerHeight) || 720;
+      const particles = new Array(totalCount);
+
+      for (let i = 0; i < totalCount; i++) {
+        const group = i % 2; // 0: 蓝紫流, 1: 粉金流
+        const streamPalette = group === 0 ? blueStreamColors : pinkGoldColors;
+        const [sr, sg, sb] = hexToRgb(streamPalette[i % streamPalette.length]);
+
+        let nx;
+        let ny;
+        let tr;
+        let tg;
+        let tb;
+        let cIdx = -1;
+
+        if (i < CONSTELLATION_STARS.length) {
+          cIdx = i;
+          nx = CONSTELLATION_STARS[i].x;
+          ny = CONSTELLATION_STARS[i].y;
+          tr = 248;
+          tg = 250;
+          tb = 252;
+        } else if (sampledPoints.length > 0) {
+          const sp = sampledPoints[i];
+          nx = sp[0];
+          ny = sp[1];
+          tr = sp[2];
+          tg = sp[3];
+          tb = sp[4];
+        } else {
+          // 降级兜底目标点：沿星座骨架 + 怀抱星环分布
+          const starRef = CONSTELLATION_STARS[i % CONSTELLATION_STARS.length];
+          const jitterAngle = (i * 2.39996) % (Math.PI * 2);
+          const jitterRad = ((i % 19) / 19) * 0.065;
+          nx = clamp01(starRef.x + Math.cos(jitterAngle) * jitterRad);
+          ny = clamp01(starRef.y + Math.sin(jitterAngle) * jitterRad);
+          tr = sr;
+          tg = sg;
+          tb = sb;
+        }
+
+        const tx = heroCx + (nx - 0.5) * heroSize;
+        const ty = heroCy + (ny - 0.5) * heroSize;
+        const angle0 = (i * 2.3999632) % (Math.PI * 2);
+        const orbitFrac = (i % 120) / 120;
+
+        particles[i] = {
+          sx: Math.random() * w,
+          sy: Math.random() * h,
+          driftX: (Math.random() - 0.5) * 18,
+          driftY: (Math.random() - 0.5) * 14,
+          tx,
+          ty,
+          nx,
+          ny,
+          dx: tx + (Math.random() - 0.5) * 260,
+          dy: ty - 45 - Math.random() * 140,
+          group,
+          sr,
+          sg,
+          sb,
+          tr,
+          tg,
+          tb,
+          r: cIdx >= 0 ? CONSTELLATION_STARS[cIdx].r : (0.95 + (i % 7) * 0.24),
+          phase: Math.random() * Math.PI * 2,
+          angle0,
+          orbitFrac,
+          stagger: (i % 37) / 37,
+          cIdx,
+        };
+      }
+      return particles;
+    }
+
+    function startTwinParticleCanvas(canvas, sisterImg, mode, timing, stateRef) {
       if (!canvas) return () => {};
-      const ctx2d = canvas.getContext('2d');
+      const ctx2d = canvas.getContext && canvas.getContext('2d');
       if (!ctx2d) return () => {};
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      let w = window.innerWidth || 1280;
-      let h = window.innerHeight || 720;
+
+      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+      let w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+      let h = (typeof window !== 'undefined' && window.innerHeight) || 720;
+      let heroSize = Math.min(540, h * 0.68, w * 0.88);
+      let heroCx = w * 0.5;
+      let heroCy = h * 0.5;
+
+      const baseCount = mode === 'subtle' ? 1650 : 3300;
+      let particles = buildParticleDeck(baseCount, heroCx, heroCy, heroSize, sisterImg);
+      let renderCount = baseCount;
+      let sizeMul = 1.0;
+      let perfChecked = false;
+      const frameDts = [];
+
+      const applySisterSampledTargets = () => {
+        if (!sisterImg || !sisterImg.complete || !sisterImg.naturalWidth) return;
+        const nextDeck = buildParticleDeck(baseCount, heroCx, heroCy, heroSize, sisterImg);
+        for (let i = 0; i < particles.length; i++) {
+          particles[i].tx = nextDeck[i].tx;
+          particles[i].ty = nextDeck[i].ty;
+          particles[i].nx = nextDeck[i].nx;
+          particles[i].ny = nextDeck[i].ny;
+          particles[i].tr = nextDeck[i].tr;
+          particles[i].tg = nextDeck[i].tg;
+          particles[i].tb = nextDeck[i].tb;
+        }
+      };
+      if (sisterImg && !sisterImg.complete && typeof sisterImg.addEventListener === 'function') {
+        sisterImg.addEventListener('load', applySisterSampledTargets, { once: true });
+      }
 
       const resize = () => {
-        w = window.innerWidth || 1280;
-        h = window.innerHeight || 720;
+        w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+        h = (typeof window !== 'undefined' && window.innerHeight) || 720;
+        heroSize = Math.min(540, h * 0.68, w * 0.88);
+        heroCx = w * 0.5;
+        heroCy = h * 0.5;
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
         ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          p.tx = heroCx + (p.nx - 0.5) * heroSize;
+          p.ty = heroCy + (p.ny - 0.5) * heroSize;
+        }
       };
       resize();
-      window.addEventListener('resize', resize);
-
-      const colors = [palette.primary, palette.accent2, palette.accent3, dark ? '#E0E7FF' : '#818CF8'];
-      const particles = Array.from({ length: 68 }, (_, i) => ({
-        x: Math.random() * w,
-        y: h * (0.2 + Math.random() * 0.9),
-        vy: -(0.75 + Math.random() * 1.9),
-        vx: (Math.random() - 0.5) * 0.45,
-        r: 1.2 + Math.random() * 2.5,
-        star: i % 6 === 0,
-        phase: Math.random() * Math.PI * 2,
-        color: colors[i % colors.length],
-        alpha: 0.35 + Math.random() * 0.55,
-      }));
+      window.addEventListener?.('resize', resize);
 
       let rafId = 0;
-      const startTs = performance.now();
+      let stopped = false;
+      let lastFrameTs = nowMs();
+
       const tick = (now) => {
-        const dt = (now - startTs) * 0.001;
+        if (stopped) return;
+        const ts = Number.isFinite(now) ? now : nowMs();
+        const dtMs = ts - lastFrameTs;
+        lastFrameTs = ts;
+
+        // 前 10 帧帧率检测：平均 < 45fps 自动减半粒子保持 60fps 流畅
+        if (!perfChecked && dtMs > 1 && dtMs < 120) {
+          frameDts.push(dtMs);
+          if (frameDts.length >= 10) {
+            perfChecked = true;
+            const avgDt = frameDts.reduce((a, b) => a + b, 0) / frameDts.length;
+            if (avgDt > 22.2) {
+              renderCount = Math.max(420, Math.floor(renderCount * 0.5));
+              sizeMul = 1.24;
+            }
+          }
+        }
+
+        const elapsed = Math.max(0, ts - stateRef.timelineStartTs);
+        const sec = elapsed * 0.001;
         ctx2d.clearRect(0, 0, w, h);
-        const cx = w * 0.5;
-        const cy = h * 0.44;
-        const boost = isClosingRef.current ? 2.4 : 1.0;
 
-        ctx2d.save();
-        ctx2d.lineWidth = 1.25;
-        for (let s = 0; s < 5; s++) {
-          const baseAng = (s / 5) * Math.PI * 2 + dt * 0.72;
-          const rad = 74 + Math.sin(dt * 2.2 + s) * 16 + (dt < 0.7 ? (0.7 - dt) * 110 : 0);
-          ctx2d.beginPath();
-          ctx2d.strokeStyle = colors[s % colors.length];
-          ctx2d.globalAlpha = dark ? 0.24 : 0.19;
-          ctx2d.arc(cx, cy, rad, baseAng, baseAng + 0.85);
-          ctx2d.stroke();
-        }
-        ctx2d.restore();
+        const isSubtle = mode === 'subtle';
+        const orbitRadius = Math.min(w, h) * 0.24;
+        const homeCx = stateRef.dockTarget ? stateRef.dockTarget.cx : heroCx;
+        const homeCy = stateRef.dockTarget ? stateRef.dockTarget.cy : heroCy;
+        const homeCSize = stateRef.dockTarget ? stateRef.dockTarget.constellationSize : 460;
 
-        for (const p of particles) {
-          p.y += p.vy * boost;
-          p.x += p.vx + Math.sin(dt * 2.0 + p.phase) * 0.25;
-          if (p.y < -20) {
-            p.y = h + 14;
-            p.x = Math.random() * w;
-          }
-          const twinkle = 0.65 + 0.35 * Math.sin(dt * 4.5 + p.phase);
-          ctx2d.save();
-          ctx2d.globalAlpha = p.alpha * twinkle;
-          ctx2d.fillStyle = p.color;
-          if (p.star) {
-            const sr = p.r * 2.1;
-            ctx2d.translate(p.x, p.y);
-            ctx2d.beginPath();
-            ctx2d.moveTo(0, -sr);
-            ctx2d.quadraticCurveTo(0, 0, sr, 0);
-            ctx2d.quadraticCurveTo(0, 0, 0, sr);
-            ctx2d.quadraticCurveTo(0, 0, -sr, 0);
-            ctx2d.quadraticCurveTo(0, 0, 0, -sr);
-            ctx2d.fill();
+        const constellationPoints = new Array(CONSTELLATION_STARS.length);
+
+        for (let i = 0; i < renderCount; i++) {
+          const p = particles[i];
+          let x = p.sx;
+          let y = p.sy;
+          let r = p.sr;
+          let g = p.sg;
+          let b = p.sb;
+          let alpha = 0.78;
+          let radius = p.r * sizeMul;
+
+          if (!isSubtle) {
+            if (elapsed < timing.tStreamEnd) {
+              if (elapsed < timing.tSkyEnd) {
+                // 阶段 1 (0 - 500ms)：漫天星空微幅呼吸闪烁
+                const skyFade = clamp01(elapsed / 260);
+                x = p.sx + Math.sin(sec * 0.9 + p.phase) * p.driftX;
+                y = p.sy + Math.cos(sec * 0.8 + p.phase) * p.driftY;
+                alpha = skyFade * (0.45 + 0.45 * Math.sin(sec * 3.8 + p.phase));
+              } else {
+                // 阶段 2 (500 - 1500ms)：蓝紫与粉金双子星流交织环绕旋转
+                const u = easeInOutCubic((elapsed - timing.tSkyEnd) / Math.max(1, timing.tStreamEnd - timing.tSkyEnd));
+                const armPhase = p.group === 0 ? 0 : Math.PI;
+                const spin = sec * 3.4 + p.orbitFrac * Math.PI * 2.4 + armPhase;
+                const rad = orbitRadius * (0.48 + 0.56 * p.orbitFrac) * (1.15 - 0.25 * u);
+                const ox = heroCx + Math.cos(spin) * rad;
+                const oy = heroCy + Math.sin(spin) * rad * 0.78 + Math.sin(spin * 2) * 14;
+                const skyX = p.sx + Math.sin(sec * 0.9 + p.phase) * p.driftX;
+                const skyY = p.sy + Math.cos(sec * 0.8 + p.phase) * p.driftY;
+                x = lerp(skyX, ox, u);
+                y = lerp(skyY, oy, u);
+                alpha = 0.52 + 0.44 * Math.sin(sec * 5.0 + p.phase);
+                radius *= (1 + 0.25 * u);
+              }
+            } else if (elapsed < timing.tFormEnd) {
+              // 阶段 3 (1500 - 2600ms)：两股星尘螺旋合拢并化形落位成双子姐姐
+              const rawU = (elapsed - timing.tStreamEnd) / Math.max(1, timing.tFormEnd - timing.tStreamEnd);
+              const u = easeOutCubic(clamp01((rawU - p.stagger * 0.22) / 0.78));
+              const armPhase = p.group === 0 ? 0 : Math.PI;
+              const spin = sec * 3.4 + p.orbitFrac * Math.PI * 2.4 + armPhase;
+              const rad = orbitRadius * (0.48 + 0.56 * p.orbitFrac) * 0.9 * (1 - u * 0.7);
+              const ox = heroCx + Math.cos(spin) * rad;
+              const oy = heroCy + Math.sin(spin) * rad * 0.78;
+              x = lerp(ox, p.tx, u);
+              y = lerp(oy, p.ty, u);
+              r = Math.round(lerp(p.sr, p.tr, u));
+              g = Math.round(lerp(p.sg, p.tg, u));
+              b = Math.round(lerp(p.sb, p.tb, u));
+              alpha = lerp(0.86, 0.82, u);
+            } else if (elapsed < timing.tBloomEnd) {
+              // 阶段 4 (2600 - 3000ms)：定格绽放，粒子沿立绘轻闪渐隐让位于透明原图
+              const u = clamp01((elapsed - timing.tFormEnd) / Math.max(1, timing.tBloomEnd - timing.tFormEnd));
+              x = p.tx + Math.sin(sec * 2.4 + p.phase) * 1.4;
+              y = p.ty + Math.cos(sec * 2.2 + p.phase) * 1.4;
+              r = p.tr;
+              g = p.tg;
+              b = p.tb;
+              alpha = p.cIdx >= 0 ? 0.9 : Math.max(0.18, 0.78 * (1 - u * 0.72));
+            } else {
+              // 阶段 5 (3000 - 3800ms)：双轨收尾
+              const u = easeInOutCubic((elapsed - timing.tBloomEnd) / Math.max(1, timing.tEnd - timing.tBloomEnd));
+              if (stateRef.dockMode === 'dock' && p.cIdx >= 0) {
+                const targetX = homeCx + (p.nx - SISTER_GEM_ANCHOR.cx) * homeCSize;
+                const targetY = homeCy + (p.ny - SISTER_GEM_ANCHOR.cy) * homeCSize;
+                x = lerp(p.tx, targetX, u);
+                y = lerp(p.ty, targetY, u);
+                r = Math.round(lerp(p.tr, 165, u));
+                g = Math.round(lerp(p.tg, 180, u));
+                b = Math.round(lerp(p.tb, 252, u));
+                alpha = 0.95 * (1 - Math.max(0, u - 0.72) / 0.28);
+                radius = p.r * (1.1 + 0.3 * (1 - u));
+                constellationPoints[p.cIdx] = [x, y, alpha];
+              } else {
+                const driftU = easeOutCubic(u);
+                x = lerp(p.tx, p.dx, driftU);
+                y = lerp(p.ty, p.dy, driftU);
+                r = p.tr;
+                g = p.tg;
+                b = p.tb;
+                alpha = (1 - driftU) * 0.65;
+              }
+            }
           } else {
-            ctx2d.beginPath();
-            ctx2d.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx2d.fill();
+            // subtle 档：省略双子星流（2200ms）
+            if (elapsed < timing.tSkyEnd) {
+              const skyFade = clamp01(elapsed / 180);
+              x = p.sx;
+              y = p.sy;
+              alpha = skyFade * 0.72;
+            } else if (elapsed < timing.tFormEnd) {
+              const u = easeOutCubic((elapsed - timing.tSkyEnd) / Math.max(1, timing.tFormEnd - timing.tSkyEnd));
+              x = lerp(p.sx, p.tx, u);
+              y = lerp(p.sy, p.ty, u);
+              r = Math.round(lerp(p.sr, p.tr, u));
+              g = Math.round(lerp(p.sg, p.tg, u));
+              b = Math.round(lerp(p.sb, p.tb, u));
+              alpha = 0.82;
+            } else if (elapsed < timing.tBloomEnd) {
+              const u = clamp01((elapsed - timing.tFormEnd) / Math.max(1, timing.tBloomEnd - timing.tFormEnd));
+              x = p.tx;
+              y = p.ty;
+              r = p.tr;
+              g = p.tg;
+              b = p.tb;
+              alpha = p.cIdx >= 0 ? 0.9 : Math.max(0.18, 0.75 * (1 - u * 0.72));
+            } else {
+              const u = easeOutCubic((elapsed - timing.tBloomEnd) / Math.max(1, timing.tEnd - timing.tBloomEnd));
+              if (stateRef.dockMode === 'dock' && p.cIdx >= 0) {
+                const targetX = homeCx + (p.nx - SISTER_GEM_ANCHOR.cx) * homeCSize;
+                const targetY = homeCy + (p.ny - SISTER_GEM_ANCHOR.cy) * homeCSize;
+                x = lerp(p.tx, targetX, u);
+                y = lerp(p.ty, targetY, u);
+                r = 165;
+                g = 180;
+                b = 252;
+                alpha = 0.9 * (1 - Math.max(0, u - 0.72) / 0.28);
+                constellationPoints[p.cIdx] = [x, y, alpha];
+              } else {
+                x = lerp(p.tx, p.dx, u);
+                y = lerp(p.ty, p.dy, u);
+                r = p.tr;
+                g = p.tg;
+                b = p.tb;
+                alpha = (1 - u) * 0.55;
+              }
+            }
           }
-          ctx2d.restore();
+
+          if (alpha <= 0.02) continue;
+          ctx2d.fillStyle = \`rgba(\${r},\${g},\${b},\${alpha.toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(x, y, radius, 0, Math.PI * 2);
+          ctx2d.fill();
         }
-        rafId = requestAnimationFrame(tick);
+
+        // 在星座守护合拢期绘制星轨连线，与首页常驻守护星座平滑接力
+        if (stateRef.dockMode === 'dock' && elapsed >= timing.tBloomEnd) {
+          const lineU = clamp01((elapsed - timing.tBloomEnd) / Math.max(1, timing.tEnd - timing.tBloomEnd));
+          const lineAlpha = Math.sin(lineU * Math.PI) * 0.42;
+          if (lineAlpha > 0.02) {
+            ctx2d.save();
+            ctx2d.strokeStyle = \`rgba(165, 180, 252, \${lineAlpha.toFixed(3)})\`;
+            ctx2d.lineWidth = 1.25;
+            ctx2d.beginPath();
+            for (let e = 0; e < CONSTELLATION_EDGES.length; e++) {
+              const pair = CONSTELLATION_EDGES[e];
+              const a = constellationPoints[pair[0]];
+              const b = constellationPoints[pair[1]];
+              if (a && b) {
+                ctx2d.moveTo(a[0], a[1]);
+                ctx2d.lineTo(b[0], b[1]);
+              }
+            }
+            ctx2d.stroke();
+            ctx2d.restore();
+          }
+        }
+
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(tick);
+        }
       };
-      rafId = requestAnimationFrame(tick);
+
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(tick);
+      }
       return () => {
-        cancelAnimationFrame(rafId);
-        window.removeEventListener('resize', resize);
+        stopped = true;
+        if (rafId && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
+        window.removeEventListener?.('resize', resize);
       };
     }
 
-    function stopActiveRun(immediate = false) {
+    function stopActiveRun(immediate = false, preserveVoice = false) {
       if (!activeRun) return;
       const run = activeRun;
       activeRun = null;
@@ -585,18 +823,21 @@ export function buildHostStartupRuntimeSnippet() {
         try { run.hiddenHomeEl.style.visibility = ''; } catch {}
         run.hiddenHomeEl = null;
       }
-      if (immediate) {
-        try { run.chimeAudio?.pause(); } catch {}
-        try { run.voiceAudio?.pause(); } catch {}
-        try { run.synthCtx?.close?.(); } catch {}
-        try { run.stage?.remove(); } catch {}
-      } else {
-        fadeOutAudio(run.chimeAudio, 180);
-        fadeOutAudio(run.voiceAudio, 180);
-        if (run.stage) {
-          run.stage.classList.add('is-skipped');
-          setTimeout(() => { try { run.stage.remove(); } catch {} }, 240);
+      if (!preserveVoice) {
+        if (immediate) {
+          try { run.chimeAudio?.pause(); } catch {}
+          try { run.voiceAudio?.pause(); } catch {}
+          try { run.synthCtx?.close?.(); } catch {}
+        } else {
+          fadeOutAudio(run.chimeAudio, 180);
+          fadeOutAudio(run.voiceAudio, 180);
         }
+      }
+      if (immediate) {
+        try { run.stage?.remove(); } catch {}
+      } else if (run.stage) {
+        run.stage.classList.add('is-skipped');
+        setTimeout(() => { try { run.stage.remove(); } catch {} }, 240);
       }
     }
 
@@ -610,14 +851,15 @@ export function buildHostStartupRuntimeSnippet() {
         cancelPendingWait = null;
       }
       if (activeRun) {
-        stopActiveRun(true);
+        stopActiveRun(true, false);
       }
 
       window.__GEMINEKO_STARTUP_PLAYING__ = true;
       ensureStyle();
       const dark = isDarkScheme();
       const palette = resolvePalette();
-      const spriteQ = resolveSpriteQ();
+      const activeRole = resolveActiveRole();
+      const motionMode = cfg?.motionLevel === 'subtle' ? 'subtle' : 'standard';
       const isEnglish = cfg?.i18n?.mode === 'off';
       const zeroInfo = handoffZeroMsSplash();
 
@@ -628,41 +870,20 @@ export function buildHostStartupRuntimeSnippet() {
       stage.style.setProperty('--gk-st-c2', palette.accent2);
       stage.style.setProperty('--gk-st-c3', palette.accent3);
 
+      const sisterSrc = \`\${ctx.server}/gemineko-sprites/startup-twin-sister.png?v=0.9.5\`;
       const gemFile = dark ? 'home-star-gem-dark.png' : 'home-star-gem-light.png';
-      const gemSrc = \`\${ctx.server}/gemineko-sprites/\${gemFile}?q=1024\`;
-      const rosterHtml = ROSTER.map((m, idx) => {
-        const pal = STARTUP_PALETTES[m.id] || palette;
-        const spr = \`\${ctx.server}/gemineko-sprites/\${m.file}?q=\${spriteQ}\`;
-        return \`
-          <div class="gk-st-cat" style="--cat-x:\${m.x}px;--cat-y:\${m.y}px;--cat-rot:\${m.rot}deg;--cat-color:\${pal.primary};transition-delay:\${idx * 75}ms;">
-            <span class="gk-st-cat-halo"></span>
-            <img src="\${spr}" alt="\${m.label}" decoding="async" />
-            <span class="gk-st-cat-name">\${m.label}</span>
-          </div>
-        \`;
-      }).join('');
-
-      const subText = isEnglish
-        ? 'Welcome Home · Antigravity Prism Core Online ✦'
-        : '欢迎回窝 · 反重力星钻已就绪喵 ✦';
+      const gemSrc = \`\${ctx.server}/gemineko-sprites/\${gemFile}?v=0.9.5\`;
       const skipText = isEnglish ? 'Click anywhere or press Esc to skip' : '点击任意位置或按 Esc 跳过';
 
       stage.innerHTML = \`
         <div class="gk-st-backdrop"></div>
         <div class="gk-st-aurora"></div>
         <canvas class="gk-st-canvas"></canvas>
-        <div class="gk-st-wave-band"></div>
-        <div class="gk-st-center">
-          <div class="gk-st-gem-wrap">
-            <span class="gk-st-ring gk-st-ring-a"></span>
-            <span class="gk-st-ring gk-st-ring-b"></span>
-            <span class="gk-st-flare"></span>
+        <div class="gk-st-hero">
+          <div class="gk-st-bloom-flash"></div>
+          <img class="gk-st-sister-img" src="\${sisterSrc}" alt="Gemineko Twin Sister" decoding="async" />
+          <div class="gk-st-gem-overlay">
             <img class="gk-st-gem-img" src="\${gemSrc}" alt="Gemineko Star Gem" decoding="async" />
-          </div>
-          <div class="gk-st-roster">\${rosterHtml}</div>
-          <div class="gk-st-titles">
-            <div class="gk-st-brand">ANTIGRAVITY × GEMINEKO HIVE</div>
-            <div class="gk-st-sub">\${subText}</div>
           </div>
         </div>
         <div class="gk-st-skip-hint">\${skipText}</div>
@@ -670,9 +891,32 @@ export function buildHostStartupRuntimeSnippet() {
 
       (document.body || document.documentElement)?.appendChild(stage);
 
-      const isClosingRef = { current: false };
+      const headOffset = zeroInfo.hadSplash ? 160 : 0;
+      const timing = motionMode === 'subtle'
+        ? {
+            tSkyEnd: Math.max(160, 300 - Math.min(120, headOffset * 0.6)),
+            tStreamEnd: Math.max(160, 300 - Math.min(120, headOffset * 0.6)),
+            tFormEnd: Math.max(960, 1250 - headOffset),
+            tBloomEnd: Math.max(1310, 1600 - headOffset),
+            tEnd: Math.max(1910, 2200 - headOffset),
+          }
+        : {
+            tSkyEnd: Math.max(320, 500 - headOffset),
+            tStreamEnd: Math.max(1320, 1500 - headOffset),
+            tFormEnd: Math.max(2420, 2600 - headOffset),
+            tBloomEnd: Math.max(2820, 3000 - headOffset),
+            tEnd: Math.max(3620, 3800 - headOffset),
+          };
+
+      const stateRef = {
+        timelineStartTs: nowMs(),
+        dockMode: 'pending',
+        dockTarget: null,
+      };
       const canvas = stage.querySelector('.gk-st-canvas');
-      const stopCanvas = startParticleCanvas(canvas, palette, dark, isClosingRef);
+      const sisterImg = stage.querySelector('.gk-st-sister-img');
+      const stopCanvas = startTwinParticleCanvas(canvas, sisterImg, motionMode, timing, stateRef);
+
       const timers = [];
       const addTimer = (fn, ms) => {
         const id = setTimeout(() => {
@@ -697,23 +941,16 @@ export function buildHostStartupRuntimeSnippet() {
           if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
-            stopActiveRun(false);
+            stopActiveRun(false, false);
           }
         },
       };
       activeRun = run;
 
       stage.addEventListener('pointerdown', () => {
-        stopActiveRun(false);
+        stopActiveRun(false, false);
       });
       window.addEventListener('keydown', run.onKeyDown, true);
-
-      const headOffset = zeroInfo.hadSplash ? 160 : 0;
-      const tBloom = Math.max(20, 40 - Math.min(20, headOffset * 0.1));
-      const tRoster = Math.max(360, 560 - headOffset);
-      const tTitles = Math.max(520, 740 - headOffset);
-      const tDock = Math.max(1580, 1880 - headOffset);
-      const tCleanup = tDock + 740;
 
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
@@ -726,10 +963,12 @@ export function buildHostStartupRuntimeSnippet() {
 
       const beginTimeline = () => {
         if (run.stopped || activeRun !== run) return;
+        stateRef.timelineStartTs = nowMs();
 
-        addTimer(() => stage.classList.add('is-bloom'), tBloom);
-        addTimer(() => stage.classList.add('is-roster'), tRoster);
-        addTimer(() => stage.classList.add('is-titles'), tTitles);
+        // 怀中星钻在化形末段提前渐显，避免定格突变
+        addTimer(() => stage.classList.add('is-forming'), Math.max(180, timing.tFormEnd - 280));
+        // 定格绽放：立绘与星钻满清晰度交叉淡入
+        addTimer(() => stage.classList.add('is-bloom'), timing.tFormEnd);
         // 确认用户真实观看到演出（>= 420ms）后才锁定 sessionStorage，防止半路重载砍断导致永久失播
         addTimer(() => markSessionPlayed(run), 420);
 
@@ -739,13 +978,13 @@ export function buildHostStartupRuntimeSnippet() {
         const rawVol = Number.isFinite(Number(cfg?.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : 0.85;
         const curHr = new Date().getHours();
         const nightMul = (curHr >= 23 || curHr < 5) ? 0.45 : 1;
-        const lastRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(cfg?.voice?.lastRole) ? cfg.voice.lastRole : 'neon';
 
         if (playChime && ctx?.server) {
           addTimer(() => {
             try {
               const a = new Audio(\`\${ctx.server}/gemineko-audio/startup-chime.mp3\`);
               a.volume = Math.max(0.05, Math.min(1, 0.72 * rawVol * nightMul));
+              attachAudioAutoRelease(a);
               run.chimeAudio = a;
               a.play().catch(() => {
                 run.synthCtx = playSynthStartupChime();
@@ -753,27 +992,27 @@ export function buildHostStartupRuntimeSnippet() {
             } catch {
               run.synthCtx = playSynthStartupChime();
             }
-          }, 35);
+          }, 30);
         }
 
+        // 定格绽放瞬间触发当前选中角色专属开机语音
         if (playVoice && ctx?.server) {
           addTimer(() => {
             try {
-              const voiceSrc = lastRole === 'neon'
-                ? \`\${ctx.server}/gemineko-audio/startup-welcome.mp3\`
-                : \`\${ctx.server}/gemineko-audio/voices/\${lastRole}/startup-welcome.mp3?v=0.9\`;
+              const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.5\`;
               const v = new Audio(voiceSrc);
               v.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
+              attachAudioAutoRelease(v);
               run.voiceAudio = v;
               window.__geminekoVoice?.registerExternalAudio?.(v);
               v.play().catch(() => {});
             } catch {}
-          }, Math.max(460, tTitles - 40));
+          }, Math.max(380, timing.tFormEnd));
         }
 
+        // 收尾阶段：探测首页星钻可见性决定「守护星座飞落对接」或「粒子浮散退场」
         addTimer(() => {
-          isClosingRef.current = true;
-          const gemWrap = stage.querySelector('.gk-st-gem-wrap');
+          const gemOverlay = stage.querySelector('.gk-st-gem-overlay');
           const targetEmblem = document.getElementById('gemineko-home-emblem');
           const targetStage = targetEmblem?.querySelector('.gk-he-stage') || targetEmblem;
           const targetRect = targetStage && typeof targetStage.getBoundingClientRect === 'function'
@@ -787,23 +1026,33 @@ export function buildHostStartupRuntimeSnippet() {
             targetRect.bottom <= (window.innerHeight || 1000) + 40
           );
 
-          if (isHomeTargetVisible && gemWrap && targetEmblem) {
-            const srcRect = gemWrap.getBoundingClientRect();
+          if (isHomeTargetVisible && gemOverlay && targetEmblem) {
+            const srcRect = gemOverlay.getBoundingClientRect();
             const srcCx = srcRect.left + srcRect.width / 2;
             const srcCy = srcRect.top + srcRect.height / 2;
             const dstCx = targetRect.left + targetRect.width / 2;
             const dstCy = targetRect.top + targetRect.height / 2;
             const dx = Math.round(dstCx - srcCx);
             const dy = Math.round(dstCy - srcCy);
-            const scale = Number((targetRect.width / Math.max(80, srcRect.width)).toFixed(3));
+            const scale = Number((targetRect.width / Math.max(60, srcRect.width)).toFixed(3));
+
+            const vw = window.innerWidth || 1280;
+            const vh = window.innerHeight || 720;
+            stateRef.dockMode = 'dock';
+            stateRef.dockTarget = {
+              cx: dstCx,
+              cy: dstCy,
+              constellationSize: (vw <= 640 || vh <= 680) ? 330 : 460,
+            };
 
             run.hiddenHomeEl = targetEmblem;
             targetEmblem.style.visibility = 'hidden';
             stage.classList.add('is-docking');
 
-            gemWrap.style.transition = 'transform 620ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease 460ms';
-            gemWrap.style.transform = \`translate3d(\${dx}px, calc(-34px + \${dy}px), 0) scale(\${scale})\`;
-            gemWrap.style.opacity = '0.96';
+            const flyDur = Math.max(460, timing.tEnd - timing.tBloomEnd - 80);
+            gemOverlay.style.transition = \`transform \${flyDur}ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease \${Math.max(200, flyDur - 120)}ms\`;
+            gemOverlay.style.transform = \`translate(calc(-50% + \${dx}px), calc(-50% + \${dy}px)) rotate(0deg) scale(\${scale})\`;
+            gemOverlay.style.opacity = '0.98';
 
             addTimer(() => {
               if (run.hiddenHomeEl) {
@@ -811,61 +1060,62 @@ export function buildHostStartupRuntimeSnippet() {
                 run.hiddenHomeEl = null;
               }
               targetEmblem.classList.add('is-sparkling');
+              try { window.__GEMINEKO_CONSTELLATION_HANDOFF__?.(); } catch {}
               ctx.spawnStardust?.(dstCx, dstCy, 22, 'spark');
               setTimeout(() => { try { targetEmblem.classList.remove('is-sparkling'); } catch {} }, 640);
-            }, 560);
+            }, Math.max(360, flyDur - 40));
           } else {
-            stage.classList.add('is-wave-out');
+            stateRef.dockMode = 'disperse';
+            stage.classList.add('is-disperse');
           }
-        }, tDock);
+        }, timing.tBloomEnd);
 
+        // 正常收尾仅拆除舞台与视觉定时器，保留 voiceAudio / chimeAudio 跨场自然播完
         addTimer(() => {
           if (activeRun !== run) return;
+          stopActiveRun(true, true);
           markSessionPlayed(run);
-          activeRun = null;
-          run.stopped = true;
-          window.__GEMINEKO_STARTUP_PLAYING__ = false;
-          run.stopCanvas?.();
-          window.removeEventListener('keydown', run.onKeyDown, true);
-          if (run.hiddenHomeEl) {
-            try { run.hiddenHomeEl.style.visibility = ''; } catch {}
-            run.hiddenHomeEl = null;
-          }
-          try { stage.remove(); } catch {}
-        }, tCleanup);
+        }, timing.tEnd + 60);
       };
 
-      // 冷启预加载星钻与 5 位猫娘立绘（最多等待 450ms 超时兜底），避免首帧无图抢跑
+      // 冷启预加载双子姐姐立绘与星钻 PNG（最多等待 480ms 兜底），防止首帧无图抢跑
       if (manual || typeof Image !== 'function' || !ctx?.server) {
         beginTimeline();
       } else {
         let started = false;
+        let readyCount = 0;
         const startOnce = () => {
           if (started || run.stopped) return;
           started = true;
           beginTimeline();
         };
-        addTimer(startOnce, 450);
-        for (const m of ROSTER) {
+        const markOneReady = () => {
+          readyCount += 1;
+          if (readyCount >= 2) startOnce();
+        };
+        addTimer(startOnce, 480);
+        for (const srcUrl of [sisterSrc, gemSrc]) {
           try {
-            const sprImg = new Image();
-            sprImg.src = \`\${ctx.server}/gemineko-sprites/\${m.file}?q=\${spriteQ}\`;
-          } catch {}
-        }
-        try {
-          const gemPre = new Image();
-          gemPre.onload = () => {
-            if (typeof gemPre.decode === 'function') {
-              gemPre.decode().catch(() => {}).finally(startOnce);
-            } else {
-              startOnce();
-            }
-          };
-          gemPre.onerror = startOnce;
-          gemPre.src = gemSrc;
-          if (gemPre.complete) startOnce();
-        } catch {
-          startOnce();
+            let itemDone = false;
+            const onceReady = () => {
+              if (itemDone) return;
+              itemDone = true;
+              markOneReady();
+            };
+            const imgPre = new Image();
+            imgPre.onload = () => {
+              if (typeof imgPre.decode === 'function') {
+                imgPre.decode().catch(() => {}).finally(onceReady);
+              } else {
+                onceReady();
+              }
+            };
+            imgPre.onerror = onceReady;
+            imgPre.src = srcUrl;
+            if (imgPre.complete) onceReady();
+          } catch {
+            markOneReady();
+          }
         }
       }
 
@@ -941,7 +1191,7 @@ export function buildHostStartupRuntimeSnippet() {
         try { cancelPendingWait(); } catch {}
         cancelPendingWait = null;
       }
-      stopActiveRun(true);
+      stopActiveRun(true, false);
       window.__GEMINEKO_STARTUP_PLAYING__ = false;
       const st = document.getElementById(STYLE_ID);
       if (st) st.remove();

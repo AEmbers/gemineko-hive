@@ -1974,13 +1974,13 @@ function escWorkshopHtml(str) {
     return `
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🚀 6. 反重力启动动画（星钻 × 五哈基米）</span>
+          <span>🌌 6. 反重力启动动画（双子化形 × 专属迎宾）</span>
           <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
         </div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('冷启自动播放启动动画', 'data-ws-startup="enabled"', st.enabled !== false)}
-          ${renderSwitchRow('星晶反重力开机音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
-          ${renderSwitchRow('猫娘招牌开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
+          ${renderSwitchRow('双子星辉开机音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
+          ${renderSwitchRow('角色专属开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
         </div>
         <div class="gn-ws-sub" style="margin-top:6px;">${escWorkshopHtml(modeHint)}</div>
         ${legacyAsar?.found && legacyAsar.patched ? `
