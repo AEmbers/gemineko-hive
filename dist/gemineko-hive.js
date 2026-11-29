@@ -1971,18 +1971,24 @@ function escWorkshopHtml(str) {
       ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
       : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验';
 
-    const curStyle = st.style === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
+    const curStyle = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
+    const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
     return `
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🌌 6. 反重力觉醒启动动画（双方案 PK）</span>
+          <span>🌌 6. 启动动画（三大爆款预设 + 自定义 MP4）</span>
           <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
         </div>
         <div class="gn-ws-row" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px;">
-          <button type="button" class="gn-pill ${curStyle === 'role-awakening' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="role-awakening">⚡ 方案一：5 角色专属大招</button>
-          <button type="button" class="gn-pill ${curStyle === 'twin-goddess' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="twin-goddess">🌙 方案二：双子星神降临</button>
+          <button type="button" class="gn-pill ${curStyle === 'starlight-sketch' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="starlight-sketch">✨ 纯黑星穹·线稿点亮</button>
+          <button type="button" class="gn-pill ${curStyle === 'rhine-terminal' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="rhine-terminal">🏛️ 莱茵生命科研终端</button>
+          <button type="button" class="gn-pill ${curStyle === 'custom-video' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="custom-video">🎬 自定义开机视频</button>
         </div>
-        <div class="gn-ws-sub" style="margin-bottom:6px;">🎬 方案一 5 色大招快速点播：</div>
+        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;align-items:center;">
+          <button type="button" class="gn-pill" data-ws-act="pick-startup-video">📁 选择本地 MP4/WebM 视频</button>
+          ${customVidName ? `<span class="gn-ws-sub" style="margin:0;">已选：${escWorkshopHtml(customVidName)}</span><button type="button" class="gn-pill" data-ws-act="clear-startup-video">✕ 清除</button>` : '<span class="gn-ws-sub" style="margin:0;">支持任意本机有声 MP4/WebM（播完丝滑淡出）</span>'}
+        </div>
+        <div class="gn-ws-sub" style="margin-bottom:6px;">🎙️ 5 角色专属开机语音快速点播：</div>
         <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:5px;">
           <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="neon">💙 Neon</button>
           <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="hydrogen">🩵 Hydrogen</button>
@@ -1996,7 +2002,7 @@ function escWorkshopHtml(str) {
         </div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('冷启自动播放启动动画', 'data-ws-startup="enabled"', st.enabled !== false)}
-          ${renderSwitchRow('电影级卡点裂屏音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
+          ${renderSwitchRow('启动音效与机械提示音', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
           ${renderSwitchRow('角色专属开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
         </div>
         <div class="gn-ws-sub" style="margin-top:6px;">${escWorkshopHtml(modeHint)}</div>
@@ -2216,23 +2222,41 @@ function escWorkshopHtml(str) {
           }).catch(() => showWorkshopToast('重播请求失败', true));
         }
         else if (act === 'preview-startup-style') {
-          const style = actBtn.getAttribute('data-style') === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
+          const rawS = String(actBtn.getAttribute('data-style') || 'starlight-sketch');
+          const style = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(rawS) ? rawS : 'starlight-sketch';
+          const labelMap = {
+            'starlight-sketch': '✨ 已切换并试播：纯黑星穹·线稿点亮',
+            'rhine-terminal': '🏛️ 已切换并试播：莱茵生命科研终端',
+            'custom-video': '🎬 已切换并试播：自定义 MP4 视频',
+          };
           void savePatch({ startup: { ...(c.startup || {}), style } }).then(() =>
             deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style }) }),
           ).then((r) => {
-            showWorkshopToast(
-              r?.replayed
-                ? (style === 'twin-goddess' ? '🌙 已切换并试播：方案二（双子星神降临）' : '⚡ 已切换并试播：方案一（5 角色专属大招）')
-                : '已保存风格，主窗口尚未附着',
-              !r?.replayed,
-            );
+            showWorkshopToast(r?.replayed ? labelMap[style] : '已保存风格，主窗口尚未附着', !r?.replayed);
           }).catch(() => showWorkshopToast('试播请求失败', true));
+        }
+        else if (act === 'pick-startup-video') {
+          showWorkshopToast('正在打开系统视频选择器...');
+          void deps.hostApi('/api/startup/pick-video', { method: 'POST', body: '{}' }).then((res) => {
+            if (!res?.ok || !res?.path) {
+              if (!res?.canceled) showWorkshopToast(res?.error || '未选择有效视频', true);
+              return;
+            }
+            return savePatch({ startup: { ...(c.startup || {}), style: 'custom-video', customVideoPath: res.path } })
+              .then(() => deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'custom-video' }) }))
+              .then((r) => showWorkshopToast(r?.replayed ? '🎬 已保存并开始试播自定义开机视频！' : '✅ 已保存自定义开机视频'));
+          }).catch(() => showWorkshopToast('选择视频失败', true));
+        }
+        else if (act === 'clear-startup-video') {
+          void savePatch({ startup: { ...(c.startup || {}), customVideoPath: '', style: 'starlight-sketch' } })
+            .then(() => showWorkshopToast('已清除自定义开机视频并切回「纯黑星穹·线稿点亮」'));
         }
         else if (act === 'preview-startup-role') {
           const role = String(actBtn.getAttribute('data-role') || 'neon');
-          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'role-awakening', role }) }).then((r) => {
-            showWorkshopToast(r?.replayed ? `⚡ 正在试播 ${role.toUpperCase()} 专属变身大招！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
-          }).catch(() => showWorkshopToast('角色大招试播失败', true));
+          const style = ['starlight-sketch', 'rhine-terminal'].includes(c.startup?.style) ? c.startup.style : 'starlight-sketch';
+          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style, role }) }).then((r) => {
+            showWorkshopToast(r?.replayed ? `🎙️ 正在试播 ${role.toUpperCase()} 专属开机演出！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+          }).catch(() => showWorkshopToast('角色开机试播失败', true));
         }
         else if (act === 'reload-host') {
           showWorkshopToast('♻️ 正在编译并原地热重载主窗口脚本...');

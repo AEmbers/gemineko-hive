@@ -40,10 +40,23 @@ foreach ($dir in $copyDirs) {
         if ($dir -eq "assets" -and $rel -match '^triviews[\\/]') { return }
         $dstFile = Join-Path $dstSub $rel
         $dstParent = Split-Path -Parent $dstFile
-        if (-not (Test-Path $dstParent)) {
-            New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
+        try {
+            if (-not (Test-Path $dstParent)) {
+                New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
+            }
+            $needCopy = $true
+            if (Test-Path $dstFile) {
+                $dstItem = Get-Item -LiteralPath $dstFile -ErrorAction SilentlyContinue
+                if ($dstItem -and $dstItem.Length -eq $_.Length -and $dstItem.LastWriteTimeUtc -ge $_.LastWriteTimeUtc) {
+                    $needCopy = $false
+                }
+            }
+            if ($needCopy) {
+                Copy-Item -Force $_.FullName $dstFile
+            }
+        } catch {
+            Write-Warning "[gemineko-hive] 跳过被占用文件: $rel ($($_.Exception.Message))"
         }
-        Copy-Item -Force $_.FullName $dstFile
     }
     if ($dir -eq "assets") {
         $staleTriviews = Join-Path $dstSub "triviews"

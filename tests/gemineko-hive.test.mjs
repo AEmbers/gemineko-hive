@@ -1863,26 +1863,27 @@ test('原生 Swarm 更新覆盖自动自愈：曾开启换肤则自动恢复，�
 });
 
 test('剧场级反重力启动动画：配置清洗、运行时代码安全、双模 0ms app.asar 无损共存补丁与路由闭环', async () => {
-  // 1. startup 配置默认值与字段清洗
+  // 1. startup 配置默认值与字段清洗（三大爆款预设 + 自定义开机视频路径安全门禁）
   assert.deepEqual(DEFAULT_HOST_THEME_CONFIG.startup, {
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
-    style: 'role-awakening',
+    style: 'starlight-sketch',
+    customVideoPath: '',
   });
   const cleanedStartup = sanitizeHostThemeConfig({
-    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false, style: 'twin-goddess' },
+    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false, style: 'rhine-terminal', customVideoPath: '\\\\evil\\share\\a.mp4' },
   });
   assert.deepEqual(cleanedStartup.startup, {
     enabled: false,
     soundEnabled: true,
     voiceEnabled: false,
-    style: 'twin-goddess',
+    style: 'rhine-terminal',
+    customVideoPath: '',
   });
-  const cleanedInvalidStyle = sanitizeHostThemeConfig({
-    startup: { style: 'unknown-style' },
-  });
-  assert.equal(cleanedInvalidStyle.startup.style, 'role-awakening');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'twin-goddess' } }).startup.style, 'starlight-sketch');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'role-awakening' } }).startup.style, 'rhine-terminal');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'unknown-style' } }).startup.style, 'starlight-sketch');
 
   // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，且彻底移除旧星钻×五哈基米代码）
   const startupSnippet = buildHostStartupRuntimeSnippet();
@@ -1892,13 +1893,13 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(startupSnippet, /__GEMINEKO_0MS_SPLASH__/);
   assert.match(startupSnippet, /__GEMINEKO_REPLAY_STARTUP__/);
   assert.match(startupSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
-  assert.match(startupSnippet, /role-awakening/);
-  assert.match(startupSnippet, /twin-goddess/);
-  assert.match(startupSnippet, /startCosmicWebGlEngine/);
-  assert.match(startupSnippet, /startSisterFluidWebGl/);
-  assert.match(startupSnippet, /startup-chime\.mp3/);
+  assert.match(startupSnippet, /starlight-sketch/);
+  assert.match(startupSnippet, /rhine-terminal/);
+  assert.match(startupSnippet, /custom-video/);
+  assert.match(startupSnippet, /startup-twin-sister-lineart\.png/);
   assert.match(startupSnippet, /startup-twin-sister\.png/);
   assert.match(startupSnippet, /startup-relay\//);
+  assert.match(startupSnippet, /\/api\/startup\/video/);
   assert.match(startupSnippet, /is-docking/);
   assert.match(startupSnippet, /is-disperse/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
@@ -2014,6 +2015,31 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
       assert.equal(sisterRes.statusCode, 200);
       assert.equal(sisterRes.headers['content-type'], 'image/png');
       assert.equal(sisterRes.headers['x-gemineko-sprite-cache'], 'static-startup');
+
+      const lineartRes = await srv.inject({ url: '/gemineko-sprites/startup-twin-sister-lineart.png' });
+      assert.equal(lineartRes.statusCode, 200);
+      assert.equal(lineartRes.headers['content-type'], 'image/png');
+      assert.equal(lineartRes.headers['x-gemineko-sprite-cache'], 'static-startup');
+
+      const noCustomVid = await srv.inject({ url: '/api/startup/video' });
+      assert.equal(noCustomVid.statusCode, 404);
+
+      const fakeVidFile = path.join(cfgDir, 'demo-intro.mp4');
+      fs.writeFileSync(fakeVidFile, Buffer.from('0123456789ABCDEF0123456789ABCDEF'));
+      const saveVidRes = await srv.inject({
+        method: 'POST',
+        url: '/api/theme/config',
+        headers: { 'x-sidecar-token': 'test-startup-tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startup: { style: 'custom-video', customVideoPath: fakeVidFile } }),
+      });
+      assert.equal(saveVidRes.statusCode, 200);
+      const vidRangeRes = await srv.inject({
+        url: '/api/startup/video',
+        headers: { Range: 'bytes=0-15' },
+      });
+      assert.equal(vidRangeRes.statusCode, 206);
+      assert.equal(vidRangeRes.headers['content-type'], 'video/mp4');
+      assert.equal(vidRangeRes.headers['content-range'], 'bytes 0-15/32');
 
       const asarStRes = await srv.inject({ url: '/api/startup-asar/status' });
       assert.equal(asarStRes.statusCode, 200);
@@ -2235,13 +2261,14 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
     assert.equal(freshBoot.statusCode, 200);
     assert.match(freshBoot.text, /addEventListener\('host-reload'/);
 
-    const previewRes = await srv.inject({ url: '/startup-preview?style=twin-goddess&role=gpt' });
+    const previewRes = await srv.inject({ url: '/startup-preview?style=rhine-terminal&role=gpt' });
     assert.equal(previewRes.statusCode, 200);
     assert.match(previewRes.headers['content-type'], /text\/html/);
     assert.match(previewRes.text, /initHostStartupEngine/);
     assert.match(previewRes.text, /gemineko-home-emblem/);
-    assert.match(previewRes.text, /btn-play-role/);
-    assert.match(previewRes.text, /btn-play-twin/);
+    assert.match(previewRes.text, /btn-play-sketch/);
+    assert.match(previewRes.text, /btn-play-rhine/);
+    assert.match(previewRes.text, /btn-play-video/);
   } finally {
     try { sseRes?.destroy(); } catch {}
     try { sseReq?.destroy(); } catch {}

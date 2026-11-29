@@ -257,6 +257,7 @@ export const ALLOWED_WALLPAPER_MODES = new Set([
 ]);
 export const ALLOWED_VOICE_SKINS = new Set(Object.keys(ACHIEVEMENT_SKINS));
 export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
+export const ALLOWED_STARTUP_STYLES = new Set(['starlight-sketch', 'rhine-terminal', 'custom-video']);
 
 export const WALLPAPER_MIME_MAP = {
   '.png': 'image/png',
@@ -267,6 +268,13 @@ export const WALLPAPER_MIME_MAP = {
   '.avif': 'image/avif',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+};
+
+export const STARTUP_VIDEO_MIME_MAP = {
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
 };
 
 /** 严格对应 5 位角色三视图配色的动态强调色、星云极光光带与二次元视觉母题 */
@@ -713,7 +721,8 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
-    style: 'role-awakening',
+    style: 'starlight-sketch',
+    customVideoPath: '',
   },
   voice: {
     enabled: true,
@@ -844,6 +853,69 @@ export function validateWatermarkImagePath(rawPath) {
     return { ok: false, path: '', error: '角落水印仅支持透明/静态图片格式（PNG/WebP/GIF/AVIF/JPG）' };
   }
   return check;
+}
+
+/**
+ * 校验本地自定义有声开机视频路径（仅放行 MP4/WebM/MOV/M4V，拒绝 UNC、目录穿越与受保护目录）。
+ * @param {string} rawPath
+ */
+export function validateStartupVideoPath(rawPath) {
+  const trimmed = String(rawPath || '').trim().replace(/^["']+|["']+$/g, '');
+  if (!trimmed) {
+    return { ok: false, path: '', error: '开机视频路径为空' };
+  }
+  if (trimmed.startsWith('\\\\') || trimmed.startsWith('//')) {
+    return { ok: false, path: '', error: '安全限制：拒绝 UNC 网络路径或设备路径' };
+  }
+  if (/[\0<>|?*]/.test(trimmed)) {
+    return { ok: false, path: '', error: '路径包含非法字符' };
+  }
+  if (!path.isAbsolute(trimmed)) {
+    return { ok: false, path: '', error: '开机视频必须使用本机绝对路径' };
+  }
+  const normalized = path.normalize(trimmed);
+  const segs = normalized.split(/[\\/]+/).filter(Boolean).map((s) => s.toLowerCase());
+  if (segs.includes('..')) {
+    return { ok: false, path: '', error: '安全限制：禁止目录穿越路径' };
+  }
+  const ext = path.extname(normalized).toLowerCase();
+  const mime = STARTUP_VIDEO_MIME_MAP[ext];
+  if (!mime) {
+    return { ok: false, path: '', error: `不支持的开机视频格式: ${ext || '无扩展名'}（支持 MP4/WebM/MOV）` };
+  }
+  let real = normalized;
+  try {
+    if (!existsSync(normalized)) {
+      return { ok: false, path: '', error: '指定的开机视频文件不存在' };
+    }
+    real = realpathSync(normalized);
+  } catch (err) {
+    return { ok: false, path: '', error: err?.message || '无法访问开机视频文件' };
+  }
+  const realLow = real.toLowerCase().replace(/\\/g, '/');
+  const blockedPatterns = [
+    '/.ssh/',
+    '/.aws/',
+    '/.gnupg/',
+    '/.gemini/antigravity/',
+    '/appdata/roaming/antigravity/',
+    '/windows/system32/',
+  ];
+  if (blockedPatterns.some((pat) => realLow.includes(pat))) {
+    return { ok: false, path: '', error: '安全限制：禁止读取受保护系统或凭据目录' };
+  }
+  try {
+    const st = statSync(real);
+    if (!st.isFile()) {
+      return { ok: false, path: '', error: '目标路径不是普通文件' };
+    }
+    if (st.size > 250 * 1024 * 1024) {
+      return { ok: false, path: '', error: '开机视频文件过大（上限 250MB）' };
+    }
+    return { ok: true, path: real, ext, mime, isVideo: true, size: st.size };
+  } catch (err) {
+    return { ok: false, path: '', error: err?.message || '读取开机视频信息失败' };
+  }
 }
 
 /**
@@ -1097,14 +1169,27 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       soundEnabled: unifiedVoiceEnabled,
       unlocked: Array.from(unlockedSet),
     },
-    startup: {
-      enabled: asBool(srcStartup.enabled, asBool(bStartup.enabled, true)),
-      soundEnabled: asBool(srcStartup.soundEnabled, asBool(bStartup.soundEnabled, true)),
-      voiceEnabled: asBool(srcStartup.voiceEnabled, asBool(bStartup.voiceEnabled, true)),
-      style: ['role-awakening', 'twin-goddess'].includes(srcStartup.style)
-        ? srcStartup.style
-        : (['role-awakening', 'twin-goddess'].includes(bStartup.style) ? bStartup.style : 'role-awakening'),
-    },
+    startup: (() => {
+      const mapLegacyStyle = (v) => {
+        if (v === 'twin-goddess') return 'starlight-sketch';
+        if (v === 'role-awakening') return 'rhine-terminal';
+        return ALLOWED_STARTUP_STYLES.has(v) ? v : '';
+      };
+      const cleanStyle = mapLegacyStyle(srcStartup.style) || mapLegacyStyle(bStartup.style) || 'starlight-sketch';
+      const rawVidPath = String(srcStartup.customVideoPath ?? bStartup.customVideoPath ?? '').trim();
+      let cleanVidPath = '';
+      if (rawVidPath) {
+        const vCheck = validateStartupVideoPath(rawVidPath);
+        if (vCheck.ok) cleanVidPath = vCheck.path;
+      }
+      return {
+        enabled: asBool(srcStartup.enabled, asBool(bStartup.enabled, true)),
+        soundEnabled: asBool(srcStartup.soundEnabled, asBool(bStartup.soundEnabled, true)),
+        voiceEnabled: asBool(srcStartup.voiceEnabled, asBool(bStartup.voiceEnabled, true)),
+        style: cleanStyle,
+        customVideoPath: cleanVidPath,
+      };
+    })(),
     voice: {
       enabled: unifiedVoiceEnabled,
       easterEggs: asBool(srcVoice.easterEggs, asBool(bVoice.easterEggs, true)),

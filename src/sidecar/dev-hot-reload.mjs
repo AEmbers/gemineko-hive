@@ -132,10 +132,13 @@ export function buildStartupPreviewHtml({
   origin,
   startupSnippet,
   astroSvg,
-  initialStyle = 'role-awakening',
+  initialStyle = 'starlight-sketch',
   initialRole = 'neon',
+  customVideoPath = '',
 }) {
-  const safeStyle = initialStyle === 'twin-goddess' ? 'twin-goddess' : 'role-awakening';
+  const safeStyle = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(initialStyle)
+    ? initialStyle
+    : 'starlight-sketch';
   const safeRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(initialRole) ? initialRole : 'neon';
   // 防止 </script> 意外提前闭合内联脚本
   const safeSnippet = String(startupSnippet || '').replace(/<\/script>/gi, '<\\/script>');
@@ -399,8 +402,9 @@ export function buildStartupPreviewHtml({
 </head>
 <body>
   <div class="pv-toolbar">
-    <button class="pv-btn is-primary" id="btn-play-role">⚡ 方案一：5 角色大招</button>
-    <button class="pv-btn is-primary" id="btn-play-twin">🌙 方案二：双子星神降临</button>
+    <button class="pv-btn is-primary" id="btn-play-sketch">✨ 纯黑星穹·线稿点亮</button>
+    <button class="pv-btn is-primary" id="btn-play-rhine">🏛️ 莱茵生命·科研终端</button>
+    <button class="pv-btn" id="btn-play-video">🎬 自定义 MP4</button>
     <span class="pv-sep"></span>
     <button class="pv-btn" data-role="neon">💙 Neon</button>
     <button class="pv-btn" data-role="hydrogen">🩵 Hydrogen</button>
@@ -441,6 +445,7 @@ export function buildStartupPreviewHtml({
       const state = {
         style: ${JSON.stringify(safeStyle)},
         role: ${JSON.stringify(safeRole)},
+        customVideoPath: ${JSON.stringify(String(customVideoPath || ''))},
         scene: 'home',
         scheme: 'dark',
         motionLevel: 'standard',
@@ -459,7 +464,7 @@ export function buildStartupPreviewHtml({
           enabled: true,
           focusMode: false,
           motionLevel: state.motionLevel,
-          startup: { enabled: true, soundEnabled: true, voiceEnabled: true, style: state.style },
+          startup: { enabled: true, soundEnabled: true, voiceEnabled: true, style: state.style, customVideoPath: state.customVideoPath },
           easterEggs: { soundEnabled: true },
           voice: { enabled: true, startup: true, volume: 0.88, lastRole: state.role },
         },
@@ -480,7 +485,7 @@ export function buildStartupPreviewHtml({
           enabled: true,
           focusMode: false,
           motionLevel: state.motionLevel,
-          startup: { enabled: true, soundEnabled: true, voiceEnabled: true, style: state.style },
+          startup: { enabled: true, soundEnabled: true, voiceEnabled: true, style: state.style, customVideoPath: state.customVideoPath },
           easterEggs: { soundEnabled: true },
           voice: { enabled: true, startup: true, volume: 0.88, lastRole: state.role },
         });
@@ -497,8 +502,14 @@ export function buildStartupPreviewHtml({
         engine.replay({ manual: true, style: state.style, role: state.role });
       }
 
-      document.getElementById('btn-play-role').addEventListener('click', () => playNow('role-awakening'));
-      document.getElementById('btn-play-twin').addEventListener('click', () => playNow('twin-goddess'));
+      document.getElementById('btn-play-sketch').addEventListener('click', () => playNow('starlight-sketch'));
+      document.getElementById('btn-play-rhine').addEventListener('click', () => playNow('rhine-terminal'));
+      document.getElementById('btn-play-video').addEventListener('click', () => {
+        if (!state.customVideoPath) {
+          statusEl.textContent = '尚未在工坊选择本地 MP4 开机视频，已自动回退预览「纯黑星穹·线稿点亮」';
+        }
+        playNow('custom-video');
+      });
       document.getElementById('btn-reload-disk').addEventListener('click', () => {
         const u = new URL(location.href);
         u.searchParams.set('style', state.style);

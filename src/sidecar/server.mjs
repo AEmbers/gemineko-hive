@@ -37,6 +37,7 @@ import {
   ROLE_PALETTES,
   THEME_PRESETS,
   createThemeConfigStore,
+  validateStartupVideoPath,
   validateWallpaperFilePath,
   validateWatermarkImagePath,
 } from '../theme/host-theme-config.mjs';
@@ -875,6 +876,59 @@ export async function createHiveSidecarServer(options = {}) {
     fs.createReadStream(check.path).pipe(res);
   }
 
+  /**
+   * 从已校验保存的 config.startup.customVideoPath 读取自定义有声开机视频流（支持 206 Range）。
+   */
+  function handleStartupVideoStream(req, res) {
+    const cfg = themeStore.get();
+    if (!cfg?.startup?.customVideoPath) {
+      res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('No custom startup video configured');
+      return;
+    }
+    const check = validateStartupVideoPath(cfg.startup.customVideoPath);
+    if (!check.ok) {
+      res.writeHead(403, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(check.error || 'Startup video path rejected');
+      return;
+    }
+    const totalSize = check.size || 0;
+    const rangeHeader = String(req.headers.range || '').trim();
+    if (rangeHeader && totalSize > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+      if (!m) {
+        res.writeHead(416, { ...CORS_HEADERS, 'Content-Range': `bytes */${totalSize}` });
+        res.end();
+        return;
+      }
+      const start = m[1] ? Number(m[1]) : Math.max(0, totalSize - Number(m[2] || 0));
+      const end = m[1] && m[2] ? Math.min(totalSize - 1, Number(m[2])) : totalSize - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+        res.writeHead(416, { ...CORS_HEADERS, 'Content-Range': `bytes */${totalSize}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        ...CORS_HEADERS,
+        'Content-Type': check.mime,
+        'Content-Length': end - start + 1,
+        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+      });
+      fs.createReadStream(check.path, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      'Content-Type': check.mime,
+      'Content-Length': totalSize,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-cache',
+    });
+    fs.createReadStream(check.path).pipe(res);
+  }
+
   async function dispatch(req, res) {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = urlObj.pathname;
@@ -1009,6 +1063,7 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const isStaticStartupAsset =
         fileName === 'startup-twin-sister.png' ||
+        fileName === 'startup-twin-sister-lineart.png' ||
         fileName === 'home-star-gem-dark.png' ||
         fileName === 'home-star-gem-light.png';
       if (isStaticStartupAsset) {
@@ -2027,7 +2082,7 @@ export async function createHiveSidecarServer(options = {}) {
       try {
         const previewData = await compileFreshStartupPreviewData(REPO_ROOT);
         const curCfg = getEnrichedThemeConfig();
-        const reqStyle = String(urlObj.searchParams.get('style') || curCfg?.startup?.style || 'role-awakening');
+        const reqStyle = String(urlObj.searchParams.get('style') || curCfg?.startup?.style || 'starlight-sketch');
         const reqRole = String(urlObj.searchParams.get('role') || curCfg?.voice?.lastRole || 'neon');
         const html = buildStartupPreviewHtml({
           origin,
@@ -2035,6 +2090,7 @@ export async function createHiveSidecarServer(options = {}) {
           astroSvg: previewData.astroSvg,
           initialStyle: reqStyle,
           initialRole: reqRole,
+          customVideoPath: curCfg?.startup?.customVideoPath || '',
         });
         res.writeHead(200, {
           ...CORS_HEADERS,
@@ -2215,13 +2271,37 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/startup/pick-video') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const picked = await openNativeMediaDialog(
+        '选择自定义开机动画视频（MP4/WebM/MOV）',
+        '视频文件 (*.mp4;*.webm;*.mov;*.m4v)|*.mp4;*.webm;*.mov;*.m4v',
+        validateStartupVideoPath,
+      );
+      sendJson(res, 200, picked);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/startup/video') {
+      handleStartupVideoStream(req, res);
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/startup/replay') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
       const body = await readJsonBody(req);
-      const style = ['role-awakening', 'twin-goddess'].includes(body?.style) ? body.style : undefined;
+      const rawStyle = String(body?.style || '').trim();
+      const style = rawStyle === 'twin-goddess'
+        ? 'starlight-sketch'
+        : (rawStyle === 'role-awakening'
+          ? 'rhine-terminal'
+          : (['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(rawStyle) ? rawStyle : undefined));
       const role = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
       const replayPayload = { manual: true, ...(style ? { style } : {}), ...(role ? { role } : {}), ts: Date.now() };
       if (sseClients.size > 0) {

@@ -4319,8 +4319,8 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         <div class="gk-mini-row" style="margin-top:2px;">
           <button class="gk-mini-chip" data-act="open-achievements">🏆 成就 / 皮肤</button>
           <button class="gk-mini-chip" data-act="replay-startup" title="按当前默认方案重播启动动画">✨ 重播片头</button>
-          <button class="gk-mini-chip" data-act="replay-startup-role" title="PK 预览方案一：当前角色专属变身大招">⚡ 方案一·角色大招</button>
-          <button class="gk-mini-chip" data-act="replay-startup-twin" title="PK 预览方案二：双子星神 2.5D 流体降临">🌙 方案二·双子降临</button>
+          <button class="gk-mini-chip" data-act="replay-startup-sketch" title="试播：纯黑星穹·双子线稿十字星芒点亮">🌌 星穹线稿</button>
+          <button class="gk-mini-chip" data-act="replay-startup-rhine" title="试播：莱茵生命 PV 风六幕科研终端">🏛️ 莱茵终端</button>
           <button class="gk-mini-chip" data-act="meme-picker">😸 表情库</button>
           <button class="gk-mini-chip" data-act="toggle-focus">专注 0fps</button>
           <button class="gk-mini-chip" data-act="toggle-egg-sound">🔊 彩蛋音</button>
@@ -4390,12 +4390,12 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         } else if (act === 'replay-startup') {
           bar.classList.remove('is-open');
           ctx.replayStartup?.();
-        } else if (act === 'replay-startup-role') {
+        } else if (act === 'replay-startup-sketch') {
           bar.classList.remove('is-open');
-          ctx.replayStartup?.({ style: 'role-awakening' });
-        } else if (act === 'replay-startup-twin') {
+          ctx.replayStartup?.({ style: 'starlight-sketch' });
+        } else if (act === 'replay-startup-rhine') {
           bar.classList.remove('is-open');
-          ctx.replayStartup?.({ style: 'twin-goddess' });
+          ctx.replayStartup?.({ style: 'rhine-terminal' });
         } else if (act === 'meme-picker') {
           bar.classList.remove('is-open');
           ctx.openMemePicker?.(bar);
