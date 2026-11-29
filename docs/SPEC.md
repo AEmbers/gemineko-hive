@@ -1,6 +1,6 @@
-# Gemineko Hive · 基米窝 — 产品需求与架构契约 (SPEC v0.9.4)
+# Gemineko Hive · 基米窝 — 产品需求与架构契约 (SPEC v0.9.5)
 
-> 在 `v0.4.0` 官设锁定三视图与 25 态透明 APNG 基线上，历经 `v0.5–v0.9.4` 持续演进，形成「**Gemineko Theme Studio MCP × 全控件开放主题引擎 × 社区商店 × 极薄 `app.asar` 原生引导 × SSE 热引擎 × 12 控件彩蛋 × 5 角色全情境配音与成就皮肤 × 剧场级启动动画**」完整架构。
+> 在 `v0.4.0` 官设锁定三视图与 25 态透明 APNG 基线上，历经 `v0.5–v0.9.5` 持续演进，形成「**Gemineko Theme Studio MCP × 全控件开放主题引擎 × 社区商店 × 极薄 `app.asar` 原生引导 × SSE 热引擎 × 12 控件彩蛋 × 5 角色全情境配音与成就皮肤 × 剧场级启动动画**」完整架构。
 
 ## 1. 形态与三大融合入口
 - **原生 Swarm 无损换肤与更新自愈**：注入标记块与 `/gemineko-sprites/*.png` 独立二进制路由（绝不破坏官方 UTF-8 `STATIC`），同时备份并无损替换 `swarm/assets/logo.svg`，让主对话区 `[Open the Swarm UI]` 按钮小蜜蜂一并换装；Sidecar 启动时若检测到曾开启换肤（`logoBackupExists`）但被 Antigravity 更新覆盖，自动重新 `apply` 自愈；还原时字节级恢复原样。

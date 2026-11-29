@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="124" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v0.9.4</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v0.9.5</h1>
 
 <p align="center">
   <a href="https://ifdian.net/a/sophialin"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%E6%94%AF%E6%8C%81-946ce6?style=flat-square" alt="爱发电赞助" /></a>
