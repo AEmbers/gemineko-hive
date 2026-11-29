@@ -1252,6 +1252,11 @@ export function createThemeWorkshopController(deps) {
     const c = state.config;
     const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)');
     const repoUrl = escWorkshopHtml(state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
+    const afdianUrl = escWorkshopHtml(state.brand?.sponsor?.afdianUrl || 'https://ifdian.net/a/sophialin');
+    const customUrl = escWorkshopHtml(state.brand?.sponsor?.customUrl || 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom');
+    const qqGroup = escWorkshopHtml(state.brand?.sponsor?.qqGroup || '973540084');
+    const qqNumber = escWorkshopHtml(state.brand?.sponsor?.qq || '1262190593');
+    const contactEmail = escWorkshopHtml(state.brand?.sponsor?.email || '1262190593@qq.com');
 
     const achDoneCount = Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked.length : (state.achievementsData?.unlocked?.length || 0);
     root.innerHTML = `
@@ -1288,7 +1293,11 @@ export function createThemeWorkshopController(deps) {
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
-        <button type="button" class="gn-pill" data-ws-ext="${repoUrl}">⭐ GitHub · AEmbers/gemineko-hive</button>
+        <div class="gn-store-footer-actions">
+          <button type="button" class="gn-pill" data-ws-ext="${afdianUrl}" title="纯自愿赞助开源主题引擎维护（爱发电）">💖 爱发电</button>
+          <button type="button" class="gn-pill" data-ws-ext="${customUrl}" title="支持 Google Antigravity / DSH 原创主题定制与双码赞赏 · QQ群 ${qqGroup} · QQ ${qqNumber} · ${contactEmail}">🎨 主题定制 / 赞赏</button>
+          <button type="button" class="gn-pill" data-ws-ext="${repoUrl}">⭐ GitHub · AEmbers/gemineko-hive</button>
+        </div>
       </div>
     `;
 

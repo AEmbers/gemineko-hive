@@ -93,6 +93,7 @@ export function createGithubPulseService(options = {}) {
       submitThemeUrl: BRAND_META.submitThemeUrl,
       author: BRAND_META.author,
       license: BRAND_META.license,
+      sponsor: BRAND_META.sponsor,
       copyrightLine: BRAND_META.copyrightLine,
       currentVersion,
       latestVersion,

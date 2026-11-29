@@ -1522,6 +1522,12 @@ html[data-gn-preset="midnight-aurora"] .gn-engine-badge {
   font-size: calc(10.5px * var(--gn-font-scale, 1.077));
   color: var(--gn-ws-muted);
 }
+.gn-store-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 /* 动态字号矢量响应缩放（随 --gn-font-scale 同步缩放整个侧栏与插件内文字） */
 body {
   font-size: var(--text-base, calc(14px * var(--gn-font-scale, 1.077)));

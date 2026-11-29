@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Community & Sponsor
+- **开源赞助入口、双赞赏码与原创主题定制体系（#21）**：新增 [.github/FUNDING.yml](.github/FUNDING.yml) 与 [docs/sponsor/](docs/sponsor/) 微信/支付宝双赞赏码，完善 [README.md](README.md) 版权合规边界说明、Google Antigravity / DSH 原创主题定制通道、QQ 群 `973540084` 一键加群链接，以及侧边栏「主题商店」底部爱发电/定制快捷入口（[brand.mjs](src/meta/brand.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）。
+
 ## [0.9.2] - 2026-11-29
 
 ### Added & Improved

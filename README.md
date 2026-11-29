@@ -7,6 +7,13 @@
 <h1 align="center">Gemineko Hive · 基米窝 v0.9.2</h1>
 
 <p align="center">
+  <a href="https://ifdian.net/a/sophialin"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%E6%94%AF%E6%8C%81-946ce6?style=flat-square" alt="爱发电赞助" /></a>
+  <a href="#sponsor-and-custom"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1_%2F_%E6%94%AF%E4%BB%98%E5%AE%9D-%E8%87%AA%E6%84%BF%E8%B5%9E%E8%B5%8F-07c160?style=flat-square" alt="微信与支付宝赞赏" /></a>
+  <a href="#sponsor-and-custom"><img src="https://img.shields.io/badge/%E5%8E%9F%E5%88%9B%E4%B8%BB%E9%A2%98%E5%AE%9A%E5%88%B6-Antigravity_%2F_DSH-3b82f6?style=flat-square" alt="原创主题定制 Antigravity / DSH" /></a>
+  <a href="https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&amp;jump_from=webapi&amp;authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ"><img src="https://img.shields.io/badge/QQ_%E4%BA%A4%E6%B5%81%E7%BE%A4-973540084-12b7f5?style=flat-square" alt="QQ 交流群 973540084（点击一键加群）" /></a>
+</p>
+
+<p align="center">
   <strong>“坏了，捅了基米窝了！”</strong><br />
   面向 <strong>Google Antigravity</strong> 的开源主题引擎 × 社区主题商店：内置官方旗舰《基米窝》（极薄 `app.asar` 主进程引导免 `19222` 端口 + 剧场级反重力冷启动画 + 5 角色全情境原创配音 + 17 项成就与 3 套全动态立体皮肤 + 3D 晶透猫耳星钻 + 12 控件专属彩蛋 + 25 态透明 APNG 伴生猫娘），支持第三方主题包热插拔、一键导出投稿与 GitHub Star/更新推送闭环！
 </p>
@@ -266,6 +273,45 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
    node bin/gemineko-hive.mjs host-asar apply    # 写入极薄 app.asar 主进程引导钩子（免 19222 端口）
    node bin/gemineko-hive.mjs host-asar restore  # 无损剥离原生引导钩子（保留汉化与表情包补丁）
    ```
+
+---
+
+<a id="sponsor-and-custom"></a>
+
+## 💖 赞助支持 & 原创主题定制
+
+> **开源与版权边界声明**：
+> - **纯自愿开源赞助**：所有赞赏均为纯自愿支持开源主题引擎的日常维护与功能迭代，**不解锁任何付费特权或闭源版本**；
+> - **同人素材永久免费非商用**：本仓库内《大AI和小AI们》同人二创角色立绘与配套美术严格遵循 **CC BY-NC-SA 4.0**，永久免费分享且严禁用于任何商业用途；
+> - **主题定制合规承诺**：定制服务仅使用**原创设计**或**客户提供的合法自有版权素材**，绝不制作或售卖任何非商用同人角色商用方案。
+
+### 🎨 原创主题定制（支持 Google Antigravity / DSH 等）
+
+面向个人开发者、团队或独立产品提供专属 UI/主题工程定制，可按需求深度适配：
+- **支持平台**：**Google Antigravity**、**DSH** 等客户端与 Web/Electron 宿主环境
+- **定制范围**：全局与局部配色体系、14+ 原子级 UI 控件皮肤、专属图标与冷启动动画、交互动效与语音包框架适配、独立 `.gemineko-theme.json` / 插件包封装
+- **沟通与联系**：
+  - **爱发电主页 / 私信**：[https://ifdian.net/a/sophialin](https://ifdian.net/a/sophialin)
+  - **QQ 交流 / 定制群**：`973540084`（[点击一键加群](https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&jump_from=webapi&authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ)）
+  - **作者 QQ**：`1262190593`
+  - **联系邮箱**：`1262190593@qq.com`
+
+### ☕ 自愿赞助通道
+
+如果这个开源主题引擎帮到了你，欢迎请作者喝杯奶茶（亦可通过仓库顶栏 **❤️ Sponsor** 或 [爱发电主页](https://ifdian.net/a/sophialin) 随时支持）：
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/sponsor/wechat-sponsor.jpg" height="260" alt="微信赞赏码（AEmberS）" /><br />
+      <sub><strong>💚 微信赞赏码（支持自选金额）</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/sponsor/alipay-sponsor.jpg" height="260" alt="支付宝收钱码" /><br />
+      <sub><strong>💙 支付宝扫一扫支持</strong></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

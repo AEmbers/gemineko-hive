@@ -39,5 +39,13 @@ export const BRAND_META = Object.freeze({
     code: 'MIT',
     artwork: 'CC BY-NC-SA 4.0',
   }),
+  sponsor: Object.freeze({
+    afdianUrl: 'https://ifdian.net/a/sophialin',
+    customUrl: 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom',
+    qqGroup: '973540084',
+    qqGroupJoinUrl: 'https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&jump_from=webapi&authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ',
+    qq: '1262190593',
+    email: '1262190593@qq.com',
+  }),
   copyrightLine: 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)',
 });

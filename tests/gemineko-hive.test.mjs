@@ -2547,3 +2547,41 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(sidecarRuntimeSrc, /'embed'\)\s*===\s*'workshop'/);
   assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
 });
+
+test('开源赞助、双赞赏码与原创主题定制配置完整且合规', () => {
+  assert.equal(BRAND_META.sponsor?.afdianUrl, 'https://ifdian.net/a/sophialin');
+  assert.equal(BRAND_META.sponsor?.customUrl, 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom');
+  assert.equal(BRAND_META.sponsor?.qqGroup, '973540084');
+  assert.match(BRAND_META.sponsor?.qqGroupJoinUrl || '', /^https:\/\/qm\.qq\.com\/cgi-bin\/qm\/qr\?/);
+  assert.equal(BRAND_META.sponsor?.qq, '1262190593');
+  assert.equal(BRAND_META.sponsor?.email, '1262190593@qq.com');
+
+  const fundingPath = path.join(REPO_ROOT, '.github', 'FUNDING.yml');
+  assert.ok(fs.existsSync(fundingPath), '缺少 .github/FUNDING.yml');
+  const fundingText = fs.readFileSync(fundingPath, 'utf8');
+  assert.match(fundingText, /https:\/\/ifdian\.net\/a\/sophialin/);
+  assert.match(fundingText, /#sponsor-and-custom/);
+
+  for (const imgName of ['wechat-sponsor.jpg', 'alipay-sponsor.jpg']) {
+    const imgPath = path.join(REPO_ROOT, 'docs', 'sponsor', imgName);
+    assert.ok(fs.existsSync(imgPath), `缺少赞赏码图片 ${imgName}`);
+    assert.ok(fs.statSync(imgPath).size > 10_000, `赞赏码图片 ${imgName} 过小`);
+  }
+
+  const readmeText = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.match(readmeText, /id="sponsor-and-custom"/);
+  assert.match(readmeText, /https:\/\/ifdian\.net\/a\/sophialin/);
+  assert.match(readmeText, /https:\/\/qm\.qq\.com\/cgi-bin\/qm\/qr\?/);
+  assert.match(readmeText, /docs\/sponsor\/wechat-sponsor\.jpg/);
+  assert.match(readmeText, /docs\/sponsor\/alipay-sponsor\.jpg/);
+  assert.match(readmeText, /Google Antigravity/);
+  assert.match(readmeText, /DSH/);
+  assert.match(readmeText, /973540084/);
+  assert.match(readmeText, /1262190593@qq\.com/);
+  assert.match(readmeText, /CC BY-NC-SA 4\.0/);
+
+  const workshopText = fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'theme-workshop.js'), 'utf8');
+  assert.match(workshopText, /gn-store-footer-actions/);
+  assert.match(workshopText, /💖 爱发电/);
+  assert.match(workshopText, /🎨 主题定制 \/ 赞赏/);
+});
