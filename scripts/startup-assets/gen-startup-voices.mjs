@@ -1,73 +1,105 @@
 /**
- * @file 使用 Gemini API Voice Design（gemini-3.8-flash-tts）为 5 位角色生成齐声干声与接力尾句。
+ * @file 使用 MiniMax 国内版 voice_clone + speech-2.8-hd (t2a_v2) 克隆现有 5 角色声线并生成开机语音干声。
  *
  * 用法：
- *   node scripts/startup-assets/gen-startup-voices.mjs [--dry-run]
+ *   node scripts/startup-assets/gen-startup-voices.mjs [--dry-run] [--audition] [--model speech-2.8-hd]
  *
- * API Key 读取顺序：
- *   1. 环境变量 GEMINI_API_KEY
- *   2. 仓库 tmp/startup-assets/gemini.key 文件（自动去除首尾空白）
+ * 凭证读取顺序：
+ *   - API Key：环境变量 MINIMAX_API_KEY -> tmp/startup-assets/minimax.key
+ *   - GroupId（可选）：环境变量 MINIMAX_GROUP_ID -> tmp/startup-assets/minimax.group
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-const MODEL = 'gemini-3.8-flash-tts';
-const REQUEST_GAP_MS = 1500;
+const BASE_URL = 'https://api.minimax.cn';
+const DEFAULT_MODEL = 'speech-2.8-hd';
+const FALLBACK_MODEL = 'speech-2.8-turbo';
+const REQUEST_GAP_MS = 1000;
 const MAX_RETRIES = 3;
-let AUTH_MODE = 'api-key';
 
 const OUT_DIR = path.resolve('tmp/startup-assets');
+const CLONE_REFS_DIR = path.join(OUT_DIR, 'clone-refs');
 const VOICES_DIR = path.join(OUT_DIR, 'voices');
-const KEY_FILE = path.join(OUT_DIR, 'gemini.key');
-const VOICE_IDS_FILE = path.join(OUT_DIR, 'voice-ids.json');
+const KEY_FILE = path.join(OUT_DIR, 'minimax.key');
+const GROUP_FILE = path.join(OUT_DIR, 'minimax.group');
+const VOICE_IDS_FILE = path.join(OUT_DIR, 'minimax-voice-ids.json');
 const LAST_RESPONSE_FILE = path.join(OUT_DIR, 'last-response.json');
 
+const CLONE_DEMO_TEXT = '主人，欢迎回家~今天也要一起加油哦。';
 const CHORUS_TEXT = '欢迎回家，主人~';
-const CHORUS_STYLE = 'warm joyful welcome-home greeting, steady unhurried even tempo, gentle smile';
+const AUDITION_TEXT = '欢迎回家，主人~今天也要一起加油哦！';
+const AUDITION_SYSTEM_DIR = path.join(OUT_DIR, 'audition', 'system');
+
+const SYSTEM_AUDITION_CANDIDATES = [
+  { voice_id: 'qiaopi_mengmei', name: '俏皮萌妹' },
+  { voice_id: 'tianxin_xiaoling', name: '甜心小玲' },
+  { voice_id: 'diadia_xuemei', name: '嗲嗲学妹' },
+  { voice_id: 'female-shaonv-jingpin', name: '少女音色-beta' },
+  { voice_id: 'Chinese (Mandarin)_Crisp_Girl', name: '清脆少女' },
+  { voice_id: 'Chinese (Mandarin)_Warm_Girl', name: '温暖少女' },
+  { voice_id: 'Arrogant_Miss', name: '嚣张小姐' },
+  { voice_id: 'danya_xuejie', name: '淡雅学姐' },
+  { voice_id: 'Chinese (Mandarin)_Gentle_Senior', name: '温柔学姐' },
+  { voice_id: 'Chinese (Mandarin)_Mature_Woman', name: '傲娇御姐' },
+  { voice_id: 'female-yujie-jingpin', name: '御姐音色-beta' },
+];
 
 const ROLES = [
   {
     id: 'neon',
-    persona:
-      'A young woman in her early 20s with a sweet, soft, bright high-pitched anime voice actress timbre, clear and delicate register, cheerful and playful, speaking Mandarin Chinese.',
+    promptText: '欢迎回窝，反重力星钻已就绪喵~',
     relayText: '今天也一起加油喵~',
-    relayStyle: 'cheerful and sweet',
+    relayEmotion: 'happy',
+    relaySpeed: 1.0,
   },
   {
     id: 'hydrogen',
-    persona:
-      'An energetic, bubbly young woman in her early 20s with a bright, crisp high voice like an upbeat anime voice actress, lively and enthusiastic, speaking Mandarin Chinese.',
+    promptText: '嗨嗨早呀！Hydrogen 充能百分百开机啦，今天也光速起飞！',
     relayText: '充能百分百，光速起飞啦！',
-    relayStyle: 'excited, quick and bright',
+    relayEmotion: 'happy',
+    relaySpeed: 1.1,
   },
   {
     id: 'carbon',
-    persona:
-      'A young woman in her early 20s with a clear, sweet anime-style voice who speaks in a cool, steady, composed tone with a subtle playful pout, speaking Mandarin Chinese.',
+    promptText: '暗夜大门为你敞开。反重力黑猫已归位，开始今天的征途吧，哼。',
     relayText: '黑猫已归位，开始今天的征途吧，哼。',
-    relayStyle: 'cool, composed, slight pout',
+    relayEmotion: 'neutral',
+    relaySpeed: 1.0,
   },
   {
     id: 'claude',
-    persona:
-      'A calm intellectual 21-year-old young woman, warm mid-low voice with soft velvety texture, relaxed, measured and gentle, natural conversational Mandarin Chinese, never shrill.',
+    promptText: '回来工作区了啊。反重力环境已就绪，先喝口水再看今天的第一项需求。',
     relayText: '先喝口水，再看今天的第一项需求吧。',
-    relayStyle: 'calm, gentle and caring',
+    relayEmotion: 'calm',
+    relaySpeed: 1.0,
   },
   {
     id: 'gpt',
-    persona:
-      'A dignified confident 25-year-old young woman, full rich poised mid-range voice, elegant and assured like a graceful elder sister, Mandarin Chinese.',
+    promptText: '欢迎回到星巢！白龙已展开护翼，今天打算写点什么大作？',
     relayText: '白龙已展翼，今天打算写点什么大作？',
-    relayStyle: 'confident, elegant and warm',
+    relayEmotion: 'happy',
+    relaySpeed: 1.0,
   },
 ];
 
+function parseCliArgs(argv) {
+  const dryRun = argv.includes('--dry-run');
+  const audition = argv.includes('--audition');
+  let model = DEFAULT_MODEL;
+  const idx = argv.indexOf('--model');
+  if (idx !== -1 && argv[idx + 1]) {
+    model = String(argv[idx + 1]).trim();
+  } else {
+    const eqArg = argv.find((a) => a.startsWith('--model='));
+    if (eqArg) model = eqArg.slice('--model='.length).trim();
+  }
+  return { dryRun, audition, model: model || DEFAULT_MODEL };
+}
+
 function resolveApiKey() {
-  const envKey = String(process.env.GEMINI_API_KEY || '').trim();
-  if (envKey) return { key: envKey, source: 'env:GEMINI_API_KEY' };
+  const envKey = String(process.env.MINIMAX_API_KEY || '').trim();
+  if (envKey) return { key: envKey, source: 'env:MINIMAX_API_KEY' };
   if (fs.existsSync(KEY_FILE)) {
     const fileKey = fs.readFileSync(KEY_FILE, 'utf8').trim();
     if (fileKey) return { key: fileKey, source: KEY_FILE };
@@ -75,10 +107,25 @@ function resolveApiKey() {
   return { key: '', source: '' };
 }
 
-function maskKey(key) {
-  if (!key) return '<MISSING_GEMINI_API_KEY>';
-  if (key.length <= 8) return '****';
-  return `${key.slice(0, 4)}****${key.slice(-4)}`;
+function resolveGroupId() {
+  const envGroup = String(process.env.MINIMAX_GROUP_ID || '').trim();
+  if (envGroup) return envGroup;
+  if (fs.existsSync(GROUP_FILE)) {
+    const fileGroup = fs.readFileSync(GROUP_FILE, 'utf8').trim();
+    if (fileGroup) return fileGroup;
+  }
+  return '';
+}
+
+function maskSecret(secret) {
+  if (!secret) return '<MISSING>';
+  if (secret.length <= 8) return '****';
+  return `${secret.slice(0, 4)}****${secret.slice(-4)}`;
+}
+
+function buildUrl(endpoint, groupId) {
+  const base = `${BASE_URL}${endpoint}`;
+  return groupId ? `${base}?GroupId=${encodeURIComponent(groupId)}` : base;
 }
 
 function sleep(ms) {
@@ -86,9 +133,9 @@ function sleep(ms) {
 }
 
 /**
- * 为裸 24kHz / 16-bit / 单声道 PCM 补全 44 字节 RIFF WAV 文件头。
+ * 为裸 16-bit 单声道 PCM 补全 44 字节 RIFF WAV 文件头。
  */
-function ensureWavBuffer(rawBuf, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+function ensureWavBuffer(rawBuf, sampleRate = 44100, channels = 1, bitsPerSample = 16) {
   if (rawBuf.length >= 4 && rawBuf.subarray(0, 4).toString('ascii') === 'RIFF') {
     return rawBuf;
   }
@@ -100,7 +147,7 @@ function ensureWavBuffer(rawBuf, sampleRate = 24000, channels = 1, bitsPerSample
   header.write('WAVE', 8, 4, 'ascii');
   header.write('fmt ', 12, 4, 'ascii');
   header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 20);
   header.writeUInt16LE(channels, 22);
   header.writeUInt32LE(sampleRate, 24);
   header.writeUInt32LE(byteRate, 28);
@@ -111,248 +158,317 @@ function ensureWavBuffer(rawBuf, sampleRate = 24000, channels = 1, bitsPerSample
   return Buffer.concat([header, rawBuf]);
 }
 
-function buildCreateVoiceBody(role, languageCode = 'cmn-CN') {
-  const voice = {
-    model: MODEL,
-    type: 'prompted',
-    display_name: `gemineko-${role.id}`,
-    gender: 'female',
-    prompted: { input: role.persona },
-  };
-  if (languageCode) {
-    voice.language_code = languageCode;
-  }
-  return { store: true, voice };
+function dumpLastResponse(payload) {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  fs.writeFileSync(LAST_RESPONSE_FILE, JSON.stringify(payload, null, 2), 'utf8');
 }
 
-function buildSynthesizeBody(voiceId, text, style) {
-  return {
-    model: MODEL,
-    input: [
-      {
-        type: 'user_input',
-        content: [
-          {
-            type: 'text',
-            text,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style,
-              },
-            ],
-          },
-        ],
-      },
-    ],
-    response_format: { type: 'audio' },
-    generation_config: {
-      speech_config: [{ voice: voiceId }],
-    },
-  };
+function getBaseResp(data) {
+  return data?.base_resp || {};
 }
 
-function parseSampleRateFromMime(mimeType) {
-  const match = String(mimeType || '').match(/rate=(\d+)/i);
-  if (match) {
-    const parsed = Number(match[1]);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return 24000;
+function isModelInvalidError(data) {
+  const code = getBaseResp(data).status_code;
+  const msg = String(getBaseResp(data).status_msg || data?.message || '').toLowerCase();
+  return code === 2061 || (/model/.test(msg) && /(not found|not support|invalid|not exist|unsupported|不存在|无效|不支持)/.test(msg));
 }
 
-function extractAudioBase64(json) {
-  if (json?.output_audio?.data) {
-    return {
-      data: json.output_audio.data,
-      mimeType: json.output_audio.mime_type || json.output_audio.mimeType || '',
-    };
-  }
-  const steps = Array.isArray(json?.steps) ? json.steps : [];
-  const audioChunks = [];
-  for (const step of steps) {
-    if (step?.type !== 'model_output') continue;
-    const contents = Array.isArray(step.content) ? step.content : [];
-    for (const item of contents) {
-      if (item?.type === 'audio' && item?.data) {
-        audioChunks.push({
-          data: item.data,
-          mimeType: item.mime_type || item.mimeType || '',
-        });
-      }
-    }
-  }
-  return audioChunks.length > 0 ? audioChunks[audioChunks.length - 1] : { data: '', mimeType: '' };
+function isDuplicateVoiceError(data) {
+  const code = getBaseResp(data).status_code;
+  const msg = String(getBaseResp(data).status_msg || '').toLowerCase();
+  return code === 2039 || /duplicate|already exist|已存在|重复/.test(msg);
 }
 
-function buildAuthHeaders(apiKey) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (AUTH_MODE === 'bearer') {
-    headers.Authorization = `Bearer ${apiKey}`;
-  } else {
-    headers['x-goog-api-key'] = apiKey;
-  }
-  return headers;
-}
-
-function shouldFallbackToBearer(status, rawText) {
-  if (AUTH_MODE !== 'api-key') return false;
-  if (status === 401 || status === 403) return true;
-  if (status === 400) {
-    return /API_KEY_INVALID|API key not valid/i.test(String(rawText || ''));
-  }
-  return false;
-}
-
-async function postJsonWithRetry(endpoint, apiKey, body) {
-  const url = `${BASE_URL}${endpoint}`;
+async function fetchWithRetry(url, initFactory) {
   let lastError = null;
-  let attempt = 0;
-  while (attempt <= MAX_RETRIES) {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     if (attempt > 0) {
-      const backoff = 1500 * Math.pow(2, attempt - 1);
-      await sleep(backoff);
+      await sleep(1000 * Math.pow(2, attempt - 1));
     }
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: buildAuthHeaders(apiKey),
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
-    let data = null;
     try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      data = { raw: text };
+      const res = await fetch(url, initFactory());
+      const text = await res.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { raw: text };
+      }
+      if (res.status === 429 || res.status >= 500) {
+        lastError = new Error(`HTTP ${res.status}: ${text}`);
+        continue;
+      }
+      return { httpStatus: res.status, ok: res.ok, data };
+    } catch (err) {
+      lastError = err;
     }
-    if (res.ok) {
-      return { ok: true, status: res.status, data };
-    }
-    if (shouldFallbackToBearer(res.status, text)) {
-      AUTH_MODE = 'bearer';
-      console.warn('切换为 Bearer 鉴权重试');
-      continue;
-    }
-    if (res.status === 429 || res.status >= 500) {
-      lastError = new Error(`HTTP ${res.status}: ${text}`);
-      attempt += 1;
-      continue;
-    }
-    return { ok: false, status: res.status, data, raw: text };
   }
-  throw lastError || new Error(`Request failed after ${MAX_RETRIES} retries`);
+  throw lastError || new Error(`请求重试 ${MAX_RETRIES} 次后仍失败`);
 }
 
-async function createOrReuseVoice(role, apiKey, cachedIds) {
+async function uploadFile(filePath, purpose, apiKey, groupId) {
+  const url = buildUrl('/v1/files/upload', groupId);
+  const fileBuf = fs.readFileSync(filePath);
+  const fileName = path.basename(filePath);
+  const res = await fetchWithRetry(url, () => {
+    const form = new FormData();
+    form.append('purpose', purpose);
+    form.append('file', new Blob([fileBuf], { type: 'audio/mpeg' }), fileName);
+    return {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    };
+  });
+  const baseResp = getBaseResp(res.data);
+  if (!res.ok || (baseResp.status_code !== undefined && baseResp.status_code !== 0)) {
+    dumpLastResponse(res.data);
+    throw new Error(
+      `上传 ${fileName} (${purpose}) 失败: status_code=${baseResp.status_code ?? res.httpStatus} status_msg=${baseResp.status_msg || JSON.stringify(res.data)}`
+    );
+  }
+  const fileId = res.data?.file?.file_id;
+  if (!fileId) {
+    dumpLastResponse(res.data);
+    throw new Error(`上传 ${fileName} 成功但未返回 file.file_id`);
+  }
+  return fileId;
+}
+
+async function cloneOrReuseVoice(role, apiKey, groupId, cachedIds) {
+  const targetVoiceId = `gemineko_${role.id}_v1`;
   if (cachedIds[role.id]) {
     console.log(`[复用声线] ${role.id} -> ${cachedIds[role.id]}`);
     return cachedIds[role.id];
   }
 
-  const langCandidates = ['cmn-CN', 'zh-CN', null];
-  let resp = null;
-  for (const lang of langCandidates) {
-    const body = buildCreateVoiceBody(role, lang);
-    resp = await postJsonWithRetry('/voices', apiKey, body);
+  const refPath = path.join(CLONE_REFS_DIR, `${role.id}.mp3`);
+  if (!fs.existsSync(refPath)) {
+    throw new Error(`找不到克隆参考音频: ${refPath}，请先运行 build-clone-refs.py`);
+  }
+  const fileId = await uploadFile(refPath, 'voice_clone', apiKey, groupId);
+  console.log(`[已上传参考] ${role.id}.mp3 -> file_id=${fileId}`);
+  await sleep(REQUEST_GAP_MS);
+
+  const promptPath = path.join(CLONE_REFS_DIR, `${role.id}-prompt.mp3`);
+  let promptFileId = '';
+  if (fs.existsSync(promptPath)) {
+    promptFileId = await uploadFile(promptPath, 'prompt_audio', apiKey, groupId);
+    console.log(`[已上传提示] ${role.id}-prompt.mp3 -> file_id=${promptFileId}`);
     await sleep(REQUEST_GAP_MS);
-    if (resp.ok) break;
-
-    const errStr = JSON.stringify(resp.data || resp.raw || '').toLowerCase();
-    if (resp.status === 400 && errStr.includes('language_code')) {
-      console.warn(`[回退语言码] ${role.id} language_code=${lang} 被拒，尝试下一候选...`);
-      continue;
-    }
-    throw new Error(`创建声线 ${role.id} 失败 (${resp.status}): ${JSON.stringify(resp.data)}`);
   }
 
-  if (!resp?.ok || !resp.data?.id) {
-    throw new Error(`创建声线 ${role.id} 失败: ${JSON.stringify(resp?.data)}`);
+  const cloneUrl = buildUrl('/v1/voice_clone', groupId);
+  const payload = {
+    file_id: fileId,
+    voice_id: targetVoiceId,
+    need_volume_normalization: true,
+  };
+  if (promptFileId) {
+    payload.clone_prompt = {
+      prompt_audio: promptFileId,
+      prompt_text: role.promptText,
+    };
   }
 
-  const voiceId = resp.data.id;
-  cachedIds[role.id] = voiceId;
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  fs.writeFileSync(VOICE_IDS_FILE, JSON.stringify(cachedIds, null, 2), 'utf8');
+  const res = await fetchWithRetry(cloneUrl, () => ({
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  }));
 
-  const previewB64 = resp.data?.sample_audio?.data;
-  if (previewB64) {
-    fs.mkdirSync(VOICES_DIR, { recursive: true });
-    const previewPath = path.join(VOICES_DIR, `${role.id}-preview.wav`);
-    const previewSr = parseSampleRateFromMime(resp.data?.sample_audio?.mime_type || resp.data?.sample_audio?.mimeType);
-    fs.writeFileSync(previewPath, ensureWavBuffer(Buffer.from(previewB64, 'base64'), previewSr));
-    console.log(`[建声线成功] ${role.id} -> ${voiceId} (试听已存 ${previewPath})`);
-  } else {
-    console.log(`[建声线成功] ${role.id} -> ${voiceId}`);
-  }
-  return voiceId;
-}
-
-function saveAudioOrDump(outPath, respData, label) {
-  const { data: b64, mimeType } = extractAudioBase64(respData);
-  if (!b64) {
+  const baseResp = getBaseResp(res.data);
+  if (baseResp.status_code === 0 || isDuplicateVoiceError(res.data)) {
+    cachedIds[role.id] = targetVoiceId;
     fs.mkdirSync(OUT_DIR, { recursive: true });
-    fs.writeFileSync(LAST_RESPONSE_FILE, JSON.stringify(respData, null, 2), 'utf8');
-    throw new Error(`合成 ${label} 返回中未找到音频数据（响应已写入 ${LAST_RESPONSE_FILE}）`);
+    fs.writeFileSync(VOICE_IDS_FILE, JSON.stringify(cachedIds, null, 2), 'utf8');
+    console.log(`[克隆成功] ${role.id} -> ${targetVoiceId}`);
+    await sleep(REQUEST_GAP_MS);
+    return targetVoiceId;
   }
-  const sampleRate = parseSampleRateFromMime(mimeType);
-  fs.writeFileSync(outPath, ensureWavBuffer(Buffer.from(b64, 'base64'), sampleRate));
+
+  dumpLastResponse(res.data);
+  throw new Error(
+    `克隆声线 ${role.id} 失败: status_code=${baseResp.status_code ?? res.httpStatus} status_msg=${baseResp.status_msg || JSON.stringify(res.data)}`
+  );
 }
 
-function runDryRun(maskedKey) {
+function buildT2aPayload(modelName, voiceId, text, speed, emotion) {
+  return {
+    model: modelName,
+    text,
+    stream: false,
+    language_boost: 'Chinese',
+    voice_setting: {
+      voice_id: voiceId,
+      speed,
+      vol: 1,
+      pitch: 0,
+      emotion,
+    },
+    audio_setting: {
+      sample_rate: 44100,
+      format: 'wav',
+      channel: 1,
+    },
+  };
+}
+
+async function synthesizeToWav(outPath, voiceId, text, speed, emotion, activeModelRef, apiKey, groupId) {
+  if (fs.existsSync(outPath) && fs.statSync(outPath).size > 44) {
+    console.log(`[跳过已存在] ${outPath}`);
+    return;
+  }
+  const url = buildUrl('/v1/t2a_v2', groupId);
+  let res = await fetchWithRetry(url, () => ({
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(buildT2aPayload(activeModelRef.current, voiceId, text, speed, emotion)),
+  }));
+
+  if (isModelInvalidError(res.data) && activeModelRef.current !== FALLBACK_MODEL) {
+    console.warn(`[模型回退] ${activeModelRef.current} 无效，回退至 ${FALLBACK_MODEL}`);
+    activeModelRef.current = FALLBACK_MODEL;
+    await sleep(REQUEST_GAP_MS);
+    res = await fetchWithRetry(url, () => ({
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(buildT2aPayload(activeModelRef.current, voiceId, text, speed, emotion)),
+    }));
+  }
+
+  const baseResp = getBaseResp(res.data);
+  const hexAudio = res.data?.data?.audio;
+  if (!res.ok || baseResp.status_code !== 0 || !hexAudio) {
+    dumpLastResponse(res.data);
+    throw new Error(
+      `合成 ${path.basename(outPath)} 失败: status_code=${baseResp.status_code ?? res.httpStatus} status_msg=${baseResp.status_msg || 'missing data.audio'}`
+    );
+  }
+
+  const rawBuf = Buffer.from(hexAudio, 'hex');
+  const sr = Number(res.data?.extra_info?.audio_sample_rate) || 44100;
+  fs.writeFileSync(outPath, ensureWavBuffer(rawBuf, sr));
+  console.log(`[已合成] ${outPath} (sr=${sr})`);
+  await sleep(REQUEST_GAP_MS);
+}
+
+function runDryRun(maskedKey, groupId, model) {
   const cachedIds = fs.existsSync(VOICE_IDS_FILE)
     ? JSON.parse(fs.readFileSync(VOICE_IDS_FILE, 'utf8'))
     : {};
 
-  console.log(`=== DRY RUN (${MODEL}) | x-goog-api-key: ${maskedKey} ===`);
-  let createCount = 0;
+  console.log(`=== MiniMax DRY RUN (model=${model}) | Bearer: ${maskedKey} | GroupId: ${groupId ? maskSecret(groupId) : 'none'} ===`);
+  let uploadCount = 0;
+  let cloneCount = 0;
   let synthCount = 0;
 
   for (const role of ROLES) {
-    createCount += 1;
-    const createBody = buildCreateVoiceBody(role, 'cmn-CN');
-    console.log(`\n[建声线请求 #${createCount}] POST ${BASE_URL}/voices`);
-    console.log(JSON.stringify(createBody, null, 2));
+    const voiceId = cachedIds[role.id] || `gemineko_${role.id}_v1`;
+    const hasPrompt = fs.existsSync(path.join(CLONE_REFS_DIR, `${role.id}-prompt.mp3`));
+    uploadCount += 1;
+    console.log(`[上传 #${uploadCount}] POST ${buildUrl('/v1/files/upload', groupId)} -> ${role.id}.mp3 (voice_clone${hasPrompt ? ' + prompt_audio' : ''})`);
 
-    const placeholderVoiceId = cachedIds[role.id] || `<VOICE_ID_${role.id.toUpperCase()}>`;
+    cloneCount += 1;
+    console.log(`[克隆 #${cloneCount}] POST ${buildUrl('/v1/voice_clone', groupId)} -> voice_id=${voiceId} (纯注册不含试听), prompt=${hasPrompt ? role.promptText : 'none'}`);
+
+    synthCount += 1;
+    console.log(`[预览 #${synthCount}] POST ${buildUrl('/v1/t2a_v2', groupId)} -> ${role.id}-preview.wav (emotion=happy, speed=1.0)`);
 
     for (let t = 1; t <= 3; t += 1) {
       synthCount += 1;
-      const body = buildSynthesizeBody(placeholderVoiceId, CHORUS_TEXT, CHORUS_STYLE);
-      console.log(`\n[合成请求 #${synthCount}] POST ${BASE_URL}/interactions -> ${role.id}-chorus-${t}.wav`);
-      console.log(JSON.stringify(body, null, 2));
+      console.log(`[合成 #${synthCount}] POST ${buildUrl('/v1/t2a_v2', groupId)} -> ${role.id}-chorus-${t}.wav (emotion=happy, speed=1.0)`);
     }
-
     for (let t = 1; t <= 2; t += 1) {
       synthCount += 1;
-      const body = buildSynthesizeBody(placeholderVoiceId, role.relayText, role.relayStyle);
-      console.log(`\n[合成请求 #${synthCount}] POST ${BASE_URL}/interactions -> ${role.id}-relay-${t}.wav`);
-      console.log(JSON.stringify(body, null, 2));
+      console.log(`[合成 #${synthCount}] POST ${buildUrl('/v1/t2a_v2', groupId)} -> ${role.id}-relay-${t}.wav (emotion=${role.relayEmotion}, speed=${role.relaySpeed})`);
+    }
+  }
+  console.log(`=== DRY RUN 完成：共 ${uploadCount} 组参考上传 + ${cloneCount} 次克隆 + ${synthCount} 次 t2a_v2 合成（含 5 条预览）===`);
+}
+
+function calcWavDurationSec(wavBuf) {
+  if (!Buffer.isBuffer(wavBuf) || wavBuf.length <= 44) return 0;
+  const channels = wavBuf.readUInt16LE(22) || 1;
+  const sampleRate = wavBuf.readUInt32LE(24) || 44100;
+  const bitsPerSample = wavBuf.readUInt16LE(34) || 16;
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+  if (!byteRate) return 0;
+  return Number(((wavBuf.length - 44) / byteRate).toFixed(2));
+}
+
+async function runSystemAudition(activeModelRef, apiKey, groupId) {
+  fs.mkdirSync(AUDITION_SYSTEM_DIR, { recursive: true });
+  const manifest = [];
+  const errors = [];
+
+  for (let i = 0; i < SYSTEM_AUDITION_CANDIDATES.length; i += 1) {
+    const item = SYSTEM_AUDITION_CANDIDATES[i];
+    const indexStr = String(i + 1).padStart(2, '0');
+    const slug = item.voice_id.replace(/[\s()]+/g, '');
+    const fileName = `${indexStr}-${slug}.wav`;
+    const outPath = path.join(AUDITION_SYSTEM_DIR, fileName);
+
+    try {
+      await synthesizeToWav(outPath, item.voice_id, AUDITION_TEXT, 1.0, 'happy', activeModelRef, apiKey, groupId);
+      const duration = calcWavDurationSec(fs.readFileSync(outPath));
+      manifest.push({
+        index: indexStr,
+        voice_id: item.voice_id,
+        name: item.name,
+        file: outPath.replace(/\\/g, '/'),
+        duration,
+      });
+    } catch (err) {
+      console.warn(`[试听跳过] ${indexStr} ${item.name} (${item.voice_id}): ${err.message}`);
+      errors.push({ index: indexStr, voice_id: item.voice_id, name: item.name, error: err.message });
     }
   }
 
-  console.log(`\n=== DRY RUN 完成：共 ${createCount} 个建声线请求 + ${synthCount} 个合成请求 ===`);
+  const manifestPath = path.join(AUDITION_SYSTEM_DIR, 'manifest.json');
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  console.log(`系统音色试听完成：成功 ${manifest.length}/${SYSTEM_AUDITION_CANDIDATES.length}，清单已写入 ${manifestPath}`);
+  if (errors.length > 0) {
+    console.warn('失败项:', JSON.stringify(errors));
+  }
 }
 
 async function main() {
-  const dryRun = process.argv.includes('--dry-run');
+  const { dryRun, audition, model } = parseCliArgs(process.argv.slice(2));
   const { key, source } = resolveApiKey();
+  const groupId = resolveGroupId();
 
   if (dryRun) {
-    runDryRun(maskKey(key));
+    runDryRun(maskSecret(key), groupId, model);
     return;
   }
 
   if (!key) {
     console.error(
-      '错误：未检测到 GEMINI_API_KEY。\n' +
-        '请通过以下任一方式提供后重试：\n' +
-        '  1. 将 Key 写入被 gitignore 忽略的文件：tmp/startup-assets/gemini.key\n' +
-        '  2. 设置环境变量 GEMINI_API_KEY'
+      '错误：未检测到 MINIMAX_API_KEY。\n' +
+        '请将国内版 API Key 写入被 gitignore 忽略的文件：tmp/startup-assets/minimax.key\n' +
+        '或设置环境变量 MINIMAX_API_KEY 后重试。'
     );
     process.exit(3);
   }
 
-  console.log(`已加载 Gemini API Key (来源: ${source}, ${maskKey(key)})`);
+  console.log(`已加载 MiniMax API Key (来源: ${source}, ${maskSecret(key)}, model=${model})`);
+  const activeModelRef = { current: model };
+
+  if (audition) {
+    await runSystemAudition(activeModelRef, key, groupId);
+    return;
+  }
+
   fs.mkdirSync(VOICES_DIR, { recursive: true });
 
   const cachedIds = fs.existsSync(VOICE_IDS_FILE)
@@ -360,42 +476,22 @@ async function main() {
     : {};
 
   for (const role of ROLES) {
-    const voiceId = await createOrReuseVoice(role, key, cachedIds);
+    const voiceId = await cloneOrReuseVoice(role, key, groupId, cachedIds);
+
+    const previewPath = path.join(VOICES_DIR, `${role.id}-preview.wav`);
+    await synthesizeToWav(previewPath, voiceId, CLONE_DEMO_TEXT, 1.0, 'happy', activeModelRef, key, groupId);
 
     for (let t = 1; t <= 3; t += 1) {
       const outPath = path.join(VOICES_DIR, `${role.id}-chorus-${t}.wav`);
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 44) {
-        console.log(`[跳过已存在] ${outPath}`);
-        continue;
-      }
-      const body = buildSynthesizeBody(voiceId, CHORUS_TEXT, CHORUS_STYLE);
-      const resp = await postJsonWithRetry('/interactions', key, body);
-      if (!resp.ok) {
-        throw new Error(`合成 ${role.id}-chorus-${t} 失败 (${resp.status}): ${JSON.stringify(resp.data)}`);
-      }
-      saveAudioOrDump(outPath, resp.data, `${role.id}-chorus-${t}`);
-      console.log(`[已合成] ${outPath}`);
-      await sleep(REQUEST_GAP_MS);
+      await synthesizeToWav(outPath, voiceId, CHORUS_TEXT, 1.0, 'happy', activeModelRef, key, groupId);
     }
-
     for (let t = 1; t <= 2; t += 1) {
       const outPath = path.join(VOICES_DIR, `${role.id}-relay-${t}.wav`);
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 44) {
-        console.log(`[跳过已存在] ${outPath}`);
-        continue;
-      }
-      const body = buildSynthesizeBody(voiceId, role.relayText, role.relayStyle);
-      const resp = await postJsonWithRetry('/interactions', key, body);
-      if (!resp.ok) {
-        throw new Error(`合成 ${role.id}-relay-${t} 失败 (${resp.status}): ${JSON.stringify(resp.data)}`);
-      }
-      saveAudioOrDump(outPath, resp.data, `${role.id}-relay-${t}`);
-      console.log(`[已合成] ${outPath}`);
-      await sleep(REQUEST_GAP_MS);
+      await synthesizeToWav(outPath, voiceId, role.relayText, role.relaySpeed, role.relayEmotion, activeModelRef, key, groupId);
     }
   }
 
-  console.log(`所有 5 角色干声合成完成！（最终鉴权模式: ${AUTH_MODE}）`);
+  console.log(`所有 5 角色 MiniMax 干声合成完成！（实际模型: ${activeModelRef.current}）`);
 }
 
 main().catch((err) => {
