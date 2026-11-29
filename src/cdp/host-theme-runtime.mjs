@@ -2129,49 +2129,38 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) :is(.agy-home [data-testi
   perspective: 820px !important;
   perspective-origin: 50% 50% !important;
 }
+/* 首页极简美学：星钻后方双层青粉渐变细光环 × 横向光学星束 × 疏朗微星 */
 #\${HOME_EMBLEM_ID} .gk-he-constellation {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 640px;
-  height: 640px;
+  width: 510px;
+  height: 510px;
   pointer-events: none;
   z-index: 0;
   user-select: none;
   transform: translate(-50%, -50%) scale(1);
-  --gk-tc-base-op: 0.27;
-  --gk-tc-peak-op: 0.39;
-  --gk-tc-line-1: #4F46E5;
+  --gk-tc-base-op: 0.46;
+  --gk-tc-peak-op: 0.60;
+  --gk-tc-line-1: #0284C7;
   --gk-tc-line-2: #7C3AED;
   --gk-tc-line-3: #DB2777;
-  --gk-tc-gold-1: #D97706;
-  --gk-tc-gold-2: #4F46E5;
-  --gk-tc-star-1: #4F46E5;
-  --gk-tc-star-2: #6366F1;
-  --gk-tc-star-3: #9333EA;
-  --gk-tc-void: #F8FAFC;
   opacity: var(--gk-tc-base-op);
-  animation: gkConstellationBreath 13s ease-in-out infinite;
+  animation: gkConstellationBreath 12s ease-in-out infinite;
   transition: opacity 0.65s ease, filter 0.65s ease, transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
 }
 html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
-  --gk-tc-base-op: 0.36;
-  --gk-tc-peak-op: 0.50;
-  --gk-tc-line-1: #60A5FA;
-  --gk-tc-line-2: #C084FC;
+  --gk-tc-base-op: 0.74;
+  --gk-tc-peak-op: 0.90;
+  --gk-tc-line-1: #38BDF8;
+  --gk-tc-line-2: #A78BFA;
   --gk-tc-line-3: #F472B6;
-  --gk-tc-gold-1: #FDE68A;
-  --gk-tc-gold-2: #93C5FD;
-  --gk-tc-star-1: #FFFFFF;
-  --gk-tc-star-2: #BFDBFE;
-  --gk-tc-star-3: #FBCFE8;
-  --gk-tc-void: #0B0E1C;
-  filter: drop-shadow(0 0 8px rgba(165, 180, 252, 0.42));
+  filter: drop-shadow(0 0 12px rgba(125, 211, 252, 0.24));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff {
-  opacity: 0.78 !important;
-  transform: translate(-50%, -50%) scale(1.06) rotate(8deg);
-  filter: drop-shadow(0 0 20px rgba(253, 230, 138, 0.65)) drop-shadow(0 0 14px rgba(165, 180, 252, 0.75));
+  opacity: 0.98 !important;
+  transform: translate(-50%, -50%) scale(1.06);
+  filter: brightness(1.18) drop-shadow(0 0 22px rgba(56, 189, 248, 0.48)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.42));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
   width: 100%;
@@ -2181,33 +2170,43 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation {
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-outer {
   transform-origin: 500px 500px;
-  animation: gkAstroOrbitCw 78s linear infinite;
+  animation: gkAstroOrbitCw 46s linear infinite;
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-ac-mid {
   transform-origin: 500px 500px;
-  animation: gkAstroOrbitCcw 58s linear infinite;
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-edge {
-  stroke-width: 1.35;
-  stroke-linecap: round;
-  opacity: 0.68;
+  animation: gkAstroOrbitCcw 34s linear infinite;
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star {
-  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-1 {
-  fill: var(--gk-tc-star-1);
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-2 {
-  fill: var(--gk-tc-star-2);
-}
-#\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-star.is-tier-3 {
-  fill: var(--gk-tc-star-3);
+  animation: gkConstellationTwinkle var(--gk-tc-dur, 6.0s) ease-in-out var(--gk-tc-delay, 0s) infinite;
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-flare {
-  fill: var(--gk-tc-star-1);
-  opacity: 0.85;
-  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.2s) ease-in-out var(--gk-tc-delay, 0s) infinite;
+  animation: gkConstellationTwinkle var(--gk-tc-dur, 5.4s) ease-in-out var(--gk-tc-delay, 0s) infinite;
+}
+/* 首页深色模式：极简疏朗景深微星场（叠加于现有底部极光地平线之上，克制不花哨） */
+html[data-gk-theme][data-gk-scheme="dark"]:not([data-gk-intensity="minimal"]):not([data-gk-wallpaper="on"]) .agy-home::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.72;
+  background-image:
+    radial-gradient(2.2px 2.2px at 14% 18%, rgba(234, 242, 255, 0.75), transparent 65%),
+    radial-gradient(3.2px 3.2px at 74% 14%, rgba(224, 242, 254, 0.85), transparent 62%),
+    radial-gradient(1.8px 1.8px at 88% 26%, rgba(249, 168, 212, 0.65), transparent 65%),
+    radial-gradient(2.5px 2.5px at 26% 32%, rgba(165, 180, 252, 0.55), transparent 65%),
+    radial-gradient(1.6px 1.6px at 62% 22%, rgba(125, 211, 252, 0.62), transparent 65%),
+    radial-gradient(2.0px 2.0px at 82% 48%, rgba(196, 181, 253, 0.58), transparent 65%),
+    radial-gradient(1.8px 1.8px at 18% 64%, rgba(125, 211, 252, 0.52), transparent 65%),
+    radial-gradient(2.6px 2.6px at 34% 74%, rgba(244, 114, 182, 0.50), transparent 65%),
+    radial-gradient(1.7px 1.7px at 68% 70%, rgba(253, 230, 138, 0.52), transparent 65%),
+    radial-gradient(2.2px 2.2px at 91% 76%, rgba(224, 242, 254, 0.62), transparent 65%),
+    radial-gradient(1.5px 1.5px at 44% 12%, rgba(234, 242, 255, 0.52), transparent 65%),
+    radial-gradient(1.5px 1.5px at 8% 42%, rgba(244, 114, 182, 0.45), transparent 65%),
+    radial-gradient(1.6px 1.6px at 94% 60%, rgba(125, 211, 252, 0.50), transparent 65%),
+    radial-gradient(2.0px 2.0px at 56% 84%, rgba(196, 181, 253, 0.48), transparent 65%),
+    radial-gradient(4.5px 4.5px at 22% 82%, rgba(125, 211, 252, 0.22), transparent 70%),
+    radial-gradient(5.0px 5.0px at 78% 36%, rgba(244, 114, 182, 0.20), transparent 70%);
 }
 #\${HOME_EMBLEM_ID} .gk-he-halo {
   position: absolute;
@@ -2378,8 +2377,8 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     height: 148px !important;
   }
   #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 450px;
-    height: 450px;
+    width: 372px;
+    height: 372px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 112px 22px -6px;
@@ -2407,8 +2406,8 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
     height: 116px !important;
   }
   #\${HOME_EMBLEM_ID} .gk-he-constellation {
-    width: 380px;
-    height: 380px;
+    width: 300px;
+    height: 300px;
   }
   #\${HOME_EMBLEM_ID} .gk-he-caustic {
     inset: 88px 16px -4px;
