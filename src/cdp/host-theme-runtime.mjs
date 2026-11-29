@@ -288,7 +288,7 @@ export function buildHostThemeRuntimeSnippet() {
     const HOME_GEM_LIGHT_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-light.png?v=' + homeGemVer + '")';
     const HOME_GEM_DARK_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-dark.png?v=' + homeGemVer + '")';
     const THEME_STYLE_ID = 'gemineko-host-theme-v5';
-    const THEME_STYLE_VERSION = '0.9.8-bubble-lock';
+    const THEME_STYLE_VERSION = '0.9.9-halo-cadence';
     const COMMUNITY_PACK_STYLE_ID = 'gemineko-community-pack-style';
     const WP_LAYER_ID = 'gemineko-wallpaper-layer';
     const AURORA_HOST_ID = 'gemineko-conv-aurora';
@@ -2188,11 +2188,13 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff 
   filter: brightness(1.18) drop-shadow(0 0 22px rgba(56, 189, 248, 0.42)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.36));
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation.gk-halo-ripple-pulse {
-  animation: gkHaloRipplePulse 0.62s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  animation: gkHaloRipplePulse 0.84s cubic-bezier(0.14, 0.84, 0.24, 1) !important;
 }
 @keyframes gkHaloRipplePulse {
-  0% { transform: translate(-50%, -50%) scale(0.95); opacity: var(--gk-tc-base-op); }
-  32% { transform: translate(-50%, -50%) scale(1.07); opacity: min(1, calc(var(--gk-tc-peak-op) + 0.14)); }
+  0% { transform: translate(-50%, -50%) scale(1); opacity: var(--gk-tc-base-op); }
+  14% { transform: translate(-50%, -50%) scale(0.92); opacity: calc(var(--gk-tc-base-op) * 0.9); }
+  42% { transform: translate(-50%, -50%) scale(1.09); opacity: min(1, calc(var(--gk-tc-peak-op) + 0.16)); }
+  72% { transform: translate(-50%, -50%) scale(0.985); opacity: calc(var(--gk-tc-base-op) + 0.05); }
   100% { transform: translate(-50%, -50%) scale(1); opacity: var(--gk-tc-base-op); }
 }
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {

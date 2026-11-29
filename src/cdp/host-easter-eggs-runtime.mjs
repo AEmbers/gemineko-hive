@@ -22,7 +22,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
   return `
   function initHostEasterEggs(ctx) {
     const STYLE_ID = 'gemineko-host-eggs-style-v1';
-    const STYLE_VERSION = '0.8.3-bubble-lock';
+    const STYLE_VERSION = '0.8.4-liquid-cadence';
     const TOAST_ID = 'gemineko-egg-unlock-toast';
     const OVERLAY_CLASS = 'gk-egg-temp-fx';
     const CATALOG = ${catalogJson};
@@ -202,76 +202,103 @@ export function buildHostEasterEggsRuntimeSnippet() {
   66% { transform: translate(-4px, 1px) rotate(-3deg) scale(1.04); }
   82% { transform: translate(3px, 0) rotate(2deg) scale(1.02); }
 }
-/* 全屏液态光学水面波纹（点击星钻时，星钻光晕化作液面涟漪向全屏柔和扩散） */
+/* 全屏液态光学水面波纹（先快后慢物理阻尼 + 波列节律：入水微澜 → 主波峰 → 紧随次波 → 缓拍余波） */
 .gk-liquid-ripple-wave {
   position: fixed;
   left: 0;
   top: 0;
-  width: var(--lr-size, 260px);
-  height: var(--lr-size, 260px);
-  margin-left: calc(var(--lr-size, 260px) * -0.5);
-  margin-top: calc(var(--lr-size, 260px) * -0.5);
+  width: var(--lr-size, 240px);
+  height: var(--lr-size, 240px);
+  margin-left: calc(var(--lr-size, 240px) * -0.5);
+  margin-top: calc(var(--lr-size, 240px) * -0.5);
   border-radius: 50%;
   pointer-events: none;
   z-index: 2147483640;
   will-change: transform, opacity;
   mix-blend-mode: normal;
-  /* 浅色模式默认：清透水彩棱镜液面折射涟漪，零暗灰 */
-  border: var(--lr-bw, 2.2px) solid color-mix(in srgb, var(--gk-role-primary, #38BDF8) 44%, color-mix(in srgb, var(--gk-role-accent3, #F472B6) 44%, transparent));
+  /* 浅色模式默认：波谷微压 + 棱镜亮峰 + 外缘柔晕，模拟真实清透水面折射 */
+  border: var(--lr-bw, 1.8px) solid color-mix(in srgb, var(--gk-role-primary, #38BDF8) 48%, color-mix(in srgb, var(--gk-role-accent3, #F472B6) 40%, transparent));
+  background: radial-gradient(
+    circle,
+    transparent 64%,
+    color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 6%, transparent) 74%,
+    color-mix(in srgb, var(--gk-role-accent3, #F472B6) 13%, transparent) 84%,
+    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 22%, transparent) 93.5%,
+    rgba(255, 255, 255, 0.34) 97%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 18px 4px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 22%, transparent),
+    inset 0 0 16px 3px color-mix(in srgb, var(--gk-role-accent3, #F472B6) 20%, transparent);
+  backdrop-filter: blur(0.9px) saturate(1.14);
+  -webkit-backdrop-filter: blur(0.9px) saturate(1.14);
+  opacity: 0;
+  transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s0, 0.42));
+  /* 拆离位移曲线与透明度曲线：位移走强指数阻尼（先快冲出、中段明显减速、远端悠缓停驻），透明度走自然渐隐 */
+  animation:
+    gkLiquidRippleMotion var(--lr-dur, 2.35s) var(--lr-ease, cubic-bezier(0.07, 0.78, 0.14, 1)) var(--lr-delay, 0s) forwards,
+    gkLiquidRippleFade var(--lr-dur, 2.35s) linear var(--lr-delay, 0s) forwards;
+}
+html[data-gk-scheme="dark"] .gk-liquid-ripple-wave {
+  /* 深色模式：深空液态星核光学水波纹（screen 通透色散 + 纤细液面高光刃） */
+  mix-blend-mode: screen;
+  border-color: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 46%, color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 44%, transparent));
   background: radial-gradient(
     circle,
     transparent 62%,
-    color-mix(in srgb, var(--gk-role-accent3, #F472B6) 11%, transparent) 78%,
-    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 18%, transparent) 92%,
+    color-mix(in srgb, var(--gk-role-accent2, #8B5CF6) 9%, transparent) 73%,
+    color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 17%, transparent) 84%,
+    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 26%, transparent) 93.5%,
+    rgba(224, 242, 254, 0.36) 97%,
     transparent 100%
   );
   box-shadow:
-    0 0 22px 6px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 24%, transparent),
-    inset 0 0 18px 4px color-mix(in srgb, var(--gk-role-accent3, #F472B6) 22%, transparent);
-  backdrop-filter: blur(1.1px) saturate(1.16);
-  -webkit-backdrop-filter: blur(1.1px) saturate(1.16);
-  opacity: 0;
-  animation: gkLiquidRippleSpread var(--lr-dur, 1.75s) cubic-bezier(0.14, 0.82, 0.26, 1) var(--lr-delay, 0s) forwards;
+    0 0 24px 6px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 30%, transparent),
+    inset 0 0 20px 4px color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 26%, transparent);
 }
-html[data-gk-scheme="dark"] .gk-liquid-ripple-wave {
-  /* 深色模式：深空液态星核光学水波纹（screen 通透色散） */
-  mix-blend-mode: screen;
-  border-color: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 42%, color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 42%, transparent));
-  background: radial-gradient(
-    circle,
-    transparent 58%,
-    color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 15%, transparent) 77%,
-    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 24%, transparent) 92%,
-    transparent 100%
-  );
+.gk-liquid-ripple-wave.is-impact {
+  /* 指尖点水瞬间的高频毛细初波：紧致锐利、快出快收 */
+  filter: blur(0.4px);
   box-shadow:
-    0 0 28px 8px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 32%, transparent),
-    inset 0 0 22px 5px color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 28%, transparent);
+    0 0 14px 2px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 34%, transparent),
+    inset 0 0 10px 2px rgba(255, 255, 255, 0.28);
 }
 .gk-liquid-ripple-wave.is-secondary {
-  filter: blur(3.5px);
+  filter: blur(2.6px);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 .gk-liquid-ripple-wave.is-trailing {
-  filter: blur(7px);
+  filter: blur(5.4px);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-@keyframes gkLiquidRippleSpread {
+@keyframes gkLiquidRippleMotion {
+  0% {
+    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s0, 0.42));
+  }
+  100% {
+    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s1, 5.1));
+  }
+}
+@keyframes gkLiquidRippleFade {
   0% {
     opacity: 0;
-    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s0, 0.72));
   }
-  12% {
+  7% {
     opacity: var(--lr-op, 0.62);
   }
-  52% {
-    opacity: calc(var(--lr-op, 0.62) * 0.42);
+  26% {
+    opacity: calc(var(--lr-op, 0.62) * 0.78);
+  }
+  58% {
+    opacity: calc(var(--lr-op, 0.62) * 0.36);
+  }
+  84% {
+    opacity: calc(var(--lr-op, 0.62) * 0.11);
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s1, 6.2));
   }
 }
 html[data-gk-motion="off"] .gk-liquid-ripple-wave {
@@ -926,36 +953,43 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     function spawnLiquidOpticalRipples(cx, cy, opts = {}) {
       if (document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
       const isGrand = Boolean(opts?.grand);
-      const baseSize = 260;
-      const maxSpan = Math.max(window.innerWidth || 1280, window.innerHeight || 800) * (isGrand ? 1.45 : 1.26);
-      const targetScale = Math.max(3.6, Number((maxSpan / baseSize).toFixed(2)));
+      const baseSize = 240;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      // 以点击点到屏幕最远角落的真实距离为准，确保整段“爆发冲出 → 明显减速 → 悠缓停驻”都在可视屏内完整呈现
+      const farthestR = Math.hypot(Math.max(cx, vw - cx), Math.max(cy, vh - cy));
+      const maxSpan = Math.max(vw * 0.96, farthestR * (isGrand ? 2.12 : 1.88));
+      const targetScale = Math.max(3.2, Number((maxSpan / baseSize).toFixed(2)));
       // 控制并发波纹上限防快速连点堆积 DOM
       const existing = document.querySelectorAll('.gk-liquid-ripple-wave');
-      if (existing.length > 18) {
-        for (let i = 0; i < existing.length - 15; i++) {
+      if (existing.length > 22) {
+        for (let i = 0; i < existing.length - 18; i++) {
           try { existing[i].remove(); } catch {}
         }
       }
-      // 星钻背后的浅薄羽化光晕同步轻漾，宛如水面波源
+      // 星钻背后的浅薄羽化光晕同步受压蓄力再缓弹，宛如水面波源
       const haloEl = document.querySelector('#gemineko-home-emblem .gk-he-constellation');
       if (haloEl) {
         haloEl.classList.remove('gk-halo-ripple-pulse');
         void haloEl.offsetWidth;
         haloEl.classList.add('gk-halo-ripple-pulse');
-        setManagedTimeout(() => { try { haloEl.classList.remove('gk-halo-ripple-pulse'); } catch {} }, 640);
+        setManagedTimeout(() => { try { haloEl.classList.remove('gk-halo-ripple-pulse'); } catch {} }, 860);
       }
+      // 非等距波列节律（前紧后疏、先快后慢、振幅与半径逐浪柔缓衰减）
       const waves = isGrand
         ? [
-            { cls: '', delay: 0, dur: 1.95, s0: 0.72, s1: targetScale, op: 0.72, bw: '2.6px' },
-            { cls: 'is-secondary', delay: 0.14, dur: 2.15, s0: 0.68, s1: targetScale * 0.94, op: 0.56, bw: '6px' },
-            { cls: 'is-trailing', delay: 0.30, dur: 2.35, s0: 0.64, s1: targetScale * 0.86, op: 0.42, bw: '10px' },
-            { cls: 'is-secondary', delay: 0.52, dur: 2.20, s0: 0.70, s1: targetScale * 0.78, op: 0.44, bw: '5px' },
-            { cls: 'is-trailing', delay: 0.76, dur: 2.40, s0: 0.66, s1: targetScale * 0.68, op: 0.32, bw: '8px' },
+            { cls: 'is-impact', delay: 0, dur: 1.25, s0: 0.30, s1: Math.min(2.4, targetScale * 0.44), op: 0.78, bw: '1.4px', ease: 'cubic-bezier(0.05, 0.88, 0.14, 1)' },
+            { cls: '', delay: 0.02, dur: 2.55, s0: 0.42, s1: targetScale, op: 0.70, bw: '1.9px', ease: 'cubic-bezier(0.06, 0.82, 0.14, 1)' },
+            { cls: 'is-secondary', delay: 0.16, dur: 2.80, s0: 0.40, s1: targetScale * 0.88, op: 0.56, bw: '4.2px', ease: 'cubic-bezier(0.08, 0.78, 0.16, 1)' },
+            { cls: 'is-trailing', delay: 0.38, dur: 3.05, s0: 0.38, s1: targetScale * 0.74, op: 0.44, bw: '7px', ease: 'cubic-bezier(0.10, 0.74, 0.18, 1)' },
+            { cls: 'is-secondary', delay: 0.68, dur: 2.95, s0: 0.42, s1: targetScale * 0.62, op: 0.40, bw: '3.6px', ease: 'cubic-bezier(0.12, 0.72, 0.20, 1)' },
+            { cls: 'is-trailing', delay: 1.08, dur: 3.15, s0: 0.40, s1: targetScale * 0.50, op: 0.28, bw: '6px', ease: 'cubic-bezier(0.14, 0.68, 0.22, 1)' },
           ]
         : [
-            { cls: '', delay: 0, dur: 1.68, s0: 0.76, s1: targetScale, op: 0.58, bw: '2.2px' },
-            { cls: 'is-secondary', delay: 0.15, dur: 1.88, s0: 0.70, s1: targetScale * 0.92, op: 0.44, bw: '6px' },
-            { cls: 'is-trailing', delay: 0.32, dur: 2.05, s0: 0.66, s1: targetScale * 0.82, op: 0.30, bw: '10px' },
+            { cls: 'is-impact', delay: 0, dur: 1.15, s0: 0.32, s1: Math.min(2.15, targetScale * 0.40), op: 0.68, bw: '1.3px', ease: 'cubic-bezier(0.05, 0.88, 0.14, 1)' },
+            { cls: '', delay: 0.03, dur: 2.35, s0: 0.44, s1: targetScale, op: 0.58, bw: '1.8px', ease: 'cubic-bezier(0.06, 0.82, 0.14, 1)' },
+            { cls: 'is-secondary', delay: 0.19, dur: 2.65, s0: 0.42, s1: targetScale * 0.82, op: 0.44, bw: '4.2px', ease: 'cubic-bezier(0.09, 0.76, 0.16, 1)' },
+            { cls: 'is-trailing', delay: 0.46, dur: 2.95, s0: 0.40, s1: targetScale * 0.62, op: 0.30, bw: '6.8px', ease: 'cubic-bezier(0.12, 0.70, 0.20, 1)' },
           ];
       waves.forEach((w) => {
         const el = document.createElement('div');
@@ -969,8 +1003,9 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         el.style.setProperty('--lr-bw', w.bw);
         el.style.setProperty('--lr-dur', w.dur + 's');
         el.style.setProperty('--lr-delay', w.delay + 's');
+        if (w.ease) el.style.setProperty('--lr-ease', w.ease);
         document.body?.appendChild(el);
-        setManagedTimeout(() => { if (el.isConnected) el.remove(); }, Math.round((w.dur + w.delay) * 1000 + 120));
+        setManagedTimeout(() => { if (el.isConnected) el.remove(); }, Math.round((w.dur + w.delay) * 1000 + 160));
       });
     }
 
