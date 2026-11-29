@@ -1897,7 +1897,7 @@ export function buildHostStartupRuntimeSnippet() {
       let preloadedVoice = null;
       if (playVoice && ctx?.server && typeof Audio === 'function') {
         try {
-          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.9\`;
+          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.10\`;
           preloadedVoice = new Audio(voiceSrc);
           preloadedVoice.preload = 'auto';
           preloadedVoice.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
@@ -1907,7 +1907,7 @@ export function buildHostStartupRuntimeSnippet() {
       const triggerRoleVoice = () => {
         if (!playVoice || !ctx?.server) return;
         try {
-          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.9\`;
+          const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.10\`;
           const v = preloadedVoice || new Audio(voiceSrc);
           preloadedVoice = null;
           v.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
@@ -2110,8 +2110,8 @@ export function buildHostStartupRuntimeSnippet() {
           </div>
         </div>
         <div class="gk-sk-subtitles">
-          <div class="gk-sk-sub-zh">\${relayEntry?.zh || '群星已归位。这一次，由我为你重塑引力。'}</div>
-          <div class="gk-sk-sub-en">\${relayEntry?.en || 'The stars have aligned. This time, I shall reshape gravity for you.'}</div>
+          <div class="gk-sk-sub-zh">\${relayEntry?.zh || '双星，再临。'}</div>
+          <div class="gk-sk-sub-en">\${relayEntry?.en || 'Twin Stars, Descend Again.'}</div>
         </div>
         <div class="gk-st-skip-hint">\${skipText}</div>
       \`;
@@ -2136,7 +2136,7 @@ export function buildHostStartupRuntimeSnippet() {
       const tSketchIn = Math.max(80, Math.round(220 * mul));
       const tPulseMs = Math.round(tPulseSec * 1000);
       const tIlluminate = Math.round(tRevealSec * 1000);
-      const tSubVoice = Math.max(120, Math.round((tPulseSec - 0.18 * mul) * 1000));
+      const tSubVoice = Math.max(120, Math.round((tPulseSec - 0.06 * mul) * 1000));
       const tDock = Math.round(tDockSec * 1000);
       const tEnd = Math.round(tEndSec * 1000);
 
