@@ -1909,12 +1909,10 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(startupSnippet, /is-disperse/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
 
-  // 2b. 首页全屏巨型「侧身仰望星空哈基米」星图背景与 motionLevel=off 静态规则验证
+  // 2b. 首页常驻多层旋转占星法阵与 motionLevel=off 静态规则验证
   const themeSnippet = buildHostThemeRuntimeSnippet();
   assert.match(themeSnippet, /gk-he-constellation/);
-  assert.match(themeSnippet, /gk-hc-trails/);
-  assert.match(themeSnippet, /gk-hc-stars/);
-  assert.match(themeSnippet, /home-constellation-trails\.webp/);
+  assert.match(themeSnippet, /gk-ac-outer/);
   assert.match(themeSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
   assert.match(themeSnippet, /\[data-gk-motion="off"\][\s\S]*?\.gk-he-constellation/);
   assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 5);

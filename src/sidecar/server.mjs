@@ -1053,10 +1053,10 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    // 精灵 PNG/WebP 图片路由（支持成就皮肤热切换 ?skin=...，禁止路径穿越；缺失动作精灵自动回退默认精灵）
+    // 精灵 PNG 图片路由（支持成就皮肤热切换 ?skin=...，禁止路径穿越；缺失动作精灵自动回退默认精灵）
     if (req.method === 'GET' && pathname.startsWith('/gemineko-sprites/')) {
       const fileName = pathname.slice('/gemineko-sprites/'.length);
-      if (!/^[a-z0-9_-]+\.(png|webp)$/i.test(fileName)) {
+      if (!/^[a-z0-9_-]+\.png$/i.test(fileName)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid sprite name');
         return;
@@ -1065,8 +1065,7 @@ export async function createHiveSidecarServer(options = {}) {
         fileName === 'startup-twin-sister.png' ||
         fileName === 'startup-twin-sister-lineart.png' ||
         fileName === 'home-star-gem-dark.png' ||
-        fileName === 'home-star-gem-light.png' ||
-        fileName === 'home-constellation-trails.webp';
+        fileName === 'home-star-gem-light.png';
       if (isStaticStartupAsset) {
         const absStatic = path.join(swarmPaths.spritesSourceDir, fileName);
         if (!fs.existsSync(absStatic)) {
@@ -1074,10 +1073,9 @@ export async function createHiveSidecarServer(options = {}) {
           res.end('Startup sprite not found');
           return;
         }
-        const mimeType = fileName.endsWith('.webp') ? 'image/webp' : 'image/png';
         res.writeHead(200, {
           ...CORS_HEADERS,
-          'Content-Type': mimeType,
+          'Content-Type': 'image/png',
           'Cache-Control': 'no-cache',
           'X-Gemineko-Sprite-Quality': '1024',
           'X-Gemineko-Sprite-Cache': 'static-startup',
