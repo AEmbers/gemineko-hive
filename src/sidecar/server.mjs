@@ -29,7 +29,9 @@ import { applyStartupAsarPatch, getStartupAsarStatus, restoreStartupAsarPatch } 
 import { buildDemoSwarmSnapshot } from '../theme/demo-data.js';
 import {
   ALLOWED_EASTER_EGG_IDS,
+  ALLOWED_PRESETS,
   ALLOWED_SPRITE_QUALITIES,
+  ALLOWED_WALLPAPER_MODES,
   EASTER_EGG_CATALOG,
   PUBLIC_EASTER_EGG_IDS,
   ROLE_PALETTES,
@@ -38,7 +40,22 @@ import {
   validateWallpaperFilePath,
   validateWatermarkImagePath,
 } from '../theme/host-theme-config.mjs';
+import {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_PRESETS,
+  ACHIEVEMENT_SKINS,
+  ACHIEVEMENT_WALLPAPERS,
+  collectUnlockedRewards,
+  evaluateAchievements,
+} from '../theme/achievement-catalog.mjs';
+import {
+  VOICE_FESTIVAL_DATES,
+  VOICE_KEYWORD_RULES,
+  VOICE_LINES,
+  VOICE_ROLES,
+} from '../theme/voice-catalog.mjs';
 import { createThemePackManager } from '../theme/theme-store.mjs';
+import { createAssetPackManager } from './asset-pack-manager.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -437,20 +454,33 @@ export async function createHiveSidecarServer(options = {}) {
   }
 
   const sseClients = new Set();
-  function broadcastSse(eventName, payload) {
-    if (sseClients.size === 0) return;
-    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
-    for (const client of Array.from(sseClients)) {
+  const sidecarVoiceSseClients = new Set();
+  function writeSseFrame(clientSet, frame) {
+    for (const client of Array.from(clientSet)) {
       if (client.destroyed || client.writableEnded) {
-        sseClients.delete(client);
+        clientSet.delete(client);
         continue;
       }
       try {
         client.write(frame);
       } catch {
-        sseClients.delete(client);
+        clientSet.delete(client);
       }
     }
+  }
+  function broadcastSse(eventName, payload) {
+    if (sseClients.size === 0 && sidecarVoiceSseClients.size === 0) return;
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
+    writeSseFrame(sseClients, frame);
+    if (eventName === 'voice-claim') {
+      writeSseFrame(sidecarVoiceSseClients, frame);
+    }
+  }
+  async function handleVoiceClaimRequest(req, res) {
+    const body = await readJsonBody(req);
+    const clientId = String(body?.clientId || '').trim().slice(0, 64);
+    broadcastSse('voice-claim', { clientId, at: Date.now() });
+    sendJson(res, 200, { ok: true, clientId });
   }
   function broadcastThemeConfig(cfg) {
     broadcastSse('theme-config', cfg);
@@ -484,17 +514,8 @@ export async function createHiveSidecarServer(options = {}) {
     };
   }
   const ssePingTimer = setInterval(() => {
-    for (const client of Array.from(sseClients)) {
-      if (client.destroyed || client.writableEnded) {
-        sseClients.delete(client);
-        continue;
-      }
-      try {
-        client.write(': ping\n\n');
-      } catch {
-        sseClients.delete(client);
-      }
-    }
+    writeSseFrame(sseClients, ': ping\n\n');
+    writeSseFrame(sidecarVoiceSseClients, ': ping\n\n');
   }, 25_000);
   ssePingTimer.unref?.();
   const themeStore = createThemeConfigStore(options.themeConfigPath);
@@ -510,6 +531,23 @@ export async function createHiveSidecarServer(options = {}) {
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork,
   });
+  const assetPackManager = createAssetPackManager({
+    voicePackDir: options.voicePackDir,
+    skinsDir: options.skinsDir,
+    releaseBaseUrl: options.releaseBaseUrl,
+    fetchImpl: options.fetchImpl,
+    extractZipFn: options.extractZipFn,
+  });
+  const autoDownloadAllowed =
+    options.autoDownloadVoicePack === true ||
+    (options.disableNetwork !== true && options.port === undefined && !process.env.NODE_TEST_CONTEXT);
+  if (
+    autoDownloadAllowed &&
+    themeStore.get()?.voice?.enabled !== false &&
+    !assetPackManager.getVoicePackStatus().installed
+  ) {
+    void assetPackManager.ensureVoicePackDownloaded().catch(() => {});
+  }
   const themeEvents = { seq: 0, latest: null };
   let reportedHostScheme = '';
   const spriteCacheDir = options.spriteCacheDir
@@ -517,7 +555,7 @@ export async function createHiveSidecarServer(options = {}) {
     : path.join(os.homedir(), '.gemini', 'gemineko-hive', 'sprite-cache');
   const spriteResizeJobs = new Map();
 
-  async function resolveTieredSpriteBuffer(absFile, fileName, requestedQ) {
+  async function resolveTieredSpriteBuffer(absFile, fileName, requestedQ, skinTag = 'default') {
     const q = ALLOWED_SPRITE_QUALITIES.has(String(requestedQ || '')) ? String(requestedQ) : '512';
     if (q === '512' || fileName.startsWith('home-star-gem-')) {
       return { buf: fs.readFileSync(absFile), quality: '512', cache: 'master' };
@@ -530,7 +568,8 @@ export async function createHiveSidecarServer(options = {}) {
     }
     const tierDir = path.join(spriteCacheDir, q);
     const stem = path.parse(fileName).name;
-    const cacheFile = path.join(tierDir, `${stem}-${st.size}-${Math.trunc(st.mtimeMs)}-v2.png`);
+    const safeSkinTag = /^[a-z0-9_-]+$/i.test(String(skinTag || '')) ? String(skinTag).toLowerCase() : 'default';
+    const cacheFile = path.join(tierDir, `${safeSkinTag}-${stem}-${st.size}-${Math.trunc(st.mtimeMs)}-v2.png`);
     if (fs.existsSync(cacheFile)) {
       return { buf: fs.readFileSync(cacheFile), quality: q, cache: 'hit' };
     }
@@ -861,21 +900,46 @@ export async function createHiveSidecarServer(options = {}) {
       '.ogg': 'audio/ogg',
     };
 
-    // 彩蛋语音与物理音效静态路由（仅允许 assets/audio 下安全文件名，禁止路径穿越，不挤占 bundle 体积）
+    // 彩蛋语音与多角色语音包静态路由（仅允许安全文件名/角色路径，禁止路径穿越，缺失非 Neon 角色自动 Neon 兜底）
     if (req.method === 'GET' && pathname.startsWith('/gemineko-audio/')) {
-      const fileName = pathname.slice('/gemineko-audio/'.length);
-      if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(mp3|wav|ogg)$/i.test(fileName)) {
+      const rel = pathname.slice('/gemineko-audio/'.length);
+      if (rel.startsWith('voices/')) {
+        const vm = /^voices\/([a-z0-9_-]+)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i.exec(rel);
+        if (!vm || rel.includes('..')) {
+          res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid role voice path');
+          return;
+        }
+        const resolvedVoice = assetPackManager.resolveVoiceAudioFile(vm[1], vm[2], audioSourceDir);
+        if (!resolvedVoice.ok) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Voice audio not found');
+          return;
+        }
+        const buf = fs.readFileSync(resolvedVoice.absPath);
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': buf.length,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+          ...(resolvedVoice.fallbackRole ? { 'X-Gemineko-Voice-Fallback': resolvedVoice.fallbackRole } : {}),
+        });
+        res.end(buf);
+        return;
+      }
+      if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(mp3|wav|ogg)$/i.test(rel)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid audio name');
         return;
       }
-      const absAudio = path.join(audioSourceDir, fileName);
+      const absAudio = path.join(audioSourceDir, rel);
       if (!fs.existsSync(absAudio)) {
         res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Audio not found');
         return;
       }
-      const ext = path.extname(fileName).toLowerCase();
+      const ext = path.extname(rel).toLowerCase();
       const buf = fs.readFileSync(absAudio);
       res.writeHead(200, {
         ...CORS_HEADERS,
@@ -888,7 +952,7 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    // 精灵 PNG 图片路由（禁止路径穿越；缺失动作精灵自动回退至同角色 thinking 或 neon-thinking，杜绝 404）
+    // 精灵 PNG 图片路由（支持成就皮肤热切换 ?skin=...，禁止路径穿越；缺失动作精灵自动回退默认精灵）
     if (req.method === 'GET' && pathname.startsWith('/gemineko-sprites/')) {
       const fileName = pathname.slice('/gemineko-sprites/'.length);
       if (!/^[a-z0-9_-]+\.png$/i.test(fileName)) {
@@ -896,7 +960,11 @@ export async function createHiveSidecarServer(options = {}) {
         res.end('Invalid sprite name');
         return;
       }
-      let absFile = path.join(swarmPaths.spritesSourceDir, fileName);
+      const requestedSkin = String(urlObj.searchParams.get('skin') || themeStore.get()?.voice?.activeSkin || 'default')
+        .trim()
+        .toLowerCase();
+      const skinHit = assetPackManager.resolveSkinSpriteFile(requestedSkin, fileName);
+      let absFile = skinHit ? skinHit.absPath : path.join(swarmPaths.spritesSourceDir, fileName);
       let isFallback = false;
       if (!fs.existsSync(absFile)) {
         const m = /^(neon|hydrogen|carbon|claude|gpt)-[a-z0-9_-]+\.png$/i.exec(fileName);
@@ -927,13 +995,19 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const rawQ = String(urlObj.searchParams.get('q') || themeStore.get()?.spriteQuality || '1024');
       const requestedQ = ALLOWED_SPRITE_QUALITIES.has(rawQ) ? rawQ : '1024';
-      const resolved = await resolveTieredSpriteBuffer(absFile, path.basename(absFile), requestedQ);
+      const resolved = await resolveTieredSpriteBuffer(
+        absFile,
+        path.basename(absFile),
+        requestedQ,
+        skinHit ? skinHit.skin : 'default',
+      );
       res.writeHead(200, {
         ...CORS_HEADERS,
         'Content-Type': 'image/png',
         'Cache-Control': 'no-cache',
         'X-Gemineko-Sprite-Quality': resolved.quality,
         'X-Gemineko-Sprite-Cache': resolved.cache,
+        ...(skinHit ? { 'X-Gemineko-Sprite-Skin': skinHit.skin } : {}),
         ...(isFallback ? { 'X-Gemineko-Fallback': '1' } : {}),
       });
       res.end(resolved.buf);
@@ -1045,6 +1119,276 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/voice/catalog') {
+      sendJson(res, 200, {
+        ok: true,
+        roles: VOICE_ROLES,
+        lines: VOICE_LINES,
+        keywordRules: VOICE_KEYWORD_RULES,
+        festivalDates: VOICE_FESTIVAL_DATES,
+        voiceStatus: assetPackManager.getVoicePackStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/voice/status') {
+      sendJson(res, 200, {
+        ok: true,
+        ...assetPackManager.getVoicePackStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/voice/claim') {
+      await handleVoiceClaimRequest(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/voice/download') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const st = await assetPackManager.ensureVoicePackDownloaded(Boolean(body?.force));
+      sendJson(res, st.installed ? 200 : 502, {
+        ok: Boolean(st.installed),
+        status: st,
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/skins/status') {
+      sendJson(res, 200, {
+        ok: true,
+        skins: assetPackManager.getSkinsStatus(),
+        activeSkin: themeStore.get()?.voice?.activeSkin || 'default',
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/skins/download') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const skinId = String(body?.skinId || '').trim().toLowerCase();
+      const skinMeta = ACHIEVEMENT_SKINS[skinId];
+      if (!skinMeta || skinId === 'default') {
+        sendJson(res, 400, { ok: false, error: `Invalid skin id: ${skinId}` });
+        return;
+      }
+      const curCfg = themeStore.get();
+      const unlocked = new Set(curCfg?.achievements?.unlocked || []);
+      if (skinMeta.unlockAchievementId && !unlocked.has(skinMeta.unlockAchievementId)) {
+        sendJson(res, 403, { ok: false, error: '尚未解锁该成就立绘皮肤' });
+        return;
+      }
+      const resDl = await assetPackManager.downloadSkinPack(skinId, Boolean(body?.force));
+      sendJson(res, resDl.ok ? 200 : 502, {
+        ok: Boolean(resDl.ok),
+        skin: resDl.skin,
+        skins: assetPackManager.getSkinsStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/achievements') {
+      const cur = getEnrichedThemeConfig();
+      const unlocked = cur?.achievements?.unlocked || [];
+      sendJson(res, 200, {
+        ok: true,
+        catalog: ACHIEVEMENT_CATALOG,
+        presets: ACHIEVEMENT_PRESETS,
+        wallpapers: ACHIEVEMENT_WALLPAPERS,
+        skinsCatalog: ACHIEVEMENT_SKINS,
+        unlocked,
+        stats: cur?.achievements?.stats || {},
+        rewards: collectUnlockedRewards(unlocked),
+        skinsStatus: assetPackManager.getSkinsStatus(),
+        activeSkin: cur?.voice?.activeSkin || 'default',
+        activeTitle: cur?.voice?.activeTitle || '',
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/achievements/event') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const evtType = String(body?.type || '').trim();
+      const curCfg = themeStore.get();
+      const curStats = {
+        ...(curCfg?.achievements?.stats || {}),
+        seenRoles: [...(curCfg?.achievements?.stats?.seenRoles || [])],
+        seenKeywords: [...(curCfg?.achievements?.stats?.seenKeywords || [])],
+      };
+
+      const nowDateObj = body?.nowIso ? new Date(body.nowIso) : new Date();
+      const safeNow = Number.isNaN(nowDateObj.getTime()) ? new Date() : nowDateObj;
+      const todayIso = safeNow.toISOString().slice(0, 10);
+      const localHour = Number.isInteger(body?.hour) ? Number(body.hour) : safeNow.getHours();
+
+      function touchActiveDay() {
+        if (!curStats.lastActiveDate) {
+          curStats.streakDays = 1;
+          curStats.lastActiveDate = todayIso;
+        } else if (curStats.lastActiveDate !== todayIso) {
+          const prevMs = Date.parse(`${curStats.lastActiveDate}T00:00:00Z`);
+          const curMs = Date.parse(`${todayIso}T00:00:00Z`);
+          const diffDays = Math.round((curMs - prevMs) / 86_400_000);
+          curStats.streakDays = diffDays === 1 ? Math.max(1, curStats.streakDays) + 1 : 1;
+          curStats.lastActiveDate = todayIso;
+        } else if (!curStats.streakDays) {
+          curStats.streakDays = 1;
+        }
+        if (localHour === 3) {
+          curStats.hasNightOwl = true;
+        }
+      }
+
+      if (evtType === 'conversation') {
+        curStats.conversations += Math.max(1, Math.round(Number(body?.delta) || 1));
+        touchActiveDay();
+      } else if (evtType === 'active') {
+        touchActiveDay();
+      } else if (evtType === 'role') {
+        const r = String(body?.role || '').trim().toLowerCase();
+        if (/^(neon|hydrogen|carbon|claude|gpt)$/.test(r) && !curStats.seenRoles.includes(r)) {
+          curStats.seenRoles.push(r);
+        }
+        touchActiveDay();
+      } else if (evtType === 'error') {
+        curStats.consecutiveErrors = (Number(curStats.consecutiveErrors) || 0) + 1;
+        curStats.maxConsecutiveErrors = Math.max(
+          Number(curStats.maxConsecutiveErrors) || 0,
+          curStats.consecutiveErrors,
+        );
+      } else if (evtType === 'error-reset') {
+        curStats.consecutiveErrors = 0;
+      } else if (evtType === 'ask') {
+        curStats.hasAskQuestion = true;
+      } else if (evtType === 'swarm') {
+        curStats.hasSwarm = true;
+      } else if (evtType === 'intimacy') {
+        const delta = Math.max(0, Math.round(Number(body?.delta) || 0));
+        const totalHint = Math.max(0, Math.round(Number(body?.total) || 0));
+        curStats.intimacyTotal = Math.max(curStats.intimacyTotal + delta, totalHint);
+      } else if (evtType === 'keyword') {
+        const gk = String(body?.groupKey || '').trim().toLowerCase().slice(0, 24);
+        if (gk && !curStats.seenKeywords.includes(gk)) {
+          curStats.seenKeywords.push(gk);
+        }
+      } else if (evtType !== 'sync') {
+        sendJson(res, 400, { ok: false, error: `Unknown achievement event type: ${evtType}` });
+        return;
+      }
+
+      const { nextUnlocked, newlyUnlocked } = evaluateAchievements(
+        curStats,
+        curCfg?.achievements?.unlocked || [],
+      );
+      const nextCfg = getEnrichedThemeConfig(
+        themeStore.update({
+          achievements: {
+            unlocked: nextUnlocked,
+            stats: curStats,
+          },
+        }),
+      );
+      broadcastThemeConfig(nextCfg);
+      if (newlyUnlocked.length > 0) {
+        broadcastThemeEvent({
+          seq: (themeEvents.seq += 1),
+          type: 'achievement-unlocked',
+          ids: newlyUnlocked,
+          role: nextCfg?.voice?.lastRole || 'neon',
+          ts: Date.now(),
+        });
+      }
+      sendJson(res, 200, {
+        ok: true,
+        newlyUnlocked,
+        unlocked: nextUnlocked,
+        total: ACHIEVEMENT_CATALOG.length,
+        stats: nextCfg.achievements.stats,
+        rewards: collectUnlockedRewards(nextUnlocked),
+        config: nextCfg,
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/achievements/equip') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const curCfg = themeStore.get();
+      const rewards = collectUnlockedRewards(curCfg?.achievements?.unlocked || []);
+      const patch = {};
+      const voicePatch = { ...(curCfg?.voice || {}) };
+      let touchedVoice = false;
+
+      if (typeof body?.activeSkin === 'string') {
+        const skin = body.activeSkin.trim().toLowerCase();
+        if (!ACHIEVEMENT_SKINS[skin]) {
+          sendJson(res, 400, { ok: false, error: `无效皮肤 ID: ${skin}` });
+          return;
+        }
+        if (skin !== 'default' && !rewards.skins.includes(skin)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该立绘皮肤奖励' });
+          return;
+        }
+        voicePatch.activeSkin = skin;
+        touchedVoice = true;
+      }
+      if (typeof body?.activeTitle === 'string') {
+        const title = body.activeTitle.trim().slice(0, 24);
+        if (title && !rewards.titles.includes(title)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就称号奖励' });
+          return;
+        }
+        voicePatch.activeTitle = title;
+        touchedVoice = true;
+      }
+      if (typeof body?.preset === 'string') {
+        const pId = body.preset.trim();
+        if (!ALLOWED_PRESETS.has(pId)) {
+          sendJson(res, 400, { ok: false, error: `无效主题配色: ${pId}` });
+          return;
+        }
+        if (ACHIEVEMENT_PRESETS[pId] && !rewards.presets.includes(pId)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就配色奖励' });
+          return;
+        }
+        patch.preset = pId;
+      }
+      if (typeof body?.wallpaperMode === 'string') {
+        const wm = body.wallpaperMode.trim();
+        if (!ALLOWED_WALLPAPER_MODES.has(wm)) {
+          sendJson(res, 400, { ok: false, error: `无效壁纸模式: ${wm}` });
+          return;
+        }
+        if (ACHIEVEMENT_WALLPAPERS[wm] && !rewards.wallpapers.includes(wm)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就壁纸奖励' });
+          return;
+        }
+        patch.wallpaper = { ...(curCfg?.wallpaper || {}), mode: wm };
+      }
+
+      if (touchedVoice) {
+        patch.voice = voicePatch;
+      }
+      const nextCfg = getEnrichedThemeConfig(themeStore.update(patch));
+      broadcastThemeConfig(nextCfg);
+      sendJson(res, 200, { ok: true, config: nextCfg, rewards });
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/theme/egg/unlock') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
@@ -1103,6 +1447,276 @@ export async function createHiveSidecarServer(options = {}) {
       );
       broadcastThemeConfig(next);
       sendJson(res, 200, { ok: true, config: next });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/voice/catalog') {
+      sendJson(res, 200, {
+        ok: true,
+        roles: VOICE_ROLES,
+        lines: VOICE_LINES,
+        keywordRules: VOICE_KEYWORD_RULES,
+        festivalDates: VOICE_FESTIVAL_DATES,
+        voiceStatus: assetPackManager.getVoicePackStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/voice/status') {
+      sendJson(res, 200, {
+        ok: true,
+        ...assetPackManager.getVoicePackStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/voice/claim') {
+      await handleVoiceClaimRequest(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/voice/download') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const st = await assetPackManager.ensureVoicePackDownloaded(Boolean(body?.force));
+      sendJson(res, st.installed ? 200 : 502, {
+        ok: Boolean(st.installed),
+        status: st,
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/skins/status') {
+      sendJson(res, 200, {
+        ok: true,
+        skins: assetPackManager.getSkinsStatus(),
+        activeSkin: themeStore.get()?.voice?.activeSkin || 'default',
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/skins/download') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const skinId = String(body?.skinId || '').trim().toLowerCase();
+      const skinMeta = ACHIEVEMENT_SKINS[skinId];
+      if (!skinMeta || skinId === 'default') {
+        sendJson(res, 400, { ok: false, error: `Invalid skin id: ${skinId}` });
+        return;
+      }
+      const curCfg = themeStore.get();
+      const unlocked = new Set(curCfg?.achievements?.unlocked || []);
+      if (skinMeta.unlockAchievementId && !unlocked.has(skinMeta.unlockAchievementId)) {
+        sendJson(res, 403, { ok: false, error: '尚未解锁该成就立绘皮肤' });
+        return;
+      }
+      const resDl = await assetPackManager.downloadSkinPack(skinId, Boolean(body?.force));
+      sendJson(res, resDl.ok ? 200 : 502, {
+        ok: Boolean(resDl.ok),
+        skin: resDl.skin,
+        skins: assetPackManager.getSkinsStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/achievements') {
+      const cur = getEnrichedThemeConfig();
+      const unlocked = cur?.achievements?.unlocked || [];
+      sendJson(res, 200, {
+        ok: true,
+        catalog: ACHIEVEMENT_CATALOG,
+        presets: ACHIEVEMENT_PRESETS,
+        wallpapers: ACHIEVEMENT_WALLPAPERS,
+        skinsCatalog: ACHIEVEMENT_SKINS,
+        unlocked,
+        stats: cur?.achievements?.stats || {},
+        rewards: collectUnlockedRewards(unlocked),
+        skinsStatus: assetPackManager.getSkinsStatus(),
+        activeSkin: cur?.voice?.activeSkin || 'default',
+        activeTitle: cur?.voice?.activeTitle || '',
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/achievements/event') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const evtType = String(body?.type || '').trim();
+      const curCfg = themeStore.get();
+      const curStats = {
+        ...(curCfg?.achievements?.stats || {}),
+        seenRoles: [...(curCfg?.achievements?.stats?.seenRoles || [])],
+        seenKeywords: [...(curCfg?.achievements?.stats?.seenKeywords || [])],
+      };
+
+      const nowDateObj = body?.nowIso ? new Date(body.nowIso) : new Date();
+      const safeNow = Number.isNaN(nowDateObj.getTime()) ? new Date() : nowDateObj;
+      const todayIso = safeNow.toISOString().slice(0, 10);
+      const localHour = Number.isInteger(body?.hour) ? Number(body.hour) : safeNow.getHours();
+
+      function touchActiveDay() {
+        if (!curStats.lastActiveDate) {
+          curStats.streakDays = 1;
+          curStats.lastActiveDate = todayIso;
+        } else if (curStats.lastActiveDate !== todayIso) {
+          const prevMs = Date.parse(`${curStats.lastActiveDate}T00:00:00Z`);
+          const curMs = Date.parse(`${todayIso}T00:00:00Z`);
+          const diffDays = Math.round((curMs - prevMs) / 86_400_000);
+          curStats.streakDays = diffDays === 1 ? Math.max(1, curStats.streakDays) + 1 : 1;
+          curStats.lastActiveDate = todayIso;
+        } else if (!curStats.streakDays) {
+          curStats.streakDays = 1;
+        }
+        if (localHour === 3) {
+          curStats.hasNightOwl = true;
+        }
+      }
+
+      if (evtType === 'conversation') {
+        curStats.conversations += Math.max(1, Math.round(Number(body?.delta) || 1));
+        touchActiveDay();
+      } else if (evtType === 'active') {
+        touchActiveDay();
+      } else if (evtType === 'role') {
+        const r = String(body?.role || '').trim().toLowerCase();
+        if (/^(neon|hydrogen|carbon|claude|gpt)$/.test(r) && !curStats.seenRoles.includes(r)) {
+          curStats.seenRoles.push(r);
+        }
+        touchActiveDay();
+      } else if (evtType === 'error') {
+        curStats.consecutiveErrors = (Number(curStats.consecutiveErrors) || 0) + 1;
+        curStats.maxConsecutiveErrors = Math.max(
+          Number(curStats.maxConsecutiveErrors) || 0,
+          curStats.consecutiveErrors,
+        );
+      } else if (evtType === 'error-reset') {
+        curStats.consecutiveErrors = 0;
+      } else if (evtType === 'ask') {
+        curStats.hasAskQuestion = true;
+      } else if (evtType === 'swarm') {
+        curStats.hasSwarm = true;
+      } else if (evtType === 'intimacy') {
+        const delta = Math.max(0, Math.round(Number(body?.delta) || 0));
+        const totalHint = Math.max(0, Math.round(Number(body?.total) || 0));
+        curStats.intimacyTotal = Math.max(curStats.intimacyTotal + delta, totalHint);
+      } else if (evtType === 'keyword') {
+        const gk = String(body?.groupKey || '').trim().toLowerCase().slice(0, 24);
+        if (gk && !curStats.seenKeywords.includes(gk)) {
+          curStats.seenKeywords.push(gk);
+        }
+      } else if (evtType !== 'sync') {
+        sendJson(res, 400, { ok: false, error: `Unknown achievement event type: ${evtType}` });
+        return;
+      }
+
+      const { nextUnlocked, newlyUnlocked } = evaluateAchievements(
+        curStats,
+        curCfg?.achievements?.unlocked || [],
+      );
+      const nextCfg = getEnrichedThemeConfig(
+        themeStore.update({
+          achievements: {
+            unlocked: nextUnlocked,
+            stats: curStats,
+          },
+        }),
+      );
+      broadcastThemeConfig(nextCfg);
+      if (newlyUnlocked.length > 0) {
+        broadcastThemeEvent({
+          seq: (themeEvents.seq += 1),
+          type: 'achievement-unlocked',
+          ids: newlyUnlocked,
+          role: nextCfg?.voice?.lastRole || 'neon',
+          ts: Date.now(),
+        });
+      }
+      sendJson(res, 200, {
+        ok: true,
+        newlyUnlocked,
+        unlocked: nextUnlocked,
+        total: ACHIEVEMENT_CATALOG.length,
+        stats: nextCfg.achievements.stats,
+        rewards: collectUnlockedRewards(nextUnlocked),
+        config: nextCfg,
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/achievements/equip') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const curCfg = themeStore.get();
+      const rewards = collectUnlockedRewards(curCfg?.achievements?.unlocked || []);
+      const patch = {};
+      const voicePatch = { ...(curCfg?.voice || {}) };
+      let touchedVoice = false;
+
+      if (typeof body?.activeSkin === 'string') {
+        const skin = body.activeSkin.trim().toLowerCase();
+        if (!ACHIEVEMENT_SKINS[skin]) {
+          sendJson(res, 400, { ok: false, error: `无效皮肤 ID: ${skin}` });
+          return;
+        }
+        if (skin !== 'default' && !rewards.skins.includes(skin)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该立绘皮肤奖励' });
+          return;
+        }
+        voicePatch.activeSkin = skin;
+        touchedVoice = true;
+      }
+      if (typeof body?.activeTitle === 'string') {
+        const title = body.activeTitle.trim().slice(0, 24);
+        if (title && !rewards.titles.includes(title)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就称号奖励' });
+          return;
+        }
+        voicePatch.activeTitle = title;
+        touchedVoice = true;
+      }
+      if (typeof body?.preset === 'string') {
+        const pId = body.preset.trim();
+        if (!ALLOWED_PRESETS.has(pId)) {
+          sendJson(res, 400, { ok: false, error: `无效主题配色: ${pId}` });
+          return;
+        }
+        if (ACHIEVEMENT_PRESETS[pId] && !rewards.presets.includes(pId)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就配色奖励' });
+          return;
+        }
+        patch.preset = pId;
+      }
+      if (typeof body?.wallpaperMode === 'string') {
+        const wm = body.wallpaperMode.trim();
+        if (!ALLOWED_WALLPAPER_MODES.has(wm)) {
+          sendJson(res, 400, { ok: false, error: `无效壁纸模式: ${wm}` });
+          return;
+        }
+        if (ACHIEVEMENT_WALLPAPERS[wm] && !rewards.wallpapers.includes(wm)) {
+          sendJson(res, 403, { ok: false, error: '尚未解锁该成就壁纸奖励' });
+          return;
+        }
+        patch.wallpaper = { ...(curCfg?.wallpaper || {}), mode: wm };
+      }
+
+      if (touchedVoice) {
+        patch.voice = voicePatch;
+      }
+      const nextCfg = getEnrichedThemeConfig(themeStore.update(patch));
+      broadcastThemeConfig(nextCfg);
+      sendJson(res, 200, { ok: true, config: nextCfg, rewards });
       return;
     }
 
@@ -1353,6 +1967,8 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid sidecar token' });
         return;
       }
+      const sseRole = String(urlObj.searchParams.get('role') || 'host').trim();
+      const targetSet = sseRole === 'sidecar' ? sidecarVoiceSseClients : sseClients;
       res.writeHead(200, {
         ...CORS_HEADERS,
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -1360,9 +1976,9 @@ export async function createHiveSidecarServer(options = {}) {
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
-      sseClients.add(res);
-      res.write(`event: hello\ndata: ${JSON.stringify({ ok: true, origin, seq: themeEvents.seq })}\n\n`);
-      const cleanupClient = () => sseClients.delete(res);
+      targetSet.add(res);
+      res.write(`event: hello\ndata: ${JSON.stringify({ ok: true, origin, seq: themeEvents.seq, role: sseRole })}\n\n`);
+      const cleanupClient = () => targetSet.delete(res);
       req.on('close', cleanupClient);
       res.on('close', cleanupClient);
       res.on('error', cleanupClient);
@@ -1656,6 +2272,10 @@ export async function createHiveSidecarServer(options = {}) {
         try { client.end(); } catch {}
       }
       sseClients.clear();
+      for (const client of Array.from(sidecarVoiceSseClients)) {
+        try { client.end(); } catch {}
+      }
+      sidecarVoiceSseClients.clear();
       try {
         if (fs.existsSync(runtimeEndpointPath)) {
           const cur = JSON.parse(fs.readFileSync(runtimeEndpointPath, 'utf8'));

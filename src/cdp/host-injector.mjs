@@ -14,6 +14,7 @@ import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
 import { buildHostMemeRuntimeSnippet } from './host-meme-runtime.mjs';
 import { buildHostStartupRuntimeSnippet } from './host-startup-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from './host-theme-runtime.mjs';
+import { buildHostVoiceRuntimeSnippet } from './host-voice-runtime.mjs';
 
 const DEFAULT_DEBUG_PORT = 19222;
 const POLL_INTERVAL_MS = 1600;
@@ -184,6 +185,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const memeSnippet = buildHostMemeRuntimeSnippet();
   const eggsSnippet = buildHostEasterEggsRuntimeSnippet();
   const startupSnippet = buildHostStartupRuntimeSnippet();
+  const voiceSnippet = buildHostVoiceRuntimeSnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -381,6 +383,21 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       #\${DOCK_ID} .gk-phase.is-idle {
         background: #94a3b8;
       }
+      #\${DOCK_ID} .gk-title-chip {
+        padding: calc(1px * var(--gk-dock-badge-scale, 1.15)) calc(6px * var(--gk-dock-badge-scale, 1.15));
+        border-radius: 999px;
+        font-size: calc(9.5px * var(--gk-dock-badge-scale, 1.15)) !important;
+        font-weight: 700;
+        color: #fbbf24;
+        background: rgba(251, 191, 36, 0.14);
+        border: 1px solid rgba(251, 191, 36, 0.36);
+        white-space: nowrap;
+        flex-shrink: 0;
+        display: none;
+      }
+      #\${DOCK_ID} .gk-title-chip.is-visible {
+        display: inline-block;
+      }
       #\${DOCK_ID} .gk-action {
         color: #6d28d9;
         font-size: calc(11.5px * var(--gk-dock-badge-scale, 1.15)) !important;
@@ -565,6 +582,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         <div class="gk-dock-badge-body">
           <div class="gk-top-row">
             <span class="gk-phase">编排模式</span>
+            <span class="gk-title-chip"></span>
             <span class="gk-action">思考中</span>
           </div>
           <div class="gk-sub-row">
@@ -777,6 +795,11 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     return '1024';
   }
 
+  function getHostSkinParam() {
+    const s = String(window.__GEMINEKO_THEME_API__?.getConfig?.()?.voice?.activeSkin || INITIAL_THEME_CONFIG?.voice?.activeSkin || 'default').trim().toLowerCase();
+    return s && s !== 'default' ? '&skin=' + encodeURIComponent(s) : '';
+  }
+
   function bindImgFallback(imgEl, role) {
     if (!imgEl || imgEl.dataset.gkErrBound === '1') return;
     imgEl.dataset.gkErrBound = '1';
@@ -784,7 +807,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (imgEl.dataset.gkFallback === '1') return;
       imgEl.dataset.gkFallback = '1';
       const safeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
-      imgEl.src = \`\${SERVER}/gemineko-sprites/\${safeRole}-thinking.png?q=\${getHostSpriteQuality()}&v=0.8.0\`;
+      imgEl.src = \`\${SERVER}/gemineko-sprites/\${safeRole}-thinking.png?q=\${getHostSpriteQuality()}\${getHostSkinParam()}&v=0.9.0\`;
     });
   }
 
@@ -792,7 +815,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     const role = latestState.role || 'neon';
     const act = latestState.action || (latestState.active ? 'thinking' : 'idle');
     const spriteName = sanitizeSpriteFile(latestState.spriteFile, role, act);
-    return \`\${SERVER}/gemineko-sprites/\${spriteName}?q=\${getHostSpriteQuality()}&v=0.8.0\`;
+    return \`\${SERVER}/gemineko-sprites/\${spriteName}?q=\${getHostSpriteQuality()}\${getHostSkinParam()}&v=0.9.0\`;
   }
 
   const formatDockModelDisplay = ${formatDockModelDisplay.toString()};
@@ -826,6 +849,15 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     const nextActText = latestState.actionLabel || '思考中';
     if (!spinoActive && actionEl.textContent !== nextActText) actionEl.textContent = nextActText;
+
+    const titleEl = dock.querySelector('.gk-title-chip');
+    if (titleEl) {
+      const titleTxt = String(window.__GEMINEKO_THEME_API__?.getConfig?.()?.voice?.activeTitle || INITIAL_THEME_CONFIG?.voice?.activeTitle || '').trim();
+      titleEl.classList.toggle('is-visible', Boolean(titleTxt));
+      if (titleEl.textContent !== (titleTxt ? '👑 ' + titleTxt : '')) {
+        titleEl.textContent = titleTxt ? '👑 ' + titleTxt : '';
+      }
+    }
 
     const fullModel = String(latestState.model || 'gemini-4-neon').replace(/-preview$/i, '');
     const isEnglish = window.__GEMINEKO_I18N_API__?.resolveEffectiveStyle?.() === 'off';
@@ -1075,6 +1107,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
           renderDockState();
           syncActiveStatusSprite();
           themeSuite?.onActivityUpdate?.(latestState);
+          voiceEngine?.onActivity?.(latestState);
         }
       }
     } catch {}
@@ -1106,6 +1139,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   ${themeSnippet}
   ${eggsSnippet}
   ${startupSnippet}
+  ${voiceSnippet}
 
   const i18nEngine = initHostI18nEngine(INITIAL_THEME_CONFIG);
   const memeEngine = initHostMemeEngine({
@@ -1115,6 +1149,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   });
   let eggEngine = null;
   let startupEngine = null;
+  let voiceEngine = null;
   const themeSuite = initHostThemeSuite({
     server: SERVER,
     token: SIDE_TOKEN,
@@ -1126,6 +1161,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       memeEngine?.applyConfig?.(nextCfg);
       eggEngine?.applyConfig?.(nextCfg);
       startupEngine?.applyConfig?.(nextCfg);
+      voiceEngine?.updateConfig?.(nextCfg);
       renderDockState();
       syncActiveStatusSprite();
       syncDockPosition();
@@ -1134,6 +1170,12 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     onLongTaskFinished: () => memeEngine?.triggerFinishSticker?.(),
     openMemePicker: (anchorEl) => memeEngine?.toggleMemePicker?.(anchorEl),
     replayStartup: () => startupEngine?.replay?.({ manual: true }),
+  });
+  voiceEngine = initHostVoiceRuntime({
+    server: SERVER,
+    sideToken: SIDE_TOKEN,
+    initialConfig: INITIAL_THEME_CONFIG,
+    showBubble: themeSuite?.showSpeechBubble,
   });
   startupEngine = initHostStartupEngine({
     server: SERVER,
@@ -1181,6 +1223,12 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       });
       hostEventSource.addEventListener('startup-replay', () => {
         try { startupEngine?.replay?.({ manual: true }); } catch {}
+      });
+      hostEventSource.addEventListener('voice-claim', (ev) => {
+        try {
+          const data = JSON.parse(String(ev.data || 'null'));
+          window.__geminekoVoice?.onRemoteVoiceClaim?.(data?.clientId || '');
+        } catch {}
       });
     } catch {
       hostEventSource = null;
@@ -1245,6 +1293,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     memeEngine?.unmount?.();
     eggEngine?.unmount?.();
     startupEngine?.unmount?.();
+    voiceEngine?.unmount?.();
     themeSuite?.unmount?.();
     cleanupLegacyNodes();
     const dock = document.getElementById(DOCK_ID);

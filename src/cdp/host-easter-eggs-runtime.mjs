@@ -625,8 +625,13 @@ export function buildHostEasterEggsRuntimeSnippet() {
         return;
       }
       try {
+        for (const oldAudio of Array.from(activeAudios)) {
+          try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
+          activeAudios.delete(oldAudio);
+        }
         const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=0.8.2-weak1\`);
         audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
+        window.__geminekoVoice?.registerExternalAudio?.(audio);
         activeAudios.add(audio);
         const cleanup = () => {
           activeAudios.delete(audio);
@@ -645,6 +650,23 @@ export function buildHostEasterEggsRuntimeSnippet() {
         }
       } catch {
         if (fallbackSfx) playEggSfx(fallbackSfx, fallbackStep);
+      }
+    }
+
+    /** 优先走 v0.9 当前活跃角色配音+字幕气泡；不可用时平滑回退原版单角色配音/物理音效 */
+    function playRoleEggVoice(eggId, legacyFile, opts = {}) {
+      const voiceApi = window.__geminekoVoice;
+      if (voiceApi && typeof voiceApi.playEgg === 'function') {
+        const res = voiceApi.playEgg(eggId);
+        if (res) {
+          if (opts.alsoSfx && isSoundOn()) playEggSfx(opts.alsoSfx, opts.fallbackStep || 0);
+          return;
+        }
+      }
+      if (legacyFile) {
+        playEggAudio(legacyFile, opts);
+      } else if (opts.fallbackSfx) {
+        playEggSfx(opts.fallbackSfx, opts.fallbackStep || 0);
       }
     }
 
@@ -788,7 +810,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         }, idx * 140);
       });
 
-      playEggAudio('egg-spinosaurus-hiss.mp3', { volume: 0.92, fallbackSfx: 'hiss' });
+      playRoleEggVoice('dock-spinosaurus', 'egg-spinosaurus-hiss.mp3', { volume: 0.92, fallbackSfx: 'hiss', alsoSfx: 'hiss' });
       unlockEgg('dock-spinosaurus');
     }
 
@@ -924,7 +946,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
       const sy = sr ? sr.top : window.innerHeight * 0.55;
       spawnFloatingMsg(sx, sy, '🎵 曼波~ 哈基米曼波~ 阿西嘎！（全员合唱模式开启）', 'hydrogen');
       ctx.spawnStardust?.(sx, sy, 22, 'confetti', 'hydrogen');
-      playEggAudio('egg-mambo-choir.mp3', { volume: 0.88, fallbackSfx: 'mambo-choir' });
+      playRoleEggVoice('stage-mambo-choir', 'egg-mambo-choir.mp3', { volume: 0.88, fallbackSfx: 'mambo-choir' });
       unlockEgg('stage-mambo-choir');
     }
 
@@ -989,7 +1011,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         setManagedTimeout(() => { if (card.isConnected) card.remove(); }, 3400);
         spawnFloatingMsg(window.innerWidth - 130, window.innerHeight - 235, '阁下也是来挑战博古架的？哈气预警！😾', 'claude');
       }
-      playEggAudio('egg-maodie-boss.mp3', { volume: 0.9, fallbackSfx: 'maodie' });
+      playRoleEggVoice('watermark-maodie', 'egg-maodie-boss.mp3', { volume: 0.9, fallbackSfx: 'maodie' });
       unlockEgg('watermark-maodie');
     }
 
@@ -1015,7 +1037,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         }, i * 70);
       }
       spawnFloatingMsg(fr.left, fr.top, '别拽啦！哈基米已经流成一滩液体猫了喵💧', 'neon');
-      playEggAudio('egg-liquid-cat.mp3', { volume: 0.88, fallbackSfx: 'boing' });
+      playRoleEggVoice('outline-liquid-cat', 'egg-liquid-cat.mp3', { volume: 0.88, fallbackSfx: 'boing' });
       unlockEgg('outline-liquid-cat');
     }
 
@@ -1047,7 +1069,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
             clearManagedInterval(iv);
             const br = bubble.getBoundingClientRect();
             spawnFloatingMsg(br.left + br.width / 2, br.top, \`🐾 哈基米抓阄就选「\${letters[finalIdx]}」啦！（仅供参考不代点）\`, 'carbon');
-            playEggAudio('egg-claw-lottery.mp3', { volume: 0.88, fallbackSfx: 'lottery-win' });
+            playRoleEggVoice('ask-claw-lottery', 'egg-claw-lottery.mp3', { volume: 0.88, fallbackSfx: 'lottery-win' });
             setManagedTimeout(() => optEls.forEach((n) => n.classList.remove('gk-egg-lottery-pick')), 3500);
           }
         }, 95);
@@ -1075,7 +1097,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         } else {
           clearManagedInterval(iv2);
           spin.textContent = \`🐾 猫爪拍板锁定：「\${pick}」号选项（绝不代点提交）\`;
-          playEggAudio('egg-claw-lottery.mp3', { volume: 0.88, fallbackSfx: 'lottery-win' });
+          playRoleEggVoice('ask-claw-lottery', 'egg-claw-lottery.mp3', { volume: 0.88, fallbackSfx: 'lottery-win' });
         }
       }, 95);
       demo.addEventListener('click', () => demo.remove());
@@ -1101,7 +1123,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
           if (foldBtn) targetBar.insertBefore(badge, foldBtn);
           else targetBar.appendChild(badge);
         }, 550);
-        playEggSfx('stamp');
+        playRoleEggVoice('code-knead-stamp', '', { fallbackSfx: 'stamp', alsoSfx: 'stamp' });
         unlockEgg('code-knead-stamp');
         return;
       }
@@ -1115,7 +1137,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
       document.body?.appendChild(demo);
       demo.addEventListener('click', () => demo.remove());
       setManagedTimeout(() => { if (demo.isConnected) demo.remove(); }, 3000);
-      playEggSfx('stamp');
+      playRoleEggVoice('code-knead-stamp', '', { fallbackSfx: 'stamp', alsoSfx: 'stamp' });
       unlockEgg('code-knead-stamp');
     }
 
@@ -1150,7 +1172,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         if (eq.isConnected) eq.remove();
       }, 3600);
 
-      playEggSfx('rave');
+      playRoleEggVoice('minibar-cyber-rave', '', { fallbackSfx: 'rave', alsoSfx: 'rave' });
       unlockEgg('minibar-cyber-rave');
     }
 
@@ -1178,7 +1200,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
       document.body?.appendChild(card);
       setManagedTimeout(() => { if (card.isConnected) card.remove(); }, 5200);
 
-      playEggSfx('bamboo');
+      playRoleEggVoice('ctx-dingdong-box', '', { fallbackSfx: 'bamboo', alsoSfx: 'bamboo' });
       unlockEgg('ctx-dingdong-box');
     }
 
@@ -1207,7 +1229,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
               playEggSfx('inflate', step);
             } else {
               if (em) em.style.transform = 'scale(1)';
-              playEggAudio('egg-chubby-pop.mp3', { volume: 0.9, fallbackSfx: 'pop' });
+              playRoleEggVoice('meme-chubby-pop', 'egg-chubby-pop.mp3', { volume: 0.9, fallbackSfx: 'pop' });
               spawnFishExplosion(window.innerWidth / 2, 160);
               spawnFloatingMsg(window.innerWidth / 2, 120, '💥 啵！胖宝宝充气爆出一地小鱼干啦🐟', 'claude');
               setManagedTimeout(() => demo.remove(), 1100);
@@ -1239,7 +1261,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
         el.style.transform = '';
         spawnFishExplosion(cx, cy);
         spawnFloatingMsg(cx, cy, '💥 啵！胖宝宝充气爆出一地小鱼干啦🐟', 'claude');
-        playEggAudio('egg-chubby-pop.mp3', { volume: 0.9, fallbackSfx: 'pop' });
+        playRoleEggVoice('meme-chubby-pop', 'egg-chubby-pop.mp3', { volume: 0.9, fallbackSfx: 'pop' });
         unlockEgg('meme-chubby-pop');
       }
     }

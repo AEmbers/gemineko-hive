@@ -733,15 +733,19 @@ export function buildHostStartupRuntimeSnippet() {
         // 确认用户真实观看到演出（>= 420ms）后才锁定 sessionStorage，防止半路重载砍断导致永久失播
         addTimer(() => markSessionPlayed(run), 420);
 
-        const masterSound = cfg?.easterEggs?.soundEnabled !== false;
+        const masterSound = cfg?.easterEggs?.soundEnabled !== false && cfg?.voice?.enabled !== false;
         const playChime = masterSound && cfg?.startup?.soundEnabled !== false;
-        const playVoice = masterSound && cfg?.startup?.voiceEnabled !== false;
+        const playVoice = masterSound && cfg?.startup?.voiceEnabled !== false && cfg?.voice?.startup !== false;
+        const rawVol = Number.isFinite(Number(cfg?.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : 0.85;
+        const curHr = new Date().getHours();
+        const nightMul = (curHr >= 23 || curHr < 5) ? 0.45 : 1;
+        const lastRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(cfg?.voice?.lastRole) ? cfg.voice.lastRole : 'neon';
 
         if (playChime && ctx?.server) {
           addTimer(() => {
             try {
               const a = new Audio(\`\${ctx.server}/gemineko-audio/startup-chime.mp3\`);
-              a.volume = 0.72;
+              a.volume = Math.max(0.05, Math.min(1, 0.72 * rawVol * nightMul));
               run.chimeAudio = a;
               a.play().catch(() => {
                 run.synthCtx = playSynthStartupChime();
@@ -755,9 +759,13 @@ export function buildHostStartupRuntimeSnippet() {
         if (playVoice && ctx?.server) {
           addTimer(() => {
             try {
-              const v = new Audio(\`\${ctx.server}/gemineko-audio/startup-welcome.mp3\`);
-              v.volume = 0.9;
+              const voiceSrc = lastRole === 'neon'
+                ? \`\${ctx.server}/gemineko-audio/startup-welcome.mp3\`
+                : \`\${ctx.server}/gemineko-audio/voices/\${lastRole}/startup-welcome.mp3?v=0.9\`;
+              const v = new Audio(voiceSrc);
+              v.volume = Math.max(0.05, Math.min(1, rawVol * nightMul));
               run.voiceAudio = v;
+              window.__geminekoVoice?.registerExternalAudio?.(v);
               v.play().catch(() => {});
             } catch {}
           }, Math.max(460, tTitles - 40));

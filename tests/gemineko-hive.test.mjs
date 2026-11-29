@@ -41,6 +41,14 @@ import {
   restoreStartupAsarPatch,
 } from '../src/startup-asar-patcher.mjs';
 import { BRAND_META } from '../src/meta/brand.mjs';
+import {
+  buildHostVoiceRuntimeSnippet,
+  createVoiceScheduler,
+  isLateNightHour,
+  matchKeywordRule,
+} from '../src/cdp/host-voice-runtime.mjs';
+import { ACHIEVEMENT_CATALOG, evaluateAchievements } from '../src/theme/achievement-catalog.mjs';
+import { VOICE_KEYWORD_RULES, VOICE_LINES } from '../src/theme/voice-catalog.mjs';
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
@@ -508,6 +516,12 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
     'cream-paper',
     'starry-nest',
     'carbon-obsidian',
+    'neon-cream',
+    'star-twilight',
+    'amber-stage',
+    'berry-milk',
+    'red-alert',
+    'cyber-cyan',
   ]);
   assert.deepEqual(Object.keys(ROLE_PALETTES), ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
 
@@ -1011,7 +1025,7 @@ test('Sidecar 社区商店接口、GitHub Star 与版本更新推送缓存闭环
       return {
         ok: true,
         status: 200,
-        json: async () => ({ tag_name: 'v0.9.0', body: 'Open Theme Store 0.9.0', html_url: 'https://github.com/AEmbers/gemineko-hive/releases/tag/v0.9.0' }),
+        json: async () => ({ tag_name: 'v99.0.0', body: 'Open Theme Store 99.0.0', html_url: 'https://github.com/AEmbers/gemineko-hive/releases/tag/v99.0.0' }),
       };
     }
     if (String(url).includes('/repos/AEmbers/gemineko-hive')) {
@@ -1045,7 +1059,7 @@ test('Sidecar 社区商店接口、GitHub Star 与版本更新推送缓存闭环
     const gh1 = await srv.inject({ url: '/api/github/status' });
     assert.equal(gh1.statusCode, 200);
     assert.equal(gh1.json().stars, 88);
-    assert.equal(gh1.json().latestVersion, '0.9.0');
+    assert.equal(gh1.json().latestVersion, '99.0.0');
     assert.equal(gh1.json().hasUpdate, true);
     assert.equal(gh1.json().source, 'github-live');
     const callsAfterFirst = fetchCount;
@@ -2141,4 +2155,255 @@ test('Antigravity 2.36.0 流式 <span> 拆分猫娘表情解析、React 安全�
   const injectorSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'cdp', 'host-injector.mjs'), 'utf8');
   assert.match(injectorSrc, /collapseBtn\.textContent !== nextGlyph/);
   assert.match(injectorSrc, /SELF_MUTATION_SEL/);
+});
+
+test('v0.9 5 角色语音调度、90s 节流、10 分钟关键词冷却与四态门禁回归', () => {
+  // 1. 校验 395 条剧本单一真相源完整性（78×5 + 5 合唱分句 = 395，Neon 沿用 8 条）
+  const entries = Object.values(VOICE_LINES);
+  assert.equal(entries.length, 83);
+  let variantCount = 0;
+  let keptCount = 0;
+  for (const e of entries) {
+    for (const r of Object.values(e.roles || {})) {
+      variantCount += 1;
+      if (r.existingFile) keptCount += 1;
+    }
+  }
+  assert.equal(variantCount, 395);
+  assert.equal(keptCount, 8);
+
+  // 2. 运行时片段语法校验与单声道排队互斥断言（无硬编码 1700/1800ms 叠音定时器）
+  const voiceSnippet = buildHostVoiceRuntimeSnippet();
+  assert.doesNotThrow(() => new Function('ctx', `${voiceSnippet}\nreturn initHostVoiceRuntime;`));
+  assert.ok(voiceSnippet.includes('onRemoteVoiceClaim') && voiceSnippet.includes("addEventListener('ended'") && !voiceSnippet.includes(', 1700);'));
+  const sidecarRuntimeSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'theme', 'gemineko-runtime.js'), 'utf8');
+  assert.ok(sidecarRuntimeSrc.includes('claimSidecarVoice') && !sidecarRuntimeSrc.includes(', 1800);'));
+
+  // 3. 90 秒全局被动节流 + Swarm 可见性 + 吐槽/回嘴合算 1 条
+  let fakeNow = 1_000_000;
+  let swarmVisible = false;
+  const sched = createVoiceScheduler({
+    linesMap: VOICE_LINES,
+    nowFn: () => fakeNow,
+    isSwarmVisibleFn: () => swarmVisible,
+  });
+
+  const baseCfg = {
+    enabled: true,
+    focusMode: false,
+    easterEggs: { soundEnabled: true, unlocked: [] },
+    voice: { enabled: true, easterEggs: true, events: true, timeAndAchievements: true, swarm: true, startup: true, volume: 0.8 },
+  };
+  const dayDate = new Date(2026, 10, 28, 14, 0, 0);
+
+  // Swarm 不可见时静默拦截
+  const swarmHidden = sched.evaluate({ cfg: baseCfg, triggerKind: 'swarm', role: 'claude', voiceId: 'swarm-reject-critic', nowMs: fakeNow, nowDate: dayDate });
+  assert.equal(swarmHidden.allow, false);
+  assert.equal(swarmHidden.reason, 'swarm-hidden');
+
+  swarmVisible = true;
+  const critic = sched.evaluate({ cfg: baseCfg, triggerKind: 'swarm', role: 'claude', voiceId: 'swarm-reject-critic', nowMs: fakeNow, nowDate: dayDate });
+  assert.equal(critic.allow, true);
+  assert.equal(critic.playAudio, true);
+
+  // 被打回者回嘴（bypassCooldown=true 合算同一条冷静期），但随后 30s 内新事件会被 90s 节流拦截
+  const reply = sched.evaluate({ cfg: baseCfg, triggerKind: 'swarm', role: 'hydrogen', voiceId: 'swarm-reject-reply', bypassCooldown: true, nowMs: fakeNow + 1800, nowDate: dayDate });
+  assert.equal(reply.allow, true);
+
+  const blockedEvent = sched.evaluate({ cfg: baseCfg, triggerKind: 'event', role: 'neon', voiceId: 'tool-error-1', nowMs: fakeNow + 30_000, nowDate: dayDate });
+  assert.equal(blockedEvent.allow, false);
+  assert.equal(blockedEvent.reason, 'global-cooldown');
+
+  // 90 秒后恢复放行，且英文界面返回英文气泡字幕、深夜降低音量
+  const nightDate = new Date(2026, 10, 28, 23, 30, 0);
+  assert.equal(isLateNightHour(nightDate), true);
+  const okAfter90s = sched.evaluate({ cfg: baseCfg, triggerKind: 'event', role: 'claude', voiceId: 'tool-error-1', isEnglish: true, nowMs: fakeNow + 91_000, nowDate: nightDate });
+  assert.equal(okAfter90s.allow, true);
+  assert.equal(okAfter90s.volume, 0.36); // 0.8 * 0.45
+  assert.equal(okAfter90s.subtitle, VOICE_LINES['tool-error-1'].roles.claude.en);
+
+  // 4. 关键词 10 分钟同词冷却 & 匹配规则
+  const kwRule = matchKeywordRule('摸摸小猫头辛苦啦', VOICE_KEYWORD_RULES);
+  assert.ok(kwRule);
+  const kw1 = sched.evaluate({ cfg: baseCfg, triggerKind: 'keyword', role: 'carbon', voiceId: kwRule.id, groupKey: kwRule.groupKey, nowMs: fakeNow + 95_000, nowDate: dayDate });
+  assert.equal(kw1.allow, true);
+  const kw2 = sched.evaluate({ cfg: baseCfg, triggerKind: 'keyword', role: 'carbon', voiceId: kwRule.id, groupKey: kwRule.groupKey, nowMs: fakeNow + 95_000 + 300_000, nowDate: dayDate });
+  assert.equal(kw2.reason, 'keyword-cooldown');
+  const kw3 = sched.evaluate({ cfg: baseCfg, triggerKind: 'keyword', role: 'carbon', voiceId: kwRule.id, groupKey: kwRule.groupKey, nowMs: fakeNow + 95_000 + 601_000, nowDate: dayDate });
+  assert.equal(kw3.allow, true);
+
+  // 5. 静音仍出字幕 & 专注模式全静默
+  const mutedCfg = { ...baseCfg, voice: { ...baseCfg.voice, events: false } };
+  const mutedEvt = sched.evaluate({ cfg: mutedCfg, triggerKind: 'event', role: 'gpt', voiceId: 'task-done-1', nowMs: fakeNow + 800_000, nowDate: dayDate });
+  assert.equal(mutedEvt.allow, true);
+  assert.equal(mutedEvt.playAudio, false);
+  assert.equal(mutedEvt.showSubtitle, true);
+
+  const focusCfg = { ...baseCfg, focusMode: true };
+  const focusEvt = sched.evaluate({ cfg: focusCfg, triggerKind: 'easterEgg', role: 'neon', voiceId: 'dock-spinosaurus', nowMs: fakeNow + 805_000, nowDate: dayDate });
+  assert.equal(focusEvt.allow, false);
+  assert.equal(focusEvt.showSubtitle, false);
+});
+
+test('v0.9 Sidecar 语音包 Neon 兜底、路径安全、17 成就持久化与 12 彩蛋独立性回归', async () => {
+  const { outPath: bundlePath, bytes: bundleBytes } = buildGeminekoBundle();
+  assert.ok(bundleBytes < 420_000, `dist/gemineko-hive.js 体积超限: ${bundleBytes}`);
+
+  const sb = createFakeSwarmSandbox();
+  const fakeAudioDir = path.join(sb.root, 'repo-audio');
+  const fakeNeonVoicesDir = path.join(fakeAudioDir, 'voices', 'neon');
+  const fakeVoicePackDir = path.join(sb.root, 'user-voice-pack');
+  const fakeSkinsDir = path.join(sb.root, 'user-skins');
+  fs.mkdirSync(fakeNeonVoicesDir, { recursive: true });
+  fs.writeFileSync(path.join(fakeAudioDir, 'startup-welcome.mp3'), Buffer.from('NEON-LEGACY-WELCOME'));
+  fs.writeFileSync(path.join(fakeNeonVoicesDir, 'switch-in-1.mp3'), Buffer.from('NEON-SWITCH-IN-1'));
+
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    bundlePath,
+    swarmDir: sb.swarmDir,
+    appDataDirs: [sb.appDataDir],
+    audioSourceDir: fakeAudioDir,
+    voicePackDir: fakeVoicePackDir,
+    skinsDir: fakeSkinsDir,
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    runtimeEndpointPath: path.join(sb.root, 'runtime-endpoint.json'),
+    autoHealNativePatch: false,
+    sideToken: 'test-v09-tok',
+    enableCdp: false,
+    disableNetwork: true,
+    releaseBaseUrl: 'https://example.invalid/v0.9.0',
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => Buffer.alloc(128, 7).buffer,
+    }),
+    extractZipFn: async (_zip, dest) => {
+      fs.mkdirSync(path.join(dest, 'claude'), { recursive: true });
+      fs.writeFileSync(path.join(dest, 'manifest.json'), JSON.stringify({ version: '0.9.0' }));
+      fs.writeFileSync(path.join(dest, 'claude', 'switch-in-1.mp3'), Buffer.from('CLAUDE-SWITCH-IN-1'));
+    },
+  });
+
+  try {
+    // 1. 路径穿越拦截
+    const badVoicePath = await srv.inject({ url: '/gemineko-audio/voices/claude/..%2Fsecret.mp3' });
+    assert.equal(badVoicePath.statusCode, 400);
+
+    // 2. 语音包未安装前，请求 claude 音频透明回退 Neon 原声并带 Fallback 响应头
+    const fbRes = await srv.inject({ url: '/gemineko-audio/voices/claude/switch-in-1.mp3' });
+    assert.equal(fbRes.statusCode, 200);
+    assert.equal(fbRes.headers['x-gemineko-voice-fallback'], 'neon');
+    assert.equal(fbRes.text, 'NEON-SWITCH-IN-1');
+
+    // 3. 触发语音包下载后，claude 请求直接命中 claude 独立音轨且不再触发 Neon fallback
+    const dlRes = await srv.inject({
+      method: 'POST',
+      url: '/api/voice/download',
+      headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(dlRes.statusCode, 200);
+    assert.equal(dlRes.json().status.state, 'ready');
+
+    const claudeRes = await srv.inject({ url: '/gemineko-audio/voices/claude/switch-in-1.mp3' });
+    assert.equal(claudeRes.statusCode, 200);
+    assert.equal(claudeRes.headers['x-gemineko-voice-fallback'], undefined);
+    assert.equal(claudeRes.text, 'CLAUDE-SWITCH-IN-1');
+
+    // 4. 未解锁奖励禁止穿戴 (403)
+    const equipFail = await srv.inject({
+      method: 'POST',
+      url: '/api/achievements/equip',
+      headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activeSkin: 'crown' }),
+    });
+    assert.equal(equipFail.statusCode, 403);
+
+    // 5. 成就事件计数持久化（不改变 12 公开彩蛋收集状态）
+    const postEvt = (payload) => srv.inject({
+      method: 'POST',
+      url: '/api/achievements/event',
+      headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const convRes = (await postEvt({ type: 'conversation', delta: 1, hour: 3 })).json();
+    assert.ok(convRes.unlocked.includes('ach-conv-1'));
+    assert.ok(convRes.unlocked.includes('ach-night-owl'));
+
+    const intRes = (await postEvt({ type: 'intimacy', delta: 55 })).json();
+    assert.ok(intRes.unlocked.includes('ach-intimacy-1'));
+    assert.ok(intRes.unlocked.includes('ach-intimacy-2'));
+
+    // 解锁后允许佩戴称号，且公开彩蛋计数依然独立为 0/12
+    const equipOk = await srv.inject({
+      method: 'POST',
+      url: '/api/achievements/equip',
+      headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ activeTitle: '星巢萌新' }),
+    });
+    assert.equal(equipOk.statusCode, 200);
+    assert.equal(equipOk.json().config.voice.activeTitle, '星巢萌新');
+    assert.equal(equipOk.json().config.easterEggs.unlocked.length, 0);
+    assert.equal(PUBLIC_EASTER_EGG_IDS.size, 12);
+    assert.equal(ACHIEVEMENT_CATALOG.length, 17);
+
+    // 6. 验证全成就纯函数达成全部 16 项自动解锁 ach-platinum
+    const fullAch = evaluateAchievements({
+      conversations: 1000,
+      streakDays: 30,
+      seenRoles: ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'],
+      seenKeywords: ['hachimi', 'greeting', 'thanks', 'headpat', 'scold', 'love', 'cheer'],
+      maxConsecutiveErrors: 10,
+      intimacyTotal: 500,
+      hasSwarm: true,
+      hasAskQuestion: true,
+      hasNightOwl: true,
+    });
+    assert.equal(fullAch.nextUnlocked.length, 17);
+    assert.ok(fullAch.nextUnlocked.includes('ach-platinum'));
+
+    // 7. 跨端抢麦接口 /api/voice/claim 与 ?role=sidecar SSE 分流回归（不污染 nativeClientCount）
+    const claimRes = await srv.inject({
+      method: 'POST',
+      url: '/api/voice/claim',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId: 'sidecar-test-1' }),
+    });
+    assert.equal(claimRes.statusCode, 200);
+    assert.equal(claimRes.json().ok, true);
+    assert.equal(claimRes.json().clientId, 'sidecar-test-1');
+  } finally {
+    await srv.close();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+});
+
+test('左侧原生对话轮次导航栏恢复防误伤、4 档样式配置归一化与工坊接入回归', () => {
+  // 1. 配置归一化：合法值保留，非法值回退 prism-capsule
+  assert.equal(sanitizeHostThemeConfig({}).navigatorStyle, 'prism-capsule');
+  for (const st of ['prism-capsule', 'star-motif', 'subtle-tint', 'native']) {
+    assert.equal(sanitizeHostThemeConfig({ navigatorStyle: st }).navigatorStyle, st);
+  }
+  assert.equal(sanitizeHostThemeConfig({ navigatorStyle: 'invalid-style' }).navigatorStyle, 'prism-capsule');
+  assert.equal(sanitizeHostThemeConfig({ workbench: { pawOutline: true } }).workbench.pawOutline, true);
+
+  // 2. 宿主运行时防误伤保护与 3 套样式注入校验
+  const runtimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  assert.match(runtimeSrc, /\[data-testid="conversation-view"\]\s*>\s*:not\(#\\\$\{AURORA_HOST_ID\}\):not\(#\\\$\{WATERMARK_ID\}\):not\(\.absolute\):not\(\.fixed\)/);
+  assert.match(runtimeSrc, /\.agy-home\s*>\s*:not\(#\\\$\{AURORA_HOST_ID\}\):not\(#\\\$\{WATERMARK_ID\}\):not\(\.absolute\):not\(\.fixed\)/);
+  assert.match(runtimeSrc, /data-gk-nav/);
+  assert.match(runtimeSrc, /\[data-gk-nav="prism-capsule"\]/);
+  assert.match(runtimeSrc, /\[data-gk-nav="star-motif"\]/);
+  assert.match(runtimeSrc, /\[data-gk-nav="subtle-tint"\]/);
+  assert.match(runtimeSrc, /\[data-testid="conversation-navigator-card"\]/);
+  assert.doesNotMatch(runtimeSrc, /\[data-testid="conversation-navigator"\]\s*\{[^}]*display:\s*none/);
+
+  // 3. 主题工坊下拉框接入校验
+  const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+  assert.match(workshopSrc, /data-ws-field="navigatorStyle"/);
+  for (const val of ['prism-capsule', 'star-motif', 'subtle-tint', 'native']) {
+    assert.match(workshopSrc, new RegExp(`value="${val}"`));
+  }
 });

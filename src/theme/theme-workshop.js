@@ -36,6 +36,8 @@ export function createThemeWorkshopController(deps) {
     alchemy: null,
     hostAsar: null,
     hostAsarCmdHint: '',
+    achievementsData: null,
+    voiceStatus: null,
   };
 
   const TYPO_STORAGE_KEY = 'gemineko_typography_v1';
@@ -200,12 +202,14 @@ export function createThemeWorkshopController(deps) {
     state.loading = true;
     try {
       const suffix = forceRefresh ? '?refresh=1' : '';
-      const [cfgRes, regRes, ghRes, hostAsarRes, startupAsarRes] = await Promise.all([
+      const [cfgRes, regRes, ghRes, hostAsarRes, startupAsarRes, achRes, voiceRes] = await Promise.all([
         deps.hostApi('/api/theme/config'),
         deps.hostApi(`/api/store/registry${suffix}`),
         deps.hostApi(`/api/github/status${suffix}`),
         deps.hostApi('/api/host-asar/status').catch(() => null),
         deps.hostApi('/api/startup-asar/status').catch(() => null),
+        deps.hostApi('/api/achievements').catch(() => null),
+        deps.hostApi('/api/voice/status').catch(() => null),
       ]);
       if (cfgRes?.ok) {
         state.config = withLocalTypo(cfgRes.config);
@@ -215,6 +219,8 @@ export function createThemeWorkshopController(deps) {
         if (cfgRes.brand) state.brand = cfgRes.brand;
         notifyHostTheme(state.config, cfgRes.hostScheme);
       }
+      if (achRes?.ok) state.achievementsData = achRes;
+      if (voiceRes?.ok) state.voiceStatus = voiceRes;
       if (regRes?.ok) {
         state.registry = Array.isArray(regRes.registry) ? regRes.registry : [];
         state.registrySource = regRes.source || 'bundled';
@@ -562,7 +568,7 @@ export function createThemeWorkshopController(deps) {
     const starTxt = Number.isFinite(Number(gh.stars)) ? `⭐ ${gh.stars} Star` : '⭐ 点 Star 支持';
     const verTxt = gh.hasUpdate
       ? `🚀 发现新版 v${escWorkshopHtml(gh.latestVersion)}（当前 v${escWorkshopHtml(gh.currentVersion)}）`
-      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.8.6'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
+      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.0'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
     const cardsHtml = state.registry.map((t) => {
       const isActive = activePackId === t.id;
@@ -651,6 +657,7 @@ export function createThemeWorkshopController(deps) {
   }
 
   function renderWorkshopTabHtml(c) {
+    const achUnlockedSet = new Set(Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked : (state.achievementsData?.unlocked || []));
     const presetItems = [
       { id: 'auto', name: '跟随宿主', swatches: ['#FFFFFF', '#0B0D14', '#8B5CF6', '#EC4899'], badge: '自动日夜' },
       ...Object.values(state.presets || {}),
@@ -668,13 +675,14 @@ export function createThemeWorkshopController(deps) {
           <div class="gn-ws-presets">
             ${presetItems.map((p) => {
               const sw = p.swatches || ['#fff', '#000', '#8b5cf6', '#ec4899'];
+              const locked = Boolean(p.unlockAchievementId && !achUnlockedSet.has(p.unlockAchievementId));
               return `
-                <button type="button" class="gn-ws-preset-btn ${c.preset === p.id ? 'is-active' : ''}" data-ws-preset="${p.id}">
+                <button type="button" class="gn-ws-preset-btn ${c.preset === p.id ? 'is-active' : ''} ${locked ? 'is-locked' : ''}" data-ws-preset="${p.id}" ${locked ? 'disabled title="解锁对应成就后开启"' : ''}>
                   <div class="gn-preset-thumb" style="background:linear-gradient(135deg, ${sw[0]} 48%, ${sw[1] || sw[0]} 52%);">
                     <span class="gn-preset-dot" style="background:${sw[2] || '#8b5cf6'};"></span>
                     <span class="gn-preset-dot" style="background:${sw[3] || '#ec4899'};"></span>
                   </div>
-                  <div class="gn-ws-preset-name">${p.name}</div>
+                  <div class="gn-ws-preset-name">${locked ? '🔒 ' : ''}${p.name}</div>
                   <div class="gn-ws-preset-badge">${p.badge || ''}</div>
                 </button>
               `;
@@ -714,6 +722,15 @@ export function createThemeWorkshopController(deps) {
               <option value="paw-bounce" ${c.spinnerStyle === 'paw-bounce' ? 'selected' : ''}>弹跳发光猫肉垫</option>
               <option value="prism-dots" ${c.spinnerStyle === 'prism-dots' ? 'selected' : ''}>炫彩四色旋转点</option>
               <option value="native" ${c.spinnerStyle === 'native' ? 'selected' : ''}>原版灰点</option>
+            </select>
+          </div>
+          <div class="gn-ws-row">
+            <span>轮次导航</span>
+            <select data-ws-field="navigatorStyle">
+              <option value="prism-capsule" ${(c.navigatorStyle || 'prism-capsule') === 'prism-capsule' ? 'selected' : ''}>星轨胶囊（悬浮玻璃轨）</option>
+              <option value="star-motif" ${c.navigatorStyle === 'star-motif' ? 'selected' : ''}>星芒符号（✦ 发光星标）</option>
+              <option value="subtle-tint" ${c.navigatorStyle === 'subtle-tint' ? 'selected' : ''}>极简微调（原版比例配色）</option>
+              <option value="native" ${c.navigatorStyle === 'native' ? 'selected' : ''}>原版原生</option>
             </select>
           </div>
           <div class="gn-font-box">
@@ -808,6 +825,10 @@ export function createThemeWorkshopController(deps) {
               <option value="off" ${c.wallpaper?.mode === 'off' ? 'selected' : ''}>关闭（零占用）</option>
               <option value="builtin-starry" ${c.wallpaper?.mode === 'builtin-starry' ? 'selected' : ''}>内置星轨猫窝</option>
               <option value="builtin-aurora" ${c.wallpaper?.mode === 'builtin-aurora' ? 'selected' : ''}>内置极光雾幕</option>
+              ${Object.values(state.achievementsData?.wallpapers || {}).map((wp) => {
+                const locked = wp.unlockAchievementId && !achUnlockedSet.has(wp.unlockAchievementId);
+                return `<option value="${escWorkshopHtml(wp.id)}" ${c.wallpaper?.mode === wp.id ? 'selected' : ''} ${locked ? 'disabled' : ''}>${locked ? '🔒 ' : '🏆 '}${escWorkshopHtml(wp.name)}</option>`;
+              }).join('')}
               <option value="custom" ${c.wallpaper?.mode === 'custom' ? 'selected' : ''}>本机图片 / 视频</option>
             </select>
             <button type="button" class="gn-pill" data-ws-act="pick-wp">📁 选文件</button>
@@ -849,6 +870,144 @@ export function createThemeWorkshopController(deps) {
         ${renderStartupCardHtml(c)}
 
         ${renderEggDexCardHtml(c)}
+
+        ${renderVoiceSettingsCardHtml(c)}
+      </div>
+    `;
+  }
+
+  function renderVoiceSettingsCardHtml(c) {
+    const v = c.voice || {};
+    const vst = state.voiceStatus;
+    let packBadge = '检测语音包状态中…';
+    if (vst) {
+      if (vst.installed || vst.state === 'ready') packBadge = '✅ 5 角色完整中文语音包已就绪';
+      else if (vst.state === 'downloading') packBadge = `⬇️ 后台下载 4 角色语音包中（${vst.progress || 0}% · 暂用 Neon 原音兜底）`;
+      else if (vst.state === 'error') packBadge = `⚠️ 下载失败（${escWorkshopHtml(vst.error || '网络异常')} · 当前 Neon 音色兜底中）`;
+      else packBadge = '⏳ 尚未下载 4 角色拓展语音包（Neon 音色兜底中）';
+    }
+    const volPct = Math.round((Number.isFinite(Number(v.volume)) ? Number(v.volume) : 0.85) * 100);
+    return `
+      <div class="gn-ws-card">
+        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span>🎙️ 8. 5 角色语音与防打扰提醒</span>
+          <button type="button" class="gn-pill" data-ws-act="download-voice-pack">${vst?.installed ? '↻ 校验/重下语音包' : '⬇ 下载 4 角色语音包'}</button>
+        </div>
+        <div class="gn-ws-sub">${packBadge}</div>
+        <div class="gn-ws-switches">
+          ${renderSwitchRow('语音总开关（含彩蛋）', 'data-ws-voice-bool="enabled"', v.enabled !== false && c.easterEggs?.soundEnabled !== false)}
+          ${renderSwitchRow('12 彩蛋语音', 'data-ws-voice-bool="easterEggs"', v.easterEggs !== false)}
+          ${renderSwitchRow('情境事件播报', 'data-ws-voice-bool="events"', v.events !== false)}
+          ${renderSwitchRow('时间节日与成就', 'data-ws-voice-bool="timeAndAchievements"', v.timeAndAchievements !== false)}
+          ${renderSwitchRow('Swarm 成员搭话', 'data-ws-voice-bool="swarm"', v.swarm !== false)}
+          ${renderSwitchRow('开机角色问候', 'data-ws-voice-bool="startup"', v.startup !== false)}
+        </div>
+        <div class="gn-ws-row">
+          <label class="gn-range-label" style="flex:1;">
+            <span>总音量 <strong data-ws-voice-vol-val="1">${volPct}%</strong>（深夜自动降音）</span>
+            <input type="range" min="0" max="100" step="5" value="${volPct}" data-ws-voice-vol="1" />
+          </label>
+        </div>
+        <div class="gn-ws-row">
+          <span>🎂 生日彩蛋日期 (MM-DD)</span>
+          <input type="text" maxlength="5" placeholder="例如 08-18" value="${escWorkshopHtml(v.birthday || '')}" data-ws-voice-birthday="1" style="max-width:110px;" />
+          <span class="gn-ws-sub">全局被动语音频次 ≤ 90s/条，英文界面自动切英文字幕</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAchievementsTabHtml(c) {
+    const achData = state.achievementsData || {};
+    const catalog = Array.isArray(achData.catalog) ? achData.catalog : [];
+    const unlockedSet = new Set(Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked : (achData.unlocked || []));
+    const stats = c.achievements?.stats || achData.stats || {};
+    const rewards = achData.rewards || { skins: ['default'], titles: [], secretLines: [] };
+    const total = catalog.length || 17;
+    const doneCount = catalog.filter((a) => unlockedSet.has(a.id)).length;
+    const pct = Math.min(100, Math.round((doneCount / Math.max(1, total)) * 100));
+    const platinumUnlocked = unlockedSet.has('ach-platinum');
+    const activeSkin = c.voice?.activeSkin || 'default';
+    const activeTitle = c.voice?.activeTitle || '';
+    const skinsMap = achData.skinsCatalog || {};
+    const skinsSt = achData.skinsStatus || {};
+
+    const metricProgress = (a) => {
+      if (unlockedSet.has(a.id)) return `${a.target}/${a.target}`;
+      const m = a.metric;
+      if (m === 'seenRoles') return `${Array.isArray(stats.seenRoles) ? stats.seenRoles.length : 0}/${a.target}`;
+      if (m === 'seenKeywords') return `${Array.isArray(stats.seenKeywords) ? stats.seenKeywords.length : 0}/${a.target}`;
+      if (m === 'hasSwarm') return `${stats.hasSwarm ? 1 : 0}/1`;
+      if (m === 'hasAskQuestion') return `${stats.hasAskQuestion ? 1 : 0}/1`;
+      if (m === 'hasNightOwl') return `${stats.hasNightOwl ? 1 : 0}/1`;
+      if (m === 'baseUnlockedCount') return `${catalog.filter((x) => x.id !== 'ach-platinum' && unlockedSet.has(x.id)).length}/16`;
+      return `${Math.min(a.target, Number(stats[m]) || 0)}/${a.target}`;
+    };
+
+    const skinCards = Object.values(skinsMap).map((sk) => {
+      const isDefault = sk.id === 'default';
+      const unlocked = isDefault || !sk.unlockAchievementId || unlockedSet.has(sk.unlockAchievementId);
+      const st = skinsSt[sk.id] || { installed: isDefault };
+      const installed = isDefault || Boolean(st.installed);
+      const equipped = activeSkin === sk.id;
+      let btnHtml = '<span class="gn-ws-sub">🔒 未解锁</span>';
+      if (unlocked) {
+        if (equipped) btnHtml = '<span class="gn-pill is-primary">✓ 穿戴中</span>';
+        else if (installed) btnHtml = `<button type="button" class="gn-pill" data-ws-equip-skin="${escWorkshopHtml(sk.id)}">换装此皮肤</button>`;
+        else btnHtml = `<button type="button" class="gn-pill is-primary" data-ws-dl-skin="${escWorkshopHtml(sk.id)}">${st.state === 'downloading' ? '下载中...' : '⬇ 下载皮肤包'}</button>`;
+      }
+      return `
+        <div class="gn-egg-card ${unlocked ? 'is-unlocked' : ''}">
+          <div class="gn-egg-card-top">
+            <span>${unlocked ? '✨' : '🔒'} ${escWorkshopHtml(sk.name)}</span>
+            ${btnHtml}
+          </div>
+          <div class="gn-egg-card-hint">${escWorkshopHtml(sk.description || '')}</div>
+        </div>
+      `;
+    }).join('');
+
+    const achCards = catalog.map((a) => {
+      const done = unlockedSet.has(a.id);
+      let actionBtn = '';
+      if (done) {
+        if (a.rewardType === 'title' || a.rewardTitle) {
+          const tVal = a.rewardTitle || a.rewardValue;
+          const wearing = activeTitle === tVal;
+          actionBtn = `<button type="button" class="gn-pill ${wearing ? 'is-primary' : ''}" data-ws-equip-title="${escWorkshopHtml(wearing ? '' : tVal)}">${wearing ? '✓ 佩戴中' : '佩戴称号'}</button>`;
+        } else if (a.rewardType === 'secret-line') {
+          actionBtn = `<button type="button" class="gn-pill" data-ws-play-secret="${escWorkshopHtml(a.rewardValue)}">▶ 听私房话</button>`;
+        }
+      }
+      return `
+        <div class="gn-egg-card ${done ? 'is-unlocked' : ''}">
+          <div class="gn-egg-card-top">
+            <span>${a.icon || '🏆'} ${escWorkshopHtml(a.title)}</span>
+            <span class="gn-ws-sub">${done ? '✅ 已达成' : metricProgress(a)}</span>
+          </div>
+          <div class="gn-egg-card-widget">${escWorkshopHtml(a.desc)}</div>
+          <div class="gn-egg-card-hint">🎁 奖励：${escWorkshopHtml(a.rewardText)}</div>
+          ${actionBtn ? `<div style="margin-top:4px;display:flex;gap:6px;">${actionBtn}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="gn-ws-grid">
+        <div class="gn-ws-card" style="grid-column:1 / -1;">
+          <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span>🏆 基米窝成就殿堂（已达成 ${doneCount} / ${total} · 独立于 12 彩蛋图鉴）</span>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              ${activeTitle ? `<button type="button" class="gn-pill" data-ws-equip-title="">卸下称号「${escWorkshopHtml(activeTitle)}」</button>` : ''}
+              ${platinumUnlocked ? '<button type="button" class="gn-pill is-primary" data-ws-act="play-chorus">🎵 播放 5 角色全成就大合唱</button>' : '<span class="gn-ws-sub">集齐 16 项解锁终极全成就皮肤与合唱</span>'}
+            </div>
+          </div>
+          <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="width:${pct}%"></div></div>
+          <div class="gn-ws-card-title" style="margin-top:4px;">👗 5 角色×7 动作全套立绘皮肤变体</div>
+          <div class="gn-egg-grid">${skinCards}</div>
+          <div class="gn-ws-card-title" style="margin-top:6px;">🏅 全部成就（${doneCount}/${total}）</div>
+          <div class="gn-egg-grid">${achCards || '<div class="gn-ws-sub">成就目录加载中…</div>'}</div>
+        </div>
       </div>
     `;
   }
@@ -974,6 +1133,7 @@ export function createThemeWorkshopController(deps) {
     const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)');
     const repoUrl = escWorkshopHtml(state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
 
+    const achDoneCount = Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked.length : (state.achievementsData?.unlocked?.length || 0);
     root.innerHTML = `
       <div class="gn-ws-head">
         <div>
@@ -984,6 +1144,7 @@ export function createThemeWorkshopController(deps) {
           <div class="gn-ws-tabs">
             <button type="button" class="gn-tab-btn ${state.tab === 'store' ? 'is-active' : ''}" data-ws-tab="store">🏪 主题商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'workshop' ? 'is-active' : ''}" data-ws-tab="workshop">🎨 精细工坊</button>
+            <button type="button" class="gn-tab-btn ${state.tab === 'achievements' ? 'is-active' : ''}" data-ws-tab="achievements">🏆 成就 (${achDoneCount}/17)</button>
           </div>
           <button type="button" class="gn-pill" data-ws-act="toggle-enabled">${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
           <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus">🧘 专注</button>
@@ -1003,7 +1164,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       ` : ''}
 
-      ${state.tab === 'store' ? renderStoreTabHtml(c) : renderWorkshopTabHtml(c)}
+      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'achievements' ? renderAchievementsTabHtml(c) : renderWorkshopTabHtml(c))}
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
@@ -1137,6 +1298,69 @@ export function createThemeWorkshopController(deps) {
           deps.onReplaySidecarEgg?.('supreme');
           void triggerSidecarEgg('supreme-maodie-parade');
         }
+        else if (act === 'download-voice-pack') {
+          showWorkshopToast('正在连接 GitHub Release 下载 4 角色语音包...');
+          void deps.hostApi('/api/voice/download', { method: 'POST', body: JSON.stringify({ force: true }) }).then((r) => {
+            if (r?.status) state.voiceStatus = r.status;
+            showWorkshopToast(r?.ok ? '🎉 5 角色语音包已准备就绪！' : `语音包下载失败（当前由 Neon 音色兜底）：${r?.status?.error || ''}`, !r?.ok);
+            render();
+          }).catch(() => showWorkshopToast('下载请求异常', true));
+        }
+        else if (act === 'play-chorus') {
+          try {
+            const a = new Audio('/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9');
+            a.volume = Math.max(0, Math.min(1, Number(c.voice?.volume ?? 0.85)));
+            a.play().catch(() => {});
+          } catch {}
+        }
+        return;
+      }
+      const equipSkinBtn = e.target.closest('[data-ws-equip-skin]');
+      if (equipSkinBtn) {
+        const activeSkin = equipSkinBtn.getAttribute('data-ws-equip-skin') || 'default';
+        void deps.hostApi('/api/achievements/equip', { method: 'POST', body: JSON.stringify({ activeSkin }) }).then((r) => {
+          if (r?.ok && r.config) {
+            state.config = withLocalTypo(r.config);
+            notifyHostTheme(state.config);
+            render();
+            showWorkshopToast(`👗 已切换立绘皮肤：${activeSkin}`);
+          } else showWorkshopToast(r?.error || '切换皮肤失败', true);
+        });
+        return;
+      }
+      const dlSkinBtn = e.target.closest('[data-ws-dl-skin]');
+      if (dlSkinBtn) {
+        const skinId = dlSkinBtn.getAttribute('data-ws-dl-skin') || '';
+        showWorkshopToast(`正在下载皮肤包 ${skinId}...`);
+        void deps.hostApi('/api/skins/download', { method: 'POST', body: JSON.stringify({ skinId }) }).then((r) => {
+          if (state.achievementsData && r?.skins) state.achievementsData.skinsStatus = r.skins;
+          showWorkshopToast(r?.ok ? `🎉 皮肤包 ${skinId} 下载完成，可立即穿戴！` : `皮肤包下载失败：${r?.skin?.error || ''}`, !r?.ok);
+          render();
+        });
+        return;
+      }
+      const equipTitleBtn = e.target.closest('[data-ws-equip-title]');
+      if (equipTitleBtn) {
+        const activeTitle = equipTitleBtn.getAttribute('data-ws-equip-title') || '';
+        void deps.hostApi('/api/achievements/equip', { method: 'POST', body: JSON.stringify({ activeTitle }) }).then((r) => {
+          if (r?.ok && r.config) {
+            state.config = withLocalTypo(r.config);
+            notifyHostTheme(state.config);
+            render();
+            showWorkshopToast(activeTitle ? `👑 已佩戴称号「${activeTitle}」` : '已卸下佩戴称号');
+          } else showWorkshopToast(r?.error || '称号切换失败', true);
+        });
+        return;
+      }
+      const playSecretBtn = e.target.closest('[data-ws-play-secret]');
+      if (playSecretBtn) {
+        const lineId = playSecretBtn.getAttribute('data-ws-play-secret') || 'secret-line-1';
+        const role = c.voice?.lastRole || 'neon';
+        try {
+          const a = new Audio(`/gemineko-audio/voices/${encodeURIComponent(role)}/${encodeURIComponent(lineId)}.mp3?v=0.9`);
+          a.volume = Math.max(0, Math.min(1, Number(c.voice?.volume ?? 0.85)));
+          a.play().catch(() => {});
+        } catch {}
         return;
       }
       const actPackBtn = e.target.closest('[data-ws-activate]');
@@ -1199,6 +1423,11 @@ export function createThemeWorkshopController(deps) {
 
     root.oninput = (e) => {
       const target = e.target;
+      if (target.getAttribute('data-ws-voice-vol') === '1') {
+        const valEl = root.querySelector('[data-ws-voice-vol-val="1"]');
+        if (valEl) valEl.textContent = `${target.value}%`;
+        return;
+      }
       const typoKey = target?.getAttribute?.('data-ws-typo-range');
       if (typoKey) {
         const num = Number(target.value);
@@ -1257,6 +1486,22 @@ export function createThemeWorkshopController(deps) {
       }
       if (target.getAttribute('data-ws-egg-sound') === '1') {
         void savePatch({ easterEggs: { ...(c.easterEggs || {}), soundEnabled: Boolean(target.checked) } });
+        return;
+      }
+      const voiceBoolKey = target.getAttribute('data-ws-voice-bool');
+      if (voiceBoolKey) {
+        const val = Boolean(target.checked);
+        const patch = { voice: { ...(c.voice || {}), [voiceBoolKey]: val } };
+        if (voiceBoolKey === 'enabled') patch.easterEggs = { ...(c.easterEggs || {}), soundEnabled: val };
+        void savePatch(patch);
+        return;
+      }
+      if (target.getAttribute('data-ws-voice-vol') === '1') {
+        void savePatch({ voice: { ...(c.voice || {}), volume: Number((Number(target.value) / 100).toFixed(2)) } });
+        return;
+      }
+      if (target.getAttribute('data-ws-voice-birthday') === '1') {
+        void savePatch({ voice: { ...(c.voice || {}), birthday: String(target.value || '').trim() } });
         return;
       }
       const startupKey = target.getAttribute('data-ws-startup');

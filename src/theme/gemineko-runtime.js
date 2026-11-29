@@ -333,6 +333,10 @@ export function bootGeminekoHive() {
       cfg.themeIntensity || '',
       cfg.spinnerStyle || '',
       cfg.spriteQuality || '',
+      cfg.voice?.activeSkin || 'default',
+      cfg.voice?.activeTitle || '',
+      cfg.voice?.enabled ?? true,
+      cfg.voice?.volume ?? 0.85,
       cfg.dock || null,
       cfg.typography || null,
       cfg.easterEggs || null,
@@ -344,13 +348,17 @@ export function bootGeminekoHive() {
       lastReportedHostScheme = hostScheme;
     }
     const prevQ = lastSpriteQuality;
+    const prevSkin = lastSidecarThemeConfig?.voice?.activeSkin || 'default';
+    const prevTitle = lastSidecarThemeConfig?.voice?.activeTitle || '';
     if (cfg && typeof cfg === 'object') {
       lastSidecarThemeConfig = mergeTypographyConfig(cfg);
       lastSidecarThemeTs = Number(cfg.updatedAt || 0);
       lastSidecarThemeSig = computeThemeSyncSig(lastSidecarThemeConfig, lastReportedHostScheme);
     }
     const nextQ = getActiveSpriteQuality();
-    if (nextQ !== prevQ) {
+    const nextSkin = lastSidecarThemeConfig?.voice?.activeSkin || 'default';
+    const nextTitle = lastSidecarThemeConfig?.voice?.activeTitle || '';
+    if (nextQ !== prevQ || nextSkin !== prevSkin) {
       lastSpriteQuality = nextQ;
       try { chibiAvatarCache.clear(); chibiRawImgCache.clear(); } catch {}
       try { refreshAllSprites(); } catch {}
@@ -361,6 +369,9 @@ export function bootGeminekoHive() {
         liveImg.setAttribute('data-src', nextUrl);
         liveImg.src = nextUrl;
       }
+    }
+    if (nextTitle !== prevTitle) {
+      try { renderToolbar(); } catch {}
     }
     const cur = lastSidecarThemeConfig;
     const root = document.documentElement;
@@ -433,6 +444,258 @@ export function bootGeminekoHive() {
     return false;
   }
 
+  const SIDECAR_VOICE_CLIENT_ID = 'sidecar-' + Math.random().toString(36).slice(2, 10);
+  let sidecarVoiceCatalog = null;
+  let lastSidecarPassiveVoiceAt = -Infinity;
+  let swarmVoiceInitialized = false;
+  let lastSwarmVoiceSeq = 0;
+  let prevSwarmFinished = null;
+  let reportedFirstSwarm = false;
+  let sidecarCurrentAudio = null;
+  let sidecarIsSpeaking = false;
+  let sidecarSpeechToken = 0;
+  let sidecarPendingVoice = null;
+  let sidecarFinishTimer = null;
+  let sidecarGapTimer = null;
+  let sidecarVoiceSse = null;
+  const prevSwarmMemberStatus = new Map();
+
+  function clearSidecarVoiceTimers() {
+    if (sidecarFinishTimer) {
+      clearTimeout(sidecarFinishTimer);
+      sidecarFinishTimer = null;
+    }
+    if (sidecarGapTimer) {
+      clearTimeout(sidecarGapTimer);
+      sidecarGapTimer = null;
+    }
+  }
+
+  function stopSidecarVoice({ clearPending = true } = {}) {
+    sidecarSpeechToken += 1;
+    clearSidecarVoiceTimers();
+    if (clearPending) sidecarPendingVoice = null;
+    if (sidecarCurrentAudio) {
+      try {
+        sidecarCurrentAudio.pause();
+        sidecarCurrentAudio.currentTime = 0;
+      } catch {}
+      sidecarCurrentAudio = null;
+    }
+    sidecarIsSpeaking = false;
+  }
+
+  function claimSidecarVoice() {
+    if (!window.__GEMINEKO_SIDECAR_MODE__) return;
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
+      originalFetch('/api/voice/claim', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ clientId: SIDECAR_VOICE_CLIENT_ID }),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  function ensureSidecarVoiceSync() {
+    if (!window.__GEMINEKO_SIDECAR_MODE__ || sidecarVoiceSse || typeof window.EventSource !== 'function') return;
+    try {
+      const tok = encodeURIComponent(window.__SIDECAR_TOKEN__ || '');
+      sidecarVoiceSse = new window.EventSource(`/api/host-events?role=sidecar&token=${tok}`);
+      sidecarVoiceSse.addEventListener('voice-claim', (ev) => {
+        try {
+          const data = JSON.parse(String(ev.data || 'null'));
+          if (data?.clientId && data.clientId !== SIDECAR_VOICE_CLIENT_ID) {
+            stopSidecarVoice({ clearPending: true });
+          }
+        } catch {}
+      });
+      window.addEventListener('beforeunload', () => {
+        try { sidecarVoiceSse?.close(); } catch {}
+        sidecarVoiceSse = null;
+        stopSidecarVoice({ clearPending: true });
+      }, { once: true });
+    } catch {
+      sidecarVoiceSse = null;
+    }
+  }
+
+  function finishSidecarSpeech(myToken) {
+    if (myToken !== sidecarSpeechToken) return;
+    clearSidecarVoiceTimers();
+    sidecarCurrentAudio = null;
+    sidecarIsSpeaking = false;
+    const next = sidecarPendingVoice;
+    sidecarPendingVoice = null;
+    if (next) {
+      sidecarGapTimer = setTimeout(() => {
+        sidecarGapTimer = null;
+        startSidecarSpeechItem(next);
+      }, 240);
+    }
+  }
+
+  function startSidecarSpeechItem(item) {
+    if (!item) return;
+    stopSidecarVoice({ clearPending: false });
+    claimSidecarVoice();
+    ensureSidecarVoiceSync();
+    const myToken = sidecarSpeechToken;
+    sidecarIsSpeaking = true;
+
+    if (item.subtitle && !item.suppressBubble) {
+      const anchor = item.anchorEl?.getBoundingClientRect ? item.anchorEl.getBoundingClientRect() : { left: window.innerWidth / 2, top: 88, width: 0 };
+      spawnBubbleAt((anchor.left || 80) + (anchor.width || 0) / 2, Math.max(82, anchor.top || 88), item.subtitle);
+    }
+    if (item.soundOn && item.vol > 0 && item.audioUrl) {
+      try {
+        const a = new Audio(item.audioUrl);
+        a.volume = item.vol;
+        sidecarCurrentAudio = a;
+        const done = () => finishSidecarSpeech(myToken);
+        a.addEventListener('ended', done, { once: true });
+        a.addEventListener('error', () => {
+          if (myToken === sidecarSpeechToken && item.fallbackVariant) playMeow(item.fallbackVariant);
+          done();
+        }, { once: true });
+        sidecarFinishTimer = setTimeout(done, 12_000);
+        a.play().catch(() => {
+          if (myToken === sidecarSpeechToken && item.fallbackVariant) playMeow(item.fallbackVariant);
+          done();
+        });
+        return;
+      } catch {
+        if (item.fallbackVariant) playMeow(item.fallbackVariant);
+        finishSidecarSpeech(myToken);
+        return;
+      }
+    }
+    sidecarFinishTimer = setTimeout(() => finishSidecarSpeech(myToken), sidecarPendingVoice ? 2600 : 1200);
+  }
+
+  function loadSidecarVoiceCatalog() {
+    if (!window.__GEMINEKO_SIDECAR_MODE__ || sidecarVoiceCatalog) return;
+    ensureSidecarVoiceSync();
+    originalFetch('/api/voice/catalog')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.ok) sidecarVoiceCatalog = d; })
+      .catch(() => {});
+  }
+
+  function playSidecarRoleVoice(role = 'neon', voiceId = '', categoryKey = 'swarm', opts = {}) {
+    const c = lastSidecarThemeConfig;
+    if (c && (c.enabled === false || c.focusMode === true)) return false;
+    if (categoryKey === 'swarm' && document.visibilityState !== 'visible') return false;
+    const now = Date.now();
+    const mode = opts.mode || 'interrupt';
+    if ((categoryKey === 'swarm' || categoryKey === 'events') && !opts.bypassCooldown && now - lastSidecarPassiveVoiceAt < 90_000) {
+      return false;
+    }
+    const lines = sidecarVoiceCatalog?.lines || {};
+    const entry = lines[voiceId];
+    const safeRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+    const lineObj = entry?.roles?.[safeRole] || entry?.roles?.neon;
+    if (!lineObj && !opts.fallbackAudio) return false;
+    if (mode === 'drop-if-busy' && sidecarIsSpeaking) return false;
+
+    if (categoryKey === 'swarm' && !opts.bypassCooldown) {
+      lastSidecarPassiveVoiceAt = now;
+    }
+
+    const vCfg = c?.voice || {};
+    const soundOn = prefs.sound && c?.easterEggs?.soundEnabled !== false && vCfg.enabled !== false && (categoryKey === 'swarm' ? vCfg.swarm !== false : vCfg.easterEggs !== false);
+    const h = new Date().getHours();
+    const vol = Math.max(0, Math.min(1, Number(vCfg.volume ?? 0.85) * (h >= 23 || h < 5 ? 0.45 : 1)));
+    const isEn = prefs.locale === 'en' || c?.i18n?.mode === 'off';
+    const subtitle = lineObj ? (isEn ? (lineObj.en || lineObj.zh) : lineObj.zh) : '';
+    const audioUrl = entry ? `/gemineko-audio/voices/${safeRole}/${encodeURIComponent(voiceId)}.mp3?v=0.9` : (opts.fallbackAudio ? `/gemineko-audio/${encodeURIComponent(opts.fallbackAudio)}?v=0.9` : '');
+    const item = {
+      role: safeRole,
+      voiceId,
+      subtitle,
+      suppressBubble: Boolean(opts.suppressBubble),
+      anchorEl: opts.anchorEl || null,
+      soundOn,
+      vol,
+      audioUrl,
+      fallbackVariant: opts.fallbackVariant || '',
+    };
+
+    if (mode === 'queue' && sidecarIsSpeaking) {
+      sidecarPendingVoice = item;
+      return true;
+    }
+    if (mode === 'interrupt') {
+      sidecarPendingVoice = null;
+    }
+    startSidecarSpeechItem(item);
+    return true;
+  }
+
+  function processSwarmVoiceSignals(snap) {
+    if (!snap || demoActive || !window.__GEMINEKO_SIDECAR_MODE__) return;
+    if (!reportedFirstSwarm && snap.swarm) {
+      reportedFirstSwarm = true;
+      const headers = { 'Content-Type': 'application/json' };
+      if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
+      originalFetch('/api/achievements/event', { method: 'POST', headers, body: JSON.stringify({ type: 'swarm' }) }).catch(() => {});
+    }
+    loadSidecarVoiceCatalog();
+    const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+    const maxSeq = msgs.reduce((mx, m) => Math.max(mx, Number(m?.seq) || 0), 0);
+    const membersArr = Array.isArray(snap.members) ? snap.members : Object.entries(snap.members || {}).map(([name, m]) => ({ name, ...(m || {}) }));
+
+    if (!swarmVoiceInitialized) {
+      swarmVoiceInitialized = true;
+      lastSwarmVoiceSeq = maxSeq;
+      prevSwarmFinished = Boolean(snap.finished);
+      membersArr.forEach((m) => { if (m?.name) prevSwarmMemberStatus.set(m.name, String(m.status || '')); });
+      return;
+    }
+
+    if (Boolean(snap.finished) && prevSwarmFinished === false) {
+      prevSwarmFinished = true;
+      playSidecarRoleVoice(lastLiveActivity?.role || 'neon', 'swarm-all-done', 'swarm');
+    } else {
+      prevSwarmFinished = Boolean(snap.finished);
+    }
+
+    for (const m of membersArr) {
+      if (!m?.name) continue;
+      const prevSt = prevSwarmMemberStatus.get(m.name);
+      const curSt = String(m.status || '');
+      prevSwarmMemberStatus.set(m.name, curSt);
+      if (prevSt && prevSt !== 'retired' && prevSt !== 'killed' && (curSt === 'retired' || curSt === 'killed')) {
+        const ch = resolveMemberCharacter(m.name);
+        playSidecarRoleVoice(ch.kind, 'swarm-kill', 'swarm', { mode: 'drop-if-busy' });
+      }
+    }
+
+    const newMsgs = msgs.filter((m) => (Number(m?.seq) || 0) > lastSwarmVoiceSeq);
+    if (maxSeq > lastSwarmVoiceSeq) lastSwarmVoiceSeq = maxSeq;
+    for (const msg of newMsgs) {
+      const sender = resolveMemberCharacter(msg.agent || 'coordinator');
+      const txt = String(msg.text || '');
+      const mentions = Array.isArray(msg.mentions) ? msg.mentions : [];
+      if (/打回|返工|不通过|reject|修改重提/i.test(txt) && mentions.length > 0) {
+        const criticPlayed = playSidecarRoleVoice(sender.kind, 'swarm-reject-critic', 'swarm');
+        if (criticPlayed) {
+          const targetRole = resolveMemberCharacter(mentions[0]).kind;
+          playSidecarRoleVoice(targetRole, 'swarm-reject-reply', 'swarm', { bypassCooldown: true, mode: 'queue' });
+        }
+        break;
+      }
+      if (sender.name === 'coordinator' && mentions.length > 0) {
+        const targetRole = resolveMemberCharacter(mentions[0]).kind;
+        if (playSidecarRoleVoice(targetRole, 'swarm-assign', 'swarm', { mode: 'drop-if-busy' })) break;
+      }
+      if (sender.name !== 'coordinator' && /交付|已完成|已合入|all green|delivered|pass/i.test(txt)) {
+        if (playSidecarRoleVoice(sender.kind, 'swarm-deliver', 'swarm', { mode: 'drop-if-busy' })) break;
+      }
+    }
+  }
+
   function ingestMembersFromSnap(snap) {
     if (!snap || !snap.members) return;
     if (Array.isArray(snap.members)) {
@@ -464,6 +727,7 @@ export function bootGeminekoHive() {
         });
       }
     }
+    processSwarmVoiceSignals(snap);
   }
 
   const RING_PALETTE = [
@@ -592,10 +856,15 @@ export function bootGeminekoHive() {
     return '/gemineko-sprites';
   }
 
+  function getSidecarSkinSuffix() {
+    const s = String(lastSidecarThemeConfig?.voice?.activeSkin || 'default').trim().toLowerCase();
+    return s && s !== 'default' ? `&skin=${encodeURIComponent(s)}` : '';
+  }
+
   function getChibiSpriteUrl(role, action) {
     const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
     const a = ['thinking', 'reading', 'editing', 'running', 'asking', 'idle'].includes(action) ? action : 'thinking';
-    return `${getSpriteBaseUrl()}/${r}-${a}.png?q=${getActiveSpriteQuality()}&v=0.8.0`;
+    return `${getSpriteBaseUrl()}/${r}-${a}.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
   }
 
   function resolveLiveSpriteUrl(act) {
@@ -605,7 +874,7 @@ export function bootGeminekoHive() {
     const validFile = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(rawFile)
       ? rawFile.toLowerCase()
       : `${r}-${a}.png`;
-    return `${getSpriteBaseUrl()}/${validFile}?q=${getActiveSpriteQuality()}&v=0.8.0`;
+    return `${getSpriteBaseUrl()}/${validFile}?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
   }
 
   function attachSpriteFallback(imgEl, role) {
@@ -615,7 +884,7 @@ export function bootGeminekoHive() {
       if (imgEl.dataset.gnFallback === '1') return;
       imgEl.dataset.gnFallback = '1';
       const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
-      imgEl.src = `${getSpriteBaseUrl()}/${r}-thinking.png?q=${getActiveSpriteQuality()}&v=0.8.0`;
+      imgEl.src = `${getSpriteBaseUrl()}/${r}-thinking.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
     });
   }
 
@@ -677,15 +946,32 @@ export function bootGeminekoHive() {
   }
   function playSidecarEggVoice(fileName, fallbackVariant = 'crunch') {
     if (!isSidecarEggSoundOn()) return;
+    stopSidecarVoice({ clearPending: true });
+    claimSidecarVoice();
+    ensureSidecarVoiceSync();
+    const myToken = sidecarSpeechToken;
+    sidecarIsSpeaking = true;
     try {
       const audio = new Audio(`/gemineko-audio/${encodeURIComponent(fileName)}?v=0.8.2`);
       audio.volume = 0.9;
+      sidecarCurrentAudio = audio;
+      const done = () => finishSidecarSpeech(myToken);
+      audio.addEventListener('ended', done, { once: true });
+      audio.addEventListener('error', () => {
+        if (myToken === sidecarSpeechToken) playMeow(fallbackVariant);
+        done();
+      }, { once: true });
+      sidecarFinishTimer = setTimeout(done, 12_000);
       const p = audio.play();
       if (p && typeof p.catch === 'function') {
-        p.catch(() => playMeow(fallbackVariant));
+        p.catch(() => {
+          if (myToken === sidecarSpeechToken) playMeow(fallbackVariant);
+          done();
+        });
       }
     } catch {
       playMeow(fallbackVariant);
+      finishSidecarSpeech(myToken);
     }
   }
   function playMeow(variant = 'pat') {
@@ -855,7 +1141,9 @@ export function bootGeminekoHive() {
     } else {
       spawnBubbleAt(window.innerWidth / 2, 92, '喵嗷——！基米窝凌晨三点跑酷模式启动！！💨');
     }
-    playMeow('zoomies');
+    if (!playSidecarRoleVoice(lastLiveActivity?.role || 'neon', 'sidecar-zoomies', 'easterEggs', { bypassCooldown: true, fallbackVariant: 'zoomies', suppressBubble: true })) {
+      playMeow('zoomies');
+    }
     void unlockSidecarEgg('sidecar-zoomies', '凌晨三点·哈基米跑酷');
   }
 
@@ -886,7 +1174,10 @@ export function bootGeminekoHive() {
       }
     });
 
-    playSidecarEggVoice('egg-dried-fish.mp3', 'crunch');
+    const driedRole = picked?.getAttribute?.('data-gn-agent') ? resolveMemberCharacter(picked.getAttribute('data-gn-agent')).kind : (lastLiveActivity?.role || 'neon');
+    if (!playSidecarRoleVoice(driedRole, 'sidecar-dried-fish', 'easterEggs', { bypassCooldown: true, fallbackAudio: 'egg-dried-fish.mp3', fallbackVariant: 'crunch', suppressBubble: true })) {
+      playSidecarEggVoice('egg-dried-fish.mp3', 'crunch');
+    }
     void unlockSidecarEgg('sidecar-dried-fish', '投喂小鱼干·全窝围观');
   }
 
@@ -1825,7 +2116,9 @@ export function bootGeminekoHive() {
         </div>`
       : '';
 
-    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.8.6');
+    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.0');
+    const activeTitleText = String(lastSidecarThemeConfig?.voice?.activeTitle || '').trim();
+    const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴成就称号">👑 ${activeTitleText}</span>` : '';
 
     bar.innerHTML = `
       <div class="gn-bar-top">
@@ -1833,6 +2126,7 @@ export function bootGeminekoHive() {
           <img class="gn-brand-dot" src="${GEMINEKO_ASSETS.logo}" alt="" />
           <span>基米窝 v${displayVer}</span>
         </span>
+        ${titleBadgeHtml}
         <div class="gn-top-actions">
           ${window.__GEMINEKO_SIDECAR_MODE__ ? `<button type="button" id="gn-workshop-toggle-btn" class="gn-pill ${workshop?.isOpen?.() ? 'is-active' : ''}" data-gn-act="toggle-workshop" title="打开《Gemineko Hive · 基米窝》社区主题商店与精细工坊">🏪 主题商店</button>
           <span class="gn-font-step-group" title="当前侧栏字号 ${Math.max(11, Math.min(22, Math.round(Number(lastSidecarThemeConfig?.typography?.sidecarFontSize) || 14)))}px">
@@ -2165,7 +2459,9 @@ export function bootGeminekoHive() {
         syncSidecarHostTheme(nextCfg, hostScheme);
       },
       onWorkshopEggUnlock: (eggId, label) => {
-        playMeow('alchemy');
+        if (!playSidecarRoleVoice(lastLiveActivity?.role || 'neon', eggId || 'workshop-alchemy', 'easterEggs', { bypassCooldown: true, fallbackVariant: 'alchemy', suppressBubble: true })) {
+          playMeow('alchemy');
+        }
         void unlockSidecarEgg(eggId, label);
       },
       onReplaySidecarEgg: (eggId) => {

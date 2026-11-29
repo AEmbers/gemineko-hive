@@ -262,8 +262,11 @@ export function readConversationLiveActivity(
   if (!existsSync(logPath)) return null;
 
   let mtimeMs = 0;
+  let fileSize = 0;
   try {
-    mtimeMs = statSync(logPath).mtimeMs;
+    const st = statSync(logPath);
+    mtimeMs = st.mtimeMs;
+    fileSize = st.size;
   } catch {
     return null;
   }
@@ -277,6 +280,8 @@ export function readConversationLiveActivity(
   let lastErrorSeq = '';
   let lastErrorLineIdx = -1;
   let turnCompletedAtMs = 0;
+  let quotaState = 'ok';
+  let tokenRatio = 0;
 
   /**
    * 判定单条 transcript 记录是否包含工具执行失败/错误信号。
@@ -312,6 +317,20 @@ export function readConversationLiveActivity(
     if (Number.isFinite(parsedTsAll)) {
       latestTimestampMs = Math.max(latestTimestampMs, parsedTsAll);
     }
+    const errRawStr = JSON.stringify(obj.error || obj.quota || obj.rateLimit || '');
+    if (/quota|rate[_\s-]?limit|exhausted|429/i.test(errRawStr)) {
+      quotaState = 'low';
+    } else if (/quota[_\s-]?reset|restored/i.test(errRawStr)) {
+      quotaState = 'reset';
+    }
+    const usage = obj.usageMetadata || obj.usage || obj.plannerResponse?.usageMetadata;
+    if (usage && typeof usage === 'object') {
+      const totalTok = Number(usage.totalTokenCount || usage.totalTokens || usage.inputTokens || 0);
+      const limitTok = Number(usage.maxTokens || usage.contextWindow || 1_000_000);
+      if (totalTok > 0 && limitTok > 0) {
+        tokenRatio = Math.min(1, totalTok / limitTok);
+      }
+    }
     if (detectRowError(obj)) {
       lastErrorLineIdx = i;
       lastErrorSeq = String(obj.step_index ?? obj.stepIndex ?? parsedTsAll ?? i);
@@ -332,11 +351,16 @@ export function readConversationLiveActivity(
       thinking: Boolean(pr.thinking && String(pr.thinking).trim().length > 0),
       tools,
       lineIdx: i,
+      tsMs: Number.isFinite(parsedTs) ? parsedTs : updatedFallbackTs(mtimeMs),
     });
   }
 
+  function updatedFallbackTs(fb) {
+    return fb;
+  }
+
   const recent = parsedResponses.slice(-10);
-  const latest = recent[recent.length - 1] || { model: 'gemini-4-neon', thinking: true, tools: [], lineIdx: -1 };
+  const latest = recent[recent.length - 1] || { model: 'gemini-4-neon', thinking: true, tools: [], lineIdx: -1, tsMs: mtimeMs };
   const updatedAt = Math.max(mtimeMs, latestTimestampMs);
   const ageMs = Math.max(0, nowMs - updatedAt);
   const active = ageMs <= activeWindowMs;
@@ -346,6 +370,22 @@ export function readConversationLiveActivity(
   const phase = inferPhase(recent, active);
   const conversationId = convDir.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
   const hasError = lastErrorLineIdx >= 0 && lastErrorLineIdx >= Math.max(0, lines.length - 6);
+  const hasAskQuestion = action === 'asking' || latest.tools.some((t) => /ask_question/i.test(t));
+
+  let thinkingStartedAtMs = 0;
+  if (active && action === 'thinking') {
+    for (let j = recent.length - 1; j >= 0; j--) {
+      if (recent[j].thinking && recent[j].tools.length === 0) {
+        thinkingStartedAtMs = recent[j].tsMs || updatedAt;
+      } else {
+        break;
+      }
+    }
+  }
+  const thinkingDurationMs = thinkingStartedAtMs > 0 ? Math.max(0, nowMs - thinkingStartedAtMs) : 0;
+  const approxByteRatio = Math.min(1, fileSize / (1.8 * 1024 * 1024));
+  const contextRatio = Number(Math.max(tokenRatio, approxByteRatio).toFixed(2));
+  const turnSignature = turnCompletedAtMs > 0 ? `${conversationId}:${turnCompletedAtMs}` : '';
 
   return {
     conversationId,
@@ -361,6 +401,12 @@ export function readConversationLiveActivity(
     lastTool,
     hasError,
     errorSeq: hasError ? lastErrorSeq : '',
+    hasAskQuestion,
+    thinkingStartedAt: thinkingStartedAtMs > 0 ? new Date(thinkingStartedAtMs).toISOString() : '',
+    thinkingDurationMs,
+    contextRatio,
+    quotaState,
+    turnSignature,
     turnCompletedAt: turnCompletedAtMs > 0 ? new Date(turnCompletedAtMs).toISOString() : '',
     spriteFile: resolveSpriteFile(role, action),
   };

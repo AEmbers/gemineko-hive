@@ -10,6 +10,12 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  ACHIEVEMENT_PRESETS,
+  ACHIEVEMENT_SKINS,
+  ACHIEVEMENT_WALLPAPERS,
+  ALLOWED_ACHIEVEMENT_IDS,
+} from './achievement-catalog.mjs';
 
 export const ALLOWED_PRESETS = new Set([
   'auto',
@@ -17,6 +23,7 @@ export const ALLOWED_PRESETS = new Set([
   'cream-paper',
   'starry-nest',
   'carbon-obsidian',
+  ...Object.keys(ACHIEVEMENT_PRESETS),
 ]);
 
 export const ALLOWED_ACCENT_MODES = new Set([
@@ -31,6 +38,7 @@ export const ALLOWED_ACCENT_MODES = new Set([
 
 export const ALLOWED_MOTION_LEVELS = new Set(['standard', 'subtle', 'off']);
 export const ALLOWED_SPINNER_STYLES = new Set(['role-motif', 'paw-bounce', 'prism-dots', 'native']);
+export const ALLOWED_NAVIGATOR_STYLES = new Set(['prism-capsule', 'star-motif', 'subtle-tint', 'native']);
 export const ALLOWED_CORNER_RADIUS = new Set(['compact', 'soft', 'round']);
 export const ALLOWED_THEME_INTENSITIES = new Set(['optical-neko', 'vivid', 'minimal']);
 export const ALLOWED_WATERMARK_ROLES = new Set([
@@ -244,8 +252,11 @@ export const ALLOWED_WALLPAPER_MODES = new Set([
   'off',
   'builtin-starry',
   'builtin-aurora',
+  ...Object.keys(ACHIEVEMENT_WALLPAPERS),
   'custom',
 ]);
+export const ALLOWED_VOICE_SKINS = new Set(Object.keys(ACHIEVEMENT_SKINS));
+export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
 
 export const WALLPAPER_MIME_MAP = {
   '.png': 'image/png',
@@ -622,6 +633,17 @@ export const THEME_PRESETS = {
   },
 };
 
+for (const [apId, apPreset] of Object.entries(ACHIEVEMENT_PRESETS)) {
+  const baseScheme = apPreset.scheme === 'light' ? THEME_PRESETS['nebula-day'].vars : THEME_PRESETS['starry-nest'].vars;
+  THEME_PRESETS[apId] = {
+    ...apPreset,
+    vars: {
+      ...baseScheme,
+      ...apPreset.vars,
+    },
+  };
+}
+
 export const DEFAULT_HOST_THEME_CONFIG = {
   enabled: true,
   preset: 'auto',
@@ -629,6 +651,7 @@ export const DEFAULT_HOST_THEME_CONFIG = {
   accentMode: 'follow-role',
   themeIntensity: 'optical-neko',
   spinnerStyle: 'role-motif',
+  navigatorStyle: 'prism-capsule',
   askStageEnabled: true,
   focusMode: false,
   motionLevel: 'standard',
@@ -690,6 +713,35 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
+  },
+  voice: {
+    enabled: true,
+    easterEggs: true,
+    events: true,
+    timeAndAchievements: true,
+    swarm: true,
+    startup: true,
+    volume: 0.85,
+    birthday: '',
+    lastRole: 'neon',
+    activeSkin: 'default',
+    activeTitle: '',
+  },
+  achievements: {
+    unlocked: [],
+    stats: {
+      conversations: 0,
+      streakDays: 0,
+      lastActiveDate: '',
+      seenRoles: [],
+      seenKeywords: [],
+      consecutiveErrors: 0,
+      maxConsecutiveErrors: 0,
+      intimacyTotal: 0,
+      hasSwarm: false,
+      hasAskQuestion: false,
+      hasNightOwl: false,
+    },
   },
   spriteQuality: '1024',
   updatedAt: 0,
@@ -819,6 +871,9 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const spinnerStyle = ALLOWED_SPINNER_STYLES.has(src.spinnerStyle)
     ? src.spinnerStyle
     : (ALLOWED_SPINNER_STYLES.has(b.spinnerStyle) ? b.spinnerStyle : 'role-motif');
+  const navigatorStyle = ALLOWED_NAVIGATOR_STYLES.has(src.navigatorStyle)
+    ? src.navigatorStyle
+    : (ALLOWED_NAVIGATOR_STYLES.has(b.navigatorStyle) ? b.navigatorStyle : 'prism-capsule');
   const motionLevel = ALLOWED_MOTION_LEVELS.has(src.motionLevel)
     ? src.motionLevel
     : (ALLOWED_MOTION_LEVELS.has(b.motionLevel) ? b.motionLevel : 'standard');
@@ -872,6 +927,10 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const bEggs = b.easterEggs || DEFAULT_HOST_THEME_CONFIG.easterEggs;
   const srcStartup = src.startup && typeof src.startup === 'object' ? src.startup : {};
   const bStartup = b.startup || DEFAULT_HOST_THEME_CONFIG.startup;
+  const srcVoice = src.voice && typeof src.voice === 'object' ? src.voice : {};
+  const bVoice = b.voice || DEFAULT_HOST_THEME_CONFIG.voice;
+  const srcAch = src.achievements && typeof src.achievements === 'object' ? src.achievements : {};
+  const bAch = b.achievements || DEFAULT_HOST_THEME_CONFIG.achievements;
   const rawUnlocked = Array.isArray(srcEggs.unlocked)
     ? srcEggs.unlocked
     : (Array.isArray(bEggs.unlocked) ? bEggs.unlocked : []);
@@ -882,6 +941,77 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       unlockedSet.add(cleanId);
     }
   }
+
+  const baseEggSound = asBool(bEggs.soundEnabled, true);
+  const baseVoiceEnabled = asBool(bVoice.enabled, baseEggSound);
+  const hasEggSound = typeof srcEggs.soundEnabled === 'boolean';
+  const hasVoiceEnabled = typeof srcVoice.enabled === 'boolean';
+  let unifiedVoiceEnabled = baseVoiceEnabled;
+  if (hasVoiceEnabled && srcVoice.enabled !== baseVoiceEnabled) {
+    unifiedVoiceEnabled = srcVoice.enabled;
+  } else if (hasEggSound && srcEggs.soundEnabled !== baseEggSound) {
+    unifiedVoiceEnabled = srcEggs.soundEnabled;
+  } else if (hasVoiceEnabled) {
+    unifiedVoiceEnabled = srcVoice.enabled;
+  } else if (hasEggSound) {
+    unifiedVoiceEnabled = srcEggs.soundEnabled;
+  }
+
+  const rawBirthday = typeof srcVoice.birthday === 'string'
+    ? srcVoice.birthday.trim()
+    : (typeof bVoice.birthday === 'string' ? bVoice.birthday.trim() : '');
+  let cleanBirthday = '';
+  const bm = /^(\d{1,2})[-/.](\d{1,2})$/.exec(rawBirthday);
+  if (bm) {
+    const mm = Number(bm[1]);
+    const dd = Number(bm[2]);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      cleanBirthday = `${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+
+  const lastRole = ALLOWED_VOICE_ROLES.has(srcVoice.lastRole)
+    ? srcVoice.lastRole
+    : (ALLOWED_VOICE_ROLES.has(bVoice.lastRole) ? bVoice.lastRole : 'neon');
+  const activeSkin = ALLOWED_VOICE_SKINS.has(srcVoice.activeSkin)
+    ? srcVoice.activeSkin
+    : (ALLOWED_VOICE_SKINS.has(bVoice.activeSkin) ? bVoice.activeSkin : 'default');
+  const activeTitle = (typeof srcVoice.activeTitle === 'string'
+    ? srcVoice.activeTitle
+    : (typeof bVoice.activeTitle === 'string' ? bVoice.activeTitle : ''))
+    .trim()
+    .slice(0, 24);
+
+  const rawAchUnlocked = Array.isArray(srcAch.unlocked)
+    ? srcAch.unlocked
+    : (Array.isArray(bAch.unlocked) ? bAch.unlocked : []);
+  const achUnlockedSet = new Set();
+  for (const rawId of rawAchUnlocked) {
+    const cleanId = String(rawId || '').trim();
+    if (ALLOWED_ACHIEVEMENT_IDS.has(cleanId)) {
+      achUnlockedSet.add(cleanId);
+    }
+  }
+  const srcStats = srcAch.stats && typeof srcAch.stats === 'object' ? srcAch.stats : {};
+  const bStats = bAch.stats && typeof bAch.stats === 'object' ? bAch.stats : {};
+  const cleanSeenRoles = Array.from(
+    new Set(
+      (Array.isArray(srcStats.seenRoles) ? srcStats.seenRoles : (Array.isArray(bStats.seenRoles) ? bStats.seenRoles : []))
+        .map((r) => String(r || '').trim().toLowerCase())
+        .filter((r) => ALLOWED_VOICE_ROLES.has(r)),
+    ),
+  );
+  const cleanSeenKeywords = Array.from(
+    new Set(
+      (Array.isArray(srcStats.seenKeywords) ? srcStats.seenKeywords : (Array.isArray(bStats.seenKeywords) ? bStats.seenKeywords : []))
+        .map((k) => String(k || '').trim().toLowerCase().slice(0, 24))
+        .filter(Boolean),
+    ),
+  );
+  const rawLastDate = typeof srcStats.lastActiveDate === 'string'
+    ? srcStats.lastActiveDate.trim()
+    : (typeof bStats.lastActiveDate === 'string' ? bStats.lastActiveDate.trim() : '');
+  const cleanLastDate = /^\d{4}-\d{2}-\d{2}$/.test(rawLastDate) ? rawLastDate : '';
 
   let wpMode = ALLOWED_WALLPAPER_MODES.has(srcWp.mode)
     ? srcWp.mode
@@ -908,6 +1038,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     accentMode,
     themeIntensity,
     spinnerStyle,
+    navigatorStyle,
     askStageEnabled: asBool(src.askStageEnabled, asBool(b.askStageEnabled, true)),
     focusMode: asBool(src.focusMode, asBool(b.focusMode, false)),
     motionLevel,
@@ -962,13 +1093,42 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       sidecarAvatarSize: Math.round(clampNumber(srcDock.sidecarAvatarSize, 44, 112, bDock.sidecarAvatarSize ?? 64)),
     },
     easterEggs: {
-      soundEnabled: asBool(srcEggs.soundEnabled, asBool(bEggs.soundEnabled, true)),
+      soundEnabled: unifiedVoiceEnabled,
       unlocked: Array.from(unlockedSet),
     },
     startup: {
       enabled: asBool(srcStartup.enabled, asBool(bStartup.enabled, true)),
       soundEnabled: asBool(srcStartup.soundEnabled, asBool(bStartup.soundEnabled, true)),
       voiceEnabled: asBool(srcStartup.voiceEnabled, asBool(bStartup.voiceEnabled, true)),
+    },
+    voice: {
+      enabled: unifiedVoiceEnabled,
+      easterEggs: asBool(srcVoice.easterEggs, asBool(bVoice.easterEggs, true)),
+      events: asBool(srcVoice.events, asBool(bVoice.events, true)),
+      timeAndAchievements: asBool(srcVoice.timeAndAchievements, asBool(bVoice.timeAndAchievements, true)),
+      swarm: asBool(srcVoice.swarm, asBool(bVoice.swarm, true)),
+      startup: asBool(srcVoice.startup, asBool(bVoice.startup, true)),
+      volume: Number(clampNumber(srcVoice.volume, 0, 1, bVoice.volume ?? 0.85).toFixed(2)),
+      birthday: cleanBirthday,
+      lastRole,
+      activeSkin,
+      activeTitle,
+    },
+    achievements: {
+      unlocked: Array.from(achUnlockedSet),
+      stats: {
+        conversations: Math.max(0, Math.round(Number(srcStats.conversations ?? bStats.conversations ?? 0) || 0)),
+        streakDays: Math.max(0, Math.round(Number(srcStats.streakDays ?? bStats.streakDays ?? 0) || 0)),
+        lastActiveDate: cleanLastDate,
+        seenRoles: cleanSeenRoles,
+        seenKeywords: cleanSeenKeywords,
+        consecutiveErrors: Math.max(0, Math.round(Number(srcStats.consecutiveErrors ?? bStats.consecutiveErrors ?? 0) || 0)),
+        maxConsecutiveErrors: Math.max(0, Math.round(Number(srcStats.maxConsecutiveErrors ?? bStats.maxConsecutiveErrors ?? 0) || 0)),
+        intimacyTotal: Math.max(0, Math.round(Number(srcStats.intimacyTotal ?? bStats.intimacyTotal ?? 0) || 0)),
+        hasSwarm: asBool(srcStats.hasSwarm, asBool(bStats.hasSwarm, false)),
+        hasAskQuestion: asBool(srcStats.hasAskQuestion, asBool(bStats.hasAskQuestion, false)),
+        hasNightOwl: asBool(srcStats.hasNightOwl, asBool(bStats.hasNightOwl, false)),
+      },
     },
     spriteQuality: ALLOWED_SPRITE_QUALITIES.has(String(src.spriteQuality || ''))
       ? String(src.spriteQuality)

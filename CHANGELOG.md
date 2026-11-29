@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0] - 2026-11-29
+
+### Added
+- **5 角色原创声线 × 395 条全情境语音与大合唱体系（#14）**：
+  - 新增 [voice-catalog.mjs](src/theme/voice-catalog.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs) 与 [asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)，基于 `Qwen3-TTS-12Hz-1.7B-VoiceDesign` 打造 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位独立人设声线，覆盖情境事件（切模型告别与登场、工具报错、提问阶段、长任务完成、长思考、高上下文、配额预警/重置）、12 彩蛋、开机问候、7 组关键词接话（10 分钟冷却）、时间与节日提醒、Swarm 搭话及全成就 5 角色大合唱；
+  - 仓库内置 Neon 全套语音，其余 4 角色 316 条打包为 Release 按需下载（未就绪/失败时自动 Neon 原声兜底 + 角色字幕显示，英文界面同步输出英文翻译字幕）；内置 90s 非主动语音节流、专注模式全静音、深夜自动降音及工坊分项音量与类别开关。
+- **17 项首发成就殿堂 × 4 档摸头亲密度 × 3 套全角色动态 APNG 皮肤（#14）**：
+  - 新增 [achievement-catalog.mjs](src/theme/achievement-catalog.mjs) 与主题工坊 **「🏆 成就」** 标签页（与 12 彩蛋图鉴严格独立计数），覆盖对话数（1 / 100 / 1,000）、连续使用天数（3 / 7 / 30）、首次开 Swarm、首次提问、切齐 5 角色、凌晨猫头鹰、十连报错自嘲、7 组关键词全收集与 4 档亲密度里程碑；
+  - 成就奖励支持佩戴专属称号、解锁 6 套限定配色、4 套成就动态壁纸、角色私房话以及 3 套重量级全动态 5 角色 × 7 动作（140 帧/套，512×512 RGBA APNG）立绘皮肤：**星冕礼服（`crown`）**、**居家睡衣派对（`pajama`）**、**反重力星钻终极形态（`ultimate`）**，全成就达成解锁 5 角色合唱曲目。
+- **恢复并主题美化 Antigravity 原生左侧对话轮次导航栏（`navigatorStyle`）**：
+  - 在 [host-theme-config.mjs](src/theme/host-theme-config.mjs) 与 [theme-workshop.js](src/theme/theme-workshop.js)「加载星徽」下方新增 **「轮次导航」** 4 档选择器：**星轨胶囊（`prism-capsule`，默认）**、**星芒符号（`star-motif`）**、**极简微调（`subtle-tint`）** 与 **原版原生（`native`）**，同步主题化悬停预览卡片（`[data-testid="conversation-navigator-card"]`）并与右侧「悬浮猫爪大纲」左右互补双开。
+
+### Fixed & Improved
+- **全局单声道串行语音队列与跨端抢麦互斥**：废除硬编码延时定时器，改为基于音频 `ended` 事件 + `240ms` 自然停顿的串行播放调度，并在 [server.mjs](src/sidecar/server.mjs) 新增 `POST /api/voice/claim` 与 `/api/host-events?role=sidecar` 跨端 SSE 广播，彻底杜绝多角色同时开口叠音。
+- **全页绝对定位控件防误伤**：为 [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) 中 `[data-testid="conversation-view"]` 与 `.agy-home` 直接子元素层级规则补充 `:not(.absolute):not(.fixed)` 保护，根治左侧原生轮次导航栏容器高度塌陷与隐藏问题。
+- **配音精修**：完成棘背龙等 3 条音频精准剪尾与 14 条旁白化台词重录润色，语音对白更贴合角色口吻。
+
 ## [0.8.6] - 2026-11-28
 
 ### Improved

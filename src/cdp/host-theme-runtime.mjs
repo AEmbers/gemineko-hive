@@ -519,6 +519,11 @@ export function buildHostThemeRuntimeSnippet() {
       return cfg.enabled && !cfg.focusMode && cfg.motionLevel !== 'off';
     }
 
+    function getSkinSuffix() {
+      const s = String(cfg?.voice?.activeSkin || 'default').trim().toLowerCase();
+      return s && s !== 'default' ? '&skin=' + encodeURIComponent(s) : '';
+    }
+
     function getIntimacyMap() {
       try {
         return JSON.parse(localStorage.getItem(INTIMACY_KEY) || '{}') || {};
@@ -817,6 +822,147 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]):not([data-gk-focus="1"]) 
   color: color-mix(in srgb, var(--foreground) 72%, var(--gk-role-primary) 28%) !important;
 }
 
+/* === 3.6 左侧原生对话轮次导航栏 ([data-testid="conversation-navigator"]) 3 套主题美化 + 防误伤 === */
+html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navigator"] ol {
+  position: relative !important;
+  z-index: 1 !important;
+}
+html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navigator"] ol::before {
+  content: "";
+  position: absolute;
+  inset: -6px 5px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity 0.22s ease, background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navigator"] button[data-testid="conversation-navigator-turn"] > span {
+  transition: transform 0.2s var(--gk-ease-spring), background-color 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease, width 0.2s var(--gk-ease-spring), height 0.2s var(--gk-ease-spring) !important;
+}
+/* 样式 1：星轨胶囊风（prism-capsule） */
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"] ol::before {
+  background: color-mix(in srgb, var(--glass, var(--card)) 82%, var(--gk-role-primary) 18%);
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary) 26%, var(--glass-border, var(--border)));
+  box-shadow: 0 8px 22px -10px var(--gk-role-glow), inset 0 1px 0 var(--gk-specular, rgba(255, 255, 255, 0.4));
+  backdrop-filter: blur(12px) saturate(135%);
+  opacity: 0.35;
+}
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"]:is(:hover, :focus-within) ol::before {
+  opacity: 1;
+}
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"] button:not([data-active="true"]) > span {
+  background-color: color-mix(in srgb, var(--gk-role-primary) 38%, var(--muted-foreground)) !important;
+}
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"] button:not([data-active="true"]):is(:hover, :focus-visible) > span {
+  transform: scale(1.38) !important;
+  background-color: var(--gk-role-primary) !important;
+  box-shadow: 0 0 8px var(--gk-role-glow) !important;
+}
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"][data-mode="dots"] button[data-active="true"] > span {
+  width: 6px !important;
+  height: 14px !important;
+  border-radius: 999px !important;
+  background: var(--gk-role-gradient, var(--gk-role-primary)) !important;
+  box-shadow: 0 0 10px var(--gk-role-glow) !important;
+}
+html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"][data-mode="chapters"] button[data-active="true"] > span {
+  background: var(--gk-role-gradient, var(--gk-role-primary)) !important;
+  box-shadow: 0 0 10px var(--gk-role-glow) !important;
+}
+/* 样式 2：星芒符号风（star-motif） */
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"] ol::before {
+  left: 50%;
+  right: auto;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--gk-role-primary) 36%, transparent) 20%, color-mix(in srgb, var(--gk-role-accent2, var(--gk-role-primary)) 36%, transparent) 80%, transparent 100%);
+  opacity: 0.65;
+}
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"]:is(:hover, :focus-within) ol::before {
+  opacity: 1;
+}
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"][data-mode="dots"] button:not([data-active="true"]) > span {
+  width: 5px !important;
+  height: 5px !important;
+  background-color: color-mix(in srgb, var(--gk-role-primary) 42%, var(--muted-foreground)) !important;
+}
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"][data-mode="dots"] button:not([data-active="true"]):is(:hover, :focus-visible) > span {
+  width: 9px !important;
+  height: 9px !important;
+  border-radius: 0 !important;
+  background: var(--gk-role-primary) !important;
+  clip-path: polygon(50% 0%, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0% 50%, 37% 37%) !important;
+  filter: drop-shadow(0 0 4px var(--gk-role-glow)) !important;
+}
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"][data-mode="dots"] button[data-active="true"] > span {
+  width: 11px !important;
+  height: 11px !important;
+  border-radius: 0 !important;
+  background: var(--gk-role-gradient, var(--gk-role-primary)) !important;
+  clip-path: polygon(50% 0%, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0% 50%, 37% 37%) !important;
+  filter: drop-shadow(0 0 6px var(--gk-role-glow)) !important;
+}
+html[data-gk-theme][data-gk-nav="star-motif"] [data-testid="conversation-navigator"][data-mode="chapters"] button[data-active="true"] > span {
+  background: var(--gk-role-gradient, var(--gk-role-primary)) !important;
+  filter: drop-shadow(0 0 5px var(--gk-role-glow)) !important;
+}
+/* 样式 3：极简微调风（subtle-tint） */
+html[data-gk-theme][data-gk-nav="subtle-tint"] [data-testid="conversation-navigator"] ol::before {
+  opacity: 0 !important;
+}
+html[data-gk-theme][data-gk-nav="subtle-tint"] [data-testid="conversation-navigator"] button:not([data-active="true"]) > span {
+  background-color: color-mix(in srgb, var(--gk-role-primary) 32%, var(--muted-foreground)) !important;
+}
+html[data-gk-theme][data-gk-nav="subtle-tint"] [data-testid="conversation-navigator"] button:not([data-active="true"]):is(:hover, :focus-visible) > span {
+  background-color: var(--gk-role-primary) !important;
+}
+html[data-gk-theme][data-gk-nav="subtle-tint"] [data-testid="conversation-navigator"] button[data-active="true"] > span {
+  background-color: var(--gk-role-primary) !important;
+}
+/* 悬停轮次预览卡片公共主题化（精确命中 conversation-navigator-card，3 套美化共享，native 跳过） */
+html[data-gk-theme]:not([data-gk-nav="native"]) [data-hover-card-popup]:has([data-testid="conversation-navigator-card"]),
+html[data-gk-theme]:not([data-gk-nav="native"]) .agy-overlay:has(> [data-testid="conversation-navigator-card"]) {
+  position: relative !important;
+  overflow: hidden !important;
+  border-radius: var(--nux-radius-lg, 14px) !important;
+  background: color-mix(in srgb, var(--gk-popover-bg, var(--glass)) 92%, var(--gk-role-primary) 8%) !important;
+  background-image: var(--gk-surface-sheen) !important;
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary) 34%, var(--glass-border, var(--border))) !important;
+  box-shadow: 0 14px 34px -12px var(--gk-role-glow), var(--glass-shadow, 0 12px 32px rgba(15, 23, 42, 0.16)) !important;
+  backdrop-filter: blur(18px) saturate(145%) !important;
+  color: var(--foreground) !important;
+}
+html[data-gk-theme]:not([data-gk-nav="native"]):not([data-gk-focus="1"]):not([data-gk-intensity="minimal"]) [data-hover-card-popup]:has([data-testid="conversation-navigator-card"])::before,
+html[data-gk-theme]:not([data-gk-nav="native"]):not([data-gk-focus="1"]):not([data-gk-intensity="minimal"]) .agy-overlay:has(> [data-testid="conversation-navigator-card"])::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: var(--gk-role-gradient, var(--gk-role-primary));
+  opacity: 0.9;
+}
+html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navigator-card"]:hover {
+  background: color-mix(in srgb, var(--gk-role-primary) 10%, transparent) !important;
+}
+/* 专注模式 / 极简档 / 静态动效收敛（绝不隐藏原生导航栏本身） */
+html[data-gk-theme]:is([data-gk-focus="1"], [data-gk-intensity="minimal"]) [data-testid="conversation-navigator"] ol::before {
+  opacity: 0 !important;
+}
+html[data-gk-theme]:is([data-gk-focus="1"], [data-gk-intensity="minimal"]) [data-testid="conversation-navigator"] button > span {
+  box-shadow: none !important;
+  filter: none !important;
+}
+html[data-gk-theme][data-gk-motion="off"] [data-testid="conversation-navigator"] * {
+  transition: none !important;
+}
+
 /* === 4. 截图 2 红圈：悬浮 Overview 卡片全量二次元猫窝重绘 === */
 html[data-gk-theme] :is(div:has(> [data-testid="overview-panel"]), [data-testid="overview-panel-host-sibling"]) {
   position: relative !important;
@@ -911,7 +1057,7 @@ html[data-gk-wallpaper="on"] #\${AURORA_HOST_ID},
 html[data-gk-intensity="minimal"] #\${AURORA_HOST_ID} {
   opacity: 0 !important;
 }
-html[data-gk-theme] [data-testid="conversation-view"] > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}) {
+html[data-gk-theme] [data-testid="conversation-view"] > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}):not(.absolute):not(.fixed) {
   position: relative;
   z-index: 1;
 }
@@ -1935,7 +2081,7 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-sheen::before {
   text-shadow: 0 0 8px rgba(236, 72, 153, 0.72), 0 0 14px rgba(251, 191, 36, 0.42);
   animation: gkStarTwinkle 3.8s ease-in-out 1.4s infinite;
 }
-html[data-gk-theme] .agy-home > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}) {
+html[data-gk-theme] .agy-home > :not(#\${AURORA_HOST_ID}):not(#\${WATERMARK_ID}):not(.absolute):not(.fixed) {
   position: relative;
   z-index: 1;
 }
@@ -2551,7 +2697,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       const root = document.documentElement;
       if (!root) return;
       if (!cfg.enabled) {
-        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
+        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
           root.removeAttribute(attr);
         }
         root.style.removeProperty('--gk-host-font-scale');
@@ -2575,12 +2721,14 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       const rawInt = cfg.themeIntensity || 'optical-neko';
       const intensity = rawInt === 'balanced' ? 'optical-neko' : rawInt;
       const spinnerStyle = cfg.spinnerStyle || 'role-motif';
+      const navigatorStyle = cfg.navigatorStyle || 'prism-capsule';
 
       root.setAttribute('data-gk-theme', presetId);
       root.setAttribute('data-gk-scheme', presetObj.scheme);
       root.setAttribute('data-gk-role', roleId);
       root.setAttribute('data-gk-intensity', intensity);
       root.setAttribute('data-gk-spinner', spinnerStyle);
+      root.setAttribute('data-gk-nav', navigatorStyle);
       root.setAttribute('data-gk-radius', cfg.cornerRadius || 'soft');
       root.setAttribute('data-gk-motion', cfg.motionLevel || 'standard');
       root.setAttribute('data-gk-focus', cfg.focusMode ? '1' : '0');
@@ -2733,8 +2881,8 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       const spriteQ = getSpriteQuality();
       const spriteUrl = isCustom
         ? \`\${ctx.server}/api/watermark/file?v=\${encodeURIComponent(String(cfg.updatedAt || 1))}\`
-        : \`\${ctx.server}/gemineko-sprites/\${wmRole}-\${actName}.png?q=\${spriteQ}&v=0.7.10\`;
-      const fallbackUrl = \`\${ctx.server}/gemineko-sprites/\${wmRole}-thinking.png?q=\${spriteQ}&v=0.7.10\`;
+        : \`\${ctx.server}/gemineko-sprites/\${wmRole}-\${actName}.png?q=\${spriteQ}\${getSkinSuffix()}&v=0.9.0\`;
+      const fallbackUrl = \`\${ctx.server}/gemineko-sprites/\${wmRole}-thinking.png?q=\${spriteQ}\${getSkinSuffix()}&v=0.9.0\`;
 
       let wm = document.getElementById(WATERMARK_ID);
       if (!wm) {
@@ -3021,8 +3169,8 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       const img = panel.querySelector('img.gk-ask-ponder-img');
       if (img) {
         const spriteQ = getSpriteQuality();
-        const ponderUrl = \`\${ctx.server}/gemineko-sprites/\${activeRole}-ponder.png?q=\${spriteQ}&v=0.7.10\`;
-        const askingUrl = \`\${ctx.server}/gemineko-sprites/\${activeRole}-asking.png?q=\${spriteQ}&v=0.7.10\`;
+        const ponderUrl = \`\${ctx.server}/gemineko-sprites/\${activeRole}-ponder.png?q=\${spriteQ}\${getSkinSuffix()}&v=0.9.0\`;
+        const askingUrl = \`\${ctx.server}/gemineko-sprites/\${activeRole}-asking.png?q=\${spriteQ}\${getSkinSuffix()}&v=0.9.0\`;
         if (img.dataset.gkErrBound !== '1') {
           img.dataset.gkErrBound = '1';
           img.addEventListener('error', () => {
@@ -3112,10 +3260,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         const r = HOME_ROLES[idx];
         const im = btn.querySelector('img');
         if (r && im) {
-          const nextUrl = \`\${ctx.server}/gemineko-sprites/\${r.sprite}?q=\${homeQ}&v=0.7.10\`;
+          const nextUrl = \`\${ctx.server}/gemineko-sprites/\${r.sprite}?q=\${homeQ}\${getSkinSuffix()}&v=0.9.0\`;
           if (im.getAttribute('data-qsrc') !== nextUrl) {
             im.setAttribute('data-qsrc', nextUrl);
-            if (!im.src.includes(\`q=\${homeQ}&\`)) im.src = nextUrl;
+            if (im.src !== nextUrl) im.src = nextUrl;
           }
         }
       });
@@ -3216,6 +3364,17 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         } else if (mode === 'builtin-aurora') {
           const d = document.createElement('div');
           d.className = 'gk-wp-builtin-aurora';
+          layer.appendChild(d);
+        } else if (mode === 'builtin-night-nest' || mode === 'builtin-five-rings' || mode === 'builtin-midnight-lamp' || mode === 'builtin-rose-gold') {
+          const d = document.createElement('div');
+          d.className = 'gk-wp-builtin-aurora';
+          const gradMap = {
+            'builtin-night-nest': 'radial-gradient(circle at 20% 25%, rgba(99,102,241,0.34), transparent 55%), radial-gradient(circle at 80% 75%, rgba(168,85,247,0.30), #090a14)',
+            'builtin-five-rings': 'radial-gradient(circle at 20% 25%, rgba(59,130,246,0.28), transparent 45%), radial-gradient(circle at 50% 50%, rgba(249,115,22,0.20), transparent 55%), radial-gradient(circle at 82% 72%, rgba(168,85,247,0.28), transparent 55%)',
+            'builtin-midnight-lamp': 'radial-gradient(circle at 25% 30%, rgba(251,191,36,0.22), transparent 48%), radial-gradient(circle at 75% 75%, rgba(99,102,241,0.22), #070811)',
+            'builtin-rose-gold': 'radial-gradient(circle at 30% 20%, rgba(244,114,182,0.30), transparent 50%), radial-gradient(circle at 75% 80%, rgba(251,191,36,0.24), transparent 55%)',
+          };
+          d.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:' + gradMap[mode] + ';';
           layer.appendChild(d);
         } else if (mode === 'custom' && cfg.wallpaper?.filePath) {
           const isVideo = /\.(mp4|webm)$/i.test(cfg.wallpaper.filePath);
@@ -3603,6 +3762,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       const lines = ROLE_POKE_LINES[r] || ROLE_POKE_LINES.neon;
       const line = lines[pts % lines.length];
       showSpeechBubble(\`\${line}（亲密值 \${pts}）\`, 2600, { el: anchorEl, x: clientX, y: clientY, role: r });
+      window.__geminekoVoice?.reportEvent?.({ type: 'intimacy', delta: 1 });
 
       const now = Date.now();
       pokeTimestamps = pokeTimestamps.filter((t) => now - t <= 3000);
@@ -4402,7 +4562,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       }
       const root = document.documentElement;
       if (root) {
-        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
+        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
           root.removeAttribute(attr);
         }
         for (const prop of ['--gk-role-primary','--gk-role-accent2','--gk-role-accent3','--gk-role-glow','--gk-role-gradient','--gk-role-spark','--gk-role-tint','--gk-catnest-pattern','--gk-spinner-role-svg','--gk-spinner-paw-svg','--gk-aurora-1','--gk-aurora-2','--gk-aurora-3','--gk-ambient-alpha','--gk-watermark-opacity','--gk-host-font-scale','--gk-dock-cat-size','--gk-dock-badge-scale']) {

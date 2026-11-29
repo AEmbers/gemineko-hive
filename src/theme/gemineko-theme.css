@@ -1534,3 +1534,19 @@ body {
   height: 72px;
   object-fit: contain;
 }
+.gn-title-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  white-space: nowrap;
+}
+.gn-ws-preset-btn.is-locked {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
