@@ -706,7 +706,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
           try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
           activeAudios.delete(oldAudio);
         }
-        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.2-sleep\`);
+        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.3-sleep\`);
         audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
         window.__geminekoVoice?.registerExternalAudio?.(audio);
         activeAudios.add(audio);
@@ -968,6 +968,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         bubbleText: '主人，喵喵在睡觉呀',
         rattleAudio: 'crystal-rattle.mp3',
         voiceAudio: 'crystal-ch1-help.mp3',
+        voiceAudios: ['crystal-ch1-help.mp3', 'crystal-ch1-sleep-pout.mp3'],
       };
       const emblem = (anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem');
       const er = emblem ? emblem.getBoundingClientRect() : null;
@@ -989,7 +990,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       spawnCrystalSparks(cx, coreCy, 10);
       playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.90, fallbackSfx: 'crystal-rattle' });
 
-      // 第二拍（480ms 后）：柔和气泡与逐字梦呓「主人～，喵喵在睡觉呀」+ 原版哈基米困倦撒娇语音
+      // 第二拍（480ms 后）：柔和气泡与逐字梦呓「主人，喵喵在睡觉呀」+ 原版哈基米双变体困倦语音随机播放
       setManagedTimeout(() => {
         if (stopped) return;
         const bubble = document.createElement('div');
@@ -1017,7 +1018,11 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         document.body?.appendChild(bubble);
 
         spawnCrystalSparks(cx, cy + 20, 12);
-        playEggAudio(ch.voiceAudio || 'crystal-ch1-help.mp3', { volume: 0.96, fallbackSfx: 'crystal-whisper' });
+        const voicePool = Array.isArray(ch.voiceAudios) && ch.voiceAudios.length > 0
+          ? ch.voiceAudios.filter(Boolean)
+          : [ch.voiceAudio || 'crystal-ch1-help.mp3'];
+        const pickedVoice = voicePool[Math.floor(Math.random() * voicePool.length)] || 'crystal-ch1-help.mp3';
+        playEggAudio(pickedVoice, { volume: 0.96, fallbackSfx: 'crystal-whisper' });
         unlockEgg('emblem-crystal-rescue');
 
         setManagedTimeout(() => {

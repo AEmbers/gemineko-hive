@@ -71,6 +71,7 @@ export const CRYSTAL_STORY_CHAPTERS = [
     bubbleText: '主人，喵喵在睡觉呀',
     rattleAudio: 'crystal-rattle.mp3',
     voiceAudio: 'crystal-ch1-help.mp3',
+    voiceAudios: ['crystal-ch1-help.mp3', 'crystal-ch1-sleep-pout.mp3'],
     teaser: '连点 10 次惊动封眠的水晶，听见里面传出的困倦梦呓……',
   },
   {

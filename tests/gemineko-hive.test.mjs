@@ -1190,6 +1190,7 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
   for (const af of [
     'crystal-rattle.mp3',
     'crystal-ch1-help.mp3',
+    'crystal-ch1-sleep-pout.mp3',
     'egg-spinosaurus-hiss.mp3',
     'egg-maodie-boss.mp3',
     'egg-mambo-choir.mp3',
@@ -1260,9 +1261,13 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
     assert.match(cdpScript, /gkEggStyleVer/, '应校验彩蛋样式版本以防止热更新后保留旧版 CSS');
     assert.match(cdpScript, /getElementById\(STYLE_ID\)\?\.remove\(\)/, 'unmount 应清除旧版彩蛋样式标签');
 
-    const audioOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-help.mp3?v=0.8.2' });
+    const audioOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-help.mp3?v=1.0.3-sleep' });
     assert.equal(audioOk.statusCode, 200);
     assert.equal(audioOk.headers['content-type'], 'audio/mpeg');
+    const audioPoutOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-sleep-pout.mp3?v=1.0.3-sleep' });
+    assert.equal(audioPoutOk.statusCode, 200);
+    assert.equal(audioPoutOk.headers['content-type'], 'audio/mpeg');
+    assert.match(cdpScript, /crystal-ch1-sleep-pout\.mp3/, '应包含第 1 章水晶梦呓双语音随机池');
     const audioRattle = await srv.inject({ url: '/gemineko-audio/crystal-rattle.mp3' });
     assert.equal(audioRattle.statusCode, 200);
     const audioBad = await srv.inject({ url: '/gemineko-audio/../../package.json' });
