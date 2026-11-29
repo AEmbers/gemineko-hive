@@ -1888,14 +1888,25 @@ export function buildHostStartupRuntimeSnippet() {
       activeRun = run;
 
       const masterSound = cfg?.easterEggs?.soundEnabled !== false && cfg?.voice?.enabled !== false;
-      const playSound = masterSound && cfg?.startup?.soundEnabled !== false;
+      const playSound = cfg?.easterEggs?.soundEnabled !== false && cfg?.startup?.soundEnabled !== false;
       const playVoice = masterSound && cfg?.startup?.voiceEnabled !== false && cfg?.voice?.startup !== false;
       const rawVol = Number.isFinite(Number(cfg?.voice?.volume)) ? Math.max(0, Math.min(1, Number(cfg.voice.volume))) : 0.85;
       const curHr = new Date().getHours();
       const nightMul = (curHr >= 23 || curHr < 5) ? 0.45 : 1;
 
+      const isStarlightSketch = startupStyle !== 'custom-video' && startupStyle !== 'rhine-terminal';
+      let preloadedBgm = null;
+      if (isStarlightSketch && playSound && ctx?.server && typeof Audio === 'function') {
+        try {
+          const bgmSrc = \`\${ctx.server}/gemineko-audio/startup-awakening-bgm.mp3?v=1.0.0\`;
+          preloadedBgm = new Audio(bgmSrc);
+          preloadedBgm.preload = 'auto';
+          preloadedBgm.volume = Math.max(0.08, Math.min(1, rawVol * nightMul));
+        } catch {}
+      }
+
       let preloadedVoice = null;
-      if (playVoice && ctx?.server && typeof Audio === 'function') {
+      if (!isStarlightSketch && playVoice && ctx?.server && typeof Audio === 'function') {
         try {
           const voiceSrc = \`\${ctx.server}/gemineko-audio/startup-relay/\${activeRole}.mp3?v=0.9.10\`;
           preloadedVoice = new Audio(voiceSrc);
@@ -2130,13 +2141,13 @@ export function buildHostStartupRuntimeSnippet() {
       const burstDurSec = Math.max(0.7, Math.min(2.6, Number(tuner?.burstDurSec) || 1.35)) * mul;
       const tPulseSec = earHoldSec + pullDurSec + burstDurSec + 0.06 * mul;
       const tRevealSec = tPulseSec + 0.14 * mul;
-      const tDockSec = tRevealSec + 2.35 * mul;
+      const tDockSec = tRevealSec + 2.06 * mul;
       const tEndSec = tDockSec + 0.88 * mul;
 
       const tSketchIn = Math.max(80, Math.round(220 * mul));
       const tPulseMs = Math.round(tPulseSec * 1000);
       const tIlluminate = Math.round(tRevealSec * 1000);
-      const tSubVoice = Math.max(120, Math.round((tPulseSec - 0.06 * mul) * 1000));
+      const tSubReveal = Math.max(120, Math.round((tPulseSec + 0.04 * mul) * 1000));
       const tDock = Math.round(tDockSec * 1000);
       const tEnd = Math.round(tEndSec * 1000);
 
@@ -2149,20 +2160,41 @@ export function buildHostStartupRuntimeSnippet() {
         const lineartEl = stage.querySelector('.gk-sk-lineart');
         const colorEl = stage.querySelector('.gk-sk-color');
 
+        // 零延迟同步奏响电影级星穹 BGM + 空间音效（取代开机人声配音，动态锁死 3.66s 爆发点）
+        let bgmStarted = false;
+        if (playSound && ctx?.server && typeof Audio === 'function') {
+          try {
+            const bgmSrc = \`\${ctx.server}/gemineko-audio/startup-awakening-bgm.mp3?v=1.0.0\`;
+            const bgm = preloadedBgm || new Audio(bgmSrc);
+            preloadedBgm = null;
+            bgm.volume = Math.max(0.08, Math.min(1, rawVol * nightMul));
+            bgm.playbackRate = Math.max(0.75, Math.min(1.48, 3.66 / Math.max(1.2, tPulseSec)));
+            attachAudioAutoRelease(bgm);
+            run.chimeAudio = bgm;
+            window.__geminekoVoice?.registerExternalAudio?.(bgm);
+            bgmStarted = true;
+            bgm.play().catch(() => {
+              bgmStarted = false;
+            });
+          } catch {
+            bgmStarted = false;
+          }
+        }
+
         run.stopCanvas = startConstellationAwakeningEngine(
           canvas,
           { bgCanvas, heroEl, lineartEl, colorEl },
           { tPulseSec, tRevealSec, tDockSec },
           { ...tuner, earHoldSec, pullDurSec, burstDurSec, skyTheme },
-          { playSound, acRef: run.rhineAudioRef, vol: rawVol * nightMul },
+          { playSound: playSound && !bgmStarted, acRef: run.rhineAudioRef, vol: rawVol * nightMul },
         );
 
         addTimer(() => markSessionPlayed(run), 420);
         addTimer(() => stage.classList.add('is-sketch-in'), tSketchIn);
 
-        // 全星座齐亮脉冲高潮：奏响清澈星晶和弦
+        // 仅当外部 BGM 不可用时，使用 Web Audio 星晶和弦兜底
         addTimer(() => {
-          if (playSound) {
+          if (playSound && !bgmStarted) {
             run.synthCtx = playCrystalIlluminateTone(rawVol * nightMul);
           }
         }, tPulseMs);
@@ -2172,11 +2204,10 @@ export function buildHostStartupRuntimeSnippet() {
           stage.classList.add('is-illuminated');
         }, tIlluminate);
 
-        // 思源宋体电影居中双语字幕浮现 + 角色专属开机语音清脆响起
+        // 无声电影级居中双语标题字幕浮现（全程交由星穹 BGM 与空间音效演绎，不再触发人声台词）
         addTimer(() => {
           stage.classList.add('is-sub-on');
-          triggerRoleVoice();
-        }, tSubVoice);
+        }, tSubReveal);
 
         // 双轨优雅收尾（首页星钻对接 + 占星法阵亮起 / 对话页星尘淡出）
         addTimer(() => {

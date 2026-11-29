@@ -63,16 +63,18 @@ def call_seed_audio(
     payload = {
         "model": "seed-audio-1.0",
         "text_prompt": text_prompt,
-        "references": references,
         "audio_config": {
             "format": fmt,
             "sample_rate": sample_rate,
             "speech_rate": speech_rate,
             "loudness_rate": 0,
             "pitch_rate": pitch_rate,
-            "enable_subtitle": True,
+            "enable_subtitle": False,
         },
     }
+    if references:
+        payload["references"] = references
+        payload["audio_config"]["enable_subtitle"] = True
 
     req = urllib.request.Request(
         url,
