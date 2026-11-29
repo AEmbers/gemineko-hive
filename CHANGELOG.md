@@ -1,18 +1,22 @@
 # Changelog
 
-## [0.9.5] - 2026-11-29
+## [0.9.5] - 2026-11-30
+
+### Added & Changed
+- **2K/4K 满帧「星穹觉醒」剧场版启动动画、影院级定制 BGM 与自定义开机视频（#20）**：
+  - **唯一内置剧场版启动动画 `starlight-sketch`（[host-startup-runtime.mjs](src/cdp/host-startup-runtime.mjs)）**：升级为 2K/4K 满帧 3D 镜头星穹矢量星座唤醒演出（分层亮宏星轨 + 细微轮廓星线 + 流动星云星海 + 8 源并发波前点亮 → 脉冲碎晶光爆 → 双子立绘径向柔光显影 → 双语思源宋体电影字幕 → 收尾星钻飞落精准对接首页 `#gemineko-home-emblem`）；搭配 8.15s 影院级定制融合 BGM（[startup-awakening-bgm.mp3](assets/audio/startup-awakening-bgm.mp3)）同步卡点，并移除旧版临时终端预设以保持架构精简。
+  - **自定义有声 MP4/WebM 开机视频与实时预览（[theme-workshop.js](src/theme/theme-workshop.js) & [dev-hot-reload.mjs](src/sidecar/dev-hot-reload.mjs)）**：支持在精细工坊导入本地 MP4/WebM 有声开机视频，并新增主窗口 0 秒免重启热重载与 `/startup-preview` 本地实时预览调参页。
+- **首页星钻极简光学羽化光晕 × 全屏液态光学水面涟漪（#20）**：
+  - **全主题自适应极简光学光晕（[host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) & [twin-constellation.mjs](src/cdp/twin-constellation.mjs)）**：以浅薄羽化双层渐变光环、横向青粉眩光束与疏朗微星场衬托中央 3D 星钻，深色模式通透星核折射、浅色模式清透水彩棱镜，自动融合全部主题配色。
+  - **全屏液态光学水面涟漪交互（[host-easter-eggs-runtime.mjs](src/cdp/host-easter-eggs-runtime.mjs)）**：点击首页星钻即以星钻核心为波源激荡全屏液态光学水波纹（拆离强指数阻尼位移曲线与渐隐包络，实现可视屏内“先快后慢、前紧后疏”的物理水波列节律与波源光晕受压回弹，配清澈水滴反馈音）。
 
 ### Fixed
+- **全场景字幕气泡防错位定位引擎（#20）**：
+  - **主窗口语音与交互气泡（[host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) & [host-injector.mjs](src/cdp/host-injector.mjs)）**：重写 `showSpeechBubble` 分层可见性锚点解析，优先精准锁定可见 `.gk-dock-cat` 猫头中心（完美适配左右停靠 Dock 与任意尺寸），在 Dock 隐藏、`ask_question` 提问或空白首页场景自动切换锁定思考小猫 `.gk-ask-ponder-img`、首页对应角色 `.gk-home-actor`、星钻或输入栏；新增 Dock 初始防 `(0,0)` 闪现、靠边二阶段防折行重测、顶部 `44px` 菜单栏避让自动下翻（`.is-below`）及气泡存活期间实时跟随锚点。
+  - **首页星钻与 Sidecar 面板气泡防越界（[host-easter-eggs-runtime.mjs](src/cdp/host-easter-eggs-runtime.mjs) & [gemineko-runtime.js](src/theme/gemineko-runtime.js)）**：改为挂载瞬间实时重测目标实体几何与二阶段安全夹紧，切页自动收起杜绝孤儿气泡，并修复 Sidecar 浮动字幕遮挡立绘与底边裁切问题。
 - **修复悬浮立绘与底栏模型选择器不同步及新版 `transcript.jsonl` 最终回复漏解析（#22）**：
   - **底栏模型选择器实时同步（[host-injector.mjs](src/cdp/host-injector.mjs)）**：新增 `parseHostSelectedModel` 与 `resolveEffectiveDockActivity`，在待机态、回合刚完成且停止生成、或用户手动切换 `[data-testid="model-selector-trigger"]` 模型时，立即将悬浮 Dock 立绘、模型名、动态主题色与语音角色同步为底栏当前选中的模型；实际生成/执行期间继续如实展示 `transcript.jsonl` 活跃执行模型（如 4n 编排 → 氢基米执行）。
   - **新版日志收尾解析修复（[activity-tracker.mjs](src/activity-tracker.mjs)）**：兼容 `type: "PLANNER_RESPONSE"` 与纯文本 `content` 字段，新增 `turnCompleted` 标识并恢复 `turnSignature` / `turnCompletedAt` 触发，同时在待机与纯文本收尾态清空残留的 `lastTool`（不再一直粘着 `· run_command`）。
-
-### Changed & Added
-- **「双子化形 × 专属迎宾」启动动画重制、首页常驻守护星座与 5 角色专属开机语音（#20）**：
-  - **5 阶段 60fps 粒子化形片头（[host-startup-runtime.mjs](src/cdp/host-startup-runtime.mjs)）**：彻底替换旧「星钻 × 五哈基米」片头，实现 `0.0s–0.5s` 深邃漫天星空 → `0.5s–1.5s` 蓝紫/粉金双子星流环绕 → `1.5s–2.6s` 3300 粒子螺旋汇聚落位为双子姐姐（[startup-twin-sister.png](assets/sprites/startup-twin-sister.png)）并精准叠加怀抱 `home-star-gem` → `2.6s–3.0s` 定格绽放并触发当前选中角色专属开机语音 → `3.0s–3.8s` 双轨收尾（落入首页时怀中星钻飞落旋正至 `#gemineko-home-emblem`，姐姐化作守护星座退居其后；落入对话页则整体化作微星浮散退场）。
-  - **性能与动效分档**：支持 `standard`（3300 粒子 / ~3.8s + 前 10 帧 `< 45fps` 自动减半降级）、`subtle`（1650 粒子 / 省略双星流 / ~2.2s）与 `off`（不播片头，首页仅展示静态守护星座）；正常跨场收尾保持专属短句自然播完，仅手动跳过或卸载时执行 180ms 音频淡出与 220ms 舞台退场。
-  - **首页常驻双子姐姐守护星座（[twin-constellation.mjs](src/cdp/twin-constellation.mjs) & [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs)）**：以 34 星点与星轨连线在 `#gemineko-home-emblem` 后方呈现 `20%–22%` 柔和透明度守望姿态（深色为星光色、浅色为蓝紫渐变细线），带错峰微闪与偶发呼吸亮起，离开首页自动移除。
-  - **0ms 补丁、音频路由与台词清单同步**：[startup-asar-patcher.mjs](src/startup-asar-patcher.mjs) 统一将 0ms 占位层改为深色夜空以无缝衔接浅/深色宿主进入星空第一帧；[server.mjs](src/sidecar/server.mjs) 放行 `/gemineko-audio/startup-relay/<role>.mp3`（带 Neon 兜底与路径穿越校验）与 `/gemineko-sprites/startup-twin-sister.png` 原图直出；[voice-catalog.mjs](src/theme/voice-catalog.mjs) 注册 `STARTUP_RELAY_VOICES` 5 角色开机短句真相源。
 
 ## [0.9.4] - 2026-11-29
 
