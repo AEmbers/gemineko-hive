@@ -1255,7 +1255,8 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
     assert.doesNotMatch(cdpScript, /gk-egg-spino-pop/, 'Dock 脊背龙彩蛋应使用原位立绘变身而非额外弹窗叠罗汉');
     assert.match(cdpScript, /restoreDockSpinosaurus/, '应具备 3.6s 还原与 unmount 原位还原函数');
     assert.match(cdpScript, /onHomeEmblemTap/, '应注入首页水晶 10 连击触发入口');
-    assert.match(cdpScript, /主人，救救我……/, '应包含第 1 章水晶呼救台词');
+    assert.match(cdpScript, /主人～，喵喵在睡觉呀/, '应包含第 1 章水晶梦呓台词');
+    assert.match(cdpScript, /gk-liquid-ripple-wave/, '应包含首页星钻全屏液态光学水面波纹特效');
     assert.match(cdpScript, /gkEggStyleVer/, '应校验彩蛋样式版本以防止热更新后保留旧版 CSS');
     assert.match(cdpScript, /getElementById\(STYLE_ID\)\?\.remove\(\)/, 'unmount 应清除旧版彩蛋样式标签');
 

@@ -2181,6 +2181,14 @@ html[data-gk-scheme="dark"] #\${HOME_EMBLEM_ID} .gk-he-constellation.is-handoff 
   opacity: 0.98 !important;
   filter: brightness(1.18) drop-shadow(0 0 22px rgba(56, 189, 248, 0.42)) drop-shadow(0 0 18px rgba(244, 114, 182, 0.36));
 }
+#\${HOME_EMBLEM_ID} .gk-he-constellation.gk-halo-ripple-pulse {
+  animation: gkHaloRipplePulse 0.62s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+@keyframes gkHaloRipplePulse {
+  0% { transform: translate(-50%, -50%) scale(0.95); opacity: var(--gk-tc-base-op); }
+  32% { transform: translate(-50%, -50%) scale(1.07); opacity: min(1, calc(var(--gk-tc-peak-op) + 0.14)); }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: var(--gk-tc-base-op); }
+}
 #\${HOME_EMBLEM_ID} .gk-he-constellation .gk-tc-svg {
   width: 100%;
   height: 100%;

@@ -178,18 +178,19 @@ export function buildHostEasterEggsRuntimeSnippet() {
   0% { transform: translate(0, 0) scale(0.75); opacity: 1; }
   100% { transform: translate(var(--wx, 38px), var(--wy, -44px)) scale(1.25); opacity: 0; }
 }
-/* 2. 首页沉睡水晶哈基米 · 跨版本拯救物语（第1章：晶中微语） */
+/* 2. 首页沉睡水晶哈基米 · 液态光学水面涟漪 + 晶中梦呓 */
 #gemineko-home-emblem.gk-egg-crystal-nudge .gk-he-stage {
-  animation: gkCrystalNudge 0.34s cubic-bezier(.36,.07,.19,.97) !important;
+  animation: gkCrystalNudge 0.44s cubic-bezier(.22, 1.28, .36, 1) !important;
 }
 #gemineko-home-emblem.gk-egg-crystal-shake .gk-he-stage {
   animation: gkCrystalRattleShake 0.68s cubic-bezier(.36,.07,.19,.97) !important;
   filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.85)) brightness(1.12);
 }
 @keyframes gkCrystalNudge {
-  0%, 100% { transform: rotate(0deg) scale(1); }
-  28% { transform: rotate(-4deg) scale(1.04); }
-  65% { transform: rotate(4deg) scale(1.02); }
+  0% { transform: scale(1) translateY(0); }
+  22% { transform: scale(0.945) translateY(3px); }
+  58% { transform: scale(1.032) translateY(-2px); }
+  100% { transform: scale(1) translateY(0); }
 }
 @keyframes gkCrystalRattleShake {
   0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1.02); }
@@ -199,6 +200,81 @@ export function buildHostEasterEggsRuntimeSnippet() {
   52% { transform: translate(6px, -2px) rotate(5deg) scale(1.06); }
   66% { transform: translate(-4px, 1px) rotate(-3deg) scale(1.04); }
   82% { transform: translate(3px, 0) rotate(2deg) scale(1.02); }
+}
+/* 全屏液态光学水面波纹（点击星钻时，星钻光晕化作液面涟漪向全屏柔和扩散） */
+.gk-liquid-ripple-wave {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: var(--lr-size, 260px);
+  height: var(--lr-size, 260px);
+  margin-left: calc(var(--lr-size, 260px) * -0.5);
+  margin-top: calc(var(--lr-size, 260px) * -0.5);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 2147483640;
+  will-change: transform, opacity;
+  mix-blend-mode: normal;
+  /* 浅色模式默认：清透水彩棱镜液面折射涟漪，零暗灰 */
+  border: var(--lr-bw, 2.2px) solid color-mix(in srgb, var(--gk-role-primary, #38BDF8) 44%, color-mix(in srgb, var(--gk-role-accent3, #F472B6) 44%, transparent));
+  background: radial-gradient(
+    circle,
+    transparent 62%,
+    color-mix(in srgb, var(--gk-role-accent3, #F472B6) 11%, transparent) 78%,
+    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 18%, transparent) 92%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 22px 6px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 24%, transparent),
+    inset 0 0 18px 4px color-mix(in srgb, var(--gk-role-accent3, #F472B6) 22%, transparent);
+  backdrop-filter: blur(1.1px) saturate(1.16);
+  -webkit-backdrop-filter: blur(1.1px) saturate(1.16);
+  opacity: 0;
+  animation: gkLiquidRippleSpread var(--lr-dur, 1.75s) cubic-bezier(0.14, 0.82, 0.26, 1) var(--lr-delay, 0s) forwards;
+}
+html[data-gk-scheme="dark"] .gk-liquid-ripple-wave {
+  /* 深色模式：深空液态星核光学水波纹（screen 通透色散） */
+  mix-blend-mode: screen;
+  border-color: color-mix(in srgb, var(--gk-role-primary, #38BDF8) 42%, color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 42%, transparent));
+  background: radial-gradient(
+    circle,
+    transparent 58%,
+    color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 15%, transparent) 77%,
+    color-mix(in srgb, var(--gk-role-primary, #38BDF8) 24%, transparent) 92%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 28px 8px color-mix(in srgb, var(--gk-role-primary, #38BDF8) 32%, transparent),
+    inset 0 0 22px 5px color-mix(in srgb, var(--gk-role-accent3, #F43F8E) 28%, transparent);
+}
+.gk-liquid-ripple-wave.is-secondary {
+  filter: blur(3.5px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.gk-liquid-ripple-wave.is-trailing {
+  filter: blur(7px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@keyframes gkLiquidRippleSpread {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s0, 0.72));
+  }
+  12% {
+    opacity: var(--lr-op, 0.62);
+  }
+  52% {
+    opacity: calc(var(--lr-op, 0.62) * 0.42);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--lr-x, 50vw), var(--lr-y, 36vh), 0) scale(var(--lr-s1, 6.2));
+  }
+}
+html[data-gk-motion="off"] .gk-liquid-ripple-wave {
+  display: none !important;
 }
 .gk-egg-crystal-bubble {
   position: fixed;
@@ -557,9 +633,10 @@ export function buildHostEasterEggsRuntimeSnippet() {
           src.start(now);
           playTone(210, 120, 0.22, 'sawtooth', 0.05, 0.02);
         } else if (kind === 'crystal-tap') {
-          const baseF = 1180 + Math.min(9, step) * 95;
-          playTone(baseF, baseF * 1.15, 0.14, 'sine', 0.055, 0);
-          playTone(baseF * 1.5, baseF * 1.62, 0.18, 'triangle', 0.03, 0.02);
+          // 物理水滴入水咚声 + 晶石清澈泛音（随连击轻升音阶）
+          const dropBase = 560 + Math.min(9, step) * 42;
+          playTone(dropBase, dropBase * 1.92, 0.085, 'sine', 0.068, 0);
+          playTone(dropBase * 2.1, dropBase * 2.35, 0.16, 'triangle', 0.026, 0.018);
         } else if (kind === 'crystal-rattle') {
           [2140, 2290, 2080].forEach((f, i) => {
             playTone(f, f * 0.96, 0.16, 'sine', 0.075, i * 0.12);
@@ -629,7 +706,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
           try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
           activeAudios.delete(oldAudio);
         }
-        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=0.8.2-weak1\`);
+        const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.0-sleep\`);
         audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
         window.__geminekoVoice?.registerExternalAudio?.(audio);
         activeAudios.add(audio);
@@ -832,12 +909,63 @@ export function buildHostEasterEggsRuntimeSnippet() {
       }
     }
 
+    function spawnLiquidOpticalRipples(cx, cy, opts = {}) {
+      if (document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
+      const isGrand = Boolean(opts?.grand);
+      const baseSize = 260;
+      const maxSpan = Math.max(window.innerWidth || 1280, window.innerHeight || 800) * (isGrand ? 1.45 : 1.26);
+      const targetScale = Math.max(3.6, Number((maxSpan / baseSize).toFixed(2)));
+      // 控制并发波纹上限防快速连点堆积 DOM
+      const existing = document.querySelectorAll('.gk-liquid-ripple-wave');
+      if (existing.length > 18) {
+        for (let i = 0; i < existing.length - 15; i++) {
+          try { existing[i].remove(); } catch {}
+        }
+      }
+      // 星钻背后的浅薄羽化光晕同步轻漾，宛如水面波源
+      const haloEl = document.querySelector('#gemineko-home-emblem .gk-he-constellation');
+      if (haloEl) {
+        haloEl.classList.remove('gk-halo-ripple-pulse');
+        void haloEl.offsetWidth;
+        haloEl.classList.add('gk-halo-ripple-pulse');
+        setManagedTimeout(() => { try { haloEl.classList.remove('gk-halo-ripple-pulse'); } catch {} }, 640);
+      }
+      const waves = isGrand
+        ? [
+            { cls: '', delay: 0, dur: 1.95, s0: 0.72, s1: targetScale, op: 0.72, bw: '2.6px' },
+            { cls: 'is-secondary', delay: 0.14, dur: 2.15, s0: 0.68, s1: targetScale * 0.94, op: 0.56, bw: '6px' },
+            { cls: 'is-trailing', delay: 0.30, dur: 2.35, s0: 0.64, s1: targetScale * 0.86, op: 0.42, bw: '10px' },
+            { cls: 'is-secondary', delay: 0.52, dur: 2.20, s0: 0.70, s1: targetScale * 0.78, op: 0.44, bw: '5px' },
+            { cls: 'is-trailing', delay: 0.76, dur: 2.40, s0: 0.66, s1: targetScale * 0.68, op: 0.32, bw: '8px' },
+          ]
+        : [
+            { cls: '', delay: 0, dur: 1.68, s0: 0.76, s1: targetScale, op: 0.58, bw: '2.2px' },
+            { cls: 'is-secondary', delay: 0.15, dur: 1.88, s0: 0.70, s1: targetScale * 0.92, op: 0.44, bw: '6px' },
+            { cls: 'is-trailing', delay: 0.32, dur: 2.05, s0: 0.66, s1: targetScale * 0.82, op: 0.30, bw: '10px' },
+          ];
+      waves.forEach((w) => {
+        const el = document.createElement('div');
+        el.className = 'gk-liquid-ripple-wave ' + (w.cls ? w.cls + ' ' : '') + OVERLAY_CLASS;
+        el.style.setProperty('--lr-size', baseSize + 'px');
+        el.style.setProperty('--lr-x', Math.round(cx) + 'px');
+        el.style.setProperty('--lr-y', Math.round(cy) + 'px');
+        el.style.setProperty('--lr-s0', String(w.s0));
+        el.style.setProperty('--lr-s1', String(w.s1));
+        el.style.setProperty('--lr-op', String(w.op));
+        el.style.setProperty('--lr-bw', w.bw);
+        el.style.setProperty('--lr-dur', w.dur + 's');
+        el.style.setProperty('--lr-delay', w.delay + 's');
+        document.body?.appendChild(el);
+        setManagedTimeout(() => { if (el.isConnected) el.remove(); }, Math.round((w.dur + w.delay) * 1000 + 120));
+      });
+    }
+
     function runEmblemCrystalRescue(anchor = {}) {
       ensureStyle();
       const ch = activeCrystalStory || {
         chapter: 1,
-        title: '第 1 章 · 晶中微语',
-        bubbleText: '主人，救救我……',
+        title: '第 1 章 · 晶中梦呓',
+        bubbleText: '主人～，喵喵在睡觉呀',
         rattleAudio: 'crystal-rattle.mp3',
         voiceAudio: 'crystal-ch1-help.mp3',
       };
@@ -845,21 +973,23 @@ export function buildHostEasterEggsRuntimeSnippet() {
       const er = emblem ? emblem.getBoundingClientRect() : null;
       const cx = Math.max(120, Math.min(window.innerWidth - 120, Math.round(er ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2))));
       const cy = Math.max(130, Math.min(window.innerHeight - 120, Math.round(er ? er.top + 14 : (anchor?.y || window.innerHeight * 0.34))));
+      const coreCy = er ? er.top + er.height / 2 : (cy + 40);
 
       crystalRescuing = true;
       document.querySelectorAll('.gk-egg-crystal-bubble').forEach((n) => n.remove());
 
-      // 第一拍：水晶摇晃震颤 + 玻璃/水晶碰撞摇晃音效
+      // 第一拍：水晶轻颤 + 宏大 5 重液态光学共鸣水波纹荡遍全屏
       if (emblem) {
         emblem.classList.remove('gk-egg-crystal-nudge', 'gk-egg-crystal-shake');
         void emblem.offsetWidth;
         emblem.classList.add('gk-egg-crystal-shake');
         setManagedTimeout(() => emblem.classList.remove('gk-egg-crystal-shake'), 720);
       }
-      spawnCrystalSparks(cx, (er ? er.top + er.height / 2 : cy + 40), 10);
-      playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.94, fallbackSfx: 'crystal-rattle' });
+      spawnLiquidOpticalRipples(cx, coreCy, { grand: true });
+      spawnCrystalSparks(cx, coreCy, 10);
+      playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.90, fallbackSfx: 'crystal-rattle' });
 
-      // 第二拍（520ms 后，摇晃收尾瞬间）：气泡与逐字台词 + 克隆呼救配音同步出现
+      // 第二拍（480ms 后）：柔和气泡与逐字梦呓「主人～，喵喵在睡觉呀」+ 原版哈基米困倦撒娇语音
       setManagedTimeout(() => {
         if (stopped) return;
         const bubble = document.createElement('div');
@@ -869,16 +999,16 @@ export function buildHostEasterEggsRuntimeSnippet() {
 
         const header = document.createElement('div');
         header.className = 'gk-egg-crystal-ch';
-        header.innerHTML = '<span>💎 晶中微语</span>';
+        header.innerHTML = '<span>💎 晶中梦呓</span>';
 
         const lineEl = document.createElement('div');
         lineEl.className = 'gk-egg-crystal-line';
-        const chars = Array.from(String(ch.bubbleText || '主人，救救我……'));
+        const chars = Array.from(String(ch.bubbleText || '主人～，喵喵在睡觉呀'));
         chars.forEach((c, idx) => {
           const sp = document.createElement('span');
           sp.className = 'gk-egg-crystal-ch-char';
           sp.textContent = c;
-          sp.style.animationDelay = (idx * 240) + 'ms';
+          sp.style.animationDelay = (idx * 210) + 'ms';
           lineEl.appendChild(sp);
         });
 
@@ -886,15 +1016,15 @@ export function buildHostEasterEggsRuntimeSnippet() {
         bubble.appendChild(lineEl);
         document.body?.appendChild(bubble);
 
-        spawnCrystalSparks(cx, cy + 20, 14);
+        spawnCrystalSparks(cx, cy + 20, 12);
         playEggAudio(ch.voiceAudio || 'crystal-ch1-help.mp3', { volume: 0.96, fallbackSfx: 'crystal-whisper' });
         unlockEgg('emblem-crystal-rescue');
 
         setManagedTimeout(() => {
           if (bubble.isConnected) bubble.remove();
           crystalRescuing = false;
-        }, 6200);
-      }, 520);
+        }, 6800);
+      }, 480);
     }
 
     function onHomeEmblemTap(anchor = {}) {
@@ -907,28 +1037,36 @@ export function buildHostEasterEggsRuntimeSnippet() {
         crystalTapCount = 0;
       }
       crystalLastTapAt = now;
-      if (crystalRescuing) return true;
 
-      crystalTapCount += 1;
       const emblem = (anchor?.el && anchor.el.isConnected ? anchor.el : null) || document.getElementById('gemineko-home-emblem');
       const er = emblem ? emblem.getBoundingClientRect() : null;
-      const cx = anchor?.x || (er ? er.left + er.width / 2 : window.innerWidth / 2);
-      const cy = anchor?.y || (er ? er.top + er.height / 2 : window.innerHeight * 0.36);
+      const centerX = er ? er.left + er.width / 2 : (anchor?.x || window.innerWidth / 2);
+      const centerY = er ? er.top + er.height / 2 : (anchor?.y || window.innerHeight * 0.36);
+
+      // 即使在彩蛋播报冷却期内，轻戳星钻也始终回应全屏液态光学水面涟漪
+      if (crystalRescuing) {
+        spawnLiquidOpticalRipples(centerX, centerY, { grand: false });
+        playEggSfx('crystal-tap', 2);
+        return true;
+      }
+
+      crystalTapCount += 1;
 
       if (crystalTapCount < needed) {
         if (emblem) {
           emblem.classList.remove('gk-egg-crystal-nudge');
           void emblem.offsetWidth;
           emblem.classList.add('gk-egg-crystal-nudge');
-          setManagedTimeout(() => emblem.classList.remove('gk-egg-crystal-nudge'), 360);
+          setManagedTimeout(() => emblem.classList.remove('gk-egg-crystal-nudge'), 460);
         }
-        spawnCrystalSparks(cx, cy, Math.min(8, 2 + Math.floor(crystalTapCount / 2)));
+        spawnLiquidOpticalRipples(centerX, centerY, { grand: false });
+        spawnCrystalSparks(centerX, centerY, Math.min(8, 2 + Math.floor(crystalTapCount / 2)));
         playEggSfx('crystal-tap', crystalTapCount);
         return true;
       }
 
       crystalTapCount = 0;
-      runEmblemCrystalRescue({ x: cx, y: cy, el: emblem });
+      runEmblemCrystalRescue({ x: centerX, y: centerY, el: emblem });
       return true;
     }
 
