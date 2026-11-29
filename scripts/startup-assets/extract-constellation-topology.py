@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-使用 OpenCV 真实轮廓追踪 + Douglas-Peucker 流畅折线拟合，彻底取代粗糙大格子直连骨架：
-- 零跨空大铁丝直线：所有星轨严格沿着猫耳、呆毛、侧颜、星晶匣、沉睡小妹妹、彩虹长发、
-  星纱衣袖、蜷腿与彩虹猫尾的真实流畅曲线走，单段长度严格控制在 24~60px；
-- 亮主星数量翻 3 倍（55+ 一等主星 + 140+ 二等亮星 + ~140 三等细星），
-  主曲线星轨与次级星轨亮度平滑过渡，单看纯星图即如璀璨银河雕版艺术品！
+构建「一明一暗 · 双层立体」史诗哈基米星座拓扑：
+- 明层（kind=2，饱满主体大骨架）：~125 颗 1/2 等明亮主星 × ~185 条高亮立体结构星轨，
+  通过人体/长发/星晶匣/衣袖/双腿/猫尾的饱满受控三角化（Delaunay 轮廓裁剪 + 核心语义主脊），
+  撑起极其饱满、气势磅礴的 3D 立体大骨架，彻底解决之前大骨架太少太单薄的问题；
+- 暗层（kind=1/0，柔和边缘小骨架）：保留 OpenCV 提取的 ~320 颗边缘轮廓星 × ~360 条纤细柔暗轮廓星丝，
+  退居半层衬托明亮大骨架，形成惊艳的「一明一暗」3D 浮雕立体感！
 """
 import json
 import math
@@ -12,12 +13,13 @@ from collections import deque
 from pathlib import Path
 import cv2
 import numpy as np
+from scipy.spatial import Delaunay
 from PIL import Image, ImageDraw
 
 ROOT = Path("d:/dev/gemineko-hive")
 DST_SISTER = ROOT / "assets/sprites/startup-twin-sister.png"
 DST_LINEART = ROOT / "assets/sprites/startup-twin-sister-lineart.png"
-REVIEW_OUT = Path("C:/Users/Administrator/.gemini/antigravity/brain/59d631e5-1643-4a50-b33c-c2eb98a9c08e/pv-review/constellation-curves-verify.png")
+REVIEW_OUT = Path("C:/Users/Administrator/.gemini/antigravity/brain/59d631e5-1643-4a50-b33c-c2eb98a9c08e/pv-review/constellation-layered-verify.png")
 TOPO_OUT = ROOT / "tmp/startup-assets/constellation-topology.json"
 
 src_pil = Image.open(DST_SISTER).convert("RGBA")
@@ -26,13 +28,12 @@ W, H = src_pil.size
 src_rgba = np.array(src_pil)
 alpha_u8 = src_rgba[:, :, 3]
 line_u8 = np.array(line_pil)[:, :, 3]
+line_f = line_u8.astype(np.float32) / 255.0
 
 
 def resample_polyline(pts, closed=False, min_seg=26.0, max_seg=54.0):
-    """将折线均匀规整化：拆分过长直线段、合并过短碎点，保证流畅天文曲线观感。"""
     if len(pts) < 2:
         return pts
-    # 1. 合并过近碎点
     merged = [pts[0]]
     for p in pts[1:]:
         if math.hypot(p[0] - merged[-1][0], p[1] - merged[-1][1]) >= min_seg:
@@ -42,8 +43,6 @@ def resample_polyline(pts, closed=False, min_seg=26.0, max_seg=54.0):
             merged.pop()
     if len(merged) < 2:
         return merged
-
-    # 2. 拆分过长直线段（彻底杜绝任何横跨空白的生硬大长线）
     out = []
     n = len(merged)
     seg_cnt = n if closed else (n - 1)
@@ -62,70 +61,238 @@ def resample_polyline(pts, closed=False, min_seg=26.0, max_seg=54.0):
     return out
 
 
-# === 1. 提取人物真实外轮廓主星轨（kind = 2）===
+def snap_to_strong_edge(nx, ny, radius=10):
+    px = int(round(nx * (W - 1)))
+    py = int(round(ny * (H - 1)))
+    x0, x1 = max(0, px - radius), min(W, px + radius + 1)
+    y0, y1 = max(0, py - radius), min(H, py + radius + 1)
+    patch = line_f[y0:y1, x0:x1]
+    if patch.size == 0 or float(patch.max()) < 0.18:
+        return nx * W, ny * H
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    dist = np.hypot(xx - px, yy - py) / max(1.0, radius)
+    idx = int(np.argmax(patch - dist * 0.30))
+    sy, sx = divmod(idx, patch.shape[1])
+    return float(x0 + sx), float(y0 + sy)
+
+
+# ====================================================================
+# 第一层（明层）：饱满立体主体大骨架（~115 颗亮主星 × ~185 条明亮主星轨）
+# ====================================================================
+# 1.1 先放入 56 颗手工精校的核心灵魂骨架点（确保猫耳/发饰/侧颜/星晶匣/双发/袖/腿/尾 100% 精准）
+soul_anchors_norm = [
+    # 猫耳 & 发饰 & 头顶（0..11）
+    (0.5778, 0.014, 1),  # 0: 右猫耳尖（启明星！）
+    (0.532, 0.088, 1),   # 1: 右猫耳左缘
+    (0.616, 0.085, 2),   # 2: 右猫耳右缘
+    (0.625, 0.128, 1),   # 3: 四角星发饰中心
+    (0.668, 0.068, 2),   # 4: 发髻顶
+    (0.708, 0.125, 1),   # 5: 发髻外缘
+    (0.672, 0.184, 2),   # 6: 发饰下垂星
+    (0.492, 0.092, 2),   # 7: 头顶中心
+    (0.465, 0.036, 1),   # 8: 呆毛顶
+    (0.448, 0.118, 2),   # 9: 左猫耳根
+    (0.392, 0.128, 1),   # 10: 左猫耳尖
+    (0.432, 0.184, 2),   # 11: 左猫耳下缘
+    # 侧颜 & 颈饰 & 立体星晶匣（12..22）
+    (0.562, 0.228, 1),   # 12: 柔美眼角/侧颜
+    (0.625, 0.256, 2),   # 13: 颈饰星结
+    (0.479, 0.194, 1),   # 14: 晶匣顶角
+    (0.296, 0.372, 1),   # 15: 晶匣左角
+    (0.662, 0.346, 1),   # 16: 晶匣右角
+    (0.490, 0.496, 1),   # 17: 晶匣底角
+    (0.486, 0.342, 1),   # 18: 晶匣中心沉睡小妹妹星核
+    (0.388, 0.282, 2),   # 19: 晶匣左上棱
+    (0.572, 0.272, 2),   # 20: 晶匣右上棱
+    (0.394, 0.434, 2),   # 21: 晶匣左下棱
+    (0.580, 0.422, 2),   # 22: 晶匣右下棱
+    # 左侧彩虹羽翼长发与星纱袖（23..32）
+    (0.360, 0.236, 2),   # 23
+    (0.258, 0.272, 1),   # 24
+    (0.145, 0.335, 1),   # 25
+    (0.068, 0.445, 1),   # 26
+    (0.065, 0.568, 2),   # 27
+    (0.145, 0.642, 1),   # 28
+    (0.098, 0.785, 1),   # 29
+    (0.228, 0.545, 2),   # 30
+    (0.195, 0.438, 2),   # 31: 左发中层枢纽
+    (0.265, 0.458, 2),   # 32: 左袖中层枢纽
+    # 右侧彩虹长发与星纱大衣袖（33..42）
+    (0.752, 0.215, 1),   # 33
+    (0.875, 0.268, 1),   # 34
+    (0.945, 0.382, 1),   # 35
+    (0.922, 0.505, 2),   # 36
+    (0.822, 0.542, 1),   # 37
+    (0.905, 0.658, 1),   # 38
+    (0.828, 0.782, 1),   # 39
+    (0.728, 0.628, 1),   # 40
+    (0.798, 0.375, 2),   # 41: 右发中层枢纽
+    (0.732, 0.468, 2),   # 42: 右臂星纱中层枢纽
+    # 躯干 + 蜷起双腿 + 蝴蝶结短靴 + 彩虹大猫尾（43..55）
+    (0.322, 0.518, 1),   # 43: 左膝弧顶
+    (0.415, 0.556, 2),   # 44: 右膝弧顶
+    (0.342, 0.665, 1),   # 45: 大腿下缘
+    (0.495, 0.658, 1),   # 46: 腿环星坠
+    (0.618, 0.668, 1),   # 47: 裙摆蕾丝
+    (0.708, 0.775, 2),   # 48: 右下飘带
+    (0.582, 0.905, 1),   # 49: 右下飘带尾尖
+    (0.435, 0.805, 1),   # 50: 短靴蝴蝶结
+    (0.515, 0.942, 1),   # 51: 鞋尖主星
+    (0.242, 0.708, 1),   # 52: 彩虹猫尾上弧
+    (0.145, 0.805, 1),   # 53: 猫尾外弧顶
+    (0.195, 0.925, 1),   # 54: 猫尾下弧
+    (0.362, 0.958, 1),   # 55: 彩虹猫尾尖
+]
+
+macro_pts = []  # (x_px, y_px, tier)
+for nx, ny, tier in soul_anchors_norm:
+    px, py = snap_to_strong_edge(nx, ny, radius=9)
+    macro_pts.append([px, py, tier])
+
+# 1.2 在人物主体内部与强骨架边缘再按 76px 泊松盘均匀补足 ~62 颗大骨架主星（共 ~118 颗明层大骨架星！）
+rng = np.random.default_rng(2029)
+# 优先采样真实高强度线稿节点，同时覆盖主体内部立体体块
+cand_y, cand_x = np.where((line_u8 > 95) & (alpha_u8 > 55))
+scores = line_f[cand_y, cand_x] + rng.uniform(0, 0.20, size=len(cand_x))
+for idx in np.argsort(-scores):
+    px, py = float(cand_x[idx]), float(cand_y[idx])
+    if all(math.hypot(px - mx, py - my) >= 72.0 for mx, my, _ in macro_pts):
+        tier = 1 if (len(macro_pts) % 3 == 0 and all(math.hypot(px - mx, py - my) >= 92.0 for mx, my, t in macro_pts if t == 1)) else 2
+        macro_pts.append([px, py, tier])
+        if len(macro_pts) >= 118:
+            break
+
+# 1.3 对这 118 颗明层大骨架星做「受控 Delaunay 立体星座三角网 + 轮廓裁剪」，
+# 自动生成极其均衡饱满、充满 3D 雕塑立体感的 ~190 条明亮主体大骨架星轨（每条长度控制在 48~148px，彻底杜绝穿空长废线！）
+pts_arr = np.array([[p[0], p[1]] for p in macro_pts], dtype=np.float64)
+tri = Delaunay(pts_arr)
+macro_edge_cands = {}
+
+def check_macro_edge_inside(pa, pb):
+    """检查大骨架边沿途必须走在人物实体内部（绝不跨越外部透明夜空），且不能过长。"""
+    d = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+    if d < 28.0 or d > 152.0:
+        return False, 0.0
+    hits = 0
+    edge_sum = 0.0
+    for frac in (0.18, 0.35, 0.50, 0.65, 0.82):
+        mx = int(round(pa[0] + (pb[0] - pa[0]) * frac))
+        my = int(round(pa[1] + (pb[1] - pa[1]) * frac))
+        mx = min(W - 1, max(0, mx))
+        my = min(H - 1, max(0, my))
+        if alpha_u8[my, mx] < 24:
+            return False, 0.0
+        x0, x1 = max(0, mx - 3), min(W, mx + 4)
+        y0, y1 = max(0, my - 3), min(H, my + 4)
+        edge_sum += float(line_f[y0:y1, x0:x1].max())
+        hits += 1
+    return True, edge_sum / max(1, hits)
+
+for simplex in tri.simplices:
+    for u_i, v_i in ((simplex[0], simplex[1]), (simplex[1], simplex[2]), (simplex[2], simplex[0])):
+        a, b = min(int(u_i), int(v_i)), max(int(u_i), int(v_i))
+        if (a, b) in macro_edge_cands:
+            continue
+        ok, hit = check_macro_edge_inside(macro_pts[a], macro_pts[b])
+        if ok:
+            d = math.hypot(macro_pts[a][0] - macro_pts[b][0], macro_pts[a][1] - macro_pts[b][1])
+            # 优先保留：贴合真实线条 + 长度适中(60~120px)构成优雅星座立体多面体的边
+            score = hit * 1.15 - abs(d - 88.0) / 160.0
+            macro_edge_cands[(a, b)] = score
+
+# 确保核心语义脊梁（双猫耳、发饰、立体星晶匣四棱+中心辐射、腿部与猫尾主干）100% 强制入选明层大骨架
+must_macro = [
+    (0, 1), (0, 2), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (3, 6),
+    (1, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 9), (7, 9),
+    (3, 12), (12, 13), (12, 14),
+    (14, 19), (19, 15), (14, 20), (20, 16), (15, 21), (21, 17), (16, 22), (22, 17),
+    (14, 18), (15, 18), (16, 18), (17, 18),
+    (43, 44), (43, 45), (45, 46), (46, 50), (50, 51),
+    (52, 53), (53, 54), (54, 55), (55, 51),
+]
+macro_edges = set()
+macro_deg = [0] * len(macro_pts)
+
+def add_macro_edge(a, b):
+    k = (min(a, b), max(a, b))
+    if k in macro_edges:
+        return False
+    macro_edges.add(k)
+    macro_deg[a] += 1
+    macro_deg[b] += 1
+    return True
+
+for a, b in must_macro:
+    add_macro_edge(a, b)
+
+# 从 Delaunay 候选边按美感评分精选，控制单节点度数 <= 5（避免局部变成密密麻麻黑团，保持通透立体多面体！）
+sorted_macro = sorted(macro_edge_cands.items(), key=lambda kv: kv[1], reverse=True)
+for (a, b), sc in sorted_macro:
+    if len(macro_edges) >= 195:
+        break
+    if macro_deg[a] >= 5 or macro_deg[b] >= 5:
+        continue
+    add_macro_edge(a, b)
+
+# 确保每颗明层主星至少连 2 条明亮大骨架边（无孤立点）
+for i in range(len(macro_pts)):
+    if macro_deg[i] < 2:
+        cands_i = [((a, b), sc) for (a, b), sc in sorted_macro if a == i or b == i]
+        for (a, b), _ in cands_i:
+            add_macro_edge(a, b)
+            if macro_deg[i] >= 2:
+                break
+
+print(f"[Layer 1 - Bright Macro Skeleton] {len(macro_pts)} main stars, {len(macro_edges)} bright macro edges")
+
+# ====================================================================
+# 第二层（暗层）：柔和精细边缘轮廓小骨架（沿真实外轮廓 + 细腻发丝/衣褶曲线）
+# ====================================================================
 mask_body = (alpha_u8 > 42).astype(np.uint8) * 255
-kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-mask_body = cv2.morphologyEx(mask_body, cv2.MORPH_CLOSE, kernel)
+mask_body = cv2.morphologyEx(mask_body, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
 contours, _ = cv2.findContours(mask_body, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
 contours = sorted(contours, key=cv2.contourArea, reverse=True)
 
-polylines = []  # list of (pts, closed, kind)
-for idx, cnt in enumerate(contours[:3]):
+micro_polylines = []  # (pts, closed, kind)  kind: 1=主外轮廓暗星丝, 0=内部精致暗星丝
+for cnt in contours[:3]:
     if cv2.arcLength(cnt, True) < 120:
         continue
-    approx = cv2.approxPolyDP(cnt, 4.2, True)
-    pts = [(float(p[0][0]), float(p[0][1])) for p in approx]
-    pts = resample_polyline(pts, closed=True, min_seg=28.0, max_seg=54.0)
+    approx = cv2.approxPolyDP(cnt, 4.0, True)
+    pts = resample_polyline([(float(p[0][0]), float(p[0][1])) for p in approx], closed=True, min_seg=26.0, max_seg=52.0)
     if len(pts) >= 4:
-        polylines.append((pts, True, 2))
+        micro_polylines.append((pts, True, 1))
 
-# === 2. 提取人物内部真实高对比曲线（猫耳、侧颜、星晶匣棱线、发丝大波浪、双腿、猫尾）===
-# 去掉最外圈 10px（避免与外轮廓重影叠在一起）
-inner_mask = cv2.erode(mask_body, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)))
+# 内部细腻边缘暗星丝
+inner_mask = cv2.erode(mask_body, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
 gray = cv2.cvtColor(src_rgba[:, :, :3], cv2.COLOR_RGB2GRAY)
-blur = cv2.GaussianBlur(gray, (3, 3), 0.9)
-canny = cv2.Canny(blur, 42, 118)
-# 同时融合线稿极强边缘（捕捉星晶匣白亮棱线、眉眼与沉睡小妹妹和亮发丝）
-strong_line = ((line_u8 > 118).astype(np.uint8) * 255)
+canny = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0.9), 48, 128)
+strong_line = (line_u8 > 128).astype(np.uint8) * 255
 inner_edges = cv2.bitwise_and(cv2.bitwise_or(canny, strong_line), inner_mask)
-# 轻度闭运算连接微小断口，再用轮廓提取长曲线
 inner_edges = cv2.morphologyEx(inner_edges, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
 
-# 细化骨架，确保每条内部曲线是单像素流畅弧线而不是粗双边轮廓！
-def zhang_suen_thin(bin_u8):
-    # OpenCV 若无 ximgproc 则使用快速迭代形态学骨架或近似单线提取
-    img = (bin_u8 > 0).astype(np.uint8)
-    skel = np.zeros_like(img)
-    elem = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    work = img.copy()
-    for _ in range(18):
-        eroded = cv2.erode(work, elem)
-        temp = cv2.dilate(eroded, elem)
-        temp = cv2.subtract(work, temp)
-        skel = cv2.bitwise_or(skel, temp)
-        work = eroded
-        if cv2.countNonZero(work) == 0:
-            break
-    return skel * 255
+img_b = (inner_edges > 0).astype(np.uint8)
+skel = np.zeros_like(img_b)
+elem = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+work = img_b.copy()
+for _ in range(18):
+    er = cv2.erode(work, elem)
+    skel = cv2.bitwise_or(skel, cv2.subtract(work, cv2.dilate(er, elem)))
+    work = er
+    if cv2.countNonZero(work) == 0:
+        break
 
-skel = zhang_suen_thin(inner_edges)
-# 将骨架追踪成干净的非自重叠开放折线（按连通像素 DFS 走最长连续曲线，彻底告别双边扁环）
 ys, xs = np.where(skel > 0)
 skel_set = set(zip(xs.tolist(), ys.tolist()))
 visited = set()
 nbr8 = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+def deg_s(pt):
+    return sum(1 for dx, dy in nbr8 if (pt[0] + dx, pt[1] + dy) in skel_set)
 
-def degree_in_skel(pt):
-    x, y = pt
-    return sum(1 for dx, dy in nbr8 if (x + dx, y + dy) in skel_set)
-
-# 优先从端点（度=1）起手追踪长曲线
-ordered_pts = sorted(skel_set, key=lambda p: (degree_in_skel(p) != 1, p[1], p[0]))
 raw_chains = []
-for start in ordered_pts:
+for start in sorted(skel_set, key=lambda p: (deg_s(p) != 1, p[1], p[0])):
     if start in visited:
         continue
-    chain = [start]
+    ch = [start]
     visited.add(start)
     cur = start
     prev_dir = None
@@ -134,193 +301,72 @@ for start in ordered_pts:
         for dx, dy in nbr8:
             nxt = (cur[0] + dx, cur[1] + dy)
             if nxt in skel_set and nxt not in visited:
-                # 优先沿当前切线方向继续平滑延伸
                 dot = 0.0
                 if prev_dir is not None:
-                    dlen = math.hypot(dx, dy)
-                    dot = (dx / dlen) * prev_dir[0] + (dy / dlen) * prev_dir[1]
+                    dl = math.hypot(dx, dy)
+                    dot = (dx / dl) * prev_dir[0] + (dy / dl) * prev_dir[1]
                 cands.append((dot, nxt, dx, dy))
         if not cands:
             break
-        cands.sort(key=lambda item: item[0], reverse=True)
+        cands.sort(key=lambda it: it[0], reverse=True)
         _, nxt, dx, dy = cands[0]
-        dlen = math.hypot(dx, dy)
-        prev_dir = (dx / dlen, dy / dlen)
+        dl = math.hypot(dx, dy)
+        prev_dir = (dx / dl, dy / dl)
         visited.add(nxt)
-        chain.append(nxt)
+        ch.append(nxt)
         cur = nxt
-    if len(chain) >= 24:
-        raw_chains.append(chain)
+    if len(ch) >= 28:
+        raw_chains.append(ch)
 
-# 按曲线长度与所在部位精选最美、最干净的内部曲线（猫耳、脸颊与星晶匣内小妹妹优先高保留！）
-def chain_priority(ch):
-    cx = sum(p[0] for p in ch) / len(ch) / W
-    cy = sum(p[1] for p in ch) / len(ch) / H
-    bonus = 1.0
-    if cy < 0.26 and 0.36 <= cx <= 0.72:
-        bonus = 2.1  # 猫耳、发饰与温柔侧颜高精区
-    elif 0.19 <= cy <= 0.52 and 0.28 <= cx <= 0.68:
-        bonus = 1.9  # 怀中星晶匣与沉睡小妹妹核心区
-    return len(ch) * bonus
-
-raw_chains.sort(key=chain_priority, reverse=True)
-
-# 把内部曲线用 Douglas-Peucker 拟合为流畅折线
-for ch in raw_chains:
+raw_chains.sort(key=len, reverse=True)
+for ch in raw_chains[:95]:
     arr = np.array(ch, dtype=np.float32).reshape(-1, 1, 2)
-    approx = cv2.approxPolyDP(arr, 3.6, False)
-    pts = [(float(p[0][0]), float(p[0][1])) for p in approx]
-    pts = resample_polyline(pts, closed=False, min_seg=24.0, max_seg=52.0)
-    if len(pts) < 2:
-        continue
-    plen = sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
-    if plen < 34.0:
-        continue
-    kind = 2 if plen >= 95.0 else 1
-    polylines.append((pts, False, kind))
-    if len(polylines) >= 145:
-        break
+    approx = cv2.approxPolyDP(arr, 3.8, False)
+    pts = resample_polyline([(float(p[0][0]), float(p[0][1])) for p in approx], closed=False, min_seg=25.0, max_seg=54.0)
+    if len(pts) >= 2:
+        micro_polylines.append((pts, False, 0))
 
-# === 3. 将所有折线顶点合并为统一星点图（近邻点 <= 22px 自动吸附融合，形成自然星辰交汇节点！） ===
-stars = []  # [x_px, y_px, corner_score, degree, max_kind]
-edges_map = {}  # (min, max) -> kind
+# ====================================================================
+# 合并明暗双层星图（大骨架星在索引 0..M-1，边缘小星自动吸附近邻大骨架节点自然衔接！）
+# ====================================================================
+all_stars = [[p[0], p[1], p[2]] for p in macro_pts]  # [x_px, y_px, tier(1/2/3/4)]
+all_edges = {}  # (a, b) -> kind (2=明层大骨架, 1=暗层外轮廓小骨架, 0=暗层内轮廓星丝)
 
-MERGE_R = 23.0
+for a, b in macro_edges:
+    all_edges[(a, b)] = 2
 
-def get_or_add_star(x, y, corner_score, kind):
-    best_i = -1
-    best_d = MERGE_R
-    for i, s in enumerate(stars):
-        d = math.hypot(s[0] - x, s[1] - y)
-        if d < best_d:
-            best_d = d
-            best_i = i
-    if best_i >= 0:
-        # 保留更高优先级的角点分与主星级别
-        stars[best_i][2] = max(stars[best_i][2], corner_score)
-        stars[best_i][4] = max(stars[best_i][4], kind)
-        return best_i
-    stars.append([x, y, corner_score, 0, kind])
-    return len(stars) - 1
+def add_micro_vertex(x, y, kind):
+    # 若紧贴明层大骨架星（<= 22px）则直接汇合，让小骨架像银丝一样自然锚固在大骨架节点上！
+    for i in range(len(macro_pts)):
+        if math.hypot(all_stars[i][0] - x, all_stars[i][1] - y) <= 22.0:
+            return i
+    # 合并过近的小骨架星（<= 19px）
+    for i in range(len(macro_pts), len(all_stars)):
+        if math.hypot(all_stars[i][0] - x, all_stars[i][1] - y) <= 19.0:
+            if kind == 1:
+                all_stars[i][2] = min(all_stars[i][2], 3)
+            return i
+    all_stars.append([x, y, 3 if kind == 1 else 4])
+    return len(all_stars) - 1
 
-# 手动优先锁定右猫耳尖启明星作为 0 号星（确保 4.5x 微距起手永远是那只尖尖的猫耳！）
-ear_tip_id = get_or_add_star(0.5778 * W, 0.014 * H, 10.0, 2)
-# 同时锁定最核心的 6 颗高辨识灵魂星（四角星发饰、左猫耳尖、星晶匣顶/左/右/底）确保一等星绝不缺席
-soul_pts = [
-    (0.625 * W, 0.128 * H),  # 右耳四角星发饰
-    (0.394 * W, 0.130 * H),  # 左猫耳尖
-    (0.479 * W, 0.194 * H),  # 晶匣顶角
-    (0.296 * W, 0.372 * H),  # 晶匣左角
-    (0.662 * W, 0.346 * H),  # 晶匣右角
-    (0.490 * W, 0.496 * H),  # 晶匣底角
-]
-for sx, sy in soul_pts:
-    get_or_add_star(sx, sy, 9.5, 2)
-
-for pts, closed, kind in polylines:
-    n = len(pts)
-    ids = []
-    for i, (x, y) in enumerate(pts):
-        # 计算拐点锐度作为一等星选拔权重
-        c_score = 1.0
-        if (closed or (0 < i < n - 1)) and n >= 3:
-            pa = pts[(i - 1) % n]
-            pb = pts[(i + 1) % n]
-            v1 = (pa[0] - x, pa[1] - y)
-            v2 = (pb[0] - x, pb[1] - y)
-            l1, l2 = math.hypot(*v1), math.hypot(*v2)
-            if l1 > 1 and l2 > 1:
-                cos_a = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2)))
-                # 越尖锐的拐角分越高
-                c_score = 1.0 + (cos_a + 1.0) * 2.5
-        ids.append(get_or_add_star(x, y, c_score, kind))
+for pts, closed, kind in micro_polylines:
+    ids = [add_micro_vertex(x, y, kind) for x, y in pts]
+    n = len(ids)
     seg_cnt = n if closed else (n - 1)
     for i in range(seg_cnt):
-        a = ids[i]
-        b = ids[(i + 1) % n]
+        a, b = ids[i], ids[(i + 1) % n]
         if a == b:
             continue
-        # 再次保证绝无超长直线
-        if math.hypot(stars[a][0] - stars[b][0], stars[a][1] - stars[b][1]) > 78.0:
+        if math.hypot(all_stars[a][0] - all_stars[b][0], all_stars[a][1] - all_stars[b][1]) > 75.0:
             continue
-        key = (min(a, b), max(a, b))
-        edges_map[key] = max(edges_map.get(key, 0), kind)
+        k = (min(a, b), max(a, b))
+        # 明层大骨架优先级最高，绝不被暗层覆盖
+        all_edges[k] = max(all_edges.get(k, -1), kind)
 
-# 确保菱形星晶匣四条清晰棱线连贯（每条棱按 42px 自动分段，绝不拉硬大长线）
-prism_corners = [(0.479 * W, 0.194 * H), (0.662 * W, 0.346 * H), (0.490 * W, 0.496 * H), (0.296 * W, 0.372 * H)]
-prism_ring = resample_polyline(prism_corners, closed=True, min_seg=24.0, max_seg=52.0)
-p_ids = [get_or_add_star(x, y, 3.2, 2) for x, y in prism_ring]
-for i in range(len(p_ids)):
-    a, b = p_ids[i], p_ids[(i + 1) % len(p_ids)]
-    if a != b:
-        edges_map[(min(a, b), max(a, b))] = 2
-
-# 将孤立的分量用最短贴合轮廓的星桥轻轻连成一整座连通星海（桥长 <= 76px）
-N = len(stars)
-parent = list(range(N))
-def find(x):
-    while parent[x] != x:
-        parent[x] = parent[parent[x]]
-        x = parent[x]
-    return x
-def union(a, b):
-    ra, rb = find(a), find(b)
-    if ra != rb:
-        parent[ra] = rb
-        return True
-    return False
-
-for (a, b) in list(edges_map.keys()):
-    stars[a][3] += 1
-    stars[b][3] += 1
-    union(a, b)
-
-# 连接邻近断点分量（只连短桥，绝不拉大跨度丑长线）
-bridge_cands = []
-for i in range(N):
-    for j in range(i + 1, N):
-        d = math.hypot(stars[i][0] - stars[j][0], stars[i][1] - stars[j][1])
-        if 20.0 <= d <= 78.0:
-            bridge_cands.append((d, i, j))
-bridge_cands.sort()
-for d, i, j in bridge_cands:
-    if find(i) != find(j):
-        # 检查中点落在人物内部
-        mx = int(round((stars[i][0] + stars[j][0]) * 0.5))
-        my = int(round((stars[i][1] + stars[j][1]) * 0.5))
-        if alpha_u8[min(H - 1, max(0, my)), min(W - 1, max(0, mx))] > 20 or d <= 48.0:
-            union(i, j)
-            edges_map[(min(i, j), max(i, j))] = 1
-            stars[i][3] += 1
-            stars[j][3] += 1
-
-# === 4. 星等分级：大幅提升 1/2 等亮星比例，让整座巨型星座璀璨夺目、主次平滑 ===
-# 约 56 颗一等星（均匀分布于尖锐拐角与主骨架，最小间距 62px）
-# 约 145 颗二等亮星（分布于全部主轮廓与核心曲线）
-# 其余为三等精致星
-tier_list = [3] * N
-rank_order = sorted(range(N), key=lambda i: (stars[i][2] + stars[i][3] * 0.45 + stars[i][4] * 1.2), reverse=True)
-tier1_pts = []
-for i in rank_order:
-    x, y = stars[i][0], stars[i][1]
-    if i <= 6 or all(math.hypot(x - tx, y - ty) >= 62.0 for tx, ty in tier1_pts):
-        tier_list[i] = 1
-        tier1_pts.append((x, y))
-        if len(tier1_pts) >= 58:
-            break
-
-tier2_pts = list(tier1_pts)
-for i in rank_order:
-    if tier_list[i] == 1:
-        continue
-    x, y = stars[i][0], stars[i][1]
-    if stars[i][4] == 2 or all(math.hypot(x - tx, y - ty) >= 38.0 for tx, ty in tier2_pts):
-        tier_list[i] = 2
-        tier2_pts.append((x, y))
-
-# === 5. BFS 从右猫耳尖启明星 (0) 计算丝滑点亮时序 ===
+N = len(all_stars)
+# === BFS 从右猫耳尖启明星(0)计算丝滑点亮时序 ===
 adj = {i: [] for i in range(N)}
-for (a, b) in edges_map.keys():
+for a, b in all_edges.keys():
     adj[a].append(b)
     adj[b].append(a)
 
@@ -336,7 +382,7 @@ while q:
 
 ear_idx = []
 rest_idx = []
-for i, s in enumerate(stars):
+for i, s in enumerate(all_stars):
     nx, ny = s[0] / W, s[1] / H
     if ny < 0.215 and 0.36 <= nx <= 0.74:
         ear_idx.append(i)
@@ -344,12 +390,13 @@ for i, s in enumerate(stars):
         rest_idx.append(i)
 
 ear_idx.sort(key=lambda i: (
-    (dist_hop[i] if dist_hop[i] >= 0 else 40) * 0.35
-    + math.hypot(stars[i][0] - stars[0][0], stars[i][1] - stars[0][1]) / W * 5.0
+    (0 if i < len(macro_pts) else 0.15)
+    + (dist_hop[i] if dist_hop[i] >= 0 else 40) * 0.30
+    + math.hypot(all_stars[i][0] - all_stars[0][0], all_stars[i][1] - all_stars[0][1]) / W * 4.5
 ))
 rest_idx.sort(key=lambda i: (
-    (dist_hop[i] if dist_hop[i] >= 0 else 30) * 0.045
-    + math.hypot(stars[i][0] - stars[0][0], stars[i][1] - stars[0][1]) / W * 1.4
+    (dist_hop[i] if dist_hop[i] >= 0 else 30) * 0.04
+    + math.hypot(all_stars[i][0] - all_stars[0][0], all_stars[i][1] - all_stars[0][1]) / W * 1.45
 ))
 
 t_norm = [0.0] * N
@@ -359,7 +406,7 @@ for rank, i in enumerate(rest_idx):
     t_norm[i] = round(0.28 + 0.72 * (rank / max(1, len(rest_idx) - 1)), 4)
 
 oriented_edges = []
-for (a, b), kind in edges_map.items():
+for (a, b), kind in all_edges.items():
     if t_norm[a] <= t_norm[b]:
         oriented_edges.append([a, b, kind])
     else:
@@ -367,15 +414,17 @@ for (a, b), kind in edges_map.items():
 oriented_edges.sort(key=lambda e: (t_norm[e[0]], t_norm[e[1]]))
 
 out_stars = [
-    [round(stars[i][0] / W, 4), round(stars[i][1] / H, 4), tier_list[i], t_norm[i]]
+    [round(all_stars[i][0] / W, 4), round(all_stars[i][1] / H, 4), all_stars[i][2], t_norm[i]]
     for i in range(N)
 ]
 
-t1_c = sum(1 for t in tier_list if t == 1)
-t2_c = sum(1 for t in tier_list if t == 2)
-t3_c = sum(1 for t in tier_list if t == 3)
-k2_c = sum(1 for e in oriented_edges if e[2] == 2)
-k1_c = sum(1 for e in oriented_edges if e[2] == 1)
+c_t1 = sum(1 for s in all_stars if s[2] == 1)
+c_t2 = sum(1 for s in all_stars if s[2] == 2)
+c_t3 = sum(1 for s in all_stars if s[2] == 3)
+c_t4 = sum(1 for s in all_stars if s[2] == 4)
+c_k2 = sum(1 for e in oriented_edges if e[2] == 2)
+c_k1 = sum(1 for e in oriented_edges if e[2] == 1)
+c_k0 = sum(1 for e in oriented_edges if e[2] == 0)
 
 topo = {
     "focus": {"x": 0.562, "y": 0.102},
@@ -383,39 +432,61 @@ topo = {
     "edges": oriented_edges,
 }
 TOPO_OUT.write_text(json.dumps(topo, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-print(f"curve constellation ready: {N} stars (t1={t1_c}, t2={t2_c}, t3={t3_c}, ear={len(ear_idx)}), {len(oriented_edges)} edges (main={k2_c}, sub={k1_c}), size={TOPO_OUT.stat().st_size} bytes")
+print(
+    f"layered 3D constellation ready: {N} stars (t1={c_t1}, t2={c_t2}, t3={c_t3}, t4={c_t4}, ear={len(ear_idx)}), "
+    f"{len(oriented_edges)} edges (bright_macro={c_k2}, dim_outline={c_k1}, dim_inner={c_k0}), size={TOPO_OUT.stat().st_size} bytes"
+)
 
-# === 6. 绘制双格目视核验图 ===
+# === 真实「一明一暗」立体对比视觉核验图 ===
 bg_pure = Image.new("RGBA", (W, H), (7, 9, 23, 255))
 bg_over = Image.new("RGBA", (W, H), (7, 9, 23, 255))
-dim_src = Image.fromarray((src_rgba.astype(np.float32) * np.array([0.40, 0.40, 0.46, 0.54])).astype(np.uint8), "RGBA")
+dim_src = Image.fromarray((src_rgba.astype(np.float32) * np.array([0.38, 0.38, 0.44, 0.52])).astype(np.uint8), "RGBA")
 bg_over.alpha_composite(dim_src)
 
 for canvas in (bg_pure, bg_over):
     dr = ImageDraw.Draw(canvas, "RGBA")
+    # 先画暗层边缘小骨架（柔暗淡紫蓝，退居背景半层）
     for a, b, kind in oriented_edges:
-        x1, y1 = stars[a][0], stars[a][1]
-        x2, y2 = stars[b][0], stars[b][1]
         if kind == 2:
-            col, lw = (224, 236, 255, 225), 2
-        else:
-            col, lw = (196, 212, 255, 165), 1
-        dr.line([(x1, y1), (x2, y2)], fill=col, width=lw)
-    for i, s in enumerate(stars):
+            continue
+        x1, y1 = all_stars[a][0], all_stars[a][1]
+        x2, y2 = all_stars[b][0], all_stars[b][1]
+        col = (145, 165, 235, 112) if kind == 1 else (130, 148, 220, 72)
+        dr.line([(x1, y1), (x2, y2)], fill=col, width=1)
+    # 再画明层主体大骨架（璀璨银白高亮，立体浮出！）
+    for a, b, kind in oriented_edges:
+        if kind != 2:
+            continue
+        x1, y1 = all_stars[a][0], all_stars[a][1]
+        x2, y2 = all_stars[b][0], all_stars[b][1]
+        dr.line([(x1, y1), (x2, y2)], fill=(165, 190, 255, 95), width=4)
+        dr.line([(x1, y1), (x2, y2)], fill=(238, 246, 255, 235), width=2)
+    # 暗层边缘细星
+    for i, s in enumerate(all_stars):
+        if s[2] < 3:
+            continue
         px, py = s[0], s[1]
-        t = tier_list[i]
-        r = 4.6 if t == 1 else (3.0 if t == 2 else 1.8)
-        col = (255, 248, 230, 255) if t == 1 else ((228, 242, 255, 245) if t == 2 else (196, 181, 253, 215))
+        r = 1.9 if s[2] == 3 else 1.3
+        col = (175, 192, 245, 160) if s[2] == 3 else (155, 170, 230, 115)
+        dr.ellipse([px - r, py - r, px + r, py + r], fill=col)
+    # 明层璀璨主星
+    for i, s in enumerate(all_stars):
+        if s[2] >= 3:
+            continue
+        px, py = s[0], s[1]
+        t = s[2]
+        r = 4.6 if t == 1 else 2.9
+        col = (255, 248, 230, 255) if t == 1 else (228, 242, 255, 245)
         if t == 1:
-            dr.line([(px - 14, py), (px + 14, py)], fill=col, width=2)
-            dr.line([(px, py - 14), (px, py + 14)], fill=col, width=2)
-        elif t == 2:
-            dr.line([(px - 7, py), (px + 7, py)], fill=col, width=1)
-            dr.line([(px, py - 7), (px, py + 7)], fill=col, width=1)
+            dr.line([(px - 15, py), (px + 15, py)], fill=col, width=2)
+            dr.line([(px, py - 15), (px, py + 15)], fill=col, width=2)
+        else:
+            dr.line([(px - 8, py), (px + 8, py)], fill=col, width=1)
+            dr.line([(px, py - 8), (px, py + 8)], fill=col, width=1)
         dr.ellipse([px - r, py - r, px + r, py + r], fill=col)
 
 pair = Image.new("RGB", (W, H // 2), (7, 9, 23))
 pair.paste(bg_pure.convert("RGB").resize((W // 2, H // 2), Image.Resampling.LANCZOS), (0, 0))
 pair.paste(bg_over.convert("RGB").resize((W // 2, H // 2), Image.Resampling.LANCZOS), (W // 2, 0))
 pair.save(REVIEW_OUT)
-print(f"saved curves verification -> {REVIEW_OUT}")
+print(f"saved layered 3D verification -> {REVIEW_OUT}")

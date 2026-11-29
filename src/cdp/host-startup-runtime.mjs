@@ -850,17 +850,20 @@ export function buildHostStartupRuntimeSnippet() {
         const twinkle = 0.88 + 0.12 * Math.sin(sec * (2.6 + tier * 0.7) + px * 0.03);
         const aBase = Math.min(1, alphaMul * twinkle);
 
-        // 3/4 等精致微星：极轻量双层光核
+        // 3/4 等暗层边缘小星：柔和退后半层，衬托明层主体大骨架的 3D 立体纵深
         if (tier >= 3) {
-          const r3 = (0.95 + localPulse * 0.65) * starScale;
-          ctx2d.fillStyle = \`rgba(196,181,253,\${(aBase * 0.34).toFixed(3)})\`;
-          ctx2d.beginPath();
-          ctx2d.arc(px, py, r3 * 2.5, 0, Math.PI * 2);
-          ctx2d.fill();
-          ctx2d.fillStyle = \`rgba(232,242,255,\${Math.min(1, aBase * (0.86 + localPulse * 0.3)).toFixed(3)})\`;
+          const r3 = (tier === 3 ? 0.92 : 0.68) * starScale * (1 + localPulse * 0.55);
+          const dimOp = tier === 3 ? 0.56 : 0.40;
+          ctx2d.fillStyle = \`rgba(165,180,252,\${Math.min(1, aBase * dimOp * (1 + localPulse * 0.9)).toFixed(3)})\`;
           ctx2d.beginPath();
           ctx2d.arc(px, py, r3, 0, Math.PI * 2);
           ctx2d.fill();
+          if (localPulse > 0.35) {
+            ctx2d.fillStyle = \`rgba(224,236,255,\${Math.min(1, aBase * 0.65).toFixed(3)})\`;
+            ctx2d.beginPath();
+            ctx2d.arc(px, py, r3 * 1.65, 0, Math.PI * 2);
+            ctx2d.fill();
+          }
           return;
         }
 
@@ -1153,94 +1156,108 @@ export function buildHostStartupRuntimeSnippet() {
           }
         }
 
-        // === 6. 绘制 470 条 3 级精密定向星轨连线（逐段流星生长 + 径向星潮共振亮一下） ===
+        // === 6. 「一明一暗」双遍分层绘制 582 条星轨（先暗层轮廓小骨架，再明层璀璨主体大骨架，打造浮雕立体感） ===
         if (constellationLineFade > 0.01 && dockFade > 0.01) {
           ctx2d.save();
           ctx2d.lineCap = 'round';
-          for (let i = 0; i < mapEdges.length; i++) {
-            const e = mapEdges[i];
-            const aIdx = e[0];
-            const bIdx = e[1];
-            const kind = e[2]; // 2=主骨架星轨, 1=精密轮廓星丝, 0=织锦微丝
-            const tA = starTimes[aIdx];
-            const tB = Math.max(tA + 0.10, starTimes[bIdx]);
-            if (sec < tA) continue;
+          for (let pass = 0; pass < 2; pass++) {
+            const drawBrightMacro = pass === 1;
+            for (let i = 0; i < mapEdges.length; i++) {
+              const e = mapEdges[i];
+              const kind = e[2]; // 2=明层璀璨主体大骨架, 1=暗层外轮廓小骨架, 0=暗层内边缘星丝
+              if (drawBrightMacro ? (kind !== 2) : (kind === 2)) continue;
+              const aIdx = e[0];
+              const bIdx = e[1];
+              const tA = starTimes[aIdx];
+              const tB = Math.max(tA + 0.10, starTimes[bIdx]);
+              if (sec < tA) continue;
 
-            const grow = clamp01((sec - tA) / Math.max(0.10, tB - tA));
-            const ge = easeOutCubic(grow);
-            const pA = proj[aIdx];
-            const pB = proj[bIdx];
-            const x1 = pA[0], y1 = pA[1];
-            const x2 = x1 + (pB[0] - x1) * ge;
-            const y2 = y1 + (pB[1] - y1) * ge;
-            if (Math.max(x1, x2) < -30 || Math.min(x1, x2) > w + 30 || Math.max(y1, y2) < -30 || Math.min(y1, y2) > h + 30) {
-              continue;
-            }
+              const grow = clamp01((sec - tA) / Math.max(0.10, tB - tA));
+              const ge = easeOutCubic(grow);
+              const pA = proj[aIdx];
+              const pB = proj[bIdx];
+              const x1 = pA[0], y1 = pA[1];
+              const x2 = x1 + (pB[0] - x1) * ge;
+              const y2 = y1 + (pB[1] - y1) * ge;
+              if (Math.max(x1, x2) < -30 || Math.min(x1, x2) > w + 30 || Math.max(y1, y2) < -30 || Math.min(y1, y2) > h + 30) {
+                continue;
+              }
 
-            const localP = Math.max(starPulse[aIdx], starPulse[bIdx]);
-            const kindBase = kind === 2 ? 0.74 : (kind === 1 ? 0.52 : 0.32);
-            const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.25));
-            if (finalOp <= 0.01) continue;
+              const localP = Math.max(starPulse[aIdx], starPulse[bIdx]);
+              // 一明一暗鲜明立体比：明层大骨架(0.84) 立体浮出，暗层边缘小骨架(0.36 / 0.22) 退居半层衬托
+              const kindBase = kind === 2 ? 0.84 : (kind === 1 ? 0.36 : 0.22);
+              const finalOp = Math.min(1, kindBase * lineGlow * constellationLineFade * dockFade * (1 + localP * 1.25));
+              if (finalOp <= 0.01) continue;
 
-            // 主曲线星轨与内部精致星轨平滑过渡，整体流光璀璨、零粗大铁丝割裂感
-            if (kind === 2) {
-              ctx2d.strokeStyle = \`rgba(165,180,252,\${(finalOp * 0.28).toFixed(3)})\`;
-              ctx2d.lineWidth = (2.4 + localP * 1.7) * Math.min(1.25, 0.85 + lineGlow * 0.25);
-              ctx2d.beginPath();
-              ctx2d.moveTo(x1, y1);
-              ctx2d.lineTo(x2, y2);
-              ctx2d.stroke();
-            }
-            ctx2d.strokeStyle = kind === 2
-              ? \`rgba(238,245,255,\${finalOp.toFixed(3)})\`
-              : \`rgba(210,226,255,\${finalOp.toFixed(3)})\`;
-            const baseLw = kind === 2 ? 1.05 : 0.80;
-            ctx2d.lineWidth = baseLw * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + localP * 0.38);
-            ctx2d.beginPath();
-            ctx2d.moveTo(x1, y1);
-            ctx2d.lineTo(x2, y2);
-            ctx2d.stroke();
+              if (drawBrightMacro) {
+                ctx2d.strokeStyle = \`rgba(165,188,255,\${(finalOp * 0.32).toFixed(3)})\`;
+                ctx2d.lineWidth = (2.8 + localP * 1.8) * Math.min(1.25, 0.85 + lineGlow * 0.25);
+                ctx2d.beginPath();
+                ctx2d.moveTo(x1, y1);
+                ctx2d.lineTo(x2, y2);
+                ctx2d.stroke();
 
-            // 正在生长的星轨笔尖带一颗柔和流星亮头
-            if (grow > 0.04 && grow < 0.96) {
-              ctx2d.fillStyle = \`rgba(255,255,255,\${(0.92 * constellationLineFade * dockFade).toFixed(3)})\`;
-              ctx2d.beginPath();
-              ctx2d.arc(x2, y2, kind === 2 ? 1.75 : (kind === 1 ? 1.25 : 0.9), 0, Math.PI * 2);
-              ctx2d.fill();
+                ctx2d.strokeStyle = \`rgba(242,248,255,\${finalOp.toFixed(3)})\`;
+                ctx2d.lineWidth = 1.18 * Math.min(1.4, 0.7 + lineGlow * 0.3) * (1 + localP * 0.40);
+                ctx2d.beginPath();
+                ctx2d.moveTo(x1, y1);
+                ctx2d.lineTo(x2, y2);
+                ctx2d.stroke();
+              } else {
+                ctx2d.strokeStyle = kind === 1
+                  ? \`rgba(176,194,252,\${finalOp.toFixed(3)})\`
+                  : \`rgba(155,172,242,\${finalOp.toFixed(3)})\`;
+                ctx2d.lineWidth = (kind === 1 ? 0.66 : 0.48) * Math.min(1.35, 0.7 + lineGlow * 0.3) * (1 + localP * 0.35);
+                ctx2d.beginPath();
+                ctx2d.moveTo(x1, y1);
+                ctx2d.lineTo(x2, y2);
+                ctx2d.stroke();
+              }
+
+              // 正在生长的星轨笔尖带一颗柔和流星亮头
+              if (grow > 0.04 && grow < 0.96) {
+                ctx2d.fillStyle = \`rgba(255,255,255,\${((drawBrightMacro ? 0.95 : 0.62) * constellationLineFade * dockFade).toFixed(3)})\`;
+                ctx2d.beginPath();
+                ctx2d.arc(x2, y2, drawBrightMacro ? 1.85 : 1.0, 0, Math.PI * 2);
+                ctx2d.fill();
+              }
             }
           }
           ctx2d.restore();
         }
 
-        // === 7. 渲染 278 颗 4 级星等光学衍射恒星（逐颗点亮 + 径向星潮脉冲 + 轻柔星鸣） ===
+        // === 7. 双遍分层渲染 472 颗星（先暗层 3/4 等边缘细星，再明层 1/2 等璀璨主星） ===
         if (constellationStarFade > 0.01 && dockFade > 0.01) {
-          for (let i = 0; i < mapStars.length; i++) {
-            const tOn = starTimes[i];
-            if (sec < tOn) continue;
-            const birthAge = sec - tOn;
-            const tier = mapStars[i][2];
+          for (let pass = 0; pass < 2; pass++) {
+            const drawBrightStars = pass === 1;
+            for (let i = 0; i < mapStars.length; i++) {
+              const tier = mapStars[i][2];
+              if (drawBrightStars ? (tier >= 3) : (tier < 3)) continue;
+              const tOn = starTimes[i];
+              if (sec < tOn) continue;
+              const birthAge = sec - tOn;
 
-            // 猫耳微距前 7 颗关键星点亮时，轻敲一声极柔玻璃竖琴星鸣
-            if (audioOpts?.playSound && !pingedStars.has(i) && i < 12 && tier <= 2 && pingCount < 7) {
-              pingedStars.add(i);
-              playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
+              // 猫耳微距前 7 颗关键主星点亮时，轻敲一声极柔玻璃竖琴星鸣
+              if (drawBrightStars && audioOpts?.playSound && !pingedStars.has(i) && i < 12 && pingCount < 7) {
+                pingedStars.add(i);
+                playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
+              }
+
+              const p = proj[i];
+              if (p[0] < -40 || p[0] > w + 40 || p[1] < -40 || p[1] > h + 40) continue;
+              const appear = clamp01(birthAge / 0.14);
+              const tierMul = revealFade > 0.04 && tier >= 3 ? Math.max(0, 1 - revealFade * 1.45) : 1;
+              const drift = revealFade > 0.01 ? (revealFade * 8 * Math.sin(sec * 1.4 + i)) : 0;
+              drawOpticalStar(
+                p[0] + drift * 0.4,
+                p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
+                tier,
+                birthAge,
+                starPulse[i],
+                appear * constellationStarFade * tierMul * dockFade,
+                sec,
+              );
             }
-
-            const p = proj[i];
-            if (p[0] < -40 || p[0] > w + 40 || p[1] < -40 || p[1] > h + 40) continue;
-            const appear = clamp01(birthAge / 0.14);
-            // 原画显影后淡出 3/4 等细星，仅留 1/2 等主星化作极柔微光环绕少女
-            const tierMul = revealFade > 0.04 && tier >= 3 ? Math.max(0, 1 - revealFade * 1.4) : 1;
-            const drift = revealFade > 0.01 ? (revealFade * 8 * Math.sin(sec * 1.4 + i)) : 0;
-            drawOpticalStar(
-              p[0] + drift * 0.4,
-              p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
-              tier,
-              birthAge,
-              starPulse[i],
-              appear * constellationStarFade * tierMul * dockFade,
-              sec,
-            );
           }
         }
 
