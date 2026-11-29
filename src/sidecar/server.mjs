@@ -57,6 +57,11 @@ import {
 import { compileControlsToCss } from '../theme/theme-controls.mjs';
 import { createThemePackManager, decodeThemeShareCode } from '../theme/theme-store.mjs';
 import { createAssetPackManager } from './asset-pack-manager.mjs';
+import {
+  buildStartupPreviewHtml,
+  compileFreshHostBootstrap,
+  compileFreshStartupPreviewData,
+} from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -411,6 +416,7 @@ export async function createHiveSidecarServer(options = {}) {
   if (fs.existsSync(logoPngPath)) {
     logoDataUri = `data:image/png;base64,${fs.readFileSync(logoPngPath).toString('base64')}`;
   }
+  let hotReloadVersion = 0;
 
   function sendJson(res, status, data) {
     const body = JSON.stringify(data);
@@ -2017,6 +2023,85 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/startup-preview') {
+      try {
+        const previewData = await compileFreshStartupPreviewData(REPO_ROOT);
+        const curCfg = getEnrichedThemeConfig();
+        const reqStyle = String(urlObj.searchParams.get('style') || curCfg?.startup?.style || 'role-awakening');
+        const reqRole = String(urlObj.searchParams.get('role') || curCfg?.voice?.lastRole || 'neon');
+        const html = buildStartupPreviewHtml({
+          origin,
+          startupSnippet: previewData.startupSnippet,
+          astroSvg: previewData.astroSvg,
+          initialStyle: reqStyle,
+          initialRole: reqRole,
+        });
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+      } catch (err) {
+        res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Startup preview build failed: ${err?.message || String(err)}`);
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dev/reload-host') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      try {
+        const activeToken = validTokens[0] || generatedToken;
+        const transport = sseClients.size > 0 ? 'native-asar' : 'cdp';
+        const freshScript = await compileFreshHostBootstrap(REPO_ROOT, {
+          origin,
+          logoDataUri,
+          sideToken: activeToken,
+          themeConfig: getEnrichedThemeConfig(),
+          transport,
+        });
+        hotReloadVersion = Date.now();
+        const freshUrl = `${origin}/api/host-bootstrap.js?token=${encodeURIComponent(activeToken)}&fresh=1&v=${hotReloadVersion}`;
+        if (sseClients.size > 0) {
+          broadcastSse('host-reload', { ts: hotReloadVersion, url: freshUrl });
+          sendJson(res, 200, {
+            ok: true,
+            reloaded: true,
+            transport: 'native-asar',
+            clients: sseClients.size,
+            version: hotReloadVersion,
+            bytes: Buffer.byteLength(freshScript, 'utf8'),
+          });
+          return;
+        }
+        if (cdpInjector && typeof cdpInjector.reloadOverlay === 'function') {
+          const cdpRes = await cdpInjector.reloadOverlay(freshScript);
+          sendJson(res, 200, {
+            ...cdpRes,
+            transport: 'cdp',
+            version: hotReloadVersion,
+            bytes: Buffer.byteLength(freshScript, 'utf8'),
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          reloaded: false,
+          transport: 'cached',
+          version: hotReloadVersion,
+          bytes: Buffer.byteLength(freshScript, 'utf8'),
+          message: '最新主窗口脚本已编译就绪，当前未检测到在线主窗口客户端',
+        });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, reloaded: false, error: err?.message || String(err) });
+      }
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/host-bootstrap.js') {
       if (!verifyAuth(req, urlObj)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid sidecar token' });
@@ -2027,11 +2112,21 @@ export async function createHiveSidecarServer(options = {}) {
         res.end('if (window.__GEMINEKO_CDP_UNMOUNT__) { try { window.__GEMINEKO_CDP_UNMOUNT__(); } catch {} }');
         return;
       }
-      const script = buildCdpOverlayScript(origin, logoDataUri, {
+      const bootstrapOpts = {
         sideToken: validTokens[0] || generatedToken,
         themeConfig: getEnrichedThemeConfig(),
         transport: 'native-asar',
-      });
+      };
+      let script = '';
+      if (urlObj.searchParams.get('fresh') === '1' || hotReloadVersion > 0) {
+        try {
+          script = await compileFreshHostBootstrap(REPO_ROOT, { origin, logoDataUri, ...bootstrapOpts });
+        } catch {
+          script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+        }
+      } else {
+        script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+      }
       res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(script);
       return;

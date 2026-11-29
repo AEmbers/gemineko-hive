@@ -1192,6 +1192,10 @@ export function createThemeWorkshopController(deps) {
           <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="claude">🧡 Claude</button>
           <button type="button" class="gn-pill" data-ws-act="preview-startup-role" data-role="gpt">🤍 GPT</button>
         </div>
+        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="gn-pill" data-ws-act="reload-host" title="无需重启 Antigravity，直接原地热重载主窗口动画与皮肤脚本">♻️ 热重载主窗口</button>
+          <button type="button" class="gn-pill" data-ws-act="open-startup-preview" title="在独立浏览器页打开实时读盘启动动画预览台">🎬 打开独立预览页</button>
+        </div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('冷启自动播放启动动画', 'data-ws-startup="enabled"', st.enabled !== false)}
           ${renderSwitchRow('电影级卡点裂屏音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
@@ -1431,6 +1435,25 @@ export function createThemeWorkshopController(deps) {
           void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'role-awakening', role }) }).then((r) => {
             showWorkshopToast(r?.replayed ? `⚡ 正在试播 ${role.toUpperCase()} 专属变身大招！` : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
           }).catch(() => showWorkshopToast('角色大招试播失败', true));
+        }
+        else if (act === 'reload-host') {
+          showWorkshopToast('♻️ 正在编译并原地热重载主窗口脚本...');
+          void deps.hostApi('/api/dev/reload-host', { method: 'POST', body: '{}' }).then((r) => {
+            showWorkshopToast(
+              r?.reloaded
+                ? '✅ 主窗口脚本已 0 秒热重载生效（无需重启 Antigravity）！'
+                : (r?.message || '已编译最新脚本，主窗口尚未附着'),
+              !r?.ok,
+            );
+          }).catch(() => showWorkshopToast('热重载失败，请检查 Sidecar 日志', true));
+        }
+        else if (act === 'open-startup-preview') {
+          const baseOrigin = (typeof window !== 'undefined' && window.location && window.location.origin && /^https?:/i.test(window.location.origin))
+            ? window.location.origin
+            : '';
+          const previewUrl = baseOrigin ? `${baseOrigin}/startup-preview` : '/startup-preview';
+          void openExternal(previewUrl);
+          showWorkshopToast('🎬 已打开本地实时启动动画预览页');
         }
         else if (act === 'apply-startup-asar') {
           showWorkshopToast('正在检测并写入 0ms app.asar 启动强化...');

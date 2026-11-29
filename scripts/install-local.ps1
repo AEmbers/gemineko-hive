@@ -54,3 +54,24 @@ foreach ($dir in $copyDirs) {
 }
 
 Write-Host "[gemineko-hive] 部署完成！可执行 node `"$TargetDir\bin\gemineko-hive.mjs`" apply 为原生 Swarm 换肤。"
+
+# 若本机 Sidecar 正在运行且已支持热重载接口，自动触发主窗口 0 秒免重启热重载
+$epFile = Join-Path $env:USERPROFILE ".gemini\antigravity\sidecar_data\gemineko-hive\runtime-endpoint.json"
+if (Test-Path $epFile) {
+    try {
+        $ep = Get-Content $epFile -Raw | ConvertFrom-Json
+        if ($ep.origin -and $ep.token) {
+            $resp = Invoke-RestMethod -Method Post -Uri "$($ep.origin)/api/dev/reload-host" `
+                -Headers @{ "X-Sidecar-Token" = $ep.token; "Content-Type" = "application/json" } `
+                -Body "{}" -TimeoutSec 6 -ErrorAction Stop
+            if ($resp.reloaded) {
+                Write-Host "[gemineko-hive] ♻️ 已自动触发主窗口 0 秒热重载（免重启 Antigravity，transport=$($resp.transport)）！"
+            } elseif ($resp.ok) {
+                Write-Host "[gemineko-hive] ♻️ 最新主窗口脚本已实时热编译就绪（$($resp.bytes) bytes）。"
+            }
+            Write-Host "[gemineko-hive] 🎬 本地实时启动动画预览页：$($ep.origin)/startup-preview"
+        }
+    } catch {
+        Write-Host "[gemineko-hive] 提示：当前运行中的旧版 Sidecar 尚未包含热重载接口，重启一次 Antigravity（或插件开关重开一次）后以后即可全程免重启热重载。"
+    }
+}

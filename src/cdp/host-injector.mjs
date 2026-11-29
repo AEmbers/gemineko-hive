@@ -1233,6 +1233,32 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
           try { startupEngine?.replay?.({ manual: true }); } catch {}
         }
       });
+      hostEventSource.addEventListener('host-reload', (ev) => {
+        try {
+          const data = JSON.parse(String(ev?.data || 'null'));
+          const nextUrl = String(
+            data?.url ||
+              (SERVER + '/api/host-bootstrap.js?token=' + encodeURIComponent(SIDE_TOKEN) + '&fresh=1&v=' + Date.now()),
+          );
+          const prevUnmount = window.__GEMINEKO_CDP_UNMOUNT__;
+          fetch(nextUrl, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
+            .then((code) => {
+              if (!code || code.length < 100) return;
+              try { prevUnmount?.(); } catch {}
+              const runner = new Function(code);
+              runner();
+            })
+            .catch(() => {
+              try {
+                const sc = document.createElement('script');
+                sc.src = nextUrl;
+                sc.async = false;
+                (document.head || document.documentElement)?.appendChild(sc);
+              } catch {}
+            });
+        } catch {}
+      });
       hostEventSource.addEventListener('voice-claim', (ev) => {
         try {
           const data = JSON.parse(String(ev.data || 'null'));
@@ -1396,6 +1422,21 @@ export class CdpHostInjector {
     );
     const replayed = Boolean(resp?.result?.value);
     return { ok: replayed, replayed };
+  }
+
+  /**
+   * 零重启原地热替换主窗口注入脚本（先安全卸载旧实例再求值最新脚本）。
+   * @param {string} scriptText
+   * @returns {Promise<{ ok: boolean, reloaded: boolean }>}
+   */
+  async reloadOverlay(scriptText) {
+    if (!this.enabled || !scriptText) return { ok: false, reloaded: false };
+    if (this.state !== 'attached') {
+      await this.tryAttach();
+    }
+    if (this.state !== 'attached') return { ok: false, reloaded: false };
+    await this.evaluateOnTarget(scriptText, false);
+    return { ok: true, reloaded: true };
   }
 
   /**

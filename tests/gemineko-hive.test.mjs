@@ -2210,6 +2210,38 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
 
     await new Promise((r) => setTimeout(r, 60));
     assert.match(allFrames, /event: startup-replay/);
+
+    // 4. 验证主窗口 0 秒热重载 (/api/dev/reload-host + host-reload SSE) 与本地实时预览页 (/startup-preview)
+    const reloadNoAuth = await srv.inject({ method: 'POST', url: '/api/dev/reload-host', body: '{}' });
+    assert.equal(reloadNoAuth.statusCode, 403);
+
+    const reloadOk = await srv.inject({
+      method: 'POST',
+      url: '/api/dev/reload-host',
+      headers: { 'X-Sidecar-Token': 'test-replay-sse', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(reloadOk.statusCode, 200);
+    const reloadJson = reloadOk.json();
+    assert.equal(reloadJson.ok, true);
+    assert.equal(reloadJson.reloaded, true);
+    assert.equal(reloadJson.transport, 'native-asar');
+    assert.ok(reloadJson.bytes > 20000);
+
+    await new Promise((r) => setTimeout(r, 60));
+    assert.match(allFrames, /event: host-reload/);
+
+    const freshBoot = await srv.inject({ url: '/api/host-bootstrap.js?token=test-replay-sse&fresh=1' });
+    assert.equal(freshBoot.statusCode, 200);
+    assert.match(freshBoot.text, /addEventListener\('host-reload'/);
+
+    const previewRes = await srv.inject({ url: '/startup-preview?style=twin-goddess&role=gpt' });
+    assert.equal(previewRes.statusCode, 200);
+    assert.match(previewRes.headers['content-type'], /text\/html/);
+    assert.match(previewRes.text, /initHostStartupEngine/);
+    assert.match(previewRes.text, /gemineko-home-emblem/);
+    assert.match(previewRes.text, /btn-play-role/);
+    assert.match(previewRes.text, /btn-play-twin/);
   } finally {
     try { sseRes?.destroy(); } catch {}
     try { sseReq?.destroy(); } catch {}
