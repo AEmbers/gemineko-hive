@@ -4,168 +4,116 @@
   <img src="assets/logo.png" width="124" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v0.9.5</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.0.0</h1>
 
 <p align="center">
   <a href="https://ifdian.net/a/sophialin"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E8%B5%9E%E5%8A%A9%E6%94%AF%E6%8C%81-946ce6?style=flat-square" alt="爱发电赞助" /></a>
   <a href="#sponsor-and-custom"><img src="https://img.shields.io/badge/%E5%BE%AE%E4%BF%A1_%2F_%E6%94%AF%E4%BB%98%E5%AE%9D-%E8%87%AA%E6%84%BF%E8%B5%9E%E8%B5%8F-07c160?style=flat-square" alt="微信与支付宝赞赏" /></a>
   <a href="#sponsor-and-custom"><img src="https://img.shields.io/badge/%E5%8E%9F%E5%88%9B%E4%B8%BB%E9%A2%98%E5%AE%9A%E5%88%B6-Antigravity_%2F_DSH-3b82f6?style=flat-square" alt="原创主题定制 Antigravity / DSH" /></a>
   <a href="https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&amp;jump_from=webapi&amp;authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ"><img src="https://img.shields.io/badge/QQ_%E4%BA%A4%E6%B5%81%E7%BE%A4-973540084-12b7f5?style=flat-square" alt="QQ 交流群 973540084（点击一键加群）" /></a>
+  <img src="https://img.shields.io/badge/Release-v1.0.0-8B5CF6?style=flat-square" alt="Gemineko Hive v1.0.0" />
 </p>
 
 <p align="center">
   <strong>“坏了，捅了基米窝了！”</strong><br />
-  面向 <strong>Google Antigravity</strong> 的开源主题引擎 × <strong>Theme Studio MCP</strong> × 社区主题商店：支持直接指挥 Antigravity 通过专属 MCP 实时定制 14 个 UI 控件、生成 <code>GHIVE1</code> 皮肤口令与一键投稿官方墙；内置旗舰《基米窝》（极薄 <code>app.asar</code> 主进程引导免 <code>19222</code> 端口 + 剧场级反重力冷启动画 + 5 角色全情境原创配音 + 17 项成就与 3 套全动态立体皮肤 + 3D 晶透猫耳星钻 + 12 控件专属彩蛋 + 25 态透明 APNG 伴生猫娘）。
+  面向 <strong>Google Antigravity</strong> 的开源主题引擎 × <strong>13 槽位控件商店（Widget Store）</strong> × <strong>Theme Studio MCP v1.0</strong>：支持通过专属 MCP 实时定制 14 个 UI 视觉控件与 13 大交互槽位、生成 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令并一键投稿官方墙；内置极薄 <code>app.asar</code> 原生 0ms 引导（免 <code>19222</code> 端口）、2K/4K 星穹双子剧场开屏与自定义视频、4 套高保真模型选择器、5 角色全情境配音与摸头专属音效、17 项成就与 3 套全动态立体皮肤、3D 晶透猫耳星钻、12 控件专属彩蛋及 25 态透明 APNG 伴生猫娘。
 </p>
 
 <p align="center">
-  <img src="docs/showcase/03-starry-nest-chat-hive.webp" width="96%" alt="Gemineko Hive 星空猫窝 · 对话 × 基米窝双屏实时联动" />
+  <img src="docs/showcase/00-hero-cold-startup.webp" width="96%" alt="Gemineko Hive v1.0.0 0ms 剧场级双子星穹冷启动 × 揭幕星钻三波慢扩涟漪（实机动图）" /><br />
+  <sub><strong>🎬 2K 原生布局实机录屏动图：0ms 双子星穹星座觉醒 → 双子原画「双星，再临。」→ 揭幕星钻三波光学慢扩涟漪</strong></sub>
 </p>
 
 ---
 
-## 🖼️ 全主题高保真视觉画廊（7 套主题 × 多维交互）
+## 🎬 v1.0.0 2K 实机动效画廊（星空深色 × 星云冷白双主打）
 
-> 以下全部画面均实拍于纯净隔离环境：左侧为实时主题、输入栏伴生猫娘、代码高亮与免 ASAR 内联猫娘表情，右侧为独立《基米窝》侧边栏（支持 5 角色 25 态演示与实时追踪）。
+> 全部动图与高保真静图均于 **2560×1440（2K）原生布局真机** 脱敏实拍（完整保留左侧工作区/对话行控件样式，在会话界面独立展开右侧原生《基米窝 × Swarm》侧栏，**绝不遮挡星穹飒影全动态立绘**）。
 
-### 🌟 剧场级启动动画 & 核心交互高光
+### ✨ 动态实机演示（Animated WebP 自动循环 · 5 角色全员出镜）
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/showcase/08-startup-five-neko.webp" alt="剧场级反重力启动动画" /><br />
-      <sub><strong>剧场级冷启动画（星钻绽放 × 五哈基米环绕）</strong></sub>
+      <img src="docs/showcase/01-anim-starry-chat-hive.webp" alt="星空深色主打 × 2K 三栏会话实时联动（Neon 动态立绘零遮挡）" /><br />
+      <sub><strong>🌌 星空深色主打 · 2K 三栏会话实机（Neon 动态立绘零遮挡 × 完整侧栏控件 × 右侧基米窝）</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/showcase/09-theme-store.webp" alt="社区主题商店卡片墙" /><br />
-      <sub><strong>🏪 社区主题商店 × 一键换装与热导入</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/11-swarm-demo-graph.webp" alt="5 角色猫耳软垫关系猫窝图谱" /><br />
-      <sub><strong>🐾 猫耳软垫「关系猫窝」5 角色实时图谱</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/12-dock-quick-bar.webp" alt="输入栏猫娘 Dock 与主题汉化快切浮层" /><br />
-      <sub><strong>🎨 伴生猫娘 Dock × 零延迟主题与汉化快切面板</strong></sub>
+      <img src="docs/showcase/02-anim-nebula-chat-store.webp" alt="星云冷白浅色主打 × 2K 三栏会话实时联动（Claude 动态立绘零遮挡）" /><br />
+      <sub><strong>☁️ 星云冷白浅色主打 · 2K 三栏会话实机（Claude 动态立绘 × 液态晶面透光 × 右侧主题商店与 MCP）</strong></sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/showcase/13-ask-stage-starry-nest.webp" alt="深色交互提问思考舞台" /><br />
-      <sub><strong>🤔 交互提问思考舞台（深色 · 抱臂沉思猫娘 × 选项轮盘气泡）</strong></sub>
+      <img src="docs/showcase/04-anim-five-roles-live.webp" alt="5 角色星穹飒影动态立绘实机轮播与底部极光同步变色" /><br />
+      <sub><strong>🦋 5 角色星穹飒影全动态立绘轮播（Neon / Hydrogen / Carbon / Claude / GPT × 极光同步变色）</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/showcase/14-ask-stage-nebula-day.webp" alt="浅色交互提问思考舞台" /><br />
-      <sub><strong>💡 交互提问思考舞台（浅色 · 悬停实时锁亮选项）</strong></sub>
+      <img src="docs/showcase/03-anim-four-model-selectors.webp" alt="4 套反胶囊化模型选择器轮切 × 北斗星穹推理档位仪联动" /><br />
+      <sub><strong>🎀 4 套反胶囊化模型选择器轮切（猫娘点将 / 星穹晶格 / 宇宙星系 / 棱镜光卡 × 北斗星穹）</strong></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/05-anim-swarm-hive-board.webp" alt="基米窝 × Swarm 实时多代理看板与猫耳软垫关系猫窝图谱" /><br />
+      <sub><strong>🐱 基米窝 × Swarm 实时多代理看板（猫窝总览 → 猫耳软垫关系猫窝 · Hydrogen 动态立绘）</strong></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/08-static-widget-store-13-slots.webp" alt="控件商店（Widget Store）× 13 大交互槽位 34 款官方控件" /><br />
+      <sub><strong>🧩 控件商店（Widget Store）× 13 大槽位 34 款官方控件跨主题混搭与 GWIDGET1 口令</strong></sub>
     </td>
   </tr>
 </table>
 
-### 🐝→🐱 原生 Swarm vs 《基米窝》4 大视图 1:1 换装对比
-
-> 同一份 5 角色实时蜂巢数据下，官方原版 Swarm（左）与 **Gemineko Hive · 基米窝**（右）四大核心视图 1:1 对比：
+### 🖼️ 2K 高清细节定格（双主打纯净首页 × 精细工坊 × 成就皮肤）
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/showcase/15-swarm-compare-overview.webp" alt="Swarm 总览对比：官方原版 vs 基米窝美化" /><br />
-      <sub><strong>📊 总览（Overview）对比：极简列表 → 光学猫爪暗纹 × APNG 实时态</strong></sub>
+      <img src="docs/showcase/06-static-starry-home-neon.webp" alt="星空猫窝 · 炫彩星钻深色旗舰纯净首页（Neon）" /><br />
+      <sub><strong>🌙 星空猫窝 · 炫彩星钻（深色旗舰首页 · 3D 猫耳星钻 × 完整深色侧栏控件 · Neon）</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/showcase/16-swarm-compare-board.webp" alt="Swarm 消息板对比：官方原版 vs 基米窝美化" /><br />
-      <sub><strong>💬 消息板（Board）对比：像素蜂群 → 25 态透明猫娘气泡</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/17-swarm-compare-members.webp" alt="Swarm 成员对比：官方原版 vs 基米窝美化" /><br />
-      <sub><strong>👥 成员（Members）对比：默认小标 → 角色专属立绘 × 状态徽章</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/18-swarm-compare-graph.webp" alt="Swarm 关系图谱对比：官方原版 vs 基米窝美化" /><br />
-      <sub><strong>🕸️ 关系图谱（Graph）对比：黑框六边形 → 猫耳软垫关系猫窝</strong></sub>
-    </td>
-  </tr>
-</table>
-
-### 🎨 7 大官配 & 社区主题全览（纯净首页 × 对话双屏）
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/01-nebula-day-home.webp" alt="星云冷白 · 纯净首页" /><br />
-      <sub><strong>01. 星云冷白（官方浅色 · 首页舞台）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/01-nebula-day-chat-hive.webp" alt="星云冷白 · 对话双屏" /><br />
-      <sub><strong>01. 星云冷白（对话 × 基米窝双屏）</strong></sub>
+      <img src="docs/showcase/07-static-nebula-home-hydrogen.webp" alt="星云冷白 · 光学玻璃浅色主打纯净首页（Hydrogen）" /><br />
+      <sub><strong>🫧 星云冷白 · 光学玻璃（浅色主打首页 · 液态折射光带 × 完整浅色侧栏控件 · Hydrogen）</strong></sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/showcase/02-cream-paper-home.webp" alt="奶油暖纸 · 纯净首页" /><br />
-      <sub><strong>02. 奶油暖纸（低蓝光护眼 · 首页舞台）</strong></sub>
+      <img src="docs/showcase/09-static-workshop-live-tuning.webp" alt="精细工坊实时调参面板" /><br />
+      <sub><strong>🎛️ 精细工坊实时调参（10 大预设 / 推理星穹 / 液态棱镜 / 字体清晰度与立绘微调）</strong></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/showcase/02-cream-paper-chat-hive.webp" alt="奶油暖纸 · 对话双屏" /><br />
-      <sub><strong>02. 奶油暖纸（对话 × 基米窝双屏）</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/03-starry-nest-home.webp" alt="星空猫窝 · 纯净首页" /><br />
-      <sub><strong>03. 星空猫窝（官方旗舰深色 · 首页舞台）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/03-starry-nest-chat-hive.webp" alt="星空猫窝 · 对话双屏" /><br />
-      <sub><strong>03. 星空猫窝（对话 × 基米窝双屏）</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/04-carbon-obsidian-home.webp" alt="碳晶黑曜 · 纯净首页" /><br />
-      <sub><strong>04. 碳晶黑曜（纯黑高定 · 首页舞台）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/04-carbon-obsidian-chat-hive.webp" alt="碳晶黑曜 · 对话双屏" /><br />
-      <sub><strong>04. 碳晶黑曜（对话 × 基米窝双屏）</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/05-kyoto-sakura-glass-home.webp" alt="京都樱吹雪 · 纯净首页" /><br />
-      <sub><strong>05. 京都樱吹雪 · 光学玻璃（社区包 · 首页）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/05-kyoto-sakura-glass-chat-hive.webp" alt="京都樱吹雪 · 对话双屏" /><br />
-      <sub><strong>05. 京都樱吹雪（对话 × 基米窝双屏）</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/06-cyber-emerald-matrix-home.webp" alt="翡翠矩阵 · 纯净首页" /><br />
-      <sub><strong>06. 翡翠矩阵 · 赛博终端（社区包 · 首页）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/06-cyber-emerald-matrix-chat-hive.webp" alt="翡翠矩阵 · 对话双屏" /><br />
-      <sub><strong>06. 翡翠矩阵（对话 × 基米窝双屏）</strong></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/showcase/07-solar-amber-atelier-home.webp" alt="暖金琥珀 · 纯净首页" /><br />
-      <sub><strong>07. 暖金琥珀 · 创作室（社区包 · 首页）</strong></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/showcase/07-solar-amber-atelier-chat-hive.webp" alt="暖金琥珀 · 对话双屏" /><br />
-      <sub><strong>07. 暖金琥珀（对话 × 基米窝双屏）</strong></sub>
+      <img src="docs/showcase/10-static-achievements-3d-skins.webp" alt="基米窝成就殿堂 × 3 套全动态立体皮肤" /><br />
+      <sub><strong>🏆 基米窝成就殿堂（17 项成长成就 × 3 套全动态立体皮肤变体与亲密度养成）</strong></sub>
     </td>
   </tr>
 </table>
 
 ---
+
+## 🧩 v1.0.0 正式版核心能力：控件商店（Widget Store）× 13 大交互槽位 × MCP v1.0
+
+- **🧩 控件商店（Widget Store）：13 大交互槽位跨主题自由混搭（`GWIDGET1:`）**：
+  - 将「全局主题包（配色与氛围）」与「单控件（交互形态与样式）」彻底解耦，内置 **34 款官方控件** 覆盖全窗口 **13 大交互槽位**，支持实时搜索筛选、`[已挂载] / [已安装] / [官方内置]` 状态反馈、一键恢复原生以及 `GWIDGET1:...` 口令 / GitHub Raw URL / `.gemineko-widget.json` 跨主题混搭导入导出：
+    - `model-selector`（模型选择器）：**猫娘点将编队台（`character-roster`）**、**星穹元素晶格舱（`element-matrix`）**、**宇宙星系跃迁图（`galaxy-map`）**、**棱镜光卡扇（`prism-fan`）** 4 套高保真交互面板；
+    - `reasoning-control`（推理档位仪）：**北斗星穹（`constellation`）**、**星穹星盘弧（`astrolabe-arc`）**、**引力共振环（`gravity-core`）**、**算力晶簇阵（`crystal-array`）**，支持悬停滚轮切档与一步静默切档；
+    - `turn-navigator`（轮次导航栏）：**棱镜胶囊导航**、**轻盈柔染轨**、**极简光丝标尺**；
+    - `thinking-card`（思考折叠卡）：**星轨流光思考卡**、**光学晶匣思考卡**、**极客终端推演流**；
+    - `home-emblem`（首页星钻图腾）：**3D 猫耳星钻**、**星穹轨环仪**、**极简静谧星徽**；
+    - `chrome-controls`（外框微控件）：可选 **星穹微晶键帽套件（`micro-crystal`）**，默认保持 `native` 按需开启；
+    - `composer-dock`（输入栏小猫）与 `inline-cat`（行内活跃小猫）：支持完整伴侣台 / 纯迷你小猫 / 动态火花小猫 / 极简微头像；
+    - `home-stage`（首页迎宾舞台）与 `ask-stage`（提问沉思舞台）：支持 5 哈基米全景舞台 / 紧凑单行徽章阵容 / 抱臂沉思舞台 / 紧凑迷你提问小猫；
+    - `corner-watermark`（角落立绘水印）：支持柔焦角色立绘水印、**星穹飒影动态立绘（`heroic-live`）** 全身飒姿展示与纯矢量纹章；
+    - `startup-stage`（开屏启动立绘）：支持 **星穹双子星座觉醒（`starlight-sketch`）** 2K/4K 剧场片头、**极速星辉微闪片头（`quick-flash`）** 及自定义有声 MP4/WebM 开机视频；
+    - `voice-pack`（哈基米语音包）：支持 **5 角色全境语音包（`full-cast`）**、**仅互动轻声（`interactive-only`）**、**仅双语字幕静音（`subtitle-only`）** 与社区自定义音频源。
+- **🎙️ 5 角色摸头专属反应音效 & 跨档位配额上下文监控**：
+  - 点击 Dock 或首页角色触发对应角色专属摸头语音（仓库内置 5 角色 × 3 条 = 15 条音频，不连重轮播，脊背龙/游行彩蛋自动让位）；
+  - 新增跨 Free / Plus / Pro / Ultra 5x / Ultra 20x / Business 配额池与上下文压缩基线监控，精准驱动 85% 上下文预警与过点重置提醒。
+- **🤖 Theme Studio MCP v1.0（11 大工具全覆盖）**：
+  - 在原有 7 个主题创作工具基础上新增 **`theme_studio_list_widgets`**、**`theme_studio_set_widget_slot`**、**`theme_studio_validate_widget_pack`**、**`theme_studio_export_widget_share`** 4 个控件商店专用工具，并升级 `theme_studio_get_spec` / `theme_studio_inspect_current` / `theme_studio_patch_theme` 支持 `widgetSlots` 同步热切换。
+- **⚡ 零视觉降质性能优化 × 全链路防呆自愈**：
+  - 根除 `<main>.innerText` 同步布局回流与 1s 无条件轮询风暴，切为 SSE `/api/events` 推送与读-写分相观测；隐藏窗口时零开销暂停全局 CSS 动画与后台 Canvas；ASAR 状态检测按需抽取条目（内存降至 `<2MB`），配合两阶段 `.gkh.prev` 原子替换回滚、配置损坏 `.corrupt-*` 自动备份与端口冲突自动降级，稳定护航日常开发。
 
 ## ✨ v0.9.0 旗舰更新：5 角色全情境配音 × 成就殿堂 × 3 套全动态皮肤 × 原生轮次导航美化
 
@@ -208,7 +156,7 @@
     - 切换模型触发顶部角色渐变极光扫屏；工具报错触发 Dock 猫娘「哈气」微抖；长任务完成飘落星尘礼花；
     - 摸头累加亲密值解锁专属玩梗台词；**3 秒连击 5 次触发「捅了基米窝」**：5 只 Q 版动态 APNG 全员巡游屏幕并同步通知侧边栏欢呼；
     - **23:00–05:00 深夜猫窝小夜灯** + `Ctrl+Shift+M` / Konami **「爪印星尘雨」**。
-  - **工作台高频增强**：右上悬浮 **🐾 猫爪对话大纲**（搜索并平滑跳回任意轮次）、`>= 32` 行超长代码块吸顶+折叠、毛玻璃右键快捷菜单（`/btw`、复制路径、`@引用`、快切主题；输入区及 `Shift+右键` 保留原生菜单）。
+  - **工作台高频增强**：`>= 32` 行超长代码块吸顶+折叠、毛玻璃右键快捷菜单（`/btw`、复制路径、`@引用`、快切主题；输入区及 `Shift+右键` 保留原生菜单）。
   - **轻量自定义壁纸（默认关闭零占用）**：内置星轨猫窝 / 极光雾幕两套零外链底图，并支持基于 HTTP `206 Range` 的本机图片与 MP4/WebM 视频流式背景（失焦自动暂停、严禁 UNC 与敏感目录越界）。
 
 ## ✨ v0.4.x 核心特性（完整保留）
@@ -259,20 +207,23 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 
 ## 🚀 使用方法
 
-1. **1 秒打开主题商店与零代码「皮肤口令码 (`GHIVE1:...`)」分享（纯原生侧栏 / 首页留白，不遮挡主界面）**：
-   - **侧边栏 4 格大导航**：在右上角面板打开 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，顶部直接呈现满宽 4 格功能卡片（**`🐝 蜂巢实况` / `🏪 主题商店` / `🎨 精细工坊` / `🏆 成就皮肤`**）；无活跃 Swarm 协作时自动展开商店与设置，字号及原生换肤开关统一收纳在顶栏 **「⚙️ 蜂巢模式」** 面板内。
-   - **主窗口真正一键直达**：在空白首页点击 **「🏪 主题商店 / 设置」** 会在右侧留白无遮罩滑出纯净面板（离开首页自动收起）；在对话页点击输入栏小猫旁的 **`🎨`** → **`🏪 商店与设置 ↗`** / **`🏆 成就 / 皮肤`**，或空白处 **右键** → **`🏪 打开主题商店与完整设置`**，都会自动打开并切回《基米窝》原生侧边栏，零延迟跳到对应功能页。
-   - **零代码口令分享 & 拖放试穿**：在商店底部显性双大卡中，任意玩家都可以给当前搭配起个中文名一键复制 **`GHIVE1:...` 皮肤口令** 发到群里；好友只需直接把整段聊天/口令粘进「🎁 穿上好友 / 社区皮肤」（或直接拖入 `.gemineko-theme.json` 皮肤文件），1 秒完成换肤。
-   - **🤖 Gemineko Theme Studio MCP（AI 对话式全控件捏皮肤）**：内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与专属技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。直接丢给 Antigravity 一张参考图或说“帮我捏一套赛博蓝玻璃皮肤”，AI 即可实时调配主画布、标题栏、左侧栏、输入卡片、发送按钮、用户气泡、AI 折叠卡、代码块、轮次导航等 **14 个原子化 UI 控件**并 0ms 热预览，完成后一键生成 `GHIVE1` 口令或投稿官方墙。
-   - **原生无遮挡实时预览**：左侧主对话区始终 100% 清晰可见，支持 **新版 3 视觉模式**（默认 **`optical-neko` 光学高定哈基米** / **`vivid` 浓郁二次元** / **`minimal` 极简专注**）、`ask_question` 提问抱臂仰头思考 + `A? B? C? D?` 轮盘舞台、**全链路猫娘表情包渲染与收工贴纸**、`Overview` 悬浮卡猫耳重绘、发光 SVG 爪印雨（`Ctrl+Shift+P`），以及 **面向中文与国际用户的可选 Antigravity 全量汉化**。
+1. **1 秒打开主题与控件商店，体验零代码「皮肤口令 (`GHIVE1:...`) / 控件口令 (`GWIDGET1:...`)」分享**：
+   - **侧边栏主导航**：在右上角面板打开 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，内置 **`🐝 蜂巢实况` / `🏪 主题商店` / `🧩 控件商店` / `🎨 精细工坊` / `🏆 成就皮肤`** 功能面板；无活跃 Swarm 协作时自动展开商店与设置，字号及原生换肤开关统一收纳在顶栏 **「⚙️ 蜂巢模式」** 面板内。
+   - **主窗口一键直达**：在空白首页点击 **「🧩 控件商店」** 或 **「🏪 主题商店 / 设置」** 会在右侧留白无遮罩滑出纯净面板（离开首页自动收起）；在对话页点击输入栏小猫旁的 **`🎨`** 或空白处 **右键** 菜单入口，都会自动打开并切回《基米窝》原生侧边栏直达目标页。
+   - **零代码口令分享 & 拖放试穿**：在 **主题商店** 使用 **`GHIVE1:...`** 皮肤口令或 `.gemineko-theme.json` 一键换肤；在 **🧩 控件商店** 使用 **`GWIDGET1:...`** 口令、GitHub Raw URL 或 `.gemineko-widget.json` 单独混搭 13 大槽位（支持关键词搜索与 `[已挂载] / [已安装] / [官方内置]` 状态筛选）。
+   - **🤖 Gemineko Theme Studio MCP v1.0（11 工具对话式全控件定制）**：内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与专属技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。直接丢给 Antigravity 一张参考图或说“帮我捏一套赛博蓝玻璃皮肤并换上星系跃迁模型选择器”，AI 即可实时调配 **14 个原子化 CSS 控件** 与 **13 大控件商店交互槽位** 并 0ms 热预览，完成后一键生成 `GHIVE1` / `GWIDGET1` 口令或投稿官方墙。
+   - **原生无遮挡实时预览**：左侧主对话区始终 100% 清晰可见，支持 **3 视觉模式**（默认 **`optical-neko` 光学高定哈基米** / **`vivid` 浓郁二次元** / **`minimal` 极简专注**）、`ask_question` 提问抱臂仰头思考 + `A? B? C? D?` 轮盘舞台、**全链路猫娘表情包渲染与收工贴纸**、悬浮卡猫耳重绘、发光 SVG 爪印雨（`Ctrl+Shift+P`），以及 **面向中文与国际用户的可选 Antigravity 全量汉化**。
 2. **CLI 命令行控制（可选）**：
    ```bash
-   node bin/gemineko-hive.mjs status             # 检查原生 Swarm 换肤状态、精灵数与 logo 替换状态
-   node bin/gemineko-hive.mjs apply              # 套用/升级后重新应用《基米窝》皮肤与入口图标
-   node bin/gemineko-hive.mjs restore            # 字节级无损还原官方原版 Swarm 与小蜜蜂图标
-   node bin/gemineko-hive.mjs host-asar status   # 检查原生 0ms 引导钩子及第三方补丁共存状态
-   node bin/gemineko-hive.mjs host-asar apply    # 写入极薄 app.asar 主进程引导钩子（免 19222 端口）
-   node bin/gemineko-hive.mjs host-asar restore  # 无损剥离原生引导钩子（保留汉化与表情包补丁）
+   node bin/gemineko-hive.mjs status                # 检查原生 Swarm 换肤状态、精灵数与 logo 替换状态
+   node bin/gemineko-hive.mjs apply                 # 套用/升级后重新应用《基米窝》皮肤与入口图标
+   node bin/gemineko-hive.mjs restore               # 字节级无损还原官方原版 Swarm 与小蜜蜂图标
+   node bin/gemineko-hive.mjs host-asar status      # 检查原生 0ms 引导钩子及第三方补丁共存状态
+   node bin/gemineko-hive.mjs host-asar apply       # 写入极薄 app.asar 主进程引导钩子（免 19222 端口）
+   node bin/gemineko-hive.mjs host-asar restore     # 无损剥离原生引导钩子（保留汉化与表情包补丁）
+   node bin/gemineko-hive.mjs startup-asar status   # 检查 0ms 启动强化补丁状态与共存检测
+   node bin/gemineko-hive.mjs startup-asar apply    # 写入 dist/preload.js 0ms 启动强化补丁
+   node bin/gemineko-hive.mjs startup-asar restore  # 无损剥离 0ms 启动强化补丁
    ```
 
 ---

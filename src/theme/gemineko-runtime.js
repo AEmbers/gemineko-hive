@@ -185,6 +185,8 @@ export function bootGeminekoHive() {
   let lastNativeStatus = null;
   let lastLiveActivity = null;
   let lastCdpStatus = null;
+  let cdpTogglePending = false;
+  let nativePatchPending = false;
   let lastGithubPulse = null;
   let updateBannerDismissed = false;
   let lastSidecarThemeConfig = null;
@@ -424,13 +426,22 @@ export function bootGeminekoHive() {
     if (fontGroupEl) fontGroupEl.setAttribute('title', `当前侧栏字号 ${sidecarFontSize}px`);
   }
 
+  function resolveApiUrl(p) {
+    const raw = String(p || '');
+    const base = typeof window !== 'undefined' && typeof window.__GEMINEKO_API_BASE__ === 'string'
+      ? window.__GEMINEKO_API_BASE__.replace(/\/+$/, '')
+      : '';
+    if (base && raw.startsWith('/')) return `${base}${raw}`;
+    return raw;
+  }
+
   async function openExternalSafe(url) {
     const target = String(url || lastGithubPulse?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
     if (window.__GEMINEKO_SIDECAR_MODE__) {
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-        const r = await originalFetch('/api/open-external', {
+        const r = await originalFetch(resolveApiUrl('/api/open-external'), {
           method: 'POST',
           headers,
           body: JSON.stringify({ url: target }),
@@ -458,6 +469,8 @@ export function bootGeminekoHive() {
   let sidecarFinishTimer = null;
   let sidecarGapTimer = null;
   let sidecarVoiceSse = null;
+  let sidecarSseReconnectTimer = null;
+  let triggerSidecarThemeSync = null;
   const prevSwarmMemberStatus = new Map();
 
   function clearSidecarVoiceTimers() {
@@ -490,7 +503,7 @@ export function bootGeminekoHive() {
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-      originalFetch('/api/voice/claim', {
+      originalFetch(resolveApiUrl('/api/voice/claim'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ clientId: SIDECAR_VOICE_CLIENT_ID }),
@@ -498,11 +511,16 @@ export function bootGeminekoHive() {
     } catch {}
   }
 
-  function ensureSidecarVoiceSync() {
-    if (!window.__GEMINEKO_SIDECAR_MODE__ || sidecarVoiceSse || typeof window.EventSource !== 'function') return;
+  function ensureSidecarVoiceSync(forceReconnect = false) {
+    if (!window.__GEMINEKO_SIDECAR_MODE__ || typeof window.EventSource !== 'function') return;
+    if (sidecarVoiceSse) {
+      if (!forceReconnect) return;
+      try { sidecarVoiceSse.close(); } catch {}
+      sidecarVoiceSse = null;
+    }
     try {
       const tok = encodeURIComponent(window.__SIDECAR_TOKEN__ || '');
-      sidecarVoiceSse = new window.EventSource(`/api/host-events?role=sidecar&token=${tok}`);
+      sidecarVoiceSse = new window.EventSource(resolveApiUrl(`/api/host-events?role=sidecar&token=${tok}`));
       sidecarVoiceSse.addEventListener('voice-claim', (ev) => {
         try {
           const data = JSON.parse(String(ev.data || 'null'));
@@ -511,11 +529,35 @@ export function bootGeminekoHive() {
           }
         } catch {}
       });
-      window.addEventListener('beforeunload', () => {
-        try { sidecarVoiceSse?.close(); } catch {}
-        sidecarVoiceSse = null;
-        stopSidecarVoice({ clearPending: true });
-      }, { once: true });
+      sidecarVoiceSse.addEventListener('theme-config', (ev) => {
+        try {
+          const payload = JSON.parse(String(ev.data || 'null'));
+          const cfg = payload?.config && typeof payload.config === 'object' ? payload.config : payload;
+          if (!cfg || typeof cfg !== 'object') return;
+          const hostScheme = payload?.hostScheme || lastReportedHostScheme;
+          const nextSig = computeThemeSyncSig(cfg, hostScheme);
+          if (nextSig !== lastSidecarThemeSig) {
+            syncSidecarHostTheme(cfg, hostScheme);
+            workshop?.syncExternalConfig?.(cfg);
+          }
+        } catch {}
+      });
+      sidecarVoiceSse.onerror = () => {
+        if (!window.__GEMINEKO_UNIFIED_SWARM__ || typeof refreshUnifiedBridgeEndpoint !== 'function') return;
+        if (sidecarSseReconnectTimer) return;
+        sidecarSseReconnectTimer = setTimeout(() => {
+          sidecarSseReconnectTimer = null;
+          void refreshUnifiedBridgeEndpoint(true);
+        }, 380);
+      };
+      if (!window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__) {
+        window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__ = true;
+        window.addEventListener('beforeunload', () => {
+          try { sidecarVoiceSse?.close(); } catch {}
+          sidecarVoiceSse = null;
+          stopSidecarVoice({ clearPending: true });
+        }, { once: true });
+      }
     } catch {
       sidecarVoiceSse = null;
     }
@@ -588,7 +630,7 @@ export function bootGeminekoHive() {
   function loadSidecarVoiceCatalog() {
     if (!window.__GEMINEKO_SIDECAR_MODE__ || sidecarVoiceCatalog) return;
     ensureSidecarVoiceSync();
-    originalFetch('/api/voice/catalog')
+    originalFetch(resolveApiUrl('/api/voice/catalog'))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.ok) sidecarVoiceCatalog = d; })
       .catch(() => {});
@@ -620,7 +662,7 @@ export function bootGeminekoHive() {
     const vol = Math.max(0, Math.min(1, Number(vCfg.volume ?? 0.85) * (h >= 23 || h < 5 ? 0.45 : 1)));
     const isEn = prefs.locale === 'en' || c?.i18n?.mode === 'off';
     const subtitle = lineObj ? (isEn ? (lineObj.en || lineObj.zh) : lineObj.zh) : '';
-    const audioUrl = entry ? `/gemineko-audio/voices/${safeRole}/${encodeURIComponent(voiceId)}.mp3?v=0.9` : (opts.fallbackAudio ? `/gemineko-audio/${encodeURIComponent(opts.fallbackAudio)}?v=0.9` : '');
+    const audioUrl = entry ? resolveApiUrl(`/gemineko-audio/voices/${safeRole}/${encodeURIComponent(voiceId)}.mp3?v=0.9`) : (opts.fallbackAudio ? resolveApiUrl(`/gemineko-audio/${encodeURIComponent(opts.fallbackAudio)}?v=0.9`) : '');
     const item = {
       role: safeRole,
       voiceId,
@@ -650,7 +692,7 @@ export function bootGeminekoHive() {
       reportedFirstSwarm = true;
       const headers = { 'Content-Type': 'application/json' };
       if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-      originalFetch('/api/achievements/event', { method: 'POST', headers, body: JSON.stringify({ type: 'swarm' }) }).catch(() => {});
+      originalFetch(resolveApiUrl('/api/achievements/event'), { method: 'POST', headers, body: JSON.stringify({ type: 'swarm' }) }).catch(() => {});
     }
     loadSidecarVoiceCatalog();
     const msgs = Array.isArray(snap.messages) ? snap.messages : [];
@@ -736,6 +778,26 @@ export function bootGeminekoHive() {
           phase: String(m.phase || ''),
           lastTool: String(m.lastTool || ''),
         });
+      }
+    }
+    if (Array.isArray(snap.messages)) {
+      for (const msg of snap.messages) {
+        const names = [msg?.agent, ...(Array.isArray(msg?.mentions) ? msg.mentions : [])];
+        for (const rawName of names) {
+          const clean = String(rawName || '').replace(/^@/, '').trim();
+          if (clean && clean !== 'all' && !memberInfoMap.has(clean)) {
+            memberInfoMap.set(clean, {
+              model: '',
+              role: clean === 'coordinator' ? 'coordinator' : 'worker',
+              status: 'retired',
+              geminekoRole: '',
+              action: '',
+              actionLabel: '',
+              phase: '',
+              lastTool: '',
+            });
+          }
+        }
       }
     }
     processSwarmVoiceSignals(snap);
@@ -963,7 +1025,7 @@ export function bootGeminekoHive() {
     const myToken = sidecarSpeechToken;
     sidecarIsSpeaking = true;
     try {
-      const audio = new Audio(`/gemineko-audio/${encodeURIComponent(fileName)}?v=0.8.2`);
+      const audio = new Audio(resolveApiUrl(`/gemineko-audio/${encodeURIComponent(fileName)}?v=0.8.2`));
       audio.volume = 0.9;
       sidecarCurrentAudio = audio;
       const done = () => finishSidecarSpeech(myToken);
@@ -1124,7 +1186,7 @@ export function bootGeminekoHive() {
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (window.__SIDECAR_TOKEN__) headers['X-Sidecar-Token'] = window.__SIDECAR_TOKEN__;
-      const resp = await originalFetch('/api/theme/egg/unlock', {
+      const resp = await originalFetch(resolveApiUrl('/api/theme/egg/unlock'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ id: eggId }),
@@ -1142,7 +1204,7 @@ export function bootGeminekoHive() {
       if (data?.completedAll && data?.newlyUnlocked) {
         setTimeout(() => {
           triggerSidecarSupremeShowcase();
-          originalFetch('/api/theme/event', {
+          originalFetch(resolveApiUrl('/api/theme/event'), {
             method: 'POST',
             headers,
             body: JSON.stringify({ type: 'supreme-maodie-parade', source: 'sidecar' }),
@@ -1235,6 +1297,7 @@ export function bootGeminekoHive() {
       live: '实时窝态',
       emptyTitle: '这个对话里还没有搭起基米窝喵',
       emptyHint: '正在蹲守基米窝启动喵…',
+      loadingCaption: '正在寻觅当前对话的基米窝喵…',
       exportGif: '导出猫窝 GIF',
       poke: '捅一捅',
       settingsBtn: '模式设置',
@@ -1277,6 +1340,70 @@ export function bootGeminekoHive() {
       gifOpenTab: '在新标签页打开',
       postWord: '条喵讯',
       overWord: '跨度',
+      // 新版内置总览（.o2-*）与多频道/时间线三语字典
+      ovFooterHint: '想调整总览排布？直接告诉协调喵即可。',
+      ovNarratorNote: '猫窝总览 · 来自旁白笔记',
+      ovNarratorPage: '旁白视图',
+      ovPlainView: '标准总览',
+      channelAll: '全部频道',
+      channelMain: '主频道',
+      memberSearchPlaceholder: '搜索基米成员…',
+      o2Ui: {
+        goal: '蜂巢目标',
+        threads: '任务脉络',
+        team: '基米阵营',
+        lead: '总管协调喵',
+        running: '正在忙碌',
+        done: '已完工',
+        blocked: '受阻待解',
+        planned: '待安排',
+        now: '此刻',
+        progress: '视觉进度',
+        compare: '与此刻对比',
+        hideCompare: '收起对比',
+        expand: '展开完整时间线',
+        more: '展开其余 {n} 项',
+        needs: '等你拍板',
+        waiting: '等待协调喵',
+        stuck: '卡住了',
+        none_blocked: '暂无阻塞',
+        none_waiting: '暂无等待',
+        none_stuck: '暂无卡顿',
+        none_needs: '暂无待确认',
+        none_running: '暂无进行中任务',
+        none_planned: '暂无后续计划',
+        inReview: '审阅中',
+        upNext: '接下来',
+        noDoneYet: '还没有完工的任务喵',
+        tasksDoneFmt: '已完成 {done} / {total} 项任务',
+        threadsOpenFmt: '{n} 条脉络进行中',
+        activeFmt: '{n} 项进行中',
+        inReviewFmt: '{n} 项审阅中',
+        needsYouFmt: '{n} 项等你拍板',
+        stuckFmt: '{n} 项卡住',
+        waitingOnFmt: '{n} 项等待 @{who}',
+        retired: '已退场喵',
+        activeGroup: '活跃打工喵',
+        standbyGroup: '待命打盹喵',
+        teamGroup: '基米团队',
+        workingStat: '干活中',
+        coordWorkingStat: '总管协调喵 · 忙碌中',
+        errorStat: '报错哈气',
+        allWorkers: '全员',
+        showMore: '展开全文',
+        showLess: '收起',
+        notOnRoster: '已离巢',
+        doneRatioFmt: '已完成 {done}/{total}',
+        onbTitle: '基米蜂巢正在集结喵…',
+        onbGoalTitle: '同一目标',
+        onbGoalDesc: '基米窝总管正在将目标拆解为并行子任务喵。',
+        onbWorkersTitle: '多猫并行',
+        onbWorkersDesc: '每只哈基米各认领一项任务，全速并发开工。',
+        onbBoardTitle: '共享猫窝看板',
+        onbBoardDesc: '战报实时汇集于此，仅在需要拍板时才呼唤主人。',
+        onbWaiting: '正在蹲守首条战报回传喵…',
+        stallMonitorLine: '正在全场巡逻盯梢，严防哪只猫摸鱼卡顿喵~',
+      },
     },
     zh: {
       overview: '概览',
@@ -1287,6 +1414,7 @@ export function bootGeminekoHive() {
       live: '实时',
       emptyTitle: '当前对话暂无 Swarm 协作',
       emptyHint: '正在监听当前对话的 Swarm 协作…',
+      loadingCaption: '正在查找当前对话的 Swarm 协作…',
       exportGif: '导出 GIF',
       poke: '互动晃动',
       settingsBtn: '模式设置',
@@ -1327,6 +1455,69 @@ export function bootGeminekoHive() {
       gifOpenTab: '新标签页打开',
       postWord: '条消息',
       overWord: '跨度',
+      ovFooterHint: '想调整总览展示？直接告知协调者即可。',
+      ovNarratorNote: '概览 · 来自旁白记录',
+      ovNarratorPage: '旁白页面',
+      ovPlainView: '概览视图',
+      channelAll: '全部频道',
+      channelMain: '主频道',
+      memberSearchPlaceholder: '搜索成员…',
+      o2Ui: {
+        goal: '目标',
+        threads: '任务分组',
+        team: '团队成员',
+        lead: '协调者',
+        running: '进行中',
+        done: '已完成',
+        blocked: '已阻塞',
+        planned: '计划中',
+        now: '当前',
+        progress: '进度回放',
+        compare: '与当前对比',
+        hideCompare: '隐藏对比',
+        expand: '打开完整时间线',
+        more: '还有 {n} 项',
+        needs: '需你处理',
+        waiting: '等待协调者',
+        stuck: '已卡住',
+        none_blocked: '无阻塞项',
+        none_waiting: '无等待项',
+        none_stuck: '无卡住项',
+        none_needs: '无需处理',
+        none_running: '暂无进行中',
+        none_planned: '暂无计划项',
+        inReview: '审查中',
+        upNext: '待开始',
+        noDoneYet: '暂无已完成任务',
+        tasksDoneFmt: '已完成 {done} / {total} 项任务',
+        threadsOpenFmt: '{n} 个分组进行中',
+        activeFmt: '{n} 项进行中',
+        inReviewFmt: '{n} 项审查中',
+        needsYouFmt: '{n} 项需你处理',
+        stuckFmt: '{n} 项已卡住',
+        waitingOnFmt: '{n} 项等待 @{who}',
+        retired: '已结束成员',
+        activeGroup: '活跃中',
+        standbyGroup: '待命中',
+        teamGroup: '团队成员',
+        workingStat: '工作中',
+        coordWorkingStat: '协调者 · 工作中',
+        errorStat: '出错',
+        allWorkers: '全部',
+        showMore: '展开更多',
+        showLess: '收起',
+        notOnRoster: '不在花名册',
+        doneRatioFmt: '已完成 {done}/{total}',
+        onbTitle: 'Swarm 蜂巢正在启动',
+        onbGoalTitle: '单一目标',
+        onbGoalDesc: '协调者会将总目标拆分为多个子任务。',
+        onbWorkersTitle: '多成员并行',
+        onbWorkersDesc: '每位成员认领各自任务并同步推进。',
+        onbBoardTitle: '统一消息看板',
+        onbBoardDesc: '所有进展实时汇总于此，仅在需要决策时提醒你。',
+        onbWaiting: '正在等待首条进展更新…',
+        stallMonitorLine: '正在巡检当前蜂巢状态，防止任务停滞',
+      },
     },
     en: {
       overview: 'Overview',
@@ -1337,6 +1528,7 @@ export function bootGeminekoHive() {
       live: 'Live',
       emptyTitle: 'No swarm in this conversation',
       emptyHint: 'Watching for a swarm',
+      loadingCaption: "Looking for this conversation's swarm…",
       exportGif: 'Export GIF',
       poke: 'Poke Hive',
       settingsBtn: 'Settings',
@@ -1377,6 +1569,69 @@ export function bootGeminekoHive() {
       gifOpenTab: 'Open in new tab',
       postWord: 'posts',
       overWord: 'over',
+      ovFooterHint: 'Want this view different? Tell the coordinator.',
+      ovNarratorNote: 'overview · from the narrator’s notes',
+      ovNarratorPage: 'Narrator’s page',
+      ovPlainView: 'Overview',
+      channelAll: 'All',
+      channelMain: 'main',
+      memberSearchPlaceholder: 'Search members',
+      o2Ui: {
+        goal: 'Goal',
+        threads: 'Threads',
+        team: 'The team',
+        lead: 'Coordinator',
+        running: 'Running',
+        done: 'Done',
+        blocked: 'Blocked',
+        planned: 'Planned next',
+        now: 'Now',
+        progress: 'Progress',
+        compare: 'Compare with now',
+        hideCompare: 'Hide compare',
+        expand: 'Open full timeline',
+        more: '+{n} more',
+        needs: 'Needs you',
+        waiting: 'Waiting on @coordinator',
+        stuck: 'Stuck',
+        none_blocked: 'Nothing blocked',
+        none_waiting: 'Nothing waiting',
+        none_stuck: 'Nothing stuck',
+        none_needs: 'Nothing needs you',
+        none_running: 'Nothing running',
+        none_planned: 'Nothing planned',
+        inReview: 'In review',
+        upNext: 'Up next',
+        noDoneYet: 'No tasks completed yet.',
+        tasksDoneFmt: '{done} of {total} tasks done',
+        threadsOpenFmt: '{n} threads open',
+        activeFmt: '{n} active',
+        inReviewFmt: '{n} in review',
+        needsYouFmt: '{n} needs you',
+        stuckFmt: '{n} stuck',
+        waitingOnFmt: '{n} waiting on @{who}',
+        retired: 'Retired',
+        activeGroup: 'Active',
+        standbyGroup: 'Standing by',
+        teamGroup: 'Team',
+        workingStat: 'Working',
+        coordWorkingStat: 'Coordinator · Working',
+        errorStat: 'Error',
+        allWorkers: 'All',
+        showMore: 'Show more',
+        showLess: 'Show less',
+        notOnRoster: 'not on roster',
+        doneRatioFmt: '{done} of {total} done',
+        onbTitle: 'Your swarm is starting',
+        onbGoalTitle: 'One goal',
+        onbGoalDesc: 'The coordinator splits it into tasks.',
+        onbWorkersTitle: 'Many workers',
+        onbWorkersDesc: 'Each takes a task, and they run in parallel.',
+        onbBoardTitle: 'One board',
+        onbBoardDesc: 'Updates land here. You step in only when asked.',
+        onbWaiting: 'Waiting for the first update',
+        stallMonitorLine: "You are this swarm's stall monitor",
+      },
     },
   };
 
@@ -1522,7 +1777,334 @@ export function bootGeminekoHive() {
       setNodeTextEdge(keyBar.querySelector('i.hv-kw')?.parentElement, L.hiveLegendWait, true);
     }
 
+    syncSwarmHiveViewCopy(L);
+    localizeOverviewAndNewUi(L);
     transformHiveCellsToCatNests();
+  }
+
+  /**
+   * 同步注入原生 hive.js 官方文案扩展槽 window.SwarmHive.viewCopy.ui，支持萌系中文/正常中文/英文无损热切。
+   */
+  function syncSwarmHiveViewCopy(L) {
+    if (!L?.o2Ui || !window.SwarmHive) return;
+    const prev = window.SwarmHive.viewCopy && typeof window.SwarmHive.viewCopy === 'object' ? window.SwarmHive.viewCopy : {};
+    window.SwarmHive.viewCopy = {
+      ...prev,
+      ui: {
+        ...(prev.ui && typeof prev.ui === 'object' ? prev.ui : {}),
+        goal: L.o2Ui.goal,
+        threads: L.o2Ui.threads,
+        team: L.o2Ui.team,
+        lead: L.o2Ui.lead,
+        running: L.o2Ui.running,
+        done: L.o2Ui.done,
+        blocked: L.o2Ui.blocked,
+        planned: L.o2Ui.planned,
+        now: L.o2Ui.now,
+        progress: L.o2Ui.progress,
+        compare: L.o2Ui.compare,
+        expand: L.o2Ui.expand,
+        more: L.o2Ui.more,
+        needs: L.o2Ui.needs,
+        waiting: L.o2Ui.waiting,
+        stuck: L.o2Ui.stuck,
+        none_blocked: L.o2Ui.none_blocked,
+        none_waiting: L.o2Ui.none_waiting,
+        none_stuck: L.o2Ui.none_stuck,
+        none_needs: L.o2Ui.none_needs,
+        none_running: L.o2Ui.none_running,
+        none_planned: L.o2Ui.none_planned,
+      },
+    };
+  }
+
+  /**
+   * 无损汉化原生 Swarm 新版内置总览（.o2-*）、多频道栏（#channel-tabs）与截图时间线光箱（.o2-tv）。
+   * 所有改写均通过 dataset.gnRawText 缓存原文，切回英文 100% 原样恢复。
+   */
+  function localizeOverviewAndNewUi(L) {
+    const ui = L?.o2Ui;
+    if (!ui) return;
+    const isEn = prefs.locale === 'en';
+    const captureRaw = (el) => {
+      if (!el) return '';
+      if (!el.dataset.gnRawText) {
+        const t = String(el.textContent || '').trim();
+        if (t) el.dataset.gnRawText = t;
+      }
+      return el.dataset.gnRawText || '';
+    };
+    const exactMap = {
+      goal: ui.goal,
+      progress: ui.progress,
+      threads: ui.threads,
+      'the team': ui.team,
+      running: ui.running,
+      done: ui.done,
+      blocked: ui.blocked,
+      'planned next': ui.planned,
+      now: ui.now,
+      'needs you': ui.needs,
+      'waiting on @coordinator': ui.waiting,
+      stuck: ui.stuck,
+      'in review': ui.inReview,
+      'compare with now': ui.compare,
+      'hide compare': ui.hideCompare,
+      'no tasks completed yet.': ui.noDoneYet,
+      'nothing blocked': ui.none_blocked,
+      'nothing waiting': ui.none_waiting,
+      'nothing stuck': ui.none_stuck,
+      'nothing needs you': ui.none_needs,
+      'nothing running': ui.none_running,
+      'nothing planned': ui.none_planned,
+      retired: ui.retired,
+      all: L.channelAll,
+      main: L.channelMain,
+    };
+
+    // 1. 总览静态标签、分组头、状态副标与按钮
+    for (const el of document.querySelectorAll('.o2-glbl, .o2-threads > .o2-h, .o2-team > .o2-h, .o2-runh > b, .o2-tht > em, .o2-tprog.rev, .o2-doneempty, .o2-rcmp, .o2-rtag, .o2-none')) {
+      const raw = captureRaw(el);
+      if (!raw) continue;
+      if (isEn) {
+        setTextIfChanged(el, raw);
+        continue;
+      }
+      const mapped = exactMap[raw.toLowerCase()];
+      if (mapped) setTextIfChanged(el, mapped);
+    }
+
+    // 2. "N of M tasks done"（进度折叠头 + 截图时间线 + 全屏光箱）
+    for (const el of document.querySelectorAll('.o2-progt, .o2-rmeta, .o2-tvmeta')) {
+      const raw = captureRaw(el);
+      const m = raw.match(/^(\d+)\s+of\s+(\d+)\s+tasks?\s+done$/i);
+      if (!m) continue;
+      if (isEn) {
+        if (el.classList.contains('o2-progt')) {
+          const html = `<b>${m[1]} of ${m[2]}</b> tasks done`;
+          if (el.innerHTML !== html) el.innerHTML = html;
+        } else {
+          setTextIfChanged(el, raw);
+        }
+      } else if (el.classList.contains('o2-progt')) {
+        const html = `已完成 <b>${m[1]} / ${m[2]}</b> 项任务`;
+        if (el.innerHTML !== html) el.innerHTML = html;
+      } else {
+        setTextIfChanged(el, ui.tasksDoneFmt.replace('{done}', m[1]).replace('{total}', m[2]));
+      }
+    }
+
+    // 3. 进度状态芯片（保留 <i> 小圆点）
+    for (const chip of document.querySelectorAll('.o2-pchip')) {
+      const raw = captureRaw(chip);
+      if (!raw) continue;
+      if (isEn) {
+        setNodeTextEdge(chip, raw, true);
+        continue;
+      }
+      let next = '';
+      let m = raw.match(/^(\d+)\s+threads?\s+open$/i);
+      if (m) next = ui.threadsOpenFmt.replace('{n}', m[1]);
+      else if ((m = raw.match(/^(\d+)\s+active$/i))) next = ui.activeFmt.replace('{n}', m[1]);
+      else if ((m = raw.match(/^(\d+)\s+in\s+review$/i))) next = ui.inReviewFmt.replace('{n}', m[1]);
+      else if ((m = raw.match(/^(\d+)\s+needs?\s+you$/i))) next = ui.needsYouFmt.replace('{n}', m[1]);
+      else if ((m = raw.match(/^(\d+)\s+stuck$/i))) next = ui.stuckFmt.replace('{n}', m[1]);
+      else if ((m = raw.match(/^(\d+)\s+waiting\s+on\s+@?(.+)$/i))) next = ui.waitingOnFmt.replace('{n}', m[1]).replace('{who}', m[2]);
+      if (next) setNodeTextEdge(chip, next, true);
+    }
+
+    // 4. "Up next · N" 与 "+N more" 按钮
+    for (const el of document.querySelectorAll('.o2-qhdr')) {
+      const raw = captureRaw(el);
+      const m = raw.match(/^Up next\s*·\s*(\d+)$/i);
+      if (m) setTextIfChanged(el, isEn ? raw : `${ui.upNext} · ${m[1]}`);
+    }
+    for (const el of document.querySelectorAll('.o2-more')) {
+      const raw = captureRaw(el);
+      const m = raw.match(/^\+(\d+)\s+more$/i);
+      if (m) setTextIfChanged(el, isEn ? raw : ui.more.replace('{n}', m[1]));
+    }
+
+    // 5. Overview 顶底栏文案与成员搜索框/退场折叠栏
+    const ovHintSpan = document.querySelector('#ov-footer .ov-hint > span:nth-of-type(2)');
+    if (ovHintSpan) {
+      const raw = captureRaw(ovHintSpan);
+      if (/want this view different/i.test(raw)) {
+        setTextIfChanged(ovHintSpan, isEn ? raw : L.ovFooterHint);
+      }
+    }
+    const ovModeBtn = document.getElementById('ov-mode');
+    if (ovModeBtn) {
+      const raw = captureRaw(ovModeBtn);
+      if (/narrator/i.test(raw)) setTextIfChanged(ovModeBtn, isEn ? raw : L.ovNarratorPage);
+      else if (/^overview$/i.test(raw)) setTextIfChanged(ovModeBtn, isEn ? raw : L.ovPlainView);
+    }
+    const ovLabelText = document.querySelector('#ov-label .ov-label-text');
+    if (ovLabelText) {
+      const raw = captureRaw(ovLabelText);
+      if (/from the narrator/i.test(raw)) setTextIfChanged(ovLabelText, isEn ? raw : L.ovNarratorNote);
+    }
+    for (const inp of document.querySelectorAll('.o2-msin')) {
+      setAttrIfChanged(inp, 'placeholder', L.memberSearchPlaceholder);
+    }
+    for (const btn of document.querySelectorAll('.o2-mret')) {
+      const spanEl = btn.querySelector(':scope > span:first-child');
+      if (spanEl) {
+        const raw = captureRaw(spanEl);
+        if (/^retired$/i.test(raw)) setTextIfChanged(spanEl, isEn ? raw : ui.retired);
+      } else {
+        const firstTxt = [...btn.childNodes].find((n) => n.nodeType === 3 && n.nodeValue.trim());
+        if (firstTxt) {
+          if (!btn.dataset.gnRawLead) btn.dataset.gnRawLead = firstTxt.nodeValue.trim();
+          if (/^retired$/i.test(btn.dataset.gnRawLead)) {
+            firstTxt.nodeValue = isEn ? btn.dataset.gnRawLead : ui.retired;
+          }
+        }
+      }
+    }
+
+    // 5b. 成员页分组标题、状态标签、成员标签与全员按钮
+    for (const el of document.querySelectorAll('.o2-msec > span')) {
+      const raw = captureRaw(el);
+      if (!raw) continue;
+      if (isEn) { setTextIfChanged(el, raw); continue; }
+      const low = raw.toLowerCase();
+      if (low === 'active') setTextIfChanged(el, ui.activeGroup);
+      else if (low === 'standing by') setTextIfChanged(el, ui.standbyGroup);
+      else if (low === 'team') setTextIfChanged(el, ui.teamGroup);
+    }
+    for (const el of document.querySelectorAll('.o2-mstat, .hv-rs')) {
+      const raw = captureRaw(el);
+      if (!raw) continue;
+      if (isEn) { setTextIfChanged(el, raw); continue; }
+      const low = raw.toLowerCase();
+      if (low === 'coordinator · working') setTextIfChanged(el, ui.coordWorkingStat);
+      else if (low === 'coordinator') setTextIfChanged(el, ui.lead);
+      else if (low === 'working') setTextIfChanged(el, ui.workingStat);
+      else if (low === 'retired') setTextIfChanged(el, ui.retired);
+      else if (low === 'stuck') setTextIfChanged(el, ui.stuck);
+      else if (low === 'error') setTextIfChanged(el, ui.errorStat);
+      else if (low === 'done') setTextIfChanged(el, ui.done);
+      else if (low === 'needs you') setTextIfChanged(el, ui.needs);
+      else {
+        const wm = raw.match(/^Waiting\s+on\s+@?(.+)$/i);
+        if (wm) setTextIfChanged(el, `${prefs.locale === 'neko-zh' ? '等待' : '等待'} @${wm[1]}`);
+      }
+    }
+    for (const el of document.querySelectorAll('.o2-mtag')) {
+      const raw = captureRaw(el);
+      if (/^all channels$/i.test(raw)) setTextIfChanged(el, isEn ? raw : L.channelAll);
+    }
+    for (const el of document.querySelectorAll('.o2-m.all > span:last-child')) {
+      const raw = captureRaw(el);
+      if (/^all$/i.test(raw)) setTextIfChanged(el, isEn ? raw : ui.allWorkers);
+    }
+
+    // 5c. 消息板展开/收起按钮与离巢提示
+    for (const el of document.querySelectorAll('.msg-more')) {
+      const cur = String(el.textContent || '').trim();
+      const expanded = el.getAttribute('aria-expanded') === 'true' || /^show less$/i.test(cur);
+      setTextIfChanged(el, expanded ? ui.showLess : ui.showMore);
+    }
+    for (const el of document.querySelectorAll('.msg-note')) {
+      const raw = captureRaw(el);
+      if (/^not on roster$/i.test(raw)) setTextIfChanged(el, isEn ? raw : ui.notOnRoster);
+    }
+
+    // 5d. 关系猫窝 SVG 中央标签与顶部统计条（.hv-t / .hv-n / .hv-sum）
+    for (const el of document.querySelectorAll('text.hv-t')) {
+      const raw = captureRaw(el);
+      if (/^coordinator$/i.test(raw)) setTextIfChanged(el, isEn ? raw : ui.lead);
+    }
+    for (const el of document.querySelectorAll('text.hv-n')) {
+      const raw = captureRaw(el);
+      const m = raw.match(/^(\d+)\s+of\s+(\d+)\s+done$/i);
+      if (m) setTextIfChanged(el, isEn ? raw : ui.doneRatioFmt.replace('{done}', m[1]).replace('{total}', m[2]));
+    }
+    for (const sp of document.querySelectorAll('.hv-sum span')) {
+      const raw = captureRaw(sp);
+      if (!raw) continue;
+      if (isEn) { setNodeTextEdge(sp, raw, true); continue; }
+      let m = raw.match(/^(\d+)\s+working$/i);
+      if (m) setNodeTextEdge(sp, `${m[1]} ${ui.workingStat}`, true);
+      else if ((m = raw.match(/^(\d+)\s+done$/i))) setNodeTextEdge(sp, `${m[1]} ${ui.done}`, true);
+      else if ((m = raw.match(/^(\d+)\s+waiting$/i))) setNodeTextEdge(sp, `${m[1]} ${ui.waiting}`, true);
+      else if ((m = raw.match(/^(\d+)\s+stuck$/i))) setNodeTextEdge(sp, `${m[1]} ${ui.stuck}`, true);
+    }
+
+    // 5e. 启动骨架提示、首次启动引导页（.o2-onb）与常见系统英文状态摘要
+    const loadCap = document.querySelector('#loading .loading-caption');
+    if (loadCap && L.loadingCaption) {
+      const raw = captureRaw(loadCap);
+      if (/looking for this conversation/i.test(raw)) {
+        setTextIfChanged(loadCap, isEn ? raw : L.loadingCaption);
+      }
+    }
+    for (const h of document.querySelectorAll('.o2-onb-h')) {
+      const raw = captureRaw(h);
+      if (/your swarm is starting/i.test(raw)) {
+        setTextIfChanged(h, isEn ? raw : ui.onbTitle);
+      }
+    }
+    const onbTitleMap = {
+      'one goal': ui.onbGoalTitle,
+      'many workers': ui.onbWorkersTitle,
+      'one board': ui.onbBoardTitle,
+    };
+    const onbDescMap = {
+      'the coordinator splits it into tasks.': ui.onbGoalDesc,
+      'each takes a task, and they run in parallel.': ui.onbWorkersDesc,
+      'updates land here. you step in only when asked.': ui.onbBoardDesc,
+    };
+    for (const b of document.querySelectorAll('.o2-onb-steps li b')) {
+      const raw = captureRaw(b);
+      const mapped = onbTitleMap[raw.toLowerCase()];
+      if (mapped) setTextIfChanged(b, isEn ? raw : mapped);
+    }
+    for (const sp of document.querySelectorAll('.o2-onb-steps li > div > span')) {
+      const raw = captureRaw(sp);
+      const mapped = onbDescMap[raw.toLowerCase()];
+      if (mapped) setTextIfChanged(sp, isEn ? raw : mapped);
+    }
+    for (const w of document.querySelectorAll('.o2-onb-wait .animate-shimmer-text, .o2-onb-wait')) {
+      if (w.classList.contains('o2-onb-wait') && w.querySelector('.animate-shimmer-text')) continue;
+      const raw = captureRaw(w);
+      if (/waiting for the first update/i.test(raw)) {
+        setTextIfChanged(w, isEn ? raw : ui.onbWaiting);
+      }
+    }
+    for (const p of document.querySelectorAll('.o2-lead .o2-lb p, .o2-mnow')) {
+      const raw = captureRaw(p);
+      if (!raw) continue;
+      if (isEn) {
+        setTextIfChanged(p, raw);
+        continue;
+      }
+      if (/^you are this swarm['’]s stall monitor\.?$/i.test(raw)) {
+        setTextIfChanged(p, ui.stallMonitorLine);
+      } else if (/^standing by\.?$/i.test(raw)) {
+        setTextIfChanged(p, ui.standbyGroup);
+      } else if (/^working on\s+(.+)$/i.test(raw)) {
+        setTextIfChanged(p, raw.replace(/^working on\s+/i, '正在处理 '));
+      } else if (/^waiting on\s+@?(.+)$/i.test(raw)) {
+        setTextIfChanged(p, raw.replace(/^waiting on\s+@?/i, '等待 @'));
+      }
+    }
+
+    // 6. 多频道标签栏（#channel-tabs）
+    for (const chBtn of document.querySelectorAll('#channel-tabs button')) {
+      const firstTxt = [...chBtn.childNodes].find((n) => n.nodeType === 3 && n.nodeValue.trim());
+      if (!firstTxt) continue;
+      if (!chBtn.dataset.gnRawChannel) chBtn.dataset.gnRawChannel = firstTxt.nodeValue.trim();
+      const rawCh = chBtn.dataset.gnRawChannel;
+      if (isEn) {
+        if (firstTxt.nodeValue.trim() !== rawCh) firstTxt.nodeValue = rawCh;
+      } else if (/^all$/i.test(rawCh)) {
+        firstTxt.nodeValue = L.channelAll;
+      } else if (/^#?main$/i.test(rawCh)) {
+        firstTxt.nodeValue = L.channelMain;
+      }
+    }
   }
 
   /**
@@ -1542,12 +2124,14 @@ export function bootGeminekoHive() {
   function applyMemeNicknamesToDom() {
     if (typeof resolveMemeNickname !== 'function') return;
     const used = new Set();
+    const nickCache = new Map();
     const resolveFor = (rawId) => {
       const clean = String(rawId || '').replace(/^@/, '').trim();
-      if (!clean) return null;
+      if (!clean || clean === 'all') return null;
+      if (nickCache.has(clean)) return nickCache.get(clean);
       const info = memberInfoMap.get(clean);
       const ch = resolveMemberCharacter(clean);
-      return resolveMemeNickname(
+      const res = resolveMemeNickname(
         {
           id: clean,
           agent: clean,
@@ -1559,23 +2143,35 @@ export function bootGeminekoHive() {
         },
         { enabled: prefs.memeNicknames, usedNames: used },
       );
+      nickCache.set(clean, res);
+      return res;
     };
 
-    // 1. 常规文本标签（消息头 / 成员列表 / 小蜂牌名称）
-    const plainNameEls = document.querySelectorAll('.o2-mname, .msg-who, .bee-name');
+    // 1. 全量成员名称标签（消息板发帖人 .msg-author / 接收人 .msg-to>span / 正文 @mention / 新版总览团队卡 / 成员列表 / 蜂巢图与详情卡 / 筛选器）
+    const plainNameEls = document.querySelectorAll(
+      '.msg-author, .msg-to > span, .mention:not(.channel), .o2-mname, .o2-mauth, .o2-lb > b, .o2-m:not(.all) > span:last-child, .o2-wchip > span:last-child, .hv-rh > b, .hv-nm, .bee-name, #f-agent option:not([value=""]), #f-mention option:not([value=""]), #agents button',
+    );
     for (const el of plainNameEls) {
       if (el.closest('#gemineko-toolbar')) continue;
       if (!el.dataset.gnRawLabel) {
         const txt = (el.textContent || '').trim();
-        if (!txt || txt.length > 42) continue;
+        if (!txt || txt.length > 48) continue;
         el.dataset.gnRawLabel = txt;
       }
       const raw = el.dataset.gnRawLabel;
-      const clean = raw.replace(/^@/, '');
-      if (!memberInfoMap.has(clean) && !memberInfoMap.has(raw) && clean !== 'coordinator') continue;
+      const hadAt = raw.startsWith('@');
+      const cleanRaw = raw.replace(/^@/, '').trim();
+      if (!cleanRaw || cleanRaw === 'all' || /^#/.test(cleanRaw)) continue;
+      const clean = /^coordinator$/i.test(cleanRaw) ? 'coordinator' : cleanRaw;
+      const isKnownMember = memberInfoMap.has(clean) || memberInfoMap.has(raw) || clean === 'coordinator' || el.matches('.msg-author, .msg-to > span, .o2-mauth, .hv-nm');
+      if (!isKnownMember) continue;
       const nick = resolveFor(clean);
       if (!nick) continue;
-      const targetText = prefs.memeNicknames ? nick.displayName : raw;
+      const fallbackLead = clean === 'coordinator' && prefs.locale !== 'en'
+        ? ((hadAt ? '@' : '') + (LOCALE_TEXT[prefs.locale]?.o2Ui?.lead || cleanRaw))
+        : raw;
+      const displayWithAt = hadAt ? `@${nick.displayName}` : nick.displayName;
+      const targetText = prefs.memeNicknames ? displayWithAt : fallbackLead;
       if (el.textContent !== targetText) el.textContent = targetText;
       if (el.getAttribute('title') !== nick.tooltip) el.setAttribute('title', nick.tooltip);
     }
@@ -1783,7 +2379,9 @@ export function bootGeminekoHive() {
         host.addEventListener('click', (ev) => {
           ev.stopPropagation();
           playMeow('pat');
-          const cur = resolveMemberCharacter(rawName, box.dataset.state || wrap?.dataset?.state);
+          const curWrap = box.querySelector('.beewrap');
+          const curRawName = curWrap?.dataset?.bee || 'worker';
+          const cur = resolveMemberCharacter(curRawName, box.dataset.state || curWrap?.dataset?.state);
           const r = host.getBoundingClientRect();
           const msg =
             cur.kind === 'claude'
@@ -1940,6 +2538,31 @@ export function bootGeminekoHive() {
       attachSpriteFallback(img, resolveMemberCharacter(agentName).kind);
     }
 
+    // 同步接管首次启动引导页（.o2-onb-i img）里的 3 枚原生小蜜蜂像素图，替换为透明 25 态猫娘精灵
+    const onbIcons = document.querySelectorAll('.o2-onb-steps .o2-onb-i img');
+    if (onbIcons.length) {
+      const stageWorkers = [...document.querySelectorAll('.o2-onb-stage .o2-onb-w .beewrap[data-bee]')]
+        .map((w) => w.dataset.bee)
+        .filter(Boolean);
+      const stepAgents = ['coordinator', stageWorkers[0] || 'worker-a', stageWorkers[1] || 'worker-b'];
+      onbIcons.forEach((img, idx) => {
+        const agentName = stepAgents[idx] || 'worker-a';
+        const expectedSrc = getSpriteSrcForGifOrMsg(agentName);
+        if (img.hasAttribute('width')) img.removeAttribute('width');
+        if (img.hasAttribute('height')) img.removeAttribute('height');
+        img.classList.add('gn-onb-sprite');
+        img.classList.toggle('is-pixel', prefs.artStyle === 'pixel');
+        const curDataSrc = img.getAttribute('data-src') || '';
+        const isBase64Fallback = prefs.artStyle !== 'pixel' && String(img.src || '').startsWith('data:image/png;base64,');
+        if (curDataSrc !== expectedSrc || isBase64Fallback) {
+          img.dataset.gnFallback = '0';
+          img.setAttribute('data-src', expectedSrc);
+          img.src = expectedSrc;
+        }
+        attachSpriteFallback(img, resolveMemberCharacter(agentName).kind);
+      });
+    }
+
     applyMemeNicknamesToDom();
     transformHiveCellsToCatNests();
   }
@@ -1970,11 +2593,11 @@ export function bootGeminekoHive() {
       const convId = getSidecarConversationId();
       const liveUrl = convId ? `/api/live-activity?conversationId=${encodeURIComponent(convId)}` : '/api/live-activity';
       const [nativeResp, liveResp, cdpResp, ghResp, themeResp] = await Promise.all([
-        originalFetch('/api/native-patch/status'),
-        originalFetch(liveUrl),
-        originalFetch('/api/cdp/status'),
-        originalFetch('/api/github/status'),
-        originalFetch('/api/theme/config', { cache: 'no-store' }),
+        originalFetch(resolveApiUrl('/api/native-patch/status')),
+        originalFetch(resolveApiUrl(liveUrl)),
+        originalFetch(resolveApiUrl('/api/cdp/status')),
+        originalFetch(resolveApiUrl('/api/github/status')),
+        originalFetch(resolveApiUrl('/api/theme/config'), { cache: 'no-store' }),
       ]);
       if (nativeResp.ok) lastNativeStatus = await nativeResp.json();
       if (liveResp.ok) {
@@ -2266,7 +2889,7 @@ export function bootGeminekoHive() {
           try {
             const headers = { 'Content-Type': 'application/json' };
             if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-            const r = await originalFetch('/api/theme/config', {
+            const r = await originalFetch(resolveApiUrl('/api/theme/config'), {
               method: 'POST',
               headers,
               body: JSON.stringify({ typography: nextTypo }),
@@ -2305,10 +2928,14 @@ export function bootGeminekoHive() {
           window.location.reload();
           return;
         } else if (act === 'cdp-toggle') {
+          if (cdpTogglePending || btn.disabled) return;
+          cdpTogglePending = true;
+          btn.disabled = true;
+          btn.setAttribute('aria-busy', 'true');
           try {
             const headers = { 'Content-Type': 'application/json' };
             if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-            const r = await originalFetch('/api/cdp/toggle', {
+            const r = await originalFetch(resolveApiUrl('/api/cdp/toggle'), {
               method: 'POST',
               headers,
               body: JSON.stringify({ enabled: !lastCdpStatus?.enabled }),
@@ -2322,21 +2949,38 @@ export function bootGeminekoHive() {
                 lastCdpStatus?.hint || '已切换主对话动态猫娘状态',
               );
               renderToolbar();
+            } else {
+              spawnBubbleAt(
+                btn.getBoundingClientRect().left + 40,
+                btn.getBoundingClientRect().bottom + 24,
+                `切换主对话状态失败（HTTP ${r.status}），请稍后重试`,
+              );
             }
           } catch {
-            /* ignore */
+            spawnBubbleAt(
+              btn.getBoundingClientRect().left + 40,
+              btn.getBoundingClientRect().bottom + 24,
+              '无法连接本地 Sidecar，请确认 Gemineko Hive 服务在线后重试',
+            );
+          } finally {
+            cdpTogglePending = false;
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
           }
           return;
         } else if (act === 'native-toggle') {
-          if (!lastNativeStatus?.swarmExists) return;
+          if (!lastNativeStatus?.swarmExists || nativePatchPending || btn.disabled) return;
           const endpoint =
             lastNativeStatus.patched && lastNativeStatus.upToDate
               ? '/api/native-patch/restore'
               : '/api/native-patch/apply';
+          nativePatchPending = true;
+          btn.disabled = true;
+          btn.setAttribute('aria-busy', 'true');
           try {
             const headers = { 'Content-Type': 'application/json' };
             if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-            const r = await originalFetch(endpoint, { method: 'POST', headers, body: '{}' });
+            const r = await originalFetch(resolveApiUrl(endpoint), { method: 'POST', headers, body: '{}' });
             if (r.ok) {
               lastNativeStatus = await r.json();
               const msg = lastNativeStatus.patched
@@ -2344,9 +2988,24 @@ export function bootGeminekoHive() {
                 : '已字节级无损还原为官方原版 Swarm！';
               spawnBubbleAt(btn.getBoundingClientRect().left + 60, btn.getBoundingClientRect().bottom + 24, msg);
               renderToolbar();
+            } else {
+              const errJson = await r.json().catch(() => null);
+              spawnBubbleAt(
+                btn.getBoundingClientRect().left + 60,
+                btn.getBoundingClientRect().bottom + 24,
+                errJson?.error || `原生 Swarm 操作失败（HTTP ${r.status}），请稍后重试`,
+              );
             }
           } catch {
-            /* ignore */
+            spawnBubbleAt(
+              btn.getBoundingClientRect().left + 60,
+              btn.getBoundingClientRect().bottom + 24,
+              '原生 Swarm 换肤请求失败，请检查 Sidecar 服务是否在线',
+            );
+          } finally {
+            nativePatchPending = false;
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
           }
           return;
         }
@@ -2392,20 +3051,49 @@ export function bootGeminekoHive() {
         ? '✅ 原生 Swarm 已换肤（点此还原）'
         : '🎨 给官方原生 Swarm 面板换上《基米窝》皮肤';
       nbtn.addEventListener('click', async () => {
-        if (!lastNativeStatus?.swarmExists) return;
+        if (!lastNativeStatus?.swarmExists || nativePatchPending || nbtn.disabled) return;
         const ep =
           lastNativeStatus.patched && lastNativeStatus.upToDate
             ? '/api/native-patch/restore'
             : '/api/native-patch/apply';
-        const headers = { 'Content-Type': 'application/json' };
-        if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-        const r = await originalFetch(ep, { method: 'POST', headers, body: '{}' });
-        if (r.ok) {
-          lastNativeStatus = await r.json();
-          nbtn.textContent = lastNativeStatus.patched
-            ? '✅ 原生 Swarm 已换肤（点此还原）'
-            : '🎨 给官方原生 Swarm 面板换上《基米窝》皮肤';
-          renderToolbar();
+        nativePatchPending = true;
+        nbtn.disabled = true;
+        nbtn.setAttribute('aria-busy', 'true');
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
+          const r = await originalFetch(resolveApiUrl(ep), { method: 'POST', headers, body: '{}' });
+          if (r.ok) {
+            lastNativeStatus = await r.json();
+            nbtn.textContent = lastNativeStatus.patched
+              ? '✅ 原生 Swarm 已换肤（点此还原）'
+              : '🎨 给官方原生 Swarm 面板换上《基米窝》皮肤';
+            const msg = lastNativeStatus.patched
+              ? '原生 Swarm 与入口图标已换装！重开 Swarm 面板即可生效～'
+              : '已字节级无损还原为官方原版 Swarm！';
+            const rect = nbtn.getBoundingClientRect();
+            spawnBubbleAt(rect.left + rect.width / 2, rect.bottom + 20, msg);
+            renderToolbar();
+          } else {
+            const errJson = await r.json().catch(() => null);
+            const rect = nbtn.getBoundingClientRect();
+            spawnBubbleAt(
+              rect.left + rect.width / 2,
+              rect.bottom + 20,
+              errJson?.error || `原生 Swarm 换肤失败（HTTP ${r.status}），请稍后重试`,
+            );
+          }
+        } catch {
+          const rect = nbtn.getBoundingClientRect();
+          spawnBubbleAt(
+            rect.left + rect.width / 2,
+            rect.bottom + 20,
+            '无法连接本地 Sidecar，原生 Swarm 换肤未执行，请稍后重试',
+          );
+        } finally {
+          nativePatchPending = false;
+          nbtn.disabled = false;
+          nbtn.removeAttribute('aria-busy');
         }
       });
       nativeRow.appendChild(nbtn);
@@ -2487,8 +3175,13 @@ export function bootGeminekoHive() {
     if (typeof origUpdate === 'function') {
       window.SwarmHive.update = function (snap, el, opts) {
         ingestMembersFromSnap(snap);
+        const L = LOCALE_TEXT[prefs.locale] || LOCALE_TEXT['neko-zh'];
+        syncSwarmHiveViewCopy(L);
         const res = origUpdate.apply(this, arguments);
-        queueMicrotask(enhanceDomSprites);
+        queueMicrotask(() => {
+          localizeOverviewAndNewUi(L);
+          enhanceDomSprites();
+        });
         return res;
       };
     }
@@ -2504,21 +3197,44 @@ export function bootGeminekoHive() {
     return true;
   }
 
-  // 主题工坊双向控制台（仅 Sidecar 模式）
+  // 主题工坊双向控制台（支持独立 Sidecar 与原生 Swarm 桥接二合一模式）
   let workshop = null;
-  if (window.__GEMINEKO_SIDECAR_MODE__ && typeof createThemeWorkshopController === 'function') {
+  let sidecarFeaturesActivated = false;
+  let refreshUnifiedBridgeEndpoint = async () => false;
+
+  function ensureWorkshopController() {
+    if (workshop || !window.__GEMINEKO_SIDECAR_MODE__ || typeof createThemeWorkshopController !== 'function') {
+      return workshop;
+    }
     workshop = createThemeWorkshopController({
       hostApi: async (url, init = {}) => {
-        const headers = new Headers(init.headers || {});
-        if (!headers.has('Content-Type') && init.method === 'POST') {
-          headers.set('Content-Type', 'application/json');
+        const doFetch = async () => {
+          const headers = new Headers(init.headers || {});
+          if (!headers.has('Content-Type') && init.method === 'POST') {
+            headers.set('Content-Type', 'application/json');
+          }
+          if (window.__SIDECAR_TOKEN__ && !headers.has('x-sidecar-token')) {
+            headers.set('x-sidecar-token', window.__SIDECAR_TOKEN__);
+          }
+          return originalFetch(resolveApiUrl(url), { ...init, headers });
+        };
+        try {
+          let r = await doFetch();
+          if ((r.status === 401 || r.status === 403) && window.__GEMINEKO_UNIFIED_SWARM__) {
+            const refreshed = await refreshUnifiedBridgeEndpoint(true);
+            if (refreshed) r = await doFetch();
+          }
+          return r.json();
+        } catch (err) {
+          const refreshed = await refreshUnifiedBridgeEndpoint(true);
+          if (refreshed) {
+            const r2 = await doFetch();
+            return r2.json();
+          }
+          throw err;
         }
-        if (window.__SIDECAR_TOKEN__ && !headers.has('x-sidecar-token')) {
-          headers.set('x-sidecar-token', window.__SIDECAR_TOKEN__);
-        }
-        const r = await originalFetch(url, { ...init, headers });
-        return r.json();
       },
+      assetUrl: (url) => resolveApiUrl(url),
       sidecarBanner: (text) => {
         const anchor = document.querySelector('#gemineko-toolbar .gn-brand') || document.body;
         const rect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 80, bottom: 48 };
@@ -2543,7 +3259,10 @@ export function bootGeminekoHive() {
         else if (eggId === 'supreme') triggerSidecarSupremeShowcase();
       },
     });
+    return workshop;
   }
+
+  ensureWorkshopController();
 
   window.__GEMINEKO_SIDECAR_EGG_REPLAY__ = (eggId) => {
     if (eggId === 'sidecar-zoomies') triggerSidecarZoomies();
@@ -2580,7 +3299,10 @@ export function bootGeminekoHive() {
     ensureEmptyStateDemoButton();
     enhanceDomSprites();
 
-    if (window.__GEMINEKO_SIDECAR_MODE__) {
+    function activateSidecarFeatures() {
+      if (sidecarFeaturesActivated || !window.__GEMINEKO_SIDECAR_MODE__) return;
+      sidecarFeaturesActivated = true;
+      ensureWorkshopController();
       try {
         if (new URLSearchParams(window.location.search || '').get('embed') === 'workshop') {
           workshop?.setOpen?.(true);
@@ -2660,14 +3382,15 @@ export function bootGeminekoHive() {
           .catch(() => {});
       };
       setTimeout(guardLoadingSkeleton, 1200);
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) setTimeout(guardLoadingSkeleton, 350);
-      });
 
-      setInterval(() => {
+      // 优先通过 Sidecar SSE 通道接收实时主题配置推送，避免 1s 高频轮询
+      ensureSidecarVoiceSync();
+
+      const pollLiveActivityOnce = () => {
+        if (document.hidden) return;
         const convId = getSidecarConversationId();
         const liveUrl = convId ? `/api/live-activity?conversationId=${encodeURIComponent(convId)}` : '/api/live-activity';
-        originalFetch(liveUrl)
+        originalFetch(resolveApiUrl(liveUrl))
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
             if (d?.activity) {
@@ -2686,11 +3409,30 @@ export function bootGeminekoHive() {
           })
           .catch(() => {});
         workshop?.pollEvents?.();
-      }, 4000);
+      };
 
-      // 1s 轻量级主题与宿主明暗轮询（实时接收主窗口快切浮层的配色、大小、停靠方向及宿主日夜变更）
-      setInterval(() => {
-        originalFetch('/api/theme/config', { cache: 'no-store' })
+      const pollThemeConfigOnce = async () => {
+        if (document.hidden) return;
+        if (window.__GEMINEKO_UNIFIED_SWARM__) {
+          try {
+            const epResp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
+            if (epResp.ok) {
+              const ep = await epResp.json();
+              const cleanOrigin = typeof ep?.origin === 'string' ? ep.origin.trim().replace(/\/+$/, '') : '';
+              const cleanToken = String(ep?.token || '');
+              if (
+                ep?.ok &&
+                cleanOrigin &&
+                (cleanOrigin !== String(window.__GEMINEKO_API_BASE__ || '') ||
+                  (cleanToken && cleanToken !== String(window.__SIDECAR_TOKEN__ || '')))
+              ) {
+                applyUnifiedBridgeEndpoint(cleanOrigin, cleanToken);
+                return;
+              }
+            }
+          } catch {}
+        }
+        originalFetch(resolveApiUrl('/api/theme/config'), { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : null))
           .then((th) => {
             if (!th?.config) return;
@@ -2700,8 +3442,137 @@ export function bootGeminekoHive() {
               workshop?.syncExternalConfig?.(th.config);
             }
           })
-          .catch(() => {});
-      }, 1000);
+          .catch(() => {
+            if (window.__GEMINEKO_UNIFIED_SWARM__) {
+              void refreshUnifiedBridgeEndpoint(true);
+            }
+          });
+      };
+      triggerSidecarThemeSync = pollThemeConfigOnce;
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          setTimeout(guardLoadingSkeleton, 350);
+          pollThemeConfigOnce();
+          pollLiveActivityOnce();
+        }
+      });
+
+      setInterval(pollLiveActivityOnce, 4000);
+
+      // 在线兜底轮询退避至 5s（实时变更由 SSE theme-config 推送，页面隐藏时自动暂停）
+      setInterval(pollThemeConfigOnce, 5000);
+    }
+
+    // 同步页面可见态到 html[data-gk-hidden]，配合 CSS 在后台隐藏时零开销暂停所有动画
+    const syncHiddenDataset = () => {
+      if (!document.documentElement) return;
+      document.documentElement.dataset.gkHidden = document.hidden ? '1' : '';
+    };
+    syncHiddenDataset();
+    document.addEventListener('visibilitychange', syncHiddenDataset);
+
+    let pendingBridgeRefresh = null;
+
+    function applyUnifiedBridgeEndpoint(origin, token) {
+      if (typeof origin !== 'string' || !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/i.test(origin.trim())) {
+        return false;
+      }
+      const cleanOrigin = origin.trim().replace(/\/+$/, '');
+      const cleanToken = String(token || '');
+      const changed = window.__GEMINEKO_API_BASE__ !== cleanOrigin || (cleanToken && window.__SIDECAR_TOKEN__ !== cleanToken);
+      window.__GEMINEKO_API_BASE__ = cleanOrigin;
+      if (cleanToken) window.__SIDECAR_TOKEN__ = cleanToken;
+      window.__GEMINEKO_SIDECAR_MODE__ = true;
+      window.__GEMINEKO_UNIFIED_SWARM__ = true;
+      if (!sidecarFeaturesActivated) {
+        activateSidecarFeatures();
+        renderToolbar();
+      } else if (changed) {
+        ensureSidecarVoiceSync(true);
+        renderToolbar();
+        try { triggerSidecarThemeSync?.(); } catch {}
+        try {
+          if (workshop && typeof workshop.loadConfig === 'function') {
+            void workshop.loadConfig(true);
+          }
+        } catch {}
+      }
+      return true;
+    }
+
+    function isTrustedHostBridgeEvent(ev) {
+      if (!ev) return false;
+      const isParentOrTop =
+        (window.parent && window.parent !== window && ev.source === window.parent) ||
+        (window.top && window.top !== window && ev.source === window.top) ||
+        ev.source === window;
+      if (!isParentOrTop) return false;
+      const orig = String(ev.origin || '').trim();
+      if (!orig || orig === 'null') return true;
+      return /^(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?|(?:vscode-file|vscode-webview|file|sidecar|agy-sidecar|app|antigravity|plugin):\/\/)/i.test(orig);
+    }
+
+    window.addEventListener('message', (ev) => {
+      if (!isTrustedHostBridgeEvent(ev)) return;
+      const msg = ev?.data;
+      if (msg && msg.type === 'gemineko:bridge-endpoint') {
+        applyUnifiedBridgeEndpoint(msg.origin, msg.token);
+      }
+    });
+
+    refreshUnifiedBridgeEndpoint = async function (force = false) {
+      if (pendingBridgeRefresh) return pendingBridgeRefresh;
+      const prevBase = String(window.__GEMINEKO_API_BASE__ || '');
+      const prevToken = String(window.__SIDECAR_TOKEN__ || '');
+      pendingBridgeRefresh = (async () => {
+        try { window.parent?.postMessage({ type: 'gemineko:request-bridge' }, '*'); } catch {}
+        try {
+          if (window.top && window.top !== window.parent) {
+            window.top.postMessage({ type: 'gemineko:request-bridge' }, '*');
+          }
+        } catch {}
+        try {
+          const resp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
+          if (resp.ok) {
+            const ep = await resp.json();
+            if (ep?.ok && applyUnifiedBridgeEndpoint(ep.origin, ep.token)) {
+              return true;
+            }
+          }
+        } catch {}
+        if (!force) return false;
+        for (let i = 0; i < 6; i++) {
+          await new Promise((r) => setTimeout(r, 75));
+          const curBase = String(window.__GEMINEKO_API_BASE__ || '');
+          const curToken = String(window.__SIDECAR_TOKEN__ || '');
+          if (curBase && (curBase !== prevBase || (curToken && curToken !== prevToken))) {
+            return true;
+          }
+        }
+        return false;
+      })().finally(() => {
+        pendingBridgeRefresh = null;
+      });
+      return pendingBridgeRefresh;
+    };
+
+    async function probeUnifiedSidecarBridge(attempt = 0) {
+      if (window.__GEMINEKO_SIDECAR_MODE__) {
+        activateSidecarFeatures();
+        return;
+      }
+      const ok = await refreshUnifiedBridgeEndpoint(false);
+      if (ok) return;
+      if (!window.__GEMINEKO_SIDECAR_MODE__ && attempt < 4) {
+        setTimeout(() => void probeUnifiedSidecarBridge(attempt + 1), 1500);
+      }
+    }
+
+    if (window.__GEMINEKO_SIDECAR_MODE__) {
+      activateSidecarFeatures();
+    } else {
+      void probeUnifiedSidecarBridge(0);
     }
 
     try {

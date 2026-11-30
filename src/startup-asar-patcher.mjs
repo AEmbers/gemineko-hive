@@ -9,6 +9,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,21 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
+
+function resolveRawFs() {
+  if (process.versions?.electron) {
+    try {
+      const req = createRequire(import.meta.url);
+      const origFs = req('original-fs');
+      if (origFs && typeof origFs.openSync === 'function') {
+        return origFs;
+      }
+    } catch {}
+  }
+  return fs;
+}
+
+const rawFs = resolveRawFs();
 
 export const STARTUP_ASAR_MARK_START = "'__GEMINEKO_STARTUP_0MS_START__';";
 export const STARTUP_ASAR_MARK_END = "'__GEMINEKO_STARTUP_0MS_END__';";
@@ -42,21 +58,45 @@ export class AsarArchive {
     return (n + 3) & ~3;
   }
 
+  static readExactSync(fd, buf, offset, length, position) {
+    let total = 0;
+    while (total < length) {
+      const n = rawFs.readSync(fd, buf, offset + total, length - total, position + total);
+      if (n <= 0) {
+        throw new Error(`Unexpected EOF while reading ASAR at offset ${position + total} (read ${total}/${length})`);
+      }
+      total += n;
+    }
+    return total;
+  }
+
+  static writeExactSync(fd, buf, offset, length, position) {
+    let total = 0;
+    while (total < length) {
+      const n = rawFs.writeSync(fd, buf, offset + total, length - total, position + total);
+      if (n <= 0) {
+        throw new Error(`Short write while writing ASAR at offset ${position + total} (wrote ${total}/${length})`);
+      }
+      total += n;
+    }
+    return total;
+  }
+
   static readHeader(asarPath) {
-    const fd = fs.openSync(asarPath, 'r');
+    const fd = rawFs.openSync(asarPath, 'r');
     try {
       const sizeBuf = Buffer.alloc(8);
-      fs.readSync(fd, sizeBuf, 0, 8, 0);
+      this.readExactSync(fd, sizeBuf, 0, 8, 0);
       const headerSize = sizeBuf.readUInt32LE(4);
       const headerBuf = Buffer.alloc(headerSize);
-      fs.readSync(fd, headerBuf, 0, headerSize, 8);
+      this.readExactSync(fd, headerBuf, 0, headerSize, 8);
       const jsonLen = headerBuf.readUInt32LE(4);
       const jsonStr = headerBuf.subarray(8, 8 + jsonLen).toString('utf8');
       const header = JSON.parse(jsonStr);
       const baseOffset = 8 + headerSize;
       return { header, baseOffset, headerSize, jsonLen };
     } finally {
-      fs.closeSync(fd);
+      rawFs.closeSync(fd);
     }
   }
 
@@ -86,22 +126,24 @@ export class AsarArchive {
     }
     if (cur.unpacked) {
       const unpackedPath = path.join(`${sourceAsar}.unpacked`, ...parts);
-      return fs.existsSync(unpackedPath) ? fs.readFileSync(unpackedPath) : null;
+      return rawFs.existsSync(unpackedPath) ? rawFs.readFileSync(unpackedPath) : null;
     }
     if (cur.offset === undefined || cur.size === undefined) return null;
-    const fd = fs.openSync(sourceAsar, 'r');
+    const fd = rawFs.openSync(sourceAsar, 'r');
     try {
       const buf = Buffer.alloc(cur.size);
-      fs.readSync(fd, buf, 0, cur.size, baseOffset + parseInt(cur.offset, 10));
+      if (cur.size > 0) {
+        this.readExactSync(fd, buf, 0, cur.size, baseOffset + parseInt(cur.offset, 10));
+      }
       return buf;
     } finally {
-      fs.closeSync(fd);
+      rawFs.closeSync(fd);
     }
   }
 
   static patchArchive(sourceAsar, targetAsar, filePatches) {
     const { header, baseOffset } = this.readHeader(sourceAsar);
-    const srcFd = fs.openSync(sourceAsar, 'r');
+    const srcFd = rawFs.openSync(sourceAsar, 'r');
     let destFd = null;
     try {
       const fileEntries = [];
@@ -126,6 +168,9 @@ export class AsarArchive {
           const patchBuf = Buffer.isBuffer(patch) ? patch : Buffer.from(patch, 'utf8');
           item.patchBuffer = patchBuf;
           item.entry.size = patchBuf.length;
+          if ('integrity' in item.entry) {
+            delete item.entry.integrity;
+          }
         }
       }
 
@@ -154,23 +199,25 @@ export class AsarArchive {
       }
 
       const newHeaderBuf = this.createHeaderBuffer(JSON.stringify(header));
-      destFd = fs.openSync(targetAsar, 'w');
-      fs.writeSync(destFd, newHeaderBuf, 0, newHeaderBuf.length, 0);
+      destFd = rawFs.openSync(targetAsar, 'w');
+      this.writeExactSync(destFd, newHeaderBuf, 0, newHeaderBuf.length, 0);
 
       let writePos = newHeaderBuf.length;
       const copyChunk = 256 * 1024;
       const copyBuf = Buffer.alloc(copyChunk);
       for (const item of packed) {
         if (item.patchBuffer) {
-          fs.writeSync(destFd, item.patchBuffer, 0, item.patchBuffer.length, writePos);
-          writePos += item.patchBuffer.length;
+          if (item.patchBuffer.length > 0) {
+            this.writeExactSync(destFd, item.patchBuffer, 0, item.patchBuffer.length, writePos);
+            writePos += item.patchBuffer.length;
+          }
         } else {
           let remaining = item.oldSize;
           let readPos = baseOffset + item.oldOffset;
           while (remaining > 0) {
             const toRead = Math.min(remaining, copyChunk);
-            fs.readSync(srcFd, copyBuf, 0, toRead, readPos);
-            fs.writeSync(destFd, copyBuf, 0, toRead, writePos);
+            this.readExactSync(srcFd, copyBuf, 0, toRead, readPos);
+            this.writeExactSync(destFd, copyBuf, 0, toRead, writePos);
             readPos += toRead;
             writePos += toRead;
             remaining -= toRead;
@@ -178,8 +225,8 @@ export class AsarArchive {
         }
       }
     } finally {
-      if (destFd !== null) try { fs.closeSync(destFd); } catch {}
-      try { fs.closeSync(srcFd); } catch {}
+      if (destFd !== null) try { rawFs.closeSync(destFd); } catch {}
+      try { rawFs.closeSync(srcFd); } catch {}
     }
   }
 }
@@ -223,7 +270,7 @@ export function resolveAntigravityResources(opts = {}) {
   let resourcesDir = '';
   for (const dir of candidates) {
     if (!dir) continue;
-    if (fs.existsSync(path.join(dir, 'app.asar'))) {
+    if (rawFs.existsSync(path.join(dir, 'app.asar'))) {
       resourcesDir = dir;
       break;
     }
@@ -250,21 +297,73 @@ function buildZeroMsSplashBlock() {
       const pathMod = typeof require === 'function' ? require('path') : null;
       const osMod = typeof require === 'function' ? require('os') : null;
       if (fsMod && pathMod && osMod) {
-        const cfgFile = pathMod.join(osMod.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive', 'theme-config.json');
-        if (fsMod.existsSync(cfgFile)) {
+        const sidecarDataDir = pathMod.join(osMod.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive');
+        const cfgFiles = [
+          pathMod.join(sidecarDataDir, 'hive_board', 'data', 'theme-config.json'),
+          pathMod.join(sidecarDataDir, 'theme-config.json'),
+        ];
+        for (const cfgFile of cfgFiles) {
+          if (!fsMod.existsSync(cfgFile)) continue;
           const parsed = JSON.parse(fsMod.readFileSync(cfgFile, 'utf8'));
           if (parsed && typeof parsed === 'object') {
             if (parsed.enabled === false) enabled = false;
             if (parsed.focusMode === true) focusMode = true;
             if (parsed.motionLevel === 'off') motionOff = true;
             if (parsed.startup && parsed.startup.enabled === false) startupEnabled = false;
-            if (typeof parsed.preset === 'string') preset = parsed.preset;
+            if (typeof parsed.preset === 'string' && parsed.preset.trim()) preset = parsed.preset.trim();
+            break;
           }
         }
       }
     } catch {}
 
     if (!enabled || focusMode || motionOff || !startupEnabled) return;
+
+    const resolveSplashPalette = (rawPreset) => {
+      let effective = String(rawPreset || 'auto').toLowerCase();
+      if (effective === 'auto') {
+        try {
+          const isLight = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+          effective = isLight ? 'nebula-day' : 'starry-nest';
+        } catch {
+          effective = 'starry-nest';
+        }
+      }
+      if (effective === 'nebula-day' || effective === 'light') {
+        return {
+          preset: effective,
+          bgColor: '#eef2fc',
+          bgImage: 'radial-gradient(1.6px 1.6px at 18% 24%,rgba(99,102,241,.42) 0,transparent 100%),radial-gradient(1.3px 1.3px at 78% 28%,rgba(124,58,237,.36) 0,transparent 100%),radial-gradient(1.5px 1.5px at 32% 74%,rgba(236,72,153,.34) 0,transparent 100%),radial-gradient(1.3px 1.3px at 84% 68%,rgba(59,130,246,.36) 0,transparent 100%),radial-gradient(66% 62% at 50% 44%,#ffffff 0%,#eef2fc 62%,#dde6fa 100%)',
+          color: '#1e1b4b',
+          starGlow: 'rgba(99,102,241,0.34)',
+        };
+      }
+      if (effective === 'cream-paper') {
+        return {
+          preset: effective,
+          bgColor: '#f5ede1',
+          bgImage: 'radial-gradient(1.6px 1.6px at 18% 24%,rgba(217,119,6,.36) 0,transparent 100%),radial-gradient(1.3px 1.3px at 78% 28%,rgba(180,83,9,.3) 0,transparent 100%),radial-gradient(1.5px 1.5px at 32% 74%,rgba(234,88,12,.28) 0,transparent 100%),radial-gradient(1.3px 1.3px at 84% 68%,rgba(245,158,11,.34) 0,transparent 100%),radial-gradient(66% 62% at 50% 44%,#fffdf8 0%,#f5ede1 62%,#eadcc8 100%)',
+          color: '#231c16',
+          starGlow: 'rgba(217,119,6,0.34)',
+        };
+      }
+      if (effective === 'carbon-obsidian') {
+        return {
+          preset: effective,
+          bgColor: '#05060a',
+          bgImage: 'radial-gradient(1.5px 1.5px at 18% 24%,rgba(226,232,240,.5) 0,transparent 100%),radial-gradient(1.2px 1.2px at 78% 28%,rgba(148,163,184,.45) 0,transparent 100%),radial-gradient(1.5px 1.5px at 32% 74%,rgba(99,102,241,.42) 0,transparent 100%),radial-gradient(1.2px 1.2px at 84% 68%,rgba(56,189,248,.42) 0,transparent 100%),radial-gradient(64% 60% at 50% 44%,#141720 0%,#090b12 62%,#05060a 100%)',
+          color: '#F8FAFC',
+          starGlow: 'rgba(129,140,248,0.36)',
+        };
+      }
+      return {
+        preset: effective,
+        bgColor: '#060812',
+        bgImage: 'radial-gradient(66% 58% at 50% 44%,#141a38 0%,#080c1e 56%,#060812 100%)',
+        color: '#F8FAFC',
+        starGlow: 'rgba(139,92,246,0.45)',
+      };
+    };
 
     const SPLASH_ID = 'gemineko-0ms-splash';
     const STYLE_ID = 'gemineko-0ms-splash-style';
@@ -274,8 +373,27 @@ function buildZeroMsSplashBlock() {
     } catch {}
     if (document.getElementById(SPLASH_ID)) return;
 
+    const palette = resolveSplashPalette(preset);
+    try {
+      if (document.documentElement) {
+        document.documentElement.style.backgroundColor = palette.bgColor;
+      }
+    } catch {}
     const mountedAt = Date.now();
     let handedOff = false;
+    let activeKeyHandler = null;
+    let autoCloseTimer = null;
+
+    const cleanupListeners = () => {
+      if (activeKeyHandler) {
+        try { window.removeEventListener('keydown', activeKeyHandler); } catch {}
+        activeKeyHandler = null;
+      }
+      if (autoCloseTimer) {
+        try { clearTimeout(autoCloseTimer); } catch {}
+        autoCloseTimer = null;
+      }
+    };
 
     const mountNow = () => {
       if (handedOff || document.getElementById(SPLASH_ID)) return;
@@ -286,29 +404,21 @@ function buildZeroMsSplashBlock() {
         const st = document.createElement('style');
         st.id = STYLE_ID;
         st.textContent = [
-          `#${SPLASH_ID}{position:fixed;inset:0;z-index:2147482900;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;pointer-events:auto;cursor:pointer;user-select:none;opacity:1;transition:opacity 240ms ease;background-color:#060812;background-image:radial-gradient(1.5px 1.5px at 18% 24%,rgba(226,232,240,.65) 0,transparent 100%),radial-gradient(1.2px 1.2px at 78% 28%,rgba(165,180,252,.6) 0,transparent 100%),radial-gradient(1.5px 1.5px at 32% 74%,rgba(244,114,182,.55) 0,transparent 100%),radial-gradient(1.2px 1.2px at 84% 68%,rgba(147,197,253,.6) 0,transparent 100%),radial-gradient(64% 60% at 50% 44%,#181D36 0%,#0B0E1C 62%,#060812 100%);color:#F8FAFC;}`,
-          `#${SPLASH_ID} .gk0-star{width:116px;height:116px;animation:gk0Pulse 1.4s ease-in-out infinite;filter:drop-shadow(0 12px 30px rgba(99,102,241,0.42));}`,
-          `#${SPLASH_ID} .gk0-txt{font:700 13px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:0.14em;opacity:0.84;}`,
-          '@keyframes gk0Pulse{0%,100%{transform:scale(0.94) rotate(0deg);opacity:0.9;}50%{transform:scale(1.06) rotate(4deg);opacity:1;}}',
+          `#${SPLASH_ID}{position:fixed;inset:0;z-index:2147482900;display:flex;align-items:center;justify-content:center;pointer-events:auto;cursor:pointer;user-select:none;opacity:1;transition:opacity 180ms ease;background-color:${palette.bgColor};background-image:${palette.bgImage};color:${palette.color};}`,
+          `#${SPLASH_ID} .gk0-beacon{width:14px;height:14px;border-radius:999px;background:radial-gradient(circle,#ffffff 0%,#e0e7ff 38%,rgba(167,139,250,0) 76%);box-shadow:0 0 24px 8px ${palette.starGlow};animation:gk0Beacon 1.6s ease-in-out infinite;}`,
+          '@keyframes gk0Beacon{0%,100%{transform:scale(0.82);opacity:0.55;}50%{transform:scale(1.18);opacity:0.95;}}',
         ].join('');
         (document.head || document.documentElement).appendChild(st);
       }
 
       const el = document.createElement('div');
       el.id = SPLASH_ID;
-      el.innerHTML = [
-        '<svg class="gk0-star" viewBox="0 0 120 120" fill="none">',
-        '  <defs><linearGradient id="gk0g" x1="12" y1="12" x2="108" y2="108" gradientUnits="userSpaceOnUse">',
-        '    <stop offset="0%" stop-color="#3B82F6"/><stop offset="50%" stop-color="#EC4899"/><stop offset="100%" stop-color="#22D3EE"/>',
-        '  </linearGradient></defs>',
-        '  <path d="M60 8C64 38 82 56 112 60C82 64 64 82 60 112C56 82 38 64 8 60C38 56 56 38 60 8Z" fill="url(#gk0g)" fill-opacity="0.22" stroke="url(#gk0g)" stroke-width="2.5"/>',
-        '  <path d="M60 28C62.5 46 74 57.5 92 60C74 62.5 62.5 74 60 92C57.5 74 46 62.5 28 60C46 57.5 57.5 46 60 28Z" fill="url(#gk0g)"/>',
-        '</svg>',
-        '<div class="gk0-txt">ANTIGRAVITY × GEMINEKO HIVE</div>',
-      ].join('');
+      el.dataset.preset = palette.preset;
+      el.innerHTML = '<div class="gk0-beacon"></div>';
       const closeSplash = () => {
         if (handedOff) return;
         handedOff = true;
+        cleanupListeners();
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
         setTimeout(() => {
@@ -316,18 +426,20 @@ function buildZeroMsSplashBlock() {
           try { document.getElementById(STYLE_ID)?.remove(); } catch {}
         }, 250);
       };
-      el.addEventListener('pointerdown', closeSplash);
-      window.addEventListener('keydown', (e) => {
+      activeKeyHandler = (e) => {
         if (e.key === 'Escape') closeSplash();
-      }, { once: true });
+      };
+      el.addEventListener('pointerdown', closeSplash);
+      window.addEventListener('keydown', activeKeyHandler);
       parent.appendChild(el);
-      setTimeout(closeSplash, 4800);
+      autoCloseTimer = setTimeout(closeSplash, 4800);
     };
 
     window.__GEMINEKO_0MS_SPLASH__ = {
       mountedAt,
       handoff() {
         handedOff = true;
+        cleanupListeners();
         const el = document.getElementById(SPLASH_ID);
         if (el) {
           el.style.opacity = '0';
@@ -396,7 +508,7 @@ export function getStartupAsarStatus(opts = {}) {
   const { resourcesDir, asarPath, bakPath } = resolveAntigravityResources(opts);
   const cliApplyCmd = buildCliCommandHint('apply');
   const cliRestoreCmd = buildCliCommandHint('restore');
-  if (!resourcesDir || !fs.existsSync(asarPath)) {
+  if (!resourcesDir || !rawFs.existsSync(asarPath)) {
     return {
       ok: true,
       found: false,
@@ -417,18 +529,23 @@ export function getStartupAsarStatus(opts = {}) {
   let hasMemeRenderer = false;
   try {
     const preloadBuf = AsarArchive.readFile(asarPath, 'dist/preload.js');
+    const mainBuf = AsarArchive.readFile(asarPath, 'dist/main.js');
     const preloadText = preloadBuf ? preloadBuf.toString('utf8') : '';
+    const mainText = mainBuf ? mainBuf.toString('utf8') : '';
     patched = preloadText.includes(STARTUP_ASAR_MARK_START) && preloadText.includes(STARTUP_ASAR_MARK_END);
-    const asarBuf = fs.readFileSync(asarPath);
-    hasLocalization = asarBuf.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__');
-    hasMemeRenderer = asarBuf.includes('__ANTIGRAVITY_MEME_RENDERER_START__');
+    hasLocalization =
+      preloadText.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__') ||
+      mainText.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__');
+    hasMemeRenderer =
+      preloadText.includes('__ANTIGRAVITY_MEME_RENDERER_START__') ||
+      mainText.includes('__ANTIGRAVITY_MEME_RENDERER_START__');
   } catch {}
   return {
     ok: true,
     found: true,
     resourcesDir,
     asarPath,
-    bakExists: fs.existsSync(bakPath),
+    bakExists: rawFs.existsSync(bakPath),
     patched,
     version: patched ? STARTUP_ASAR_VERSION : '',
     hasLocalization,
@@ -439,25 +556,91 @@ export function getStartupAsarStatus(opts = {}) {
   };
 }
 
+function sleepSync(ms) {
+  const waitMs = Math.max(1, Math.floor(ms));
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+  } catch {
+    const end = Date.now() + waitMs;
+    while (Date.now() < end) {}
+  }
+}
+
+function waitForAsarHandleRelease(asarPath, maxWaitMs = 3000) {
+  const deadline = Date.now() + maxWaitMs;
+  let delayMs = 80;
+  while (Date.now() < deadline) {
+    let unlocked = !isAntigravityProcessRunning();
+    if (unlocked && rawFs.existsSync(asarPath)) {
+      try {
+        const fd = rawFs.openSync(asarPath, 'r+');
+        rawFs.closeSync(fd);
+      } catch {
+        unlocked = false;
+      }
+    }
+    if (unlocked) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    sleepSync(Math.min(delayMs, remaining));
+    delayMs = Math.min(800, Math.round(delayMs * 1.8));
+  }
+  return false;
+}
+
 function commitPatchedAsar(sourceAsar, targetAsar, filePatches, allowKillRunning) {
   const tmpAsar = `${targetAsar}.gk0ms.tmp.${process.pid}`;
+  const prevAsar = `${targetAsar}.gkh.prev`;
+  let movedPrev = false;
   try {
     AsarArchive.patchArchive(sourceAsar, tmpAsar, filePatches);
     try {
-      if (fs.existsSync(targetAsar)) fs.unlinkSync(targetAsar);
-      fs.renameSync(tmpAsar, targetAsar);
+      if (rawFs.existsSync(targetAsar)) {
+        try {
+          if (rawFs.existsSync(prevAsar)) rawFs.unlinkSync(prevAsar);
+        } catch {}
+        rawFs.renameSync(targetAsar, prevAsar);
+        movedPrev = true;
+      }
+      try {
+        rawFs.renameSync(tmpAsar, targetAsar);
+      } catch (renameErr) {
+        if (renameErr?.code !== 'EBUSY' && renameErr?.code !== 'EPERM' && renameErr?.code !== 'EACCES' && allowKillRunning) {
+          rawFs.copyFileSync(tmpAsar, targetAsar);
+        } else {
+          throw renameErr;
+        }
+      }
+      if (movedPrev) {
+        try {
+          if (rawFs.existsSync(prevAsar)) rawFs.unlinkSync(prevAsar);
+        } catch {}
+        movedPrev = false;
+      }
       return { written: true };
     } catch (err) {
-      if (err?.code === 'EBUSY' || err?.code === 'EPERM' || !allowKillRunning) {
-        try { if (fs.existsSync(tmpAsar)) fs.unlinkSync(tmpAsar); } catch {}
+      if (movedPrev && rawFs.existsSync(prevAsar)) {
+        try {
+          if (rawFs.existsSync(targetAsar)) {
+            try { rawFs.unlinkSync(targetAsar); } catch {}
+          }
+          rawFs.renameSync(prevAsar, targetAsar);
+          movedPrev = false;
+        } catch {
+          try {
+            rawFs.copyFileSync(prevAsar, targetAsar);
+            try { rawFs.unlinkSync(prevAsar); } catch {}
+            movedPrev = false;
+          } catch {}
+        }
+      }
+      if (err?.code === 'EBUSY' || err?.code === 'EPERM' || err?.code === 'EACCES' || !allowKillRunning) {
         return { written: false, locked: true, error: err?.message || String(err) };
       }
-      fs.copyFileSync(tmpAsar, targetAsar);
-      try { fs.unlinkSync(tmpAsar); } catch {}
-      return { written: true };
+      throw err;
     }
   } finally {
-    try { if (fs.existsSync(tmpAsar)) fs.unlinkSync(tmpAsar); } catch {}
+    try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
   }
 }
 
@@ -468,7 +651,7 @@ function commitPatchedAsar(sourceAsar, targetAsar, filePatches, allowKillRunning
 export function applyStartupAsarPatch(opts = {}) {
   const { resourcesDir, asarPath, bakPath } = resolveAntigravityResources(opts);
   const cliApplyCmd = buildCliCommandHint('apply');
-  if (!resourcesDir || !fs.existsSync(asarPath)) {
+  if (!resourcesDir || !rawFs.existsSync(asarPath)) {
     throw new Error('未检测到 Antigravity 客户端 app.asar 目录，仅可使用 CDP 默认启动动画');
   }
   const allowKillRunning = Boolean(opts.allowKillRunning);
@@ -499,12 +682,13 @@ export function applyStartupAsarPatch(opts = {}) {
     }
     if (process.platform === 'win32') {
       execFileSync('taskkill', ['/F', '/IM', 'Antigravity.exe'], { stdio: 'ignore', timeout: 8000 });
+      waitForAsarHandleRelease(asarPath, 3000);
       closedForPatch = true;
     }
   }
 
-  if (!fs.existsSync(bakPath)) {
-    fs.copyFileSync(asarPath, bakPath);
+  if (!rawFs.existsSync(bakPath)) {
+    rawFs.copyFileSync(asarPath, bakPath);
   }
 
   const preloadBuf = AsarArchive.readFile(asarPath, 'dist/preload.js');
@@ -530,7 +714,7 @@ export function applyStartupAsarPatch(opts = {}) {
 
   if (closedForPatch && !opts.noRestart && process.platform === 'win32') {
     const exePath = path.join(path.dirname(resourcesDir), 'Antigravity.exe');
-    if (fs.existsSync(exePath)) {
+    if (rawFs.existsSync(exePath)) {
       spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
     }
   }
@@ -550,7 +734,7 @@ export function applyStartupAsarPatch(opts = {}) {
 export function restoreStartupAsarPatch(opts = {}) {
   const { resourcesDir, asarPath } = resolveAntigravityResources(opts);
   const cliRestoreCmd = buildCliCommandHint('restore');
-  if (!resourcesDir || !fs.existsSync(asarPath)) {
+  if (!resourcesDir || !rawFs.existsSync(asarPath)) {
     throw new Error('未检测到 Antigravity 客户端 app.asar 目录');
   }
   const allowKillRunning = Boolean(opts.allowKillRunning);
@@ -581,6 +765,7 @@ export function restoreStartupAsarPatch(opts = {}) {
     }
     if (process.platform === 'win32') {
       execFileSync('taskkill', ['/F', '/IM', 'Antigravity.exe'], { stdio: 'ignore', timeout: 8000 });
+      waitForAsarHandleRelease(asarPath, 3000);
       closedForPatch = true;
     }
   }
@@ -614,7 +799,7 @@ export function restoreStartupAsarPatch(opts = {}) {
 
   if (closedForPatch && !opts.noRestart && process.platform === 'win32') {
     const exePath = path.join(path.dirname(resourcesDir), 'Antigravity.exe');
-    if (fs.existsSync(exePath)) {
+    if (rawFs.existsSync(exePath)) {
       spawn(exePath, [], { detached: true, stdio: 'ignore' }).unref();
     }
   }

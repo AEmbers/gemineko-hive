@@ -11,16 +11,21 @@ description: >-
   Swarm bees, toggle the live chat catgirl overlay, or preview the swarm UI.
 ---
 
-# Gemineko Hive · 基米窝 (v0.9.5)
+# Gemineko Hive · 基米窝 (v1.0.0)
 
-把 Google Antigravity 原生 Swarm 面板、主对话区与侧边栏全面改造成《基米窝》宇宙：集成 **Gemineko Theme Studio MCP**（支持 14 个 UI 控件对话式热定制与一键投稿）、极薄 `app.asar` 原生 0ms 引导（免 `19222` 端口）、SSE 实时热引擎、剧场级反重力冷启有声动画、5 角色全情境原创配音、17 项成就殿堂与 3 套全角色动态 APNG 皮肤、原生轮次导航栏主题美化、社区主题商店与精细工坊、12 控件哈基米彩蛋及可选全量汉化。
+把 Google Antigravity 原生 Swarm 面板、主对话区与侧边栏全面改造成《基米窝》宇宙：集成 **13 槽位控件商店（Widget Store）**（支持 `GWIDGET1:` 口令、4 套高保真模型选择器、星穹推理档位仪、星穹飒影动态立绘、语音包槽位与跨主题自由混搭）、**Gemineko Theme Studio MCP v1.0**（11 个工具支持 14 个 CSS 控件与 13 大交互槽位 0ms 对话式定制与一键投稿）、极薄 `app.asar` 原生 0ms 引导（免 `19222` 端口）与 `startup-asar` 0ms 启动强化、SSE 实时热引擎、星穹双子剧场开屏与自定义视频、5 角色全情境配音与摸头反应音效、17 项成就殿堂与 3 套全角色动态 APNG 皮肤、12 控件哈基米彩蛋及可选全量汉化。
 
 ## 快捷入口
 
-- **直接打开独立《基米窝》侧边栏**（实时监测主对话编排/执行状态 + 社区主题商店/精细工坊 + 一键原生换肤 & 引导控制）：
+- **直接打开独立《基米窝》侧边栏**（实时监测主对话编排/执行状态 + 主题商店 + 🧩 控件商店 + 精细工坊 + 成就皮肤）：
   `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`
 - **管理插件开关**：
   `[Gemineko Hive · 基米窝](customization://gemineko-hive)`
+
+## 控件商店（Widget Store）与 Theme Studio MCP 协作
+
+- **独立控件商店入口**：在侧边栏「**🧩 控件商店**」支持搜索/切换 13 大交互槽位（`model-selector`、`reasoning-control`、`turn-navigator`、`thinking-card`、`home-emblem`、`chrome-controls`、`composer-dock`、`inline-cat`、`home-stage`、`corner-watermark`、`ask-stage`、`startup-stage`、`voice-pack`），并支持通过 **基米窝 → 🧩 控件商店 → 导入控件** 粘贴 `GWIDGET1:...` 口令、GitHub Raw URL 或导入 `.gemineko-widget.json`。
+- **MCP 对话式调节**：当用户要求定制皮肤、切换模型选择器/推理控件、导出或校验 `GHIVE1:` / `GWIDGET1:` 口令时，配合 `gemineko-theme-studio` MCP 工具（`theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`、`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share` 等）执行。
 
 ## 常用命令行操作（位于插件根目录）
 
@@ -42,8 +47,17 @@ node "<PLUGIN_ROOT>/bin/gemineko-hive.mjs" host-asar apply
 
 # 无损剥离极薄引导钩子（完整保留汉化、表情包与原版 app.asar.bak）
 node "<PLUGIN_ROOT>/bin/gemineko-hive.mjs" host-asar restore
+
+# 查看 0ms 启动强化补丁（dist/preload.js）状态与共存检测
+node "<PLUGIN_ROOT>/bin/gemineko-hive.mjs" startup-asar status
+
+# 关闭 Antigravity 后写入 0ms 启动强化补丁（开屏 0ms 防闪屏）
+node "<PLUGIN_ROOT>/bin/gemineko-hive.mjs" startup-asar apply
+
+# 无损剥离 0ms 启动强化补丁
+node "<PLUGIN_ROOT>/bin/gemineko-hive.mjs" startup-asar restore
 ```
 
 > 提示：
 > 1. 强烈推荐执行一次 `host-asar apply` 启用原生 0ms 引导：从此彻底摆脱 `--remote-debugging-port=19222` 参数依赖，享受到 0ms 深色防白屏、冷启免点击自动播音与 SSE 热刷新；未改 `app.asar` 时则自动回退到 CDP 兼容模式（`19222`）。
-> 2. Antigravity 更新后，原生 Swarm 换肤会在 Sidecar 启动时自动自愈；若 `app.asar` 被覆盖，彻底退出 Antigravity 后执行一次 `host-asar apply` 即可恢复。
+> 2. Antigravity 更新后，原生 Swarm 换肤会在 Sidecar 启动时自动自愈；若 `app.asar` 被覆盖，彻底退出 Antigravity 后执行一次 `host-asar apply`（以及按需 `startup-asar apply`）即可恢复。

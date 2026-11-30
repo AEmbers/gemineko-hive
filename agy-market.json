@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "version": "1.0.0",
   "categories": [
     "ui-customization",
     "developer-tools",
@@ -12,6 +13,8 @@
     "gemini-neko",
     "ai-girls",
     "theme",
+    "widget-store",
+    "theme-studio-mcp",
     "sidecar"
   ]
 }

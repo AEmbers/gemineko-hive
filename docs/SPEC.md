@@ -1,6 +1,6 @@
-# Gemineko Hive · 基米窝 — 产品需求与架构契约 (SPEC v0.9.5)
+# Gemineko Hive · 基米窝 — 产品需求与架构契约 (SPEC v1.0.0)
 
-> 在 `v0.4.0` 官设锁定三视图与 25 态透明 APNG 基线上，历经 `v0.5–v0.9.5` 持续演进，形成「**Gemineko Theme Studio MCP × 全控件开放主题引擎 × 社区商店 × 极薄 `app.asar` 原生引导 × SSE 热引擎 × 12 控件彩蛋 × 5 角色全情境配音与成就皮肤 × 剧场级启动动画**」完整架构。
+> 在 `v0.4.0` 官设锁定三视图与 25 态透明 APNG 基线上，历经 `v0.5–v1.0.0` 持续演进，形成「**13 槽位开放式控件商店（Widget Store）× Theme Studio MCP v1.0（11 工具）× 全控件开放主题引擎 × 极薄 `app.asar` 原生引导 × SSE 热引擎 × 12 控件彩蛋 × 5 角色全情境配音/摸头音效与成就皮肤 × 星穹双子剧场开屏 × 零降质高性能架构**」完整契约。
 
 ## 1. 形态与三大融合入口
 - **原生 Swarm 无损换肤与更新自愈**：注入标记块与 `/gemineko-sprites/*.png` 独立二进制路由（绝不破坏官方 UTF-8 `STATIC`），同时备份并无损替换 `swarm/assets/logo.svg`，让主对话区 `[Open the Swarm UI]` 按钮小蜜蜂一并换装；Sidecar 启动时若检测到曾开启换肤（`logoBackupExists`）但被 Antigravity 更新覆盖，自动重新 `apply` 自愈；还原时字节级恢复原样。
@@ -32,3 +32,41 @@
 - **12 控件哈基米彩蛋矩阵（`src/cdp/host-easter-eggs-runtime.mjs`）**：主窗口 9 大 + 侧边栏 3 大专属彩蛋、12/12 终极耄耋阅兵及 `/gemineko-audio/*.mp3` 软萌二创配音体系。
 - **剧场级反重力启动动画（`src/cdp/host-startup-runtime.mjs`）**：Canvas 2D 星尘 + 1024px 星钻 + 5 角色环绕 + 开机双音效/语音，配备 `#t=` 过渡与首帧就绪门禁、`>=420ms` 延迟锁定、首帧 `Image()` 预解码及双轨收尾。
 - **无损全量汉化（`src/cdp/host-i18n-runtime.mjs`）**：`60ms` 固定窗口节流 + ShadowRoot/属性扫描 + `{ orig, applied }` 复用节点状态机，支持一键切回原版英文与代码正文隔离保护。
+
+## 5. 开放式控件商店（Widget Store）13 槽位架构、高保真模型选择器、Theme Studio MCP v1.0 与零降质性能架构
+
+### 5.1 主题与单控件解耦模型（`src/theme/widget-store.mjs` & `widgets/registry.json`）
+- **13 大开放交互槽位（`WIDGET_SLOT_CATALOG`）与 34 款官方内置包**：
+  - `model-selector`（模型选择器：`character-roster` / `element-matrix` / `galaxy-map` / `prism-fan` / `custom-css` / `native`）
+  - `reasoning-control`（推理档位仪：`constellation` / `astrolabe-arc` / `gravity-core` / `crystal-array` / `custom-css` / `native`；兼容迁移旧枚举 `neko-astral` / `crystal-glass` / `tactical-card` / `horology-vernier`）
+  - `turn-navigator`（轮次导航栏：`prism-capsule` / `subtle-tint` / `minimal-line` / `custom-css` / `native`）
+  - `thinking-card`（思考折叠卡：`astral-ribbon` / `crystal-vault` / `terminal-log` / `custom-css` / `native`）
+  - `home-emblem`（首页星钻图腾：`cat-crystal` / `orbital-halo` / `minimal-crest` / `custom-css` / `native`）
+  - `chrome-controls`（外框微控件：`micro-crystal` / `custom-css` / `native`，默认 `native`）
+  - `composer-dock`（输入栏小猫：`classic-dock` / `mini-cat` / `custom-css` / `native`）
+  - `inline-cat`（行内活跃小猫：`sprite-badge` / `minimal-avatar` / `custom-css` / `native`）
+  - `home-stage`（首页迎宾舞台：`five-cats` / `compact-roster` / `custom-css` / `native`）
+  - `corner-watermark`（角落立绘水印：`crest-sprite` / `heroic-live` / `crest-only` / `custom-css` / `native`）
+  - `ask-stage`（提问沉思舞台：`ponder-stage` / `compact-bubble` / `custom-css` / `native`）
+  - `startup-stage`（开屏启动立绘：`starlight-sketch` / `quick-flash` / `custom-css` / `native`）
+  - `voice-pack`（哈基米语音包：`full-cast` / `interactive-only` / `subtitle-only` / `custom-audio` / `custom-css` / `native`）
+- **向后兼容持久化与接口契约**：
+  - 持久化配置键保持 `widgetSlots`（`theme-config.json`），本地安装目录位于 `installed-widgets/`；
+  - Sidecar HTTP API 完整保留 `/api/widgets/{registry,install,activate,uninstall,share-code}` 并提供 `/api/widget-store/*` 等价别名；
+  - 分享口令统一采用 `GWIDGET1:` 前缀（Deflate Raw + Base64URL，`MAX_SHARE_INFLATE_BYTES = 48 KB`），包体校验与消毒由 `sanitizeWidgetPack()` 统一执行。
+
+### 5.2 高保真交互控件、摸头音效与配额上下文监控
+- **高保真模型选择器与推理仪协同（`src/cdp/host-model-reasoning-runtime.mjs`）**：4 套模型选择器面板与 4 套星穹推理控件共享模型目录与档位状态；所有静默驱动原生菜单操作收敛至串行互斥队列并配备超时熔断复位，保证独立模型选择器在推理档位设为 `native` 时仍正常挂载。
+- **星穹飒影动态立绘与摸头反应音效**：`corner-watermark` 槽位的 `official-wm-heroic-live`（`heroic-live`）结合 `assets/sprites/heroic/` 提供俊飒全身呼吸与微风律动展示；`src/cdp/host-voice-runtime.mjs` 新增 `HEADPAT_LINES` 与 `/gemineko-audio/headpat/<role>-<1|2|3>.mp3`（5 角色 × 3 条，不连重轮播与彩蛋让位）。
+- **跨档位配额与上下文监控（`src/theme/quota-context-monitor.mjs`）**：纯函数归一化 `Free / Plus / Pro / Ultra 5x / Ultra 20x / Business` 配额池（`orchestrator` / `claude_gpt` / `gemini`）与实际上下文压缩基线（如 `500k` / `272k` / `256k` / `200k` / `1M`），并优先评估 `resetAtMs` 边界防止过点重置被旧快照遮蔽。
+
+### 5.3 Theme Studio MCP v1.0（`src/mcp/theme-studio-server.mjs`）
+- 零外部依赖 Stdio JSON-RPC MCP Server（`gemineko-theme-studio`）提供 **11 个标准化工具**：
+  - 主题创作与投稿（7 个）：`theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`（支持同步修改 `widgetSlots`）、`theme_studio_validate_pack`、`theme_studio_export_share`、`theme_studio_submit_to_wall`、`theme_studio_reset_or_switch`；
+  - 控件商店专属工具（4 个）：`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share`。
+- Sidecar 在线时直连 `runtime-endpoint.json` 实现 0ms SSE 热预览；离线时安全回退落盘本地配置与包目录。
+
+### 5.4 全链路防呆自愈与零降质高性能架构
+- **两阶段原子补丁与内存瘦身（`src/host-asar-patcher.mjs`、`src/startup-asar-patcher.mjs`、`src/native-patcher.mjs`）**：ASAR 替换采用 `.gkh.prev` 两阶段原子提交与失败自动回滚、`taskkill` 退避等待与 `.tmp` 清理；状态检查使用 `AsarArchive.readFile()` 仅抽取目标条目（内存 `<2MB`）；`startup-asar` 与 `host-asar` 均支持 CLI 与工坊控制并严格保护原版 `app.asar.bak`。
+- **配置损坏自愈与通信安全（`src/theme/host-theme-config.mjs`、`src/sidecar/server.mjs`）**：配置 JSON 损坏时自动备份 `.corrupt-<timestamp>` 后恢复默认值；`activeThemePack` 经过 `sanitizeThemePack` 消毒；Sidecar 端口冲突自动回退可用端口并刷新名片；宿主 ↔ Sidecar `postMessage` 执行来源校验与精确 `targetOrigin` 投递。
+- **零视觉降质性能优化**：消除 `<main>.innerText` 同步布局回流、合批读写消除 `MutationObserver` 布局抖动；通过 `visibilitychange` 与 `html[data-gk-hidden="1"]` 在窗口隐藏时零开销暂停 CSS 动画与后台 Canvas 定时器；优化 `twin-constellation` 静态柔光底环、`light-crystal-labs` 光晶折射作用域及 `host-startup-runtime` 4K DPR 上限（`Math.min(2, dpr)`）；Sidecar 前端优先订阅 `/api/events` SSE 推送，`activity-tracker.mjs` 缓存 `brain/` 目录列表与 `transcript.jsonl` 解析结果。

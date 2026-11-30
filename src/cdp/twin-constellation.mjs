@@ -102,15 +102,26 @@ export function buildConstellationSvgMarkup(idPrefix = 'gk-tc') {
     `</defs>` +
     // 中心自然星核空气柔晕
     `<circle class="gk-ac-core-glow" cx="500" cy="500" r="415" fill="url(#${coreGlowGrad})"/>` +
-    // 外层极薄光学折射光晕带（零硬边实线）
-    `<g class="gk-ac-outer">` +
-      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="26" opacity="0.20" filter="url(#${blurWide})"/>` +
-      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="5.5" opacity="0.28" filter="url(#${blurMid})"/>` +
+    // 外置静止柔光底环（单次光栅化缓存，消除旋转层每帧 feGaussianBlur 重算）
+    `<g class="gk-ac-halo-static" aria-hidden="true">` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="26" opacity="0.16" filter="url(#${blurWide})"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="28" opacity="0.19" filter="url(#${blurWide})"/>` +
     `</g>` +
-    // 内层极薄光学折射光晕带
+    // 外层极薄光学折射矢量旋转环（无 filter，宽窄多阶羽化渐变环同步旋转保持色相流转层次）
+    `<g class="gk-ac-outer">` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="34" opacity="0.055"/>` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="22" opacity="0.08"/>` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="12" opacity="0.11"/>` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="5.5" opacity="0.24"/>` +
+      `<circle cx="500" cy="500" r="392" stroke="url(#${ringOuterGrad})" stroke-width="2" opacity="0.30"/>` +
+    `</g>` +
+    // 内层极薄光学折射矢量旋转环（无 filter，多阶羽化渐变环同步旋转保持流光层次）
     `<g class="gk-ac-mid">` +
-      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="28" opacity="0.24" filter="url(#${blurWide})"/>` +
-      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="6.5" opacity="0.24" filter="url(#${blurMid})"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="36" opacity="0.06"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="24" opacity="0.085"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="14" opacity="0.12"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="6.5" opacity="0.22"/>` +
+      `<circle cx="500" cy="500" r="282" stroke="url(#${ringInnerGrad})" stroke-width="2.2" opacity="0.28"/>` +
     `</g>` +
     // 横向棱镜镜头眩光束
     `<g class="gk-ac-beam">` +

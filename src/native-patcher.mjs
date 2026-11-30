@@ -64,12 +64,19 @@ function stripMarkedBlock(text, startMark, endMark) {
 }
 
 /**
- * 原子写入文件内容，保持稳定性。
+ * 原子写入文件内容，失败时自动清理临时文件，保持稳定性。
  */
 function writeAtomic(filePath, content) {
   const tmp = `${filePath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
+    throw err;
+  }
 }
 
 /**
@@ -139,7 +146,11 @@ export function getNativePatchStatus(opts = {}) {
   const mainJs = fs.readFileSync(mainPath, 'utf8');
   const htmlPatched = html.includes(HTML_MARK_START) && html.includes(HTML_MARK_END);
   const mainPatched = mainJs.includes(JS_MARK_START) && mainJs.includes(JS_MARK_END);
-  const routesPatched = mainJs.includes(ROUTES_MARK_START) && mainJs.includes(ROUTES_MARK_END);
+  const routesPatched =
+    mainJs.includes(ROUTES_MARK_START) &&
+    mainJs.includes(ROUTES_MARK_END) &&
+    mainJs.includes('/api/gemineko-endpoint') &&
+    !mainJs.includes('Response.json(');
   const targetExists = fs.existsSync(targetBundlePath);
 
   const expectedSprites = listSourceSprites(spritesSourceDir);
@@ -233,6 +244,18 @@ export function applyNativePatch(opts = {}) {
     `for (const _gkFile of ${JSON.stringify(sprites)}) {`,
     `  app.api('/gemineko-sprites/' + _gkFile, () => new Response(readFileSync(join(__dirname, 'gemineko-sprites', _gkFile)), { contentType: 'image/png', headers: { 'Cache-Control': 'no-cache' } }), 'GET');`,
     `}`,
+    `app.api('/api/gemineko-endpoint', () => {`,
+    `  try {`,
+    `    const _home = typeof homedir === 'function' ? homedir() : (process.env.USERPROFILE || process.env.HOME || '');`,
+    `    if (!_home) return { ok: false };`,
+    `    const _epFile = join(_home, '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive', 'runtime-endpoint.json');`,
+    `    const _ep = JSON.parse(readFileSync(_epFile, 'utf8'));`,
+    `    if (_ep && typeof _ep.origin === 'string' && /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost):\\d+$/i.test(_ep.origin)) {`,
+    `      return { ok: true, origin: _ep.origin, token: String(_ep.token || ''), version: String(_ep.version || '') };`,
+    `    }`,
+    `  } catch {}`,
+    `  return { ok: false };`,
+    `}, 'GET');`,
     ROUTES_MARK_END,
   ].join(mainEol);
   nextMain =
@@ -256,10 +279,17 @@ export function applyNativePatch(opts = {}) {
     fs.copyFileSync(path.join(spritesSourceDir, file), path.join(targetSpritesDir, file));
   }
 
-  // 4. 复制 bundle 并原子更新 HTML & main.mjs
+  // 4. 复制 bundle 并原子更新 HTML & main.mjs（若后者失败自动回滚前者）
   fs.copyFileSync(bundlePath, targetBundlePath);
   writeAtomic(indexPath, nextHtml);
-  writeAtomic(mainPath, nextMain);
+  try {
+    writeAtomic(mainPath, nextMain);
+  } catch (err) {
+    try {
+      writeAtomic(indexPath, rawHtml);
+    } catch {}
+    throw err;
+  }
 
   // 5. 无损备份并替换 swarm/assets/logo.svg（用于主对话区入口图标美化）
   if (fs.existsSync(swarmLogoSvgPath) && fs.existsSync(logoPngPath)) {
@@ -294,9 +324,6 @@ export function restoreNativePatch(opts = {}) {
 
   const rawHtml = fs.readFileSync(indexPath, 'utf8');
   const nextHtml = stripMarkedBlock(rawHtml, HTML_MARK_START, HTML_MARK_END);
-  if (nextHtml !== rawHtml) {
-    writeAtomic(indexPath, nextHtml);
-  }
 
   const rawMain = fs.readFileSync(mainPath, 'utf8');
   let nextMain = stripMarkedBlock(rawMain, JS_MARK_START, JS_MARK_END);
@@ -309,7 +336,24 @@ export function restoreNativePatch(opts = {}) {
     } finally {
       fs.rmSync(syntaxTmp, { force: true });
     }
-    writeAtomic(mainPath, nextMain);
+  }
+
+  let indexWritten = false;
+  if (nextHtml !== rawHtml) {
+    writeAtomic(indexPath, nextHtml);
+    indexWritten = true;
+  }
+  if (nextMain !== rawMain) {
+    try {
+      writeAtomic(mainPath, nextMain);
+    } catch (err) {
+      if (indexWritten) {
+        try {
+          writeAtomic(indexPath, rawHtml);
+        } catch {}
+      }
+      throw err;
+    }
   }
 
   fs.rmSync(targetBundlePath, { force: true });

@@ -35,7 +35,7 @@ const rawFs = resolveRawFs();
 
 export const HOST_ASAR_MARK_START = "'__GEMINEKO_HOST_LOADER_START__';";
 export const HOST_ASAR_MARK_END = "'__GEMINEKO_HOST_LOADER_END__';";
-export const HOST_ASAR_VERSION = '0.8.4';
+export const HOST_ASAR_VERSION = '0.8.5';
 
 /**
  * 剥离文本中成对出现的标记块及其紧邻前导换行与空白。
@@ -58,14 +58,38 @@ export class AsarArchive {
     return (n + 3) & ~3;
   }
 
+  static readExactSync(fd, buf, offset, length, position) {
+    let total = 0;
+    while (total < length) {
+      const n = rawFs.readSync(fd, buf, offset + total, length - total, position + total);
+      if (n <= 0) {
+        throw new Error(`Unexpected EOF while reading ASAR at offset ${position + total} (read ${total}/${length})`);
+      }
+      total += n;
+    }
+    return total;
+  }
+
+  static writeExactSync(fd, buf, offset, length, position) {
+    let total = 0;
+    while (total < length) {
+      const n = rawFs.writeSync(fd, buf, offset + total, length - total, position + total);
+      if (n <= 0) {
+        throw new Error(`Short write while writing ASAR at offset ${position + total} (wrote ${total}/${length})`);
+      }
+      total += n;
+    }
+    return total;
+  }
+
   static readHeader(asarPath) {
     const fd = rawFs.openSync(asarPath, 'r');
     try {
       const sizeBuf = Buffer.alloc(8);
-      rawFs.readSync(fd, sizeBuf, 0, 8, 0);
+      this.readExactSync(fd, sizeBuf, 0, 8, 0);
       const headerSize = sizeBuf.readUInt32LE(4);
       const headerBuf = Buffer.alloc(headerSize);
-      rawFs.readSync(fd, headerBuf, 0, headerSize, 8);
+      this.readExactSync(fd, headerBuf, 0, headerSize, 8);
       const jsonLen = headerBuf.readUInt32LE(4);
       const jsonStr = headerBuf.subarray(8, 8 + jsonLen).toString('utf8');
       const header = JSON.parse(jsonStr);
@@ -108,7 +132,9 @@ export class AsarArchive {
     const fd = rawFs.openSync(sourceAsar, 'r');
     try {
       const buf = Buffer.alloc(cur.size);
-      rawFs.readSync(fd, buf, 0, cur.size, baseOffset + parseInt(cur.offset, 10));
+      if (cur.size > 0) {
+        this.readExactSync(fd, buf, 0, cur.size, baseOffset + parseInt(cur.offset, 10));
+      }
       return buf;
     } finally {
       rawFs.closeSync(fd);
@@ -142,6 +168,9 @@ export class AsarArchive {
           const patchBuf = Buffer.isBuffer(patch) ? patch : Buffer.from(patch, 'utf8');
           item.patchBuffer = patchBuf;
           item.entry.size = patchBuf.length;
+          if ('integrity' in item.entry) {
+            delete item.entry.integrity;
+          }
         }
       }
 
@@ -171,22 +200,24 @@ export class AsarArchive {
 
       const newHeaderBuf = this.createHeaderBuffer(JSON.stringify(header));
       destFd = rawFs.openSync(targetAsar, 'w');
-      rawFs.writeSync(destFd, newHeaderBuf, 0, newHeaderBuf.length, 0);
+      this.writeExactSync(destFd, newHeaderBuf, 0, newHeaderBuf.length, 0);
 
       let writePos = newHeaderBuf.length;
       const copyChunk = 256 * 1024;
       const copyBuf = Buffer.alloc(copyChunk);
       for (const item of packed) {
         if (item.patchBuffer) {
-          rawFs.writeSync(destFd, item.patchBuffer, 0, item.patchBuffer.length, writePos);
-          writePos += item.patchBuffer.length;
+          if (item.patchBuffer.length > 0) {
+            this.writeExactSync(destFd, item.patchBuffer, 0, item.patchBuffer.length, writePos);
+            writePos += item.patchBuffer.length;
+          }
         } else {
           let remaining = item.oldSize;
           let readPos = baseOffset + item.oldOffset;
           while (remaining > 0) {
             const toRead = Math.min(remaining, copyChunk);
-            rawFs.readSync(srcFd, copyBuf, 0, toRead, readPos);
-            rawFs.writeSync(destFd, copyBuf, 0, toRead, writePos);
+            this.readExactSync(srcFd, copyBuf, 0, toRead, readPos);
+            this.writeExactSync(destFd, copyBuf, 0, toRead, writePos);
             readPos += toRead;
             writePos += toRead;
             remaining -= toRead;
@@ -267,6 +298,7 @@ export function buildMainHostLoaderBlock() {
     globalThis.__GEMINEKO_MAIN_LOADER_INSTALLED__ = true;
 
     const electron = require('electron');
+    const cryptoMod = require('crypto');
     const fsMod = require('fs');
     const httpMod = require('http');
     const osMod = require('os');
@@ -284,18 +316,185 @@ export function buildMainHostLoaderBlock() {
 
     const sidecarDataDir = pathMod.join(osMod.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive');
     const endpointFile = pathMod.join(sidecarDataDir, 'runtime-endpoint.json');
+    const coldCacheScriptFile = pathMod.join(sidecarDataDir, 'cold-startup-cache.js');
+    const coldCacheMetaFile = pathMod.join(sidecarDataDir, 'cold-startup-meta.json');
     const configFiles = [
       pathMod.join(sidecarDataDir, 'hive_board', 'data', 'theme-config.json'),
       pathMod.join(sidecarDataDir, 'theme-config.json'),
     ];
-    const RETRY_DELAYS = [400, 900, 1500, 2500, 3500, 5000, 5000, 6000, 8000, 10000, 10000, 10000];
+    const RETRY_DELAYS = [120, 200, 260, 350, 450, 500, 500, 500, 600, 700, 800, 1000, 1500, 3000, 5000];
 
     const tracked = new Set();
     const retryTimers = new Map();
     const retryCounts = new Map();
+    const inFlightWc = new WeakSet();
+    const pendingForceWc = new WeakSet();
+    const coldAttemptedWc = new WeakSet();
     let dirWatcher = null;
     let watchDebounce = null;
-    let lastObservedOrigin = '';
+    let lastObservedSig = '';
+    let coldAssetSrv = null;
+    let coldAssetBaseUrl = '';
+    let coldAssetCloseTimer = null;
+
+    const closeColdAssetServer = () => {
+      if (coldAssetCloseTimer) {
+        clearTimeout(coldAssetCloseTimer);
+        coldAssetCloseTimer = null;
+      }
+      if (coldAssetSrv) {
+        try { coldAssetSrv.close(); } catch {}
+        coldAssetSrv = null;
+      }
+      coldAssetBaseUrl = '';
+    };
+
+    const ensureColdAssetServer = (meta) =>
+      new Promise((resolve) => {
+        if (coldAssetSrv && coldAssetBaseUrl) {
+          resolve(coldAssetBaseUrl);
+          return;
+        }
+        try {
+          const token = cryptoMod.randomBytes(12).toString('hex');
+          const prefix = `/__gk_cold/${token}`;
+          const spritesRoot = meta?.spritesDir ? pathMod.resolve(String(meta.spritesDir)) : '';
+          const audioRoot = meta?.audioDir ? pathMod.resolve(String(meta.audioDir)) : '';
+          const customVideoFile = meta?.customVideoPath ? pathMod.resolve(String(meta.customVideoPath)) : '';
+          const MIME = {
+            '.png': 'image/png',
+            '.webp': 'image/webp',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.svg': 'image/svg+xml',
+            '.mp3': 'audio/mpeg',
+            '.wav': 'audio/wav',
+            '.ogg': 'audio/ogg',
+            '.mp4': 'video/mp4',
+            '.webm': 'video/webm',
+          };
+          const safeResolveUnder = (baseDir, relPath) => {
+            if (!baseDir || !relPath || relPath.includes('..') || relPath.includes('\0')) return '';
+            const full = pathMod.resolve(baseDir, relPath);
+            const rel = pathMod.relative(baseDir, full);
+            if (!rel || rel.startsWith('..') || pathMod.isAbsolute(rel)) return '';
+            return full;
+          };
+          const srv = httpMod.createServer((req, res) => {
+            try {
+              const rawUrl = String(req.url || '');
+              const pathname = rawUrl.split('?')[0];
+              if (req.method !== 'GET' || !pathname.startsWith(prefix + '/')) {
+                res.writeHead(404);
+                res.end();
+                return;
+              }
+              const sub = decodeURIComponent(pathname.slice(prefix.length));
+              let filePath = '';
+              if (sub.startsWith('/gemineko-sprites/')) {
+                filePath = safeResolveUnder(spritesRoot, sub.slice('/gemineko-sprites/'.length));
+              } else if (sub.startsWith('/gemineko-audio/')) {
+                filePath = safeResolveUnder(audioRoot, sub.slice('/gemineko-audio/'.length));
+              } else if (sub === '/api/startup/custom-video' && customVideoFile && fsMod.existsSync(customVideoFile)) {
+                filePath = customVideoFile;
+              }
+              if (!filePath || !fsMod.existsSync(filePath)) {
+                res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
+                res.end();
+                return;
+              }
+              const stat = fsMod.statSync(filePath);
+              if (!stat.isFile()) {
+                res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
+                res.end();
+                return;
+              }
+              const ext = pathMod.extname(filePath).toLowerCase();
+              const mime = MIME[ext] || 'application/octet-stream';
+              const range = String(req.headers?.range || '');
+              if (range && range.startsWith('bytes=')) {
+                const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+                const start = m && m[1] ? Number(m[1]) : 0;
+                const end = m && m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+                if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < stat.size) {
+                  res.writeHead(206, {
+                    'Access-Control-Allow-Origin': '*',
+                    'Content-Type': mime,
+                    'Accept-Ranges': 'bytes',
+                    'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+                    'Content-Length': end - start + 1,
+                    'Cache-Control': 'public, max-age=60',
+                  });
+                  fsMod.createReadStream(filePath, { start, end }).pipe(res);
+                  return;
+                }
+              }
+              res.writeHead(200, {
+                'Access-Control-Allow-Origin': '*',
+                'Content-Type': mime,
+                'Content-Length': stat.size,
+                'Accept-Ranges': 'bytes',
+                'Cache-Control': 'public, max-age=60',
+              });
+              fsMod.createReadStream(filePath).pipe(res);
+            } catch {
+              try { res.writeHead(500); res.end(); } catch {}
+            }
+          });
+          srv.on('error', () => {
+            closeColdAssetServer();
+            resolve('');
+          });
+          srv.listen(0, '127.0.0.1', () => {
+            const addr = srv.address();
+            const port = typeof addr === 'object' && addr ? addr.port : 0;
+            if (!port) {
+              closeColdAssetServer();
+              resolve('');
+              return;
+            }
+            coldAssetSrv = srv;
+            coldAssetBaseUrl = `http://127.0.0.1:${port}${prefix}`;
+            srv.unref?.();
+            coldAssetCloseTimer = setTimeout(closeColdAssetServer, 30000);
+            coldAssetCloseTimer.unref?.();
+            resolve(coldAssetBaseUrl);
+          });
+        } catch {
+          resolve('');
+        }
+      });
+
+    const tryColdStartupInject = async (wc) => {
+      if (!wc || wc.isDestroyed?.() || coldAttemptedWc.has(wc)) return false;
+      if (!isTargetHubWebContents(wc, '')) return false;
+      coldAttemptedWc.add(wc);
+      try {
+        const meta = readJsonSafe(coldCacheMetaFile);
+        if (!meta || meta.canAutoPlay !== true) return false;
+        if (!fsMod.existsSync(coldCacheScriptFile)) return false;
+        const canRun = await wc.executeJavaScript(
+          `(() => {
+            if (window.__GEMINEKO_SIDECAR_MODE__ || window.__GEMINEKO_CDP_OVERLAY_V7__ || window.__GEMINEKO_STARTUP_PLAYING__ || window.__GEMINEKO_COLD_STARTUP_BOOTED__) return false;
+            try { if (window.sessionStorage && window.sessionStorage.getItem('__gemineko_startup_played_v1__') === '1') return false; } catch {}
+            return true;
+          })()`,
+          false,
+        );
+        if (!canRun) return false;
+        const assetBase = await ensureColdAssetServer(meta);
+        if (!assetBase || wc.isDestroyed?.()) return false;
+        const coldScript = fsMod.readFileSync(coldCacheScriptFile, 'utf8');
+        if (!coldScript || coldScript.length < 100) return false;
+        await wc.executeJavaScript(
+          `window.__GEMINEKO_COLD_ASSET_SERVER__ = ${JSON.stringify(assetBase)};\n${coldScript}`,
+          false,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
 
     const readJsonSafe = (fp) => {
       try {
@@ -320,15 +519,36 @@ export function buildMainHostLoaderBlock() {
     };
 
     const readThemeEarlyBg = () => {
+      const meta = readJsonSafe(coldCacheMetaFile);
       for (const cf of configFiles) {
         const cfg = readJsonSafe(cf);
         if (!cfg || typeof cfg !== 'object') continue;
         if (cfg.enabled === false) return '';
+        if (meta && meta.canAutoPlay === true) return '#060812';
         if (cfg.preset === 'starry-nest') return '#0B0E1C';
         if (cfg.preset === 'carbon-obsidian') return '#090B12';
+        if (cfg.preset === 'emerald-matrix') return '#071310';
+        const packMode = String(cfg.activeThemePack?.mode || '').toLowerCase();
+        if (packMode === 'dark') return '#0B0E1C';
         return '';
       }
-      return '';
+      return meta && meta.canAutoPlay === true ? '#060812' : '';
+    };
+
+    const applyEarlyWindowChrome = (win) => {
+      try {
+        if (!win || win.isDestroyed?.()) return;
+        const bg = readThemeEarlyBg();
+        if (!bg) return;
+        if (typeof win.setBackgroundColor === 'function') {
+          win.setBackgroundColor(bg);
+        }
+        if (typeof win.setTitleBarOverlay === 'function') {
+          try {
+            win.setTitleBarOverlay({ color: bg, symbolColor: '#e2e8f0' });
+          } catch {}
+        }
+      } catch {}
     };
 
     const isTargetHubWebContents = (wc, endpointOrigin) => {
@@ -344,14 +564,20 @@ export function buildMainHostLoaderBlock() {
     const applyEarlySurfaceCss = (wc) => {
       if (!wc || wc.isDestroyed?.()) return;
       const urlStr = String(typeof wc.getURL === 'function' ? wc.getURL() : '');
-      if (!/^https:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/i.test(urlStr)) return;
+      if (!/^https?:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/i.test(urlStr)) return;
       const bg = readThemeEarlyBg();
       if (!bg || typeof wc.insertCSS !== 'function') return;
       wc.insertCSS(`html,body{background-color:${bg} !important;}`).catch(() => {});
     };
 
-    const fetchBootstrapScript = (ep) =>
+    const fetchBootstrapScript = (ep, timeoutMs = 1200) =>
       new Promise((resolve) => {
+        let settled = false;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
         const reqPath = `/api/host-bootstrap.js?token=${encodeURIComponent(ep.token || '')}`;
         const req = httpMod.request(
           {
@@ -359,24 +585,26 @@ export function buildMainHostLoaderBlock() {
             port: ep.port,
             path: reqPath,
             method: 'GET',
-            timeout: 2000,
+            timeout: timeoutMs,
           },
           (res) => {
+            res.on('error', () => done(''));
+            res.on('aborted', () => done(''));
             if (res.statusCode !== 200) {
               res.resume();
-              resolve('');
+              done('');
               return;
             }
             const chunks = [];
             res.on('data', (c) => chunks.push(c));
-            res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+            res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
           },
         );
         req.on('timeout', () => {
           try { req.destroy(); } catch {}
-          resolve('');
+          done('');
         });
-        req.on('error', () => resolve(''));
+        req.on('error', () => done(''));
         req.end();
       });
 
@@ -390,13 +618,13 @@ export function buildMainHostLoaderBlock() {
       if (dirWatcher || !fsMod.existsSync(sidecarDataDir)) return;
       try {
         dirWatcher = fsMod.watch(sidecarDataDir, (_evt, fname) => {
-          if (fname && String(fname) !== 'runtime-endpoint.json') return;
+          if (fname && !String(fname).startsWith('runtime-endpoint.json')) return;
           if (watchDebounce) clearTimeout(watchDebounce);
           watchDebounce = setTimeout(() => {
             watchDebounce = null;
             const ep = readValidEndpoint();
-            if (!ep || ep.origin === lastObservedOrigin) return;
-            lastObservedOrigin = ep.origin;
+            if (!ep || ep.sig === lastObservedSig) return;
+            lastObservedSig = ep.sig;
             for (const wc of tracked) {
               if (!wc || wc.isDestroyed?.()) {
                 tracked.delete(wc);
@@ -404,8 +632,12 @@ export function buildMainHostLoaderBlock() {
               }
               void tryInject(wc, true);
             }
-          }, 350);
+          }, 40);
           watchDebounce.unref?.();
+        });
+        dirWatcher.on('error', () => {
+          try { dirWatcher?.close?.(); } catch {}
+          dirWatcher = null;
         });
         dirWatcher.unref?.();
       } catch {
@@ -428,26 +660,36 @@ export function buildMainHostLoaderBlock() {
     };
 
     const tryInject = async (wc, forceRefresh = false) => {
-      ensureEndpointWatcher();
-      const ep = readValidEndpoint();
-      if (!ep) {
-        scheduleRetry(wc);
+      if (!wc || wc.isDestroyed?.()) return false;
+      if (inFlightWc.has(wc)) {
+        if (forceRefresh) pendingForceWc.add(wc);
         return false;
       }
-      if (!isTargetHubWebContents(wc, ep.origin)) return false;
-      lastObservedOrigin = ep.origin;
-      applyEarlySurfaceCss(wc);
-
+      inFlightWc.add(wc);
       try {
+        ensureEndpointWatcher();
+        const ep = readValidEndpoint();
+        if (!ep) {
+          applyEarlySurfaceCss(wc);
+          void tryColdStartupInject(wc);
+          scheduleRetry(wc);
+          return false;
+        }
+        if (!isTargetHubWebContents(wc, ep.origin)) return false;
+        lastObservedSig = ep.sig;
+        applyEarlySurfaceCss(wc);
+
         const probeExpr = `(() => {
           if (window.__GEMINEKO_SIDECAR_MODE__) return 'sidecar';
-          if (window.__GEMINEKO_STARTUP_PLAYING__) return 'playing';
+          if (window.__GEMINEKO_STARTUP_PLAYING__) {
+            return window.__GEMINEKO_CDP_OVERLAY_V7__ ? 'playing-full' : 'playing-cold';
+          }
           if (window.__GEMINEKO_CDP_OVERLAY_V7__ && window.__GEMINEKO_HOST_SERVER__ === ${JSON.stringify(ep.origin)}) return 'same';
           return 'need';
         })()`;
         const probe = await wc.executeJavaScript(probeExpr, false);
         if (probe === 'sidecar') return false;
-        if (probe === 'playing') {
+        if (probe === 'playing-full') {
           if (forceRefresh) {
             scheduleRetry(wc, 1200);
           } else {
@@ -461,8 +703,13 @@ export function buildMainHostLoaderBlock() {
           retryCounts.delete(wc);
           return true;
         }
-        const script = await fetchBootstrapScript(ep);
+        // 冷启动首次探测使用 260ms 短超时，死端口秒判并立刻走本地离线冷启动缓存直播动画
+        const isFirstColdProbe = !forceRefresh && !coldAttemptedWc.has(wc);
+        const script = await fetchBootstrapScript(ep, isFirstColdProbe ? 260 : 1800);
         if (!script) {
+          if (probe !== 'playing-cold') {
+            void tryColdStartupInject(wc);
+          }
           scheduleRetry(wc);
           return false;
         }
@@ -473,6 +720,14 @@ export function buildMainHostLoaderBlock() {
       } catch {
         scheduleRetry(wc);
         return false;
+      } finally {
+        inFlightWc.delete(wc);
+        if (pendingForceWc.has(wc)) {
+          pendingForceWc.delete(wc);
+          if (wc && !wc.isDestroyed?.()) {
+            void tryInject(wc, true);
+          }
+        }
       }
     };
 
@@ -499,9 +754,20 @@ export function buildMainHostLoaderBlock() {
       });
     };
 
+    app.on('browser-window-created', (_event, win) => {
+      applyEarlyWindowChrome(win);
+    });
     app.on('web-contents-created', (_event, wc) => {
       attachWebContents(wc);
     });
+    try {
+      const BrowserWindow = electron.BrowserWindow;
+      if (BrowserWindow && typeof BrowserWindow.getAllWindows === 'function') {
+        for (const win of BrowserWindow.getAllWindows() || []) {
+          applyEarlyWindowChrome(win);
+        }
+      }
+    } catch {}
     try {
       for (const wc of webContents.getAllWebContents() || []) {
         attachWebContents(wc);
@@ -580,11 +846,16 @@ export function getHostAsarStatus(opts = {}) {
   let hasMemeRenderer = false;
   try {
     const mainBuf = AsarArchive.readFile(asarPath, 'dist/main.js');
+    const preloadBuf = AsarArchive.readFile(asarPath, 'dist/preload.js');
     const mainText = mainBuf ? mainBuf.toString('utf8') : '';
+    const preloadText = preloadBuf ? preloadBuf.toString('utf8') : '';
     patched = mainText.includes(HOST_ASAR_MARK_START) && mainText.includes(HOST_ASAR_MARK_END);
-    const asarBuf = rawFs.readFileSync(asarPath);
-    hasLocalization = asarBuf.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__');
-    hasMemeRenderer = asarBuf.includes('__ANTIGRAVITY_MEME_RENDERER_START__');
+    hasLocalization =
+      mainText.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__') ||
+      preloadText.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__');
+    hasMemeRenderer =
+      mainText.includes('__ANTIGRAVITY_MEME_RENDERER_START__') ||
+      preloadText.includes('__ANTIGRAVITY_MEME_RENDERER_START__');
   } catch {}
   return {
     ok: true,
@@ -602,22 +873,88 @@ export function getHostAsarStatus(opts = {}) {
   };
 }
 
+function sleepSync(ms) {
+  const waitMs = Math.max(1, Math.floor(ms));
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+  } catch {
+    const end = Date.now() + waitMs;
+    while (Date.now() < end) {}
+  }
+}
+
+function waitForAsarHandleRelease(asarPath, maxWaitMs = 3000) {
+  const deadline = Date.now() + maxWaitMs;
+  let delayMs = 80;
+  while (Date.now() < deadline) {
+    let unlocked = !isAntigravityProcessRunning();
+    if (unlocked && rawFs.existsSync(asarPath)) {
+      try {
+        const fd = rawFs.openSync(asarPath, 'r+');
+        rawFs.closeSync(fd);
+      } catch {
+        unlocked = false;
+      }
+    }
+    if (unlocked) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    sleepSync(Math.min(delayMs, remaining));
+    delayMs = Math.min(800, Math.round(delayMs * 1.8));
+  }
+  return false;
+}
+
 function commitPatchedAsar(sourceAsar, targetAsar, filePatches, allowKillRunning) {
   const tmpAsar = `${targetAsar}.gkh.tmp.${process.pid}`;
+  const prevAsar = `${targetAsar}.gkh.prev`;
+  let movedPrev = false;
   try {
     AsarArchive.patchArchive(sourceAsar, tmpAsar, filePatches);
     try {
-      if (rawFs.existsSync(targetAsar)) rawFs.unlinkSync(targetAsar);
-      rawFs.renameSync(tmpAsar, targetAsar);
+      if (rawFs.existsSync(targetAsar)) {
+        try {
+          if (rawFs.existsSync(prevAsar)) rawFs.unlinkSync(prevAsar);
+        } catch {}
+        rawFs.renameSync(targetAsar, prevAsar);
+        movedPrev = true;
+      }
+      try {
+        rawFs.renameSync(tmpAsar, targetAsar);
+      } catch (renameErr) {
+        if (renameErr?.code !== 'EBUSY' && renameErr?.code !== 'EPERM' && renameErr?.code !== 'EACCES' && allowKillRunning) {
+          rawFs.copyFileSync(tmpAsar, targetAsar);
+        } else {
+          throw renameErr;
+        }
+      }
+      if (movedPrev) {
+        try {
+          if (rawFs.existsSync(prevAsar)) rawFs.unlinkSync(prevAsar);
+        } catch {}
+        movedPrev = false;
+      }
       return { written: true };
     } catch (err) {
-      if (err?.code === 'EBUSY' || err?.code === 'EPERM' || !allowKillRunning) {
-        try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
+      if (movedPrev && rawFs.existsSync(prevAsar)) {
+        try {
+          if (rawFs.existsSync(targetAsar)) {
+            try { rawFs.unlinkSync(targetAsar); } catch {}
+          }
+          rawFs.renameSync(prevAsar, targetAsar);
+          movedPrev = false;
+        } catch {
+          try {
+            rawFs.copyFileSync(prevAsar, targetAsar);
+            try { rawFs.unlinkSync(prevAsar); } catch {}
+            movedPrev = false;
+          } catch {}
+        }
+      }
+      if (err?.code === 'EBUSY' || err?.code === 'EPERM' || err?.code === 'EACCES' || !allowKillRunning) {
         return { written: false, locked: true, error: err?.message || String(err) };
       }
-      rawFs.copyFileSync(tmpAsar, targetAsar);
-      try { rawFs.unlinkSync(tmpAsar); } catch {}
-      return { written: true };
+      throw err;
     }
   } finally {
     try { if (rawFs.existsSync(tmpAsar)) rawFs.unlinkSync(tmpAsar); } catch {}
@@ -662,6 +999,7 @@ export function applyHostAsarPatch(opts = {}) {
     }
     if (process.platform === 'win32') {
       execFileSync('taskkill', ['/F', '/IM', 'Antigravity.exe'], { stdio: 'ignore', timeout: 8000 });
+      waitForAsarHandleRelease(asarPath, 3000);
       closedForPatch = true;
     }
   }
@@ -744,6 +1082,7 @@ export function restoreHostAsarPatch(opts = {}) {
     }
     if (process.platform === 'win32') {
       execFileSync('taskkill', ['/F', '/IM', 'Antigravity.exe'], { stdio: 'ignore', timeout: 8000 });
+      waitForAsarHandleRelease(asarPath, 3000);
       closedForPatch = true;
     }
   }

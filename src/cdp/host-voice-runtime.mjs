@@ -3,6 +3,8 @@
  * 同时导出纯函数调度器 createVoiceScheduler，供 Node 单元测试直接断言 90 秒节流、10 分钟关键词冷却、四态门禁等核心逻辑。
  */
 
+import { buildQuotaContextMonitorSnippet } from '../theme/quota-context-monitor.mjs';
+
 export const GLOBAL_PASSIVE_COOLDOWN_MS = 90_000;
 export const KEYWORD_GROUP_COOLDOWN_MS = 600_000;
 export const HYDRATE_INTERVAL_MS = 7_200_000;
@@ -62,6 +64,31 @@ export function resolveTimeFestivalVoiceId(nowDate = new Date(), birthdayMmDd = 
 }
 
 /**
+ * 解析当前生效的语音单控件包（voice-pack）模式、社区 HTTPS 远程音频源与音量缩放。
+ * @param {any} cfg
+ * @returns {{ renderer: string, audioBaseUrl: string, volumeScale: number }}
+ */
+export function resolveVoicePackMode(cfg = {}) {
+  const pack = cfg?.activeWidgetPacks?.['voice-pack'];
+  const rawId = String(pack?.id || cfg?.widgetSlots?.['voice-pack'] || '').trim().toLowerCase();
+  let renderer = 'full-cast';
+  if (rawId === 'native') {
+    renderer = 'native';
+  } else if (pack && typeof pack.renderer === 'string' && pack.renderer) {
+    renderer = pack.renderer;
+  } else if (rawId === 'official-vp-interactive-only') {
+    renderer = 'interactive-only';
+  } else if (rawId === 'official-vp-subtitle-only') {
+    renderer = 'subtitle-only';
+  }
+  const rawUrl = typeof pack?.options?.audioBaseUrl === 'string' ? pack.options.audioBaseUrl.trim() : '';
+  const audioBaseUrl = /^https:\/\/[^@\s]{3,212}$/i.test(rawUrl) ? rawUrl.replace(/\/+$/, '') : '';
+  const rawScale = Number(pack?.options?.volumeScale);
+  const volumeScale = Number.isFinite(rawScale) ? Math.max(0.1, Math.min(1.5, rawScale)) : 1;
+  return { renderer, audioBaseUrl, volumeScale };
+}
+
+/**
  * 创建可单测的语音播放调度纯决策器（节流、关键词冷却、静默门禁、音量与双语字幕）。
  */
 export function createVoiceScheduler({
@@ -86,11 +113,18 @@ export function createVoiceScheduler({
     if (cfg?.enabled === false || cfg?.focusMode === true) {
       return { allow: false, playAudio: false, showSubtitle: false, reason: 'focus-or-disabled' };
     }
+    const vp = resolveVoicePackMode(cfg);
+    if (vp.renderer === 'native') {
+      return { allow: false, playAudio: false, showSubtitle: false, reason: 'voice-pack-native' };
+    }
     if (triggerKind === 'swarm' && !isSwarmVisibleFn()) {
       return { allow: false, playAudio: false, showSubtitle: false, reason: 'swarm-hidden' };
     }
 
     const isPassive = triggerKind === 'event' || triggerKind === 'time' || triggerKind === 'swarm';
+    if (vp.renderer === 'interactive-only' && isPassive) {
+      return { allow: false, playAudio: false, showSubtitle: false, reason: 'voice-pack-interactive-only' };
+    }
     if (isPassive && !bypassCooldown && nowMs - lastPassiveAt < GLOBAL_PASSIVE_COOLDOWN_MS) {
       return { allow: false, playAudio: false, showSubtitle: false, reason: 'global-cooldown' };
     }
@@ -130,9 +164,12 @@ export function createVoiceScheduler({
 
     const rawVol = Number.isFinite(Number(voiceCfg.volume)) ? Math.max(0, Math.min(1, Number(voiceCfg.volume))) : 0.85;
     const nightFactor = isLateNightHour(nowDate) ? 0.45 : 1;
-    const effectiveVolume = Number((rawVol * nightFactor).toFixed(2));
-    const playAudio = Boolean(masterSoundOn && categoryOn && effectiveVolume > 0);
+    const effectiveVolume = Number(Math.max(0, Math.min(1, rawVol * nightFactor * vp.volumeScale)).toFixed(2));
+    const playAudio = vp.renderer === 'subtitle-only' ? false : Boolean(masterSoundOn && categoryOn && effectiveVolume > 0);
     const subtitle = isEnglish ? (lineObj.en || lineObj.zh) : lineObj.zh;
+    const audioPath = vp.audioBaseUrl
+      ? `${vp.audioBaseUrl}/${safeRole}/${encodeURIComponent(voiceId)}.mp3`
+      : `/gemineko-audio/voices/${safeRole}/${encodeURIComponent(voiceId)}.mp3`;
 
     return {
       allow: true,
@@ -142,8 +179,8 @@ export function createVoiceScheduler({
       role: safeRole,
       voiceId,
       subtitle,
-      audioPath: `/gemineko-audio/voices/${safeRole}/${encodeURIComponent(voiceId)}.mp3`,
-      reason: playAudio ? 'ok' : 'muted-subtitle-only',
+      audioPath,
+      reason: playAudio ? 'ok' : (vp.renderer === 'subtitle-only' ? 'voice-pack-subtitle-only' : 'muted-subtitle-only'),
     };
   }
 
@@ -156,10 +193,110 @@ export function createVoiceScheduler({
 }
 
 /**
+ * 5 角色「点击摸头」短促反应语库（每角色 3 条，与 assets/audio/headpat/<role>-<1|2|3>.mp3 一一对应）。
+ * Gemini 三猫娘为惬意猫叫，Claude 与 GPT 为符合各自人设的非猫叫专属反应。
+ */
+export const HEADPAT_LINES = {
+  neon: [
+    { zh: '喵呜~ 呼噜噜……', en: 'Mew~ purrrr...' },
+    { zh: '嗯喵~ 好舒服喵~', en: 'Mmm-meow~ that feels so cozy~' },
+    { zh: '喵~ 再摸一下嘛~', en: 'Meow~ one more headpat please~' },
+  ],
+  hydrogen: [
+    { zh: '喵哇~ 好舒服呀！', en: 'Myaa~ that feels amazing!' },
+    { zh: '呼噜噜~ 元气满格喵！', en: 'Purrrr~ energy bar 100% full, meow!' },
+    { zh: '呜喵~ 耳朵都要揉软啦！', en: 'Nyaa~ my ears are melting!' },
+  ],
+  carbon: [
+    { zh: '唔喵……哼，就摸一下。', en: 'Mrr-nya... hmph, just one pat.' },
+    { zh: '呼噜……别、别太得意了喵。', en: 'Purr... d-don\'t get carried away, meow.' },
+    { zh: '喵呜……仅限三秒钟。', en: 'Mew... three seconds max.' },
+  ],
+  claude: [
+    { zh: '……别把蝴蝶结弄歪了。', en: '...Don\'t mess up my ribbon.' },
+    { zh: '嗯……真拿你没办法。', en: 'Mm... I really can\'t with you.' },
+    { zh: '好啦，就允许摸一下。', en: 'Alright, just one gentle pat.' },
+  ],
+  gpt: [
+    { zh: '咳，龙角可别乱揉~', en: 'Ahem, easy on the dragon horns~' },
+    { zh: '唔嗯……勉强准你摸一下~', en: 'Mmm... I\'ll allow one pat~' },
+    { zh: '哼，看你这么诚恳，准了~', en: 'Hmph, since you\'re so earnest, granted~' },
+  ],
+};
+
+/**
+ * 为指定角色随机抽取一条不与上一次连续重复的摸头变体序号（1..3）。
+ * @param {string} role
+ * @param {Record<string, number>} [lastByRole]
+ * @param {() => number} [rng]
+ * @returns {number}
+ */
+export function pickHeadpatVariant(role = 'neon', lastByRole = null, rng = Math.random) {
+  const safeRole = HEADPAT_LINES[role] ? role : 'neon';
+  const count = HEADPAT_LINES[safeRole].length;
+  const prev = lastByRole && typeof lastByRole === 'object' ? Number(lastByRole[safeRole] || 0) : 0;
+  const candidates = [];
+  for (let i = 1; i <= count; i += 1) {
+    if (i !== prev) candidates.push(i);
+  }
+  const pool = candidates.length > 0 ? candidates : [1];
+  const r = typeof rng === 'function' ? rng() : Math.random();
+  const safeR = Number.isFinite(r) ? Math.max(0, Math.min(0.999999, r)) : 0;
+  const picked = pool[Math.floor(safeR * pool.length)] || 1;
+  if (lastByRole && typeof lastByRole === 'object') {
+    lastByRole[safeRole] = picked;
+  }
+  return picked;
+}
+
+/**
+ * 裁决一次「点击摸头」的语音播放参数、字幕与门禁状态（纯函数，可直接用于单测与宿主注入）。
+ * @param {any} cfg
+ * @param {{ role?: string, variant?: number, nowDate?: Date, isEnglish?: boolean, isSpinosaurusActive?: boolean, isParadeBurst?: boolean }} [opts]
+ */
+export function resolveHeadpatPlayback(cfg = {}, opts = {}) {
+  const safeRole = HEADPAT_LINES[opts.role] ? opts.role : 'neon';
+  const list = HEADPAT_LINES[safeRole];
+  const rawVariant = Number(opts.variant);
+  const variant = Number.isFinite(rawVariant) && rawVariant >= 1 && rawVariant <= list.length ? Math.round(rawVariant) : 1;
+  const lineObj = list[variant - 1] || list[0];
+  const subtitle = opts.isEnglish ? (lineObj.en || lineObj.zh) : lineObj.zh;
+  const audioPath = `/gemineko-audio/headpat/${safeRole}-${variant}.mp3`;
+
+  if (cfg?.enabled === false || cfg?.focusMode === true) {
+    return { allow: false, shouldPlayAudio: false, volume: 0, role: safeRole, variant, subtitle, audioPath, reason: 'focus-or-disabled' };
+  }
+  if (opts.isSpinosaurusActive) {
+    return { allow: false, shouldPlayAudio: false, volume: 0, role: safeRole, variant, subtitle, audioPath, reason: 'spinosaurus-active' };
+  }
+  if (opts.isParadeBurst) {
+    return { allow: false, shouldPlayAudio: false, volume: 0, role: safeRole, variant, subtitle, audioPath, reason: 'parade-burst' };
+  }
+
+  const vp = resolveVoicePackMode(cfg);
+  if (vp.renderer === 'native') {
+    return { allow: true, shouldPlayAudio: false, volume: 0, role: safeRole, variant, subtitle, audioPath, reason: 'voice-pack-native' };
+  }
+
+  const voiceCfg = cfg?.voice || {};
+  const masterSoundOn = cfg?.easterEggs?.soundEnabled !== false && voiceCfg.enabled !== false;
+  const rawVol = Number.isFinite(Number(voiceCfg.volume)) ? Math.max(0, Math.min(1, Number(voiceCfg.volume))) : 0.85;
+  const nightFactor = isLateNightHour(opts.nowDate || new Date()) ? 0.45 : 1;
+  const volume = Number(Math.max(0, Math.min(1, rawVol * nightFactor * vp.volumeScale)).toFixed(2));
+  const shouldPlayAudio = vp.renderer === 'subtitle-only' ? false : Boolean(masterSoundOn && volume > 0);
+  const reason = shouldPlayAudio
+    ? 'ok'
+    : (vp.renderer === 'subtitle-only' ? 'voice-pack-subtitle-only' : 'muted-subtitle-only');
+
+  return { allow: true, shouldPlayAudio, volume, role: safeRole, variant, subtitle, audioPath, reason };
+}
+
+/**
  * 构造注入 Antigravity 主窗口 Renderer 的语音与成就监听引擎片段。
  * @returns {string}
  */
 export function buildHostVoiceRuntimeSnippet() {
+  const quotaContextHelpers = buildQuotaContextMonitorSnippet();
   return `
   function initHostVoiceRuntime(ctx) {
     const VOICE_COOLDOWN_MS = ${GLOBAL_PASSIVE_COOLDOWN_MS};
@@ -167,7 +304,17 @@ export function buildHostVoiceRuntimeSnippet() {
     const HYDRATE_MS = ${HYDRATE_INTERVAL_MS};
     const LONG_THINK_MS = ${LONG_THINKING_MS};
     const STORAGE_KEY = 'gemineko_voice_runtime_v1';
+    const QUOTA_STORAGE_KEY = 'gemineko_quota_context_state_v1';
     const DOWNLOAD_BAR_ID = 'gemineko-voice-download-alert';
+
+    ${quotaContextHelpers}
+
+    const resolveVoicePackMode = ${resolveVoicePackMode.toString()};
+    const isLateNightHour = ${isLateNightHour.toString()};
+    const HEADPAT_LINES = ${JSON.stringify(HEADPAT_LINES)};
+    const pickHeadpatVariant = ${pickHeadpatVariant.toString()};
+    const resolveHeadpatPlayback = ${resolveHeadpatPlayback.toString()};
+    const lastHeadpatVariantByRole = {};
 
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
     let stopped = false;
@@ -176,8 +323,36 @@ export function buildHostVoiceRuntimeSnippet() {
     let lastErrorSeq = '';
     let lastTurnSig = '';
     let lastAskActive = false;
-    let lastQuotaState = 'ok';
-    let highCtxWarnedConv = '';
+    let lastActivitySnapshot = null;
+    let latestQuotaContext = {
+      contextRatio: 0,
+      contextPct: 0,
+      contextSource: 'none',
+      quotaGroup: 'gemini',
+      planTier: 'unknown',
+      aiCredits: null,
+      quotaState: 'ok',
+      quotaRemainingPct: null,
+      quotaLimitWindow: 'unknown',
+      quotaResetAtMs: 0,
+      quotaSource: 'none',
+    };
+    let persistedQuotaInit = null;
+    let lastPersistedQuotaJson = '';
+    try {
+      const rawInit = localStorage.getItem(QUOTA_STORAGE_KEY) || '';
+      if (rawInit) {
+        lastPersistedQuotaJson = rawInit;
+        persistedQuotaInit = JSON.parse(rawInit);
+      }
+    } catch {}
+    const quotaContextEval = createContextQuotaEvaluator({
+      contextWarnRatio: 0.85,
+      contextResetRatio: 0.65,
+      quotaLowPct: 20,
+      quotaResetPct: 80,
+      initialPersisted: persistedQuotaInit,
+    });
     let longThinkFiredKey = '';
     let prevActive = false;
     let activeStartMs = 0;
@@ -194,8 +369,22 @@ export function buildHostVoiceRuntimeSnippet() {
     let gapTimer = null;
     let timers = new Set();
     let intervals = new Set();
+    let quotaClickTimer1 = null;
+    let quotaClickTimer2 = null;
     const keywordCooldowns = new Map();
     const seenBubbleSigs = new Set();
+    const MAX_SEEN_BUBBLE_SIGS = 128;
+
+    function rememberBubbleSig(sig) {
+      if (!sig) return;
+      if (seenBubbleSigs.has(sig)) seenBubbleSigs.delete(sig);
+      seenBubbleSigs.add(sig);
+      while (seenBubbleSigs.size > MAX_SEEN_BUBBLE_SIGS) {
+        const oldest = seenBubbleSigs.values().next().value;
+        if (oldest === undefined) break;
+        seenBubbleSigs.delete(oldest);
+      }
+    }
 
     function setManagedTimeout(fn, ms) {
       const id = setTimeout(() => {
@@ -211,6 +400,118 @@ export function buildHostVoiceRuntimeSnippet() {
     }
     function writeDailyMarks(obj) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(obj)); } catch {}
+    }
+
+    function persistQuotaContextState() {
+      try {
+        const nextJson = JSON.stringify(quotaContextEval.serializeState());
+        if (nextJson !== lastPersistedQuotaJson) {
+          localStorage.setItem(QUOTA_STORAGE_KEY, nextJson);
+          lastPersistedQuotaJson = nextJson;
+        }
+      } catch {}
+    }
+
+    function isOwnInjectedNode(el) {
+      if (!el || !el.closest) return false;
+      return Boolean(el.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #gemineko-reasoning-pill-trigger, #gemineko-model-selector-pop, #gemineko-reasoning-slider-pop, [data-gk-mr-injected="1"]'));
+    }
+
+    function scanHostContextIndicator() {
+      if (isHomePageView()) return null;
+      try {
+        const composer = document.querySelector('.surface-composer-card, .surface-composer, #antigravity\\\\.agentSidePanelInputBox, form');
+        const scopes = [];
+        if (composer) scopes.push(composer);
+        const dialogs = document.querySelectorAll('[role="dialog"], [data-radix-popper-content-wrapper], [role="tooltip"]');
+        for (let d = 0; d < dialogs.length; d += 1) {
+          if (!isOwnInjectedNode(dialogs[d])) scopes.push(dialogs[d]);
+        }
+        for (let s = 0; s < scopes.length; s += 1) {
+          const root = scopes[s];
+          const nodes = root.querySelectorAll('button, [role="button"], [role="progressbar"], [aria-label], [title]');
+          for (let i = 0; i < nodes.length; i += 1) {
+            const el = nodes[i];
+            if (!el || isOwnInjectedNode(el)) continue;
+            const label = String((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || '');
+            const roleAttr = el.getAttribute && el.getAttribute('role');
+            if (roleAttr === 'progressbar' && /context|上下文|记忆|記憶|window/i.test(label || root.textContent || '')) {
+              const vNow = Number(el.getAttribute('aria-valuenow'));
+              const vMax = Number(el.getAttribute('aria-valuemax')) || 100;
+              if (Number.isFinite(vNow) && vMax > 0 && vNow >= 0) {
+                const ratio = Number(Math.max(0, Math.min(1, vNow / vMax)).toFixed(2));
+                return { ratio, pct: Math.round(ratio * 100), usedTokens: 0, limitTokens: 0, source: 'dom-indicator' };
+              }
+            }
+            const txt = String(el.textContent || '').trim();
+            const probe = (label + ' ' + (txt.length <= 80 ? txt : '')).trim();
+            if (!probe) continue;
+            const parsed = parseContextIndicatorText(probe);
+            if (parsed) return parsed;
+          }
+        }
+      } catch {}
+      return null;
+    }
+
+    function isSettingsOrUsageRoute() {
+      try {
+        const route = String((window.location?.pathname || '') + ' ' + (window.location?.hash || ''));
+        return /(?:settings|usage|billing|quota|plan|account)/i.test(route);
+      } catch {
+        return false;
+      }
+    }
+
+    function scanHostQuotaPanel() {
+      try {
+        const sel = '[role="dialog"], [data-radix-popper-content-wrapper], [role="menu"], [data-testid*="settings" i], [data-testid*="usage" i]';
+        const candidates = Array.from(document.querySelectorAll(sel));
+        if (isSettingsOrUsageRoute() && !document.querySelector('[data-testid="conversation-view"]')) {
+          const mainEl = document.querySelector('main');
+          if (mainEl && !isOwnInjectedNode(mainEl)) candidates.push(mainEl);
+        }
+        for (let i = 0; i < candidates.length; i += 1) {
+          const el = candidates[i];
+          if (!el || !el.isConnected || isOwnInjectedNode(el)) continue;
+          if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') continue;
+          if (el.matches?.('[data-testid="conversation-view"]') || el.querySelector?.('[data-testid="conversation-view"]')) continue;
+          const raw = String(el.textContent || '');
+          if (raw.length < 24 || raw.length > 14000) continue;
+          if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|模型与配额|模型与猫粮配额|每周剩余|本周剩余|5\\s*小时剩余|当前方案：|当前猫窝方案：|可用\\s*AI\\s*额度)/i.test(raw)) {
+            continue;
+          }
+          const snap = parseQuotaPanelSnapshot(raw, Date.now());
+          if (snap) return snap;
+        }
+      } catch {}
+      return null;
+    }
+
+    function evaluateAndDispatchQuotaContext(activity, { allowSpeak = true } = {}) {
+      const domContext = scanHostContextIndicator();
+      const domQuota = scanHostQuotaPanel();
+      const res = quotaContextEval.evaluate({
+        activity: activity || lastActivitySnapshot || {},
+        domContext,
+        domQuota,
+        isHomePage: isHomePageView(),
+        nowMs: Date.now(),
+      });
+      latestQuotaContext = res;
+      persistQuotaContextState();
+
+      if (allowSpeak) {
+        if (res.shouldSpeakContextHigh) {
+          playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('context-high'), mode: 'drop-if-busy' });
+        }
+        if (res.shouldSpeakQuotaLow) {
+          playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('quota-low'), mode: 'drop-if-busy' });
+        } else if (res.shouldSpeakQuotaReset) {
+          playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('quota-reset'), mode: 'drop-if-busy' });
+        }
+      }
+      return res;
     }
 
     function isHostEnglish() {
@@ -314,14 +615,26 @@ export function buildHostVoiceRuntimeSnippet() {
 
       if (item.shouldPlayAudio && item.src) {
         try {
-          const audio = new Audio(item.src);
-          audio.volume = item.vol;
-          currentAudio = audio;
-          const onDone = () => finishCurrentSpeech(myToken);
-          audio.addEventListener('ended', onDone, { once: true });
-          audio.addEventListener('error', onDone, { once: true });
-          finishTimer = setTimeout(onDone, 12_000);
-          audio.play().catch(onDone);
+          let fallbackTried = false;
+          const playUrl = (url) => {
+            const audio = new Audio(url);
+            audio.volume = item.vol;
+            currentAudio = audio;
+            const onDone = () => finishCurrentSpeech(myToken);
+            const onErr = () => {
+              if (!fallbackTried && item.fallbackSrc && item.fallbackSrc !== url && myToken === speechToken && !stopped) {
+                fallbackTried = true;
+                playUrl(item.fallbackSrc);
+                return;
+              }
+              onDone();
+            };
+            audio.addEventListener('ended', onDone, { once: true });
+            audio.addEventListener('error', onErr, { once: true });
+            if (!finishTimer) finishTimer = setTimeout(onDone, 12_000);
+            audio.play().catch(onErr);
+          };
+          playUrl(item.src);
           return;
         } catch {
           finishCurrentSpeech(myToken);
@@ -335,9 +648,12 @@ export function buildHostVoiceRuntimeSnippet() {
 
     function playVoice({ triggerKind = 'event', role = activeRole, voiceId = '', groupKey = '', bypassCooldown = false, priority = false, mode = 'interrupt' } = {}) {
       if (stopped || cfg.enabled === false || cfg.focusMode === true) return null;
+      const vp = resolveVoicePackMode(cfg);
+      if (vp.renderer === 'native') return null;
       const now = Date.now();
       const nowDate = new Date(now);
       const isPassive = triggerKind === 'event' || triggerKind === 'time' || triggerKind === 'swarm';
+      if (vp.renderer === 'interactive-only' && isPassive) return null;
       if (isPassive && !bypassCooldown && now - lastPassiveAt < VOICE_COOLDOWN_MS) return null;
       if (triggerKind === 'keyword' && groupKey) {
         const prev = keywordCooldowns.get(groupKey) || -Infinity;
@@ -368,11 +684,13 @@ export function buildHostVoiceRuntimeSnippet() {
       else if (triggerKind === 'startup') catOn = vCfg.startup !== false;
 
       const rawVol = Number.isFinite(Number(vCfg.volume)) ? Math.max(0, Math.min(1, Number(vCfg.volume))) : 0.85;
-      const vol = Number((rawVol * (isLateNight(nowDate) ? 0.45 : 1)).toFixed(2));
+      const vol = Number(Math.max(0, Math.min(1, rawVol * (isLateNight(nowDate) ? 0.45 : 1) * vp.volumeScale)).toFixed(2));
       const subtitle = isHostEnglish() ? (lineObj.en || lineObj.zh) : lineObj.zh;
-      const shouldPlayAudio = Boolean(masterOn && catOn && vol > 0);
-      const src = ctx.server + '/gemineko-audio/voices/' + safeRole + '/' + encodeURIComponent(voiceId) + '.mp3?v=0.9';
-      const item = { role: safeRole, voiceId, triggerKind, subtitle, shouldPlayAudio, src, vol };
+      const shouldPlayAudio = vp.renderer === 'subtitle-only' ? false : Boolean(masterOn && catOn && vol > 0);
+      const localSrc = ctx.server + '/gemineko-audio/voices/' + safeRole + '/' + encodeURIComponent(voiceId) + '.mp3?v=0.9';
+      const src = vp.audioBaseUrl ? (vp.audioBaseUrl + '/' + safeRole + '/' + encodeURIComponent(voiceId) + '.mp3') : localSrc;
+      const fallbackSrc = vp.audioBaseUrl ? localSrc : '';
+      const item = { role: safeRole, voiceId, triggerKind, subtitle, shouldPlayAudio, src, fallbackSrc, vol };
 
       if (mode === 'queue' && isSpeaking) {
         pendingNext = item;
@@ -440,9 +758,12 @@ export function buildHostVoiceRuntimeSnippet() {
       const dd = String(now.getDate()).padStart(2, '0');
       const todayKey = yyyy + '-' + mm + '-' + dd;
 
-      // 1. 深夜 23:00-05:00 首次活动催睡（每晚 1 次）
+      // 1. 深夜 23:00-05:00 首次活动催睡（每晚 1 次，跨午夜归属同一晚起始日期）
       if (isLateNight(now)) {
-        const nightKey = now.getHours() < 5 ? 'prev-' + todayKey : todayKey;
+        const nightDate = now.getHours() < 5
+          ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+          : now;
+        const nightKey = String(nightDate.getFullYear()) + '-' + String(nightDate.getMonth() + 1).padStart(2, '0') + '-' + String(nightDate.getDate()).padStart(2, '0');
         if (marks.lastNightReminder !== nightKey) {
           const played = playVoice({ triggerKind: 'time', role: activeRole, voiceId: 'time-late-night', mode: 'drop-if-busy' });
           if (played) {
@@ -487,7 +808,8 @@ export function buildHostVoiceRuntimeSnippet() {
 
     function renderDownloadRetryBanner(st) {
       const existing = document.getElementById(DOWNLOAD_BAR_ID);
-      if (!st || st.state !== 'error' || st.installed || cfg.enabled === false || cfg.focusMode === true) {
+      const vpMode = resolveVoicePackMode(cfg).renderer;
+      if (!st || st.state !== 'error' || st.installed || cfg.enabled === false || cfg.focusMode === true || vpMode === 'native' || vpMode === 'subtitle-only') {
         if (existing) existing.remove();
         return;
       }
@@ -524,18 +846,52 @@ export function buildHostVoiceRuntimeSnippet() {
 
     function onSendDomCapture(e) {
       if (e.type === 'keydown') {
-        if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        const target = e.target;
+        if (!target || target.nodeType !== 1 || isOwnInjectedNode(target)) return;
+        const isEditable = Boolean(
+          target.matches?.('textarea, [contenteditable="true"]') ||
+          target.closest?.('[contenteditable="true"]')
+        );
+        const inComposer = Boolean(
+          target.closest?.('[data-testid="composer-input"], [id="antigravity.agentSidePanelInputBox"], .surface-composer-card, .surface-composer')
+        );
+        if (!isEditable || !inComposer) return;
       }
-      const box = document.querySelector('[data-testid="composer-input"], textarea, [contenteditable="true"].ProseMirror');
+      const box = (e.target && e.target.closest?.('[data-testid="composer-input"], textarea, [contenteditable="true"].ProseMirror, [contenteditable="true"]')) ||
+        document.querySelector('[data-testid="composer-input"], [id="antigravity.agentSidePanelInputBox"] textarea, [id="antigravity.agentSidePanelInputBox"] [contenteditable="true"], [contenteditable="true"].ProseMirror');
       const txt = box ? ('value' in box ? box.value : box.textContent) : '';
       if (txt && txt.trim()) {
         const clean = txt.trim();
-        seenBubbleSigs.add(clean.slice(0, 120));
+        rememberBubbleSig(clean.slice(0, 120));
         setManagedTimeout(() => matchAndHandleUserText(clean), 60);
       }
     }
 
     document.addEventListener('keydown', onSendDomCapture, true);
+    function clearQuotaClickTimers() {
+      if (quotaClickTimer1) { clearTimeout(quotaClickTimer1); timers.delete(quotaClickTimer1); quotaClickTimer1 = null; }
+      if (quotaClickTimer2) { clearTimeout(quotaClickTimer2); timers.delete(quotaClickTimer2); quotaClickTimer2 = null; }
+    }
+    function onQuotaPanelInteraction(ev) {
+      if (stopped || document.hidden) return;
+      const target = ev?.target;
+      if (target && target.nodeType === 1 && isOwnInjectedNode(target)) return;
+      clearQuotaClickTimers();
+      quotaClickTimer1 = setManagedTimeout(() => {
+        quotaClickTimer1 = null;
+        if (!stopped && !document.hidden && activityBaselineSynced) {
+          evaluateAndDispatchQuotaContext(lastActivitySnapshot, { allowSpeak: true });
+        }
+      }, 360);
+      quotaClickTimer2 = setManagedTimeout(() => {
+        quotaClickTimer2 = null;
+        if (!stopped && !document.hidden && activityBaselineSynced) {
+          evaluateAndDispatchQuotaContext(lastActivitySnapshot, { allowSpeak: true });
+        }
+      }, 1250);
+    }
+    document.addEventListener('click', onQuotaPanelInteraction, true);
 
     fetch(ctx.server + '/api/voice/catalog')
       .then((r) => (r.ok ? r.json() : null))
@@ -548,10 +904,44 @@ export function buildHostVoiceRuntimeSnippet() {
       .catch(() => {});
 
     reportAchievementEvent({ type: 'active', hour: new Date().getHours() });
-    const festTimer = setInterval(checkTimeAndFestivals, 60_000);
-    const statusTimer = setInterval(pollVoiceStatus, 30_000);
-    intervals.add(festTimer);
-    intervals.add(statusTimer);
+    let festTimer = null;
+    let statusTimer = null;
+    let quotaWatchTimer = null;
+    function stopBackgroundTimers() {
+      if (festTimer) { clearInterval(festTimer); intervals.delete(festTimer); festTimer = null; }
+      if (statusTimer) { clearInterval(statusTimer); intervals.delete(statusTimer); statusTimer = null; }
+      if (quotaWatchTimer) { clearInterval(quotaWatchTimer); intervals.delete(quotaWatchTimer); quotaWatchTimer = null; }
+    }
+    function startBackgroundTimers() {
+      if (stopped || document.hidden) return;
+      if (!festTimer) {
+        festTimer = setInterval(checkTimeAndFestivals, 60_000);
+        intervals.add(festTimer);
+      }
+      if (!statusTimer) {
+        statusTimer = setInterval(pollVoiceStatus, 30_000);
+        intervals.add(statusTimer);
+      }
+      if (!quotaWatchTimer) {
+        quotaWatchTimer = setInterval(() => {
+          if (!stopped && !document.hidden && activityBaselineSynced) {
+            evaluateAndDispatchQuotaContext(lastActivitySnapshot, { allowSpeak: true });
+          }
+        }, 15_000);
+        intervals.add(quotaWatchTimer);
+      }
+    }
+    function onVoiceVisibilityChange() {
+      if (stopped) return;
+      if (document.hidden) {
+        stopBackgroundTimers();
+        clearQuotaClickTimers();
+      } else {
+        startBackgroundTimers();
+      }
+    }
+    document.addEventListener('visibilitychange', onVoiceVisibilityChange);
+    startBackgroundTimers();
 
     window.__geminekoVoice = {
       playEgg(eggId) {
@@ -563,17 +953,63 @@ export function buildHostVoiceRuntimeSnippet() {
       },
       playChorus() {
         if (stopped || cfg.enabled === false || cfg.focusMode === true) return;
+        const vp = resolveVoicePackMode(cfg);
+        if (vp.renderer === 'native') return;
         const v = Number(cfg.voice?.volume ?? 0.85);
-        const vol = Math.max(0, Math.min(1, v * (isLateNight(new Date()) ? 0.45 : 1)));
+        const vol = Math.max(0, Math.min(1, v * (isLateNight(new Date()) ? 0.45 : 1) * vp.volumeScale));
+        const localSrc = ctx.server + '/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9';
+        const src = vp.audioBaseUrl ? (vp.audioBaseUrl + '/neon/ach-all-chorus.mp3') : localSrc;
         pendingNext = null;
         startSpeechItem({
           role: 'neon',
           voiceId: 'ach-all-chorus',
           subtitle: catalog?.lines?.['ach-all-chorus-1']?.roles?.neon?.zh || '',
-          shouldPlayAudio: Boolean(cfg.easterEggs?.soundEnabled !== false && cfg.voice?.enabled !== false && vol > 0),
-          src: ctx.server + '/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9',
+          shouldPlayAudio: vp.renderer === 'subtitle-only' ? false : Boolean(cfg.easterEggs?.soundEnabled !== false && cfg.voice?.enabled !== false && vol > 0),
+          src,
+          fallbackSrc: vp.audioBaseUrl ? localSrc : '',
           vol,
         });
+      },
+      playHeadpat(role = activeRole, opts = {}) {
+        if (stopped) return null;
+        const safeRole = HEADPAT_LINES[role] ? role : (HEADPAT_LINES[activeRole] ? activeRole : 'neon');
+        const variant = pickHeadpatVariant(safeRole, lastHeadpatVariantByRole);
+        const decision = resolveHeadpatPlayback(cfg, {
+          role: safeRole,
+          variant,
+          nowDate: new Date(),
+          isEnglish: isHostEnglish(),
+          isSpinosaurusActive: Boolean(opts?.isSpinosaurusActive),
+          isParadeBurst: Boolean(opts?.isParadeBurst),
+        });
+        if (decision.shouldPlayAudio && ctx?.server) {
+          stopCurrentAudio({ clearPending: true });
+          claimGlobalVoice();
+          const myToken = speechToken;
+          isSpeaking = true;
+          try {
+            const audio = new Audio(ctx.server + decision.audioPath + '?v=0.9.6');
+            audio.volume = decision.volume;
+            currentAudio = audio;
+            const done = () => finishCurrentSpeech(myToken);
+            audio.addEventListener('ended', done, { once: true });
+            audio.addEventListener('error', done, { once: true });
+            finishTimer = setTimeout(done, 6000);
+            audio.play().catch(done);
+          } catch {
+            finishCurrentSpeech(myToken);
+          }
+        }
+        return {
+          role: decision.role,
+          variant: decision.variant,
+          subtitle: decision.subtitle,
+          played: decision.shouldPlayAudio,
+          reason: decision.reason,
+        };
+      },
+      stopHeadpat() {
+        stopCurrentAudio({ clearPending: true });
       },
       stopAll() {
         stopCurrentAudio({ clearPending: true });
@@ -601,16 +1037,26 @@ export function buildHostVoiceRuntimeSnippet() {
       getRole() {
         return activeRole;
       },
+      getQuotaContextState() {
+        return latestQuotaContext;
+      },
     };
 
     return {
       updateConfig(nextCfg) {
         if (nextCfg && typeof nextCfg === 'object') {
           cfg = nextCfg;
+          const vpMode = resolveVoicePackMode(cfg).renderer;
+          if (vpMode === 'native' || vpMode === 'subtitle-only') {
+            stopCurrentAudio({ clearPending: true });
+            const bar = document.getElementById(DOWNLOAD_BAR_ID);
+            if (bar) bar.remove();
+          }
         }
       },
       onActivity(activity) {
         if (stopped || !activity) return;
+        lastActivitySnapshot = activity;
         const nextRole = activity.role || 'neon';
         const isActive = Boolean(activity.active);
         const askNow = Boolean(activity.hasAskQuestion || activity.action === 'asking');
@@ -619,13 +1065,11 @@ export function buildHostVoiceRuntimeSnippet() {
           activityBaselineSynced = true;
           activeRole = nextRole;
           prevActive = isActive;
+          activeStartMs = isActive ? Date.now() : 0;
           lastAskActive = askNow;
-          lastQuotaState = activity.quotaState || 'ok';
           if (activity.errorSeq) lastErrorSeq = activity.errorSeq;
           if (activity.turnSignature) lastTurnSig = activity.turnSignature;
-          if (Number(activity.contextRatio) > 0.85 && activity.conversationId) {
-            highCtxWarnedConv = activity.conversationId;
-          }
+          evaluateAndDispatchQuotaContext(activity, { allowSpeak: false });
           return;
         }
 
@@ -663,7 +1107,8 @@ export function buildHostVoiceRuntimeSnippet() {
         if (isActive && !prevActive) {
           activeStartMs = Date.now();
         } else if (!isActive && prevActive) {
-          const elapsed = Date.now() - activeStartMs;
+          const elapsed = activeStartMs > 0 ? (Date.now() - activeStartMs) : 0;
+          activeStartMs = 0;
           if (elapsed >= 4000 && !activity.hasError && activity.turnSignature && activity.turnSignature !== lastTurnSig) {
             lastTurnSig = activity.turnSignature;
             playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('task-done') });
@@ -678,28 +1123,20 @@ export function buildHostVoiceRuntimeSnippet() {
           playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('long-thinking'), mode: 'drop-if-busy' });
         }
 
-        if (Number(activity.contextRatio) > 0.85 && activity.conversationId && activity.conversationId !== highCtxWarnedConv) {
-          highCtxWarnedConv = activity.conversationId;
-          playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('context-high'), mode: 'drop-if-busy' });
-        }
-
-        const qState = activity.quotaState || 'ok';
-        if (qState !== lastQuotaState) {
-          lastQuotaState = qState;
-          if (qState === 'low') {
-            playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('quota-low'), mode: 'drop-if-busy' });
-          } else if (qState === 'reset') {
-            playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('quota-reset'), mode: 'drop-if-busy' });
-          }
-        }
+        evaluateAndDispatchQuotaContext(activity, { allowSpeak: true });
       },
       unmount() {
         stopped = true;
         document.removeEventListener('keydown', onSendDomCapture, true);
+        document.removeEventListener('click', onQuotaPanelInteraction, true);
+        document.removeEventListener('visibilitychange', onVoiceVisibilityChange);
+        stopBackgroundTimers();
+        clearQuotaClickTimers();
         for (const id of timers) clearTimeout(id);
         for (const id of intervals) clearInterval(id);
         timers.clear();
         intervals.clear();
+        seenBubbleSigs.clear();
         stopCurrentAudio({ clearPending: true });
         const bar = document.getElementById(DOWNLOAD_BAR_ID);
         if (bar) bar.remove();
