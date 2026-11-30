@@ -1,5 +1,5 @@
 /**
- * @file Gemineko Hive v0.5.0 原生宿主主题配置中心、调色板注册表与壁纸路径安全校验。
+ * @file Gemineko Hive v1.0.0 原生宿主主题配置中心、调色板注册表与壁纸路径安全校验。
  * 零外部依赖，负责：
  * 1. 4 套耐看基底配色预设 + 5 位哈基米角色动态强调色调色板；
  * 2. 严格白名单配置清洗与默认值合并；
@@ -16,6 +16,7 @@ import {
   ACHIEVEMENT_WALLPAPERS,
   ALLOWED_ACHIEVEMENT_IDS,
 } from './achievement-catalog.mjs';
+import { sanitizeThemePack } from './theme-store.mjs';
 
 export const ALLOWED_PRESETS = new Set([
   'auto',
@@ -39,8 +40,22 @@ export const ALLOWED_ACCENT_MODES = new Set([
 export const ALLOWED_MOTION_LEVELS = new Set(['standard', 'subtle', 'off']);
 export const ALLOWED_SPINNER_STYLES = new Set(['role-motif', 'paw-bounce', 'prism-dots', 'native']);
 export const ALLOWED_NAVIGATOR_STYLES = new Set(['prism-capsule', 'star-motif', 'subtle-tint', 'native']);
+export const ALLOWED_MODEL_REASONING_STYLES = new Set([
+  'constellation',
+  'astrolabe-arc',
+  'gravity-core',
+  'crystal-array',
+  'native',
+]);
+const LEGACY_MODEL_REASONING_STYLE_MAP = {
+  'neko-astral': 'constellation',
+  'crystal-glass': 'gravity-core',
+  'tactical-card': 'crystal-array',
+  'horology-vernier': 'crystal-array',
+};
 export const ALLOWED_CORNER_RADIUS = new Set(['compact', 'soft', 'round']);
 export const ALLOWED_THEME_INTENSITIES = new Set(['optical-neko', 'vivid', 'minimal']);
+export const ALLOWED_LIGHT_CRYSTAL_STYLES = new Set(['liquid', 'prism', 'depth', 'off']);
 export const ALLOWED_WATERMARK_ROLES = new Set([
   'follow-role',
   'neon',
@@ -166,11 +181,11 @@ export const EASTER_EGG_CATALOG = [
   {
     id: 'outline-liquid-cat',
     scope: 'host',
-    widget: '右侧悬浮猫爪大纲',
+    widget: '左侧对话轮次导航栏',
     title: '液体猫·果冻拉长回弹',
     meme: '液体猫',
-    gesture: '双击悬浮猫爪或快速上下甩动 ≥3 次',
-    hint: '双击右侧悬浮猫爪按钮，或快速上下甩动它…',
+    gesture: '双击左侧对话轮次导航栏',
+    hint: '在对话区左侧轮次导航圆点条上双击…',
   },
   {
     id: 'ask-claw-lottery',
@@ -661,8 +676,27 @@ export const DEFAULT_HOST_THEME_CONFIG = {
   themeIntensity: 'optical-neko',
   spinnerStyle: 'role-motif',
   navigatorStyle: 'prism-capsule',
+  modelReasoningStyle: 'constellation',
+  modelReasoningAlwaysOn: false,
+  widgetSlots: {
+    'model-selector': 'official-ms-character-roster',
+    'reasoning-control': 'official-rc-constellation',
+    'turn-navigator': 'official-nav-prism-capsule',
+    'thinking-card': 'official-tc-astral-ribbon',
+    'home-emblem': 'official-he-cat-crystal',
+    'chrome-controls': 'native',
+    'composer-dock': 'official-dock-classic',
+    'inline-cat': 'official-ic-sprite-badge',
+    'home-stage': 'official-hs-five-cats',
+    'corner-watermark': 'official-wm-crest-sprite',
+    'ask-stage': 'official-as-ponder-stage',
+    'startup-stage': 'official-ss-starlight-sketch',
+    'voice-pack': 'official-vp-full-cast',
+  },
+  lightCrystalStyle: 'liquid',
   askStageEnabled: true,
   focusMode: false,
+  privacyHideWorkspaces: false,
   motionLevel: 'standard',
   cornerRadius: 'soft',
   ambientIntensity: 85,
@@ -692,7 +726,6 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     nightLampPreview: false,
   },
   workbench: {
-    pawOutline: true,
     codeBlockFold: true,
     contextMenu: true,
     smoothScroll: true,
@@ -948,6 +981,14 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const navigatorStyle = ALLOWED_NAVIGATOR_STYLES.has(src.navigatorStyle)
     ? src.navigatorStyle
     : (ALLOWED_NAVIGATOR_STYLES.has(b.navigatorStyle) ? b.navigatorStyle : 'prism-capsule');
+  const rawModelStyle = LEGACY_MODEL_REASONING_STYLE_MAP[src.modelReasoningStyle] || src.modelReasoningStyle;
+  const baseModelStyle = LEGACY_MODEL_REASONING_STYLE_MAP[b.modelReasoningStyle] || b.modelReasoningStyle;
+  const modelReasoningStyle = ALLOWED_MODEL_REASONING_STYLES.has(rawModelStyle)
+    ? rawModelStyle
+    : (ALLOWED_MODEL_REASONING_STYLES.has(baseModelStyle) ? baseModelStyle : 'constellation');
+  const lightCrystalStyle = ALLOWED_LIGHT_CRYSTAL_STYLES.has(src.lightCrystalStyle)
+    ? src.lightCrystalStyle
+    : (ALLOWED_LIGHT_CRYSTAL_STYLES.has(b.lightCrystalStyle) ? b.lightCrystalStyle : 'liquid');
   const motionLevel = ALLOWED_MOTION_LEVELS.has(src.motionLevel)
     ? src.motionLevel
     : (ALLOWED_MOTION_LEVELS.has(b.motionLevel) ? b.motionLevel : 'standard');
@@ -1102,24 +1143,157 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     wpMode = 'off';
   }
 
+  const srcSlots = src.widgetSlots && typeof src.widgetSlots === 'object' && !Array.isArray(src.widgetSlots) ? src.widgetSlots : {};
+  const bSlots = b.widgetSlots && typeof b.widgetSlots === 'object' && !Array.isArray(b.widgetSlots) ? b.widgetSlots : {};
+  const defSlots = DEFAULT_HOST_THEME_CONFIG.widgetSlots;
+  const WIDGET_SLOT_ID_RE = /^(?:native|[a-z0-9][a-z0-9-]{1,55})$/;
+  const pickSlotPack = (slotKey) => {
+    const rawVal = typeof srcSlots[slotKey] === 'string'
+      ? srcSlots[slotKey].trim().toLowerCase()
+      : (typeof bSlots[slotKey] === 'string' ? bSlots[slotKey].trim().toLowerCase() : defSlots[slotKey]);
+    return WIDGET_SLOT_ID_RE.test(rawVal) ? rawVal : defSlots[slotKey];
+  };
+  const widgetSlots = {
+    'model-selector': pickSlotPack('model-selector'),
+    'reasoning-control': pickSlotPack('reasoning-control'),
+    'turn-navigator': pickSlotPack('turn-navigator'),
+    'thinking-card': pickSlotPack('thinking-card'),
+    'home-emblem': pickSlotPack('home-emblem'),
+    'chrome-controls': pickSlotPack('chrome-controls'),
+    'composer-dock': pickSlotPack('composer-dock') === 'official-dock-heroic'
+      ? 'official-dock-classic'
+      : pickSlotPack('composer-dock'),
+    'inline-cat': pickSlotPack('inline-cat'),
+    'home-stage': pickSlotPack('home-stage'),
+    'corner-watermark': pickSlotPack('corner-watermark'),
+    'ask-stage': pickSlotPack('ask-stage'),
+    'startup-stage': pickSlotPack('startup-stage'),
+    'voice-pack': pickSlotPack('voice-pack'),
+  };
+  // 历史字段与单控件包槽位双向平滑联动（仅当显式传旧字段且未显式传对应槽位时反推）
+  const rcLegacyToPack = {
+    constellation: 'official-rc-constellation',
+    'astrolabe-arc': 'official-rc-astrolabe-arc',
+    'gravity-core': 'official-rc-gravity-core',
+    'crystal-array': 'official-rc-crystal-array',
+    native: 'native',
+  };
+  const rcPackToLegacy = {
+    'official-rc-constellation': 'constellation',
+    'official-rc-astrolabe-arc': 'astrolabe-arc',
+    'official-rc-gravity-core': 'gravity-core',
+    'official-rc-crystal-array': 'crystal-array',
+    native: 'native',
+  };
+  const navLegacyToPack = {
+    'prism-capsule': 'official-nav-prism-capsule',
+    'subtle-tint': 'official-nav-subtle-tint',
+    'minimal-line': 'official-nav-minimal-line',
+    native: 'native',
+  };
+  const navPackToLegacy = {
+    'official-nav-prism-capsule': 'prism-capsule',
+    'official-nav-subtle-tint': 'subtle-tint',
+    'official-nav-minimal-line': 'minimal-line',
+    native: 'native',
+  };
+  let syncedReasoningStyle = modelReasoningStyle;
+  let syncedNavigatorStyle = navigatorStyle;
+  if (typeof srcSlots['reasoning-control'] === 'string' && rcPackToLegacy[widgetSlots['reasoning-control']]) {
+    syncedReasoningStyle = rcPackToLegacy[widgetSlots['reasoning-control']];
+  } else if (typeof src.modelReasoningStyle === 'string' && rcLegacyToPack[syncedReasoningStyle]) {
+    widgetSlots['reasoning-control'] = rcLegacyToPack[syncedReasoningStyle];
+  }
+  if (typeof srcSlots['turn-navigator'] === 'string' && navPackToLegacy[widgetSlots['turn-navigator']]) {
+    syncedNavigatorStyle = navPackToLegacy[widgetSlots['turn-navigator']];
+  } else if (typeof src.navigatorStyle === 'string' && navLegacyToPack[syncedNavigatorStyle]) {
+    widgetSlots['turn-navigator'] = navLegacyToPack[syncedNavigatorStyle];
+  }
+
+  // 哈基米立绘单控件槽位与既有布尔开关的双向平滑同步
+  let syncedWatermarkEnabled = asBool(srcWm.enabled, asBool(bWm.enabled, true));
+  if (typeof srcSlots['corner-watermark'] === 'string') {
+    syncedWatermarkEnabled = widgetSlots['corner-watermark'] !== 'native';
+  } else if (typeof srcWm.enabled === 'boolean') {
+    if (!srcWm.enabled) {
+      widgetSlots['corner-watermark'] = 'native';
+    } else if (widgetSlots['corner-watermark'] === 'native') {
+      widgetSlots['corner-watermark'] = defSlots['corner-watermark'];
+    }
+  }
+
+  let syncedAskStageEnabled = asBool(src.askStageEnabled, asBool(b.askStageEnabled, true));
+  if (typeof srcSlots['ask-stage'] === 'string') {
+    syncedAskStageEnabled = widgetSlots['ask-stage'] !== 'native';
+  } else if (typeof src.askStageEnabled === 'boolean') {
+    if (!src.askStageEnabled) {
+      widgetSlots['ask-stage'] = 'native';
+    } else if (widgetSlots['ask-stage'] === 'native') {
+      widgetSlots['ask-stage'] = defSlots['ask-stage'];
+    }
+  }
+
+  let syncedStartupEnabled = asBool(srcStartup.enabled, asBool(bStartup.enabled, true));
+  if (typeof srcSlots['startup-stage'] === 'string') {
+    syncedStartupEnabled = widgetSlots['startup-stage'] !== 'native';
+  } else if (typeof srcStartup.enabled === 'boolean') {
+    if (!srcStartup.enabled) {
+      widgetSlots['startup-stage'] = 'native';
+    } else if (widgetSlots['startup-stage'] === 'native') {
+      widgetSlots['startup-stage'] = defSlots['startup-stage'];
+    }
+  }
+
+  // 语音包单控件槽位与既有语音/彩蛋声音总开关的双向平滑同步
+  if (typeof srcSlots['voice-pack'] === 'string') {
+    const vpId = widgetSlots['voice-pack'];
+    if (vpId === 'native' || vpId === 'official-vp-subtitle-only') {
+      unifiedVoiceEnabled = false;
+    } else {
+      unifiedVoiceEnabled = true;
+    }
+  } else if (hasVoiceEnabled || hasEggSound) {
+    if (!unifiedVoiceEnabled) {
+      if (widgetSlots['voice-pack'] !== 'official-vp-subtitle-only') {
+        widgetSlots['voice-pack'] = 'native';
+      }
+    } else if (widgetSlots['voice-pack'] === 'native' || widgetSlots['voice-pack'] === 'official-vp-subtitle-only') {
+      widgetSlots['voice-pack'] = defSlots['voice-pack'];
+    }
+  }
+
+  let safeActiveThemePack;
+  if (src.activeThemePack && typeof src.activeThemePack === 'object' && typeof src.activeThemePack.id === 'string') {
+    const sanitizedPackRes = sanitizeThemePack(src.activeThemePack, { allowOfficial: true });
+    if (sanitizedPackRes.ok && sanitizedPackRes.pack) {
+      safeActiveThemePack = sanitizedPackRes.pack;
+    }
+  }
+
   return {
     enabled: asBool(src.enabled, asBool(b.enabled, true)),
     preset,
     activeThemePackId,
-    ...(src.activeThemePack && typeof src.activeThemePack === 'object' && typeof src.activeThemePack.id === 'string'
-      ? { activeThemePack: src.activeThemePack }
+    ...(safeActiveThemePack ? { activeThemePack: safeActiveThemePack } : {}),
+    widgetSlots,
+    ...(src.activeWidgetPacks && typeof src.activeWidgetPacks === 'object' && !Array.isArray(src.activeWidgetPacks)
+      ? { activeWidgetPacks: src.activeWidgetPacks }
       : {}),
     accentMode,
     themeIntensity,
     spinnerStyle,
-    navigatorStyle,
-    askStageEnabled: asBool(src.askStageEnabled, asBool(b.askStageEnabled, true)),
+    navigatorStyle: syncedNavigatorStyle,
+    modelReasoningStyle: syncedReasoningStyle,
+    modelReasoningAlwaysOn: asBool(src.modelReasoningAlwaysOn, asBool(b.modelReasoningAlwaysOn, false)),
+    lightCrystalStyle,
+    askStageEnabled: syncedAskStageEnabled,
     focusMode: asBool(src.focusMode, asBool(b.focusMode, false)),
+    privacyHideWorkspaces: asBool(src.privacyHideWorkspaces, asBool(b.privacyHideWorkspaces, false)),
     motionLevel,
     cornerRadius,
     ambientIntensity: Math.round(clampNumber(src.ambientIntensity, 0, 100, b.ambientIntensity ?? 85)),
     watermark: {
-      enabled: asBool(srcWm.enabled, asBool(bWm.enabled, true)),
+      enabled: syncedWatermarkEnabled,
       role: wmRole,
       opacity: Number(clampNumber(srcWm.opacity, 0.04, 0.38, bWm.opacity ?? 0.12).toFixed(2)),
       customFilePath: wmCustomPath,
@@ -1144,7 +1318,6 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       nightLampPreview: asBool(srcLink.nightLampPreview, asBool(bLink.nightLampPreview, false)),
     },
     workbench: {
-      pawOutline: asBool(srcWb.pawOutline, asBool(bWb.pawOutline, true)),
       codeBlockFold: asBool(srcWb.codeBlockFold, asBool(bWb.codeBlockFold, true)),
       contextMenu: asBool(srcWb.contextMenu, asBool(bWb.contextMenu, true)),
       smoothScroll: asBool(srcWb.smoothScroll, asBool(bWb.smoothScroll, true)),
@@ -1183,7 +1356,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
         if (vCheck.ok) cleanVidPath = vCheck.path;
       }
       return {
-        enabled: asBool(srcStartup.enabled, asBool(bStartup.enabled, true)),
+        enabled: syncedStartupEnabled,
         soundEnabled: asBool(srcStartup.soundEnabled, asBool(bStartup.soundEnabled, true)),
         voiceEnabled: asBool(srcStartup.voiceEnabled, asBool(bStartup.voiceEnabled, true)),
         style: cleanStyle,
@@ -1253,6 +1426,12 @@ export function createThemeConfigStore(customPath) {
       const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
       return sanitizeHostThemeConfig(parsed, DEFAULT_HOST_THEME_CONFIG);
     } catch {
+      try {
+        const backupPath = `${filePath}.corrupt-${Date.now()}`;
+        renameSync(filePath, backupPath);
+      } catch {
+        /* 损坏备份失败时不阻断安全回退默认值 */
+      }
       return sanitizeHostThemeConfig(DEFAULT_HOST_THEME_CONFIG);
     }
   }
@@ -1262,7 +1441,7 @@ export function createThemeConfigStore(customPath) {
   function save(nextConfig) {
     const dir = path.dirname(filePath);
     mkdirSync(dir, { recursive: true });
-    const { activeThemePack: _runtimePack, ...persistable } = nextConfig || {};
+    const { activeThemePack: _runtimePack, activeWidgetPacks: _runtimeWidgets, ...persistable } = nextConfig || {};
     const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, JSON.stringify(persistable, null, 2), 'utf8');
     renameSync(tmp, filePath);

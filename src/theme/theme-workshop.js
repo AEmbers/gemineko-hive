@@ -18,7 +18,7 @@ function escWorkshopHtml(str) {
 export function createThemeWorkshopController(deps) {
   const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : new URLSearchParams();
   const isEmbedWorkshop = urlParams.get('embed') === 'workshop';
-  const ALLOWED_TABS = new Set(['store', 'workshop', 'achievements']);
+  const ALLOWED_TABS = new Set(['store', 'widgets', 'workshop', 'achievements']);
   const initTabParam = String(urlParams.get('tab') || '').trim().toLowerCase();
   let userClosedManually = false;
 
@@ -32,11 +32,22 @@ export function createThemeWorkshopController(deps) {
     brand: null,
     registry: [],
     registrySource: 'bundled',
+    widgetSlotsCatalog: [],
+    widgetRegistry: [],
+    widgetRegistrySource: 'bundled',
+    widgetFilterSlot: 'all',
+    widgetSearchQuery: '',
+    widgetShareResult: null,
     github: null,
     startupAsar: null,
     startupCmdHint: '',
     lastEventSeq: 0,
     loading: false,
+    actionPending: false,
+    actionPendingLabel: '',
+    confirmKey: '',
+    toast: '',
+    toastIsWarn: false,
     warning: '',
     exportedPack: null,
     exportDraft: { name: '', authorName: '', description: '' },
@@ -45,6 +56,83 @@ export function createThemeWorkshopController(deps) {
     hostAsarCmdHint: '',
     achievementsData: null,
     voiceStatus: null,
+    backendStale: false,
+    sidecarRestarting: false,
+  };
+
+  let confirmResetTimer = null;
+  let widgetSearchDebounceTimer = null;
+
+  function clearPendingConfirm(shouldRender = false) {
+    if (confirmResetTimer) {
+      clearTimeout(confirmResetTimer);
+      confirmResetTimer = null;
+    }
+    if (state.confirmKey) {
+      state.confirmKey = '';
+      if (shouldRender) render();
+    }
+  }
+
+  function requireInlineConfirm(key, promptMessage) {
+    if (state.confirmKey === key) {
+      clearPendingConfirm(false);
+      return true;
+    }
+    clearPendingConfirm(false);
+    state.confirmKey = key;
+    showWorkshopToast(promptMessage, true);
+    render();
+    confirmResetTimer = setTimeout(() => {
+      confirmResetTimer = null;
+      if (state.confirmKey === key) {
+        state.confirmKey = '';
+        if (state.toast === promptMessage) {
+          state.toast = '';
+          state.toastIsWarn = false;
+          state.warning = '';
+        }
+        render();
+      }
+    }, 3500);
+    return false;
+  }
+
+  async function withActionLock(label, fn) {
+    if (state.actionPending) {
+      showWorkshopToast(`⏳ 正在执行「${state.actionPendingLabel || '上一项操作'}」，请稍候...`, true);
+      return null;
+    }
+    state.actionPending = true;
+    state.actionPendingLabel = label || '处理中';
+    render();
+    try {
+      return await fn();
+    } finally {
+      state.actionPending = false;
+      state.actionPendingLabel = '';
+      render();
+    }
+  }
+
+  const OFFICIAL_EXPECTED_RENDERERS = {
+    'official-dock-classic': 'classic-dock',
+    'official-dock-mini-cat': 'mini-cat',
+    'official-cc-micro-crystal': 'micro-crystal',
+    'official-ic-sprite-badge': 'sprite-badge',
+    'official-ic-minimal-avatar': 'minimal-avatar',
+    'official-hs-five-cats': 'five-cats',
+    'official-hs-compact-roster': 'compact-roster',
+    'official-wm-crest-sprite': 'crest-sprite',
+    'official-wm-heroic-live': 'heroic-live',
+    'official-wm-crest-only': 'crest-only',
+    'official-as-ponder-stage': 'ponder-stage',
+    'official-as-compact-bubble': 'compact-bubble',
+    'official-ss-starlight-sketch': 'starlight-sketch',
+    'official-ss-quick-flash': 'quick-flash',
+    'official-vp-full-cast': 'full-cast',
+    'official-vp-interactive-only': 'interactive-only',
+    'official-vp-subtitle-only': 'subtitle-only',
   };
 
   const TYPO_STORAGE_KEY = 'gemineko_typography_v1';
@@ -181,11 +269,13 @@ export function createThemeWorkshopController(deps) {
   }
 
   function showWorkshopToast(msg, isWarn = false) {
-    state.warning = msg || '';
+    state.toast = msg || '';
+    state.toastIsWarn = Boolean(msg && isWarn);
+    state.warning = state.toastIsWarn ? state.toast : '';
     const el = getRoot().querySelector('.gn-ws-status');
     if (el) {
-      el.textContent = msg || '';
-      el.classList.toggle('is-warn', Boolean(isWarn));
+      el.textContent = state.toast || '调整或启用主题后实时无损作用于主窗口与基米窝侧栏';
+      el.classList.toggle('is-warn', state.toastIsWarn);
     }
   }
 
@@ -209,9 +299,10 @@ export function createThemeWorkshopController(deps) {
     state.loading = true;
     try {
       const suffix = forceRefresh ? '?refresh=1' : '';
-      const [cfgRes, regRes, ghRes, hostAsarRes, startupAsarRes, achRes, voiceRes] = await Promise.all([
+      const [cfgRes, regRes, widgetRegRes, ghRes, hostAsarRes, startupAsarRes, achRes, voiceRes] = await Promise.all([
         deps.hostApi('/api/theme/config'),
         deps.hostApi(`/api/store/registry${suffix}`),
+        deps.hostApi(`/api/widgets/registry${suffix}`).catch(() => null),
         deps.hostApi(`/api/github/status${suffix}`),
         deps.hostApi('/api/host-asar/status').catch(() => null),
         deps.hostApi('/api/startup-asar/status').catch(() => null),
@@ -224,6 +315,7 @@ export function createThemeWorkshopController(deps) {
         state.rolePalettes = cfgRes.rolePalettes || {};
         if (Array.isArray(cfgRes.eggCatalog)) state.eggCatalog = cfgRes.eggCatalog;
         if (cfgRes.brand) state.brand = cfgRes.brand;
+        if (typeof cfgRes.backendStale === 'boolean') state.backendStale = cfgRes.backendStale;
         notifyHostTheme(state.config, cfgRes.hostScheme);
       }
       if (achRes?.ok) state.achievementsData = achRes;
@@ -232,6 +324,12 @@ export function createThemeWorkshopController(deps) {
         state.registry = Array.isArray(regRes.registry) ? regRes.registry : [];
         state.registrySource = regRes.source || 'bundled';
         if (regRes.brand) state.brand = regRes.brand;
+      }
+      if (widgetRegRes?.ok) {
+        state.widgetSlotsCatalog = Array.isArray(widgetRegRes.slots) ? widgetRegRes.slots : [];
+        state.widgetRegistry = Array.isArray(widgetRegRes.registry) ? widgetRegRes.registry : [];
+        state.widgetRegistrySource = widgetRegRes.source || 'bundled';
+        if (typeof widgetRegRes.backendStale === 'boolean') state.backendStale = widgetRegRes.backendStale;
       }
       if (ghRes?.ok) {
         state.github = ghRes;
@@ -250,7 +348,7 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
-  async function savePatch(patch) {
+  async function savePatchCore(patch) {
     let optimisticTypo = null;
     let optimisticQ = '';
     let optimisticDock = null;
@@ -288,85 +386,112 @@ export function createThemeWorkshopController(deps) {
         showWorkshopToast(data.warning ? `已保存，壁纸提示：${data.warning}` : '✨ 已即时同步到主窗口与基米窝', Boolean(data.warning));
       }
     } catch (err) {
+      render();
       showWorkshopToast(`同步失败: ${err?.message || err}`, true);
     }
   }
 
+  async function savePatch(patch, opts = {}) {
+    if (opts?.insideLock) {
+      return savePatchCore(patch);
+    }
+    return withActionLock('保存配置', () => savePatchCore(patch));
+  }
+
   async function resetConfig() {
-    try { localStorage.removeItem(TYPO_STORAGE_KEY); localStorage.removeItem(SPRITE_Q_KEY); localStorage.removeItem(DOCK_STORAGE_KEY); } catch {}
-    try {
-      const data = await deps.hostApi('/api/theme/reset', { method: 'POST', body: '{}' });
-      if (data?.ok && data.config) {
-        state.config = {
-          ...data.config,
-          typography: data.config.typography || { sidecarFontSize: 14, hostFontScale: 100 },
-          dock: normDockPrefs(data.config.dock),
-          spriteQuality: normalizeSpriteQ(data.config.spriteQuality) || '512',
-        };
-        notifyHostTheme(state.config);
-        render();
-        showWorkshopToast('已恢复默认《基米窝》官方旗舰配置');
+    if (!requireInlineConfirm('reset', '⚠️ 再次点击「确认重置？」将恢复默认官方旗舰配置（3.5 秒后自动取消）')) {
+      return;
+    }
+    await withActionLock('重置配置', async () => {
+      try { localStorage.removeItem(TYPO_STORAGE_KEY); localStorage.removeItem(SPRITE_Q_KEY); localStorage.removeItem(DOCK_STORAGE_KEY); } catch {}
+      try {
+        const data = await deps.hostApi('/api/theme/reset', { method: 'POST', body: '{}' });
+        if (data?.ok && data.config) {
+          state.config = {
+            ...data.config,
+            typography: data.config.typography || { sidecarFontSize: 14, hostFontScale: 100 },
+            dock: normDockPrefs(data.config.dock),
+            spriteQuality: normalizeSpriteQ(data.config.spriteQuality) || '512',
+          };
+          notifyHostTheme(state.config);
+          showWorkshopToast('已恢复默认《基米窝》官方旗舰配置');
+        } else {
+          showWorkshopToast(data?.error || '重置配置失败', true);
+        }
+      } catch (err) {
+        showWorkshopToast(`重置配置失败: ${err?.message || err}`, true);
       }
-    } catch {}
+    });
   }
 
   async function activatePack(packId) {
-    try {
-      const data = await deps.hostApi('/api/store/activate', {
-        method: 'POST',
-        body: JSON.stringify({ packId, syncBasePreset: true }),
-      });
-      if (data?.ok && data.config) {
-        state.config = data.config;
-        notifyHostTheme(state.config);
-        await loadConfig();
-        showWorkshopToast(`✨ 已应用主题「${data.config.activeThemePack?.name || '基米窝官方旗舰'}」`);
-      } else {
-        showWorkshopToast(data?.error || '启用主题失败', true);
+    await withActionLock('切换主题', async () => {
+      try {
+        const data = await deps.hostApi('/api/store/activate', {
+          method: 'POST',
+          body: JSON.stringify({ packId, syncBasePreset: true }),
+        });
+        if (data?.ok && data.config) {
+          state.config = data.config;
+          notifyHostTheme(state.config);
+          await loadConfig();
+          showWorkshopToast(`✨ 已应用主题「${data.config.activeThemePack?.name || '基米窝官方旗舰'}」`);
+        } else {
+          showWorkshopToast(data?.error || '启用主题失败', true);
+        }
+      } catch (err) {
+        showWorkshopToast(`启用失败: ${err?.message || err}`, true);
       }
-    } catch (err) {
-      showWorkshopToast(`启用失败: ${err?.message || err}`, true);
-    }
+    });
   }
 
   async function installAndActivate(payload) {
-    showWorkshopToast('正在校验并安装社区主题包...');
-    try {
-      const data = await deps.hostApi('/api/store/install', {
-        method: 'POST',
-        body: JSON.stringify({ ...payload, activate: true }),
-      });
-      if (data?.ok) {
-        state.config = data.config || state.config;
-        notifyHostTheme(state.config);
-        await loadConfig();
-        const warnTxt = data.warnings?.length ? `（已安全清洗 ${data.warnings.length} 项）` : '';
-        showWorkshopToast(`🎉 已安装并启用「${data.pack?.name || data.pack?.id}」${warnTxt}`);
-      } else {
-        showWorkshopToast(data?.error || '安装失败', true);
+    await withActionLock('安装主题包', async () => {
+      showWorkshopToast('正在校验并安装社区主题包...');
+      try {
+        const data = await deps.hostApi('/api/store/install', {
+          method: 'POST',
+          body: JSON.stringify({ ...payload, activate: true }),
+        });
+        if (data?.ok) {
+          state.config = data.config || state.config;
+          notifyHostTheme(state.config);
+          await loadConfig();
+          const warnTxt = data.warnings?.length ? `（已安全清洗 ${data.warnings.length} 项）` : '';
+          showWorkshopToast(`🎉 已安装并启用「${data.pack?.name || data.pack?.id}」${warnTxt}`);
+        } else {
+          showWorkshopToast(data?.error || '安装失败', true);
+        }
+      } catch (err) {
+        showWorkshopToast(`安装失败: ${err?.message || err}`, true);
       }
-    } catch (err) {
-      showWorkshopToast(`安装失败: ${err?.message || err}`, true);
-    }
+    });
   }
 
   async function uninstallPack(packId) {
-    try {
-      const data = await deps.hostApi('/api/store/uninstall', {
-        method: 'POST',
-        body: JSON.stringify({ packId }),
-      });
-      if (data?.ok) {
-        state.config = data.config || state.config;
-        notifyHostTheme(state.config);
-        await loadConfig();
-        showWorkshopToast(`已卸载本地主题 ${packId}`);
-      } else {
-        showWorkshopToast(data?.error || '卸载失败', true);
-      }
-    } catch (err) {
-      showWorkshopToast(`卸载失败: ${err?.message || err}`, true);
+    const cleanId = String(packId || '').trim();
+    if (!cleanId) return;
+    if (!requireInlineConfirm(`uninstall-pack:${cleanId}`, `⚠️ 再次点击「确认卸载？」将移除本地主题包「${cleanId}」（3.5 秒后自动取消）`)) {
+      return;
     }
+    await withActionLock('卸载主题包', async () => {
+      try {
+        const data = await deps.hostApi('/api/store/uninstall', {
+          method: 'POST',
+          body: JSON.stringify({ packId: cleanId }),
+        });
+        if (data?.ok) {
+          state.config = data.config || state.config;
+          notifyHostTheme(state.config);
+          await loadConfig();
+          showWorkshopToast(`已卸载本地主题 ${cleanId}`);
+        } else {
+          showWorkshopToast(data?.error || '卸载失败', true);
+        }
+      } catch (err) {
+        showWorkshopToast(`卸载失败: ${err?.message || err}`, true);
+      }
+    });
   }
 
   async function copyClipboardSafe(text) {
@@ -394,27 +519,51 @@ export function createThemeWorkshopController(deps) {
   async function installFromSmartInput(rawInput) {
     const raw = String(rawInput || '').trim();
     if (!raw) {
-      showWorkshopToast('请先粘贴好友分享的皮肤口令（GHIVE1:...）或主题链接', true);
+      showWorkshopToast('请先粘贴好友分享的皮肤口令（GHIVE1:...）、GitHub Raw HTTPS 链接或主题 JSON', true);
+      return;
+    }
+    if (/GWIDGET1:/i.test(raw)) {
+      showWorkshopToast('检测到这是单控件口令（GWIDGET1:），请切换到「🧩 控件商店」导入', true);
       return;
     }
     if (/GHIVE1:[A-Za-z0-9_-]{16,16000}/.test(raw)) {
       await installAndActivate({ shareCode: raw });
       return;
     }
+    if (/GHIVE1:/i.test(raw)) {
+      showWorkshopToast('GHIVE1 皮肤口令不完整或包含非法字符，请重新完整复制整段口令', true);
+      return;
+    }
+    if (/^http:\/\//i.test(raw)) {
+      showWorkshopToast('出于安全限制，仅支持 HTTPS 链接（推荐 GitHub Raw URL），不支持明文 http://', true);
+      return;
+    }
     if (/^https:\/\//i.test(raw)) {
+      try {
+        new URL(raw);
+      } catch {
+        showWorkshopToast('远程主题链接格式无效，请检查 URL 是否完整', true);
+        return;
+      }
       await installAndActivate({ url: raw });
       return;
     }
-    if (raw.startsWith('{')) {
+    if (raw.startsWith('{') || raw.startsWith('[')) {
+      let parsed;
       try {
-        const parsed = JSON.parse(raw);
-        await installAndActivate({ pack: parsed });
+        parsed = JSON.parse(raw);
       } catch {
-        showWorkshopToast('主题内容格式无法识别，请确认是否复制完整', true);
+        showWorkshopToast('主题 JSON 语法解析失败：请检查括号、引号或逗号是否完整', true);
+        return;
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        showWorkshopToast('主题 JSON 格式无效：必须是 JSON 对象（{ ... }）', true);
+        return;
+      }
+      await installAndActivate({ pack: parsed });
       return;
     }
-    showWorkshopToast('请粘贴好友分享的 GHIVE1 皮肤口令，或点击下方选择皮肤文件', true);
+    showWorkshopToast('无法识别的导入内容：请粘贴 GHIVE1: 皮肤口令、HTTPS 主题链接或完整 JSON', true);
   }
 
   function focusEngineCard(cardId) {
@@ -443,52 +592,51 @@ export function createThemeWorkshopController(deps) {
   }
 
   async function exportCurrentPack(meta, mode = 'file') {
-    try {
-      const payload = meta && typeof meta === 'object' ? { ...meta } : readShareDraftFromDom();
-      state.exportDraft = {
-        name: String(payload.name || ''),
-        authorName: String(payload.authorName || ''),
-        description: String(payload.description || ''),
-      };
-      const data = await deps.hostApi('/api/store/export', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (data?.ok && data.pack) {
-        state.exportedPack = data;
-        if (mode === 'code') {
-          const copyText = data.shareText || data.shareCode || JSON.stringify(data.pack, null, 2);
-          await copyClipboardSafe(copyText);
-          render();
-          showWorkshopToast('🎉 皮肤口令已复制！直接发给微信好友、小红书或评论区，别人一粘就能穿上~');
-          return;
+    await withActionLock('导出主题包', async () => {
+      try {
+        const payload = meta && typeof meta === 'object' ? { ...meta } : readShareDraftFromDom();
+        state.exportDraft = {
+          name: String(payload.name || ''),
+          authorName: String(payload.authorName || ''),
+          description: String(payload.description || ''),
+        };
+        const data = await deps.hostApi('/api/store/export', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (data?.ok && data.pack) {
+          state.exportedPack = data;
+          if (mode === 'code') {
+            const copyText = data.shareText || data.shareCode || JSON.stringify(data.pack, null, 2);
+            await copyClipboardSafe(copyText);
+            showWorkshopToast('🎉 皮肤口令已复制！直接发给微信好友、小红书或评论区，别人一粘就能穿上~');
+            return;
+          }
+          if (mode === 'submit') {
+            await copyClipboardSafe(JSON.stringify(data.pack, null, 2));
+            showWorkshopToast('🚀 皮肤配置已自动复制到剪贴板，正在打开投稿页，直接粘贴提交即可！');
+            void openExternal(data.submitUrl || state.brand?.submitThemeUrl || 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml');
+            return;
+          }
+          const jsonStr = JSON.stringify(data.pack, null, 2);
+          const blob = new Blob([jsonStr], { type: 'application/json' });
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = data.filename || `${data.pack.id}.gemineko-theme.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+          await copyClipboardSafe(jsonStr);
+          showWorkshopToast(`💾 已保存皮肤文件 ${data.filename}（可发给好友拖入即用）`);
+        } else {
+          showWorkshopToast(data?.error || '生成皮肤失败', true);
         }
-        if (mode === 'submit') {
-          await copyClipboardSafe(JSON.stringify(data.pack, null, 2));
-          render();
-          showWorkshopToast('🚀 皮肤配置已自动复制到剪贴板，正在打开投稿页，直接粘贴提交即可！');
-          void openExternal(data.submitUrl || state.brand?.submitThemeUrl || 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml');
-          return;
-        }
-        const jsonStr = JSON.stringify(data.pack, null, 2);
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = data.filename || `${data.pack.id}.gemineko-theme.json`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
-        await copyClipboardSafe(jsonStr);
-        render();
-        showWorkshopToast(`💾 已保存皮肤文件 ${data.filename}（可发给好友拖入即用）`);
-      } else {
-        showWorkshopToast(data?.error || '生成皮肤失败', true);
+      } catch (err) {
+        showWorkshopToast(`生成皮肤失败: ${err?.message || err}`, true);
       }
-    } catch (err) {
-      showWorkshopToast(`生成皮肤失败: ${err?.message || err}`, true);
-    }
+    });
   }
 
   const MCP_STUDIO_PROMPT_PREFIX = '请使用 Gemineko Theme Studio MCP（先调 theme_studio_get_spec）帮我定制一套全控件皮肤并实时热预览，我想要的风格是：';
@@ -605,47 +753,55 @@ export function createThemeWorkshopController(deps) {
     render();
   }
   async function resetEggProgress() {
-    try {
-      const data = await deps.hostApi('/api/theme/egg/reset', { method: 'POST', body: '{}' });
-      if (data?.ok && data.config) {
-        state.config = withLocalTypo(data.config);
-        notifyHostTheme(state.config);
-        render();
-        showWorkshopToast('已重置 12 枚彩蛋图鉴，重新探索吧 🥚');
-      }
-    } catch {}
+    if (!requireInlineConfirm('reset-eggs', '⚠️ 再次点击「确认重置？」将清空已收集的 12 枚彩蛋记录（3.5 秒后自动取消）')) {
+      return;
+    }
+    await withActionLock('重置彩蛋图鉴', async () => {
+      try {
+        const data = await deps.hostApi('/api/theme/egg/reset', { method: 'POST', body: '{}' });
+        if (data?.ok && data.config) {
+          state.config = withLocalTypo(data.config);
+          notifyHostTheme(state.config);
+          showWorkshopToast('已重置 12 枚彩蛋图鉴，重新探索吧 🥚');
+        }
+      } catch {}
+    });
   }
 
   async function pickLocalWallpaper() {
-    showWorkshopToast('正在打开系统媒体选择器...');
-    try {
-      const res = await deps.hostApi('/api/wallpaper/pick', { method: 'POST', body: '{}' });
-      if (res?.ok && !res.canceled && res.path) {
-        await savePatch({ wallpaper: { ...(state.config?.wallpaper || {}), mode: 'custom', filePath: res.path } });
-      } else if (res?.error) {
-        showWorkshopToast(res.error, true);
-      } else {
-        showWorkshopToast('已取消选择文件');
+    await withActionLock('选择本地壁纸', async () => {
+      showWorkshopToast('正在打开系统媒体选择器...');
+      try {
+        const res = await deps.hostApi('/api/wallpaper/pick', { method: 'POST', body: '{}' });
+        if (res?.ok && !res.canceled && res.path) {
+          await savePatch({ wallpaper: { ...(state.config?.wallpaper || {}), mode: 'custom', filePath: res.path } }, { insideLock: true });
+        } else if (res?.error) {
+          showWorkshopToast(res.error, true);
+        } else {
+          showWorkshopToast('已取消选择文件');
+        }
+      } catch {
+        showWorkshopToast('选择失败，请检查文件格式与权限', true);
       }
-    } catch {
-      showWorkshopToast('选择失败，请检查文件格式与权限', true);
-    }
+    });
   }
 
   async function pickLocalWatermark() {
-    showWorkshopToast('正在选择角落透明二次元立绘...');
-    try {
-      const res = await deps.hostApi('/api/watermark/pick', { method: 'POST', body: '{}' });
-      if (res?.ok && !res.canceled && res.path) {
-        await savePatch({ watermark: { ...(state.config?.watermark || {}), enabled: true, role: 'custom', customFilePath: res.path } });
-      } else if (res?.error) {
-        showWorkshopToast(res.error, true);
-      } else {
-        showWorkshopToast('已取消选择立绘');
+    await withActionLock('选择角落立绘', async () => {
+      showWorkshopToast('正在选择角落透明二次元立绘...');
+      try {
+        const res = await deps.hostApi('/api/watermark/pick', { method: 'POST', body: '{}' });
+        if (res?.ok && !res.canceled && res.path) {
+          await savePatch({ watermark: { ...(state.config?.watermark || {}), enabled: true, role: 'custom', customFilePath: res.path } }, { insideLock: true });
+        } else if (res?.error) {
+          showWorkshopToast(res.error, true);
+        } else {
+          showWorkshopToast('已取消选择立绘');
+        }
+      } catch {
+        showWorkshopToast('选择失败，请检查图片格式', true);
       }
-    } catch {
-      showWorkshopToast('选择失败，请检查图片格式', true);
-    }
+    });
   }
 
   function renderPreviewMini(t) {
@@ -683,6 +839,653 @@ export function createThemeWorkshopController(deps) {
     `;
   }
 
+  async function triggerSidecarRestart(reason = 'workshop-upgrade') {
+    if (state.sidecarRestarting) return { ok: true, restarting: true };
+    state.sidecarRestarting = true;
+    showWorkshopToast('♻️ 检测到新版后台控件引擎，正在自动热重启后台服务并刷新主窗口（约 2 秒）...');
+    render();
+    try {
+      const res = await deps.hostApi('/api/dev/restart-sidecar', {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      if (res?.ok && res?.restarting) {
+        showWorkshopToast('♻️ 后台服务正在自动热重启，主窗口将于 2 秒内自动切到新版并生效，无需手动操作！');
+        setTimeout(() => {
+          state.sidecarRestarting = false;
+          state.backendStale = false;
+        }, 4500);
+        return { ok: true, restarting: true };
+      }
+      state.sidecarRestarting = false;
+      render();
+      return { ok: false, unsupported: true };
+    } catch {
+      state.sidecarRestarting = false;
+      render();
+      return { ok: false, unsupported: true };
+    }
+  }
+
+  async function activateWidgetPack(slot, packId) {
+    await withActionLock('切换控件', async () => {
+      try {
+        const res = await deps.hostApi('/api/widgets/activate', {
+          method: 'POST',
+          body: JSON.stringify({ slot, packId }),
+        });
+        if (!res?.ok) {
+          const errMsg = String(res?.error || '未知错误');
+          if (/未知控件槽位|未找到控件包/.test(errMsg)) {
+            const rst = await triggerSidecarRestart('activate-widget-missing');
+            if (rst.ok) return;
+            showWorkshopToast('提示：后台 Sidecar 仍运行在旧版缓存中，在插件列表重新开关一次「Gemineko Hive」（或重启 Antigravity）即可一键启用最新控件！', true);
+          } else {
+            showWorkshopToast(`切换控件失败：${errMsg}`, true);
+          }
+          return;
+        }
+        state.config = withLocalTypo(res.config);
+        notifyHostTheme(state.config);
+        if (typeof res.backendStale === 'boolean') state.backendStale = res.backendStale;
+        const expectedRenderer = OFFICIAL_EXPECTED_RENDERERS[packId] || '';
+        const actualRenderer = String(res.config?.activeWidgetPacks?.[slot]?.renderer || '').trim().toLowerCase();
+        const wasDowngraded = Boolean(expectedRenderer && actualRenderer && actualRenderer !== expectedRenderer);
+        if (wasDowngraded || res.backendStale === true) {
+          const rst = await triggerSidecarRestart(wasDowngraded ? 'renderer-downgraded' : 'backend-stale');
+          if (rst.ok) return;
+          showWorkshopToast('⚠️ 控件配置已保存，但后台 Sidecar 仍运行在旧版进程中（已拦截静默降级）。请在插件列表重开一次「Gemineko Hive」或重启 Antigravity 即刻生效！', true);
+          return;
+        }
+        const slotMeta = (state.widgetSlotsCatalog || []).find((s) => s.id === slot);
+        const packMeta = (state.widgetRegistry || []).find((p) => p.id === packId);
+        const label = packId === 'native' ? '原版原生' : (packMeta?.name || packId);
+        showWorkshopToast(`🧩 槽位「${slotMeta?.label || slot}」已热切换为：${label}`);
+      } catch {
+        showWorkshopToast('切换控件失败：无法连接 Sidecar', true);
+      }
+    });
+  }
+
+  async function installWidgetFromSmartInput(rawInput) {
+    const text = String(rawInput || '').trim();
+    if (!text) {
+      showWorkshopToast('请先粘贴 GWIDGET1: 口令、GitHub Raw HTTPS 链接或控件 JSON', true);
+      return;
+    }
+    if (/GHIVE1:/i.test(text)) {
+      showWorkshopToast('检测到这是全局主题包口令（GHIVE1:），请切换到「🏪 主题商店」导入；控件商店请使用 GWIDGET1: 口令', true);
+      return;
+    }
+    const payload = { activate: true };
+    if (/GWIDGET1:[A-Za-z0-9_-]{16,16000}/.test(text)) {
+      payload.shareCode = text;
+    } else if (/GWIDGET1:/i.test(text)) {
+      showWorkshopToast('GWIDGET1 控件口令不完整或包含非法字符，请重新完整复制整段口令', true);
+      return;
+    } else if (/^http:\/\//i.test(text)) {
+      showWorkshopToast('出于安全限制，仅支持 HTTPS 远程链接（推荐 GitHub Raw URL），不支持明文 http://', true);
+      return;
+    } else if (/^https:\/\//i.test(text)) {
+      try {
+        new URL(text);
+      } catch {
+        showWorkshopToast('远程控件链接格式无效，请检查 URL 是否完整', true);
+        return;
+      }
+      payload.url = text;
+    } else if (text.startsWith('{') || text.startsWith('[')) {
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        showWorkshopToast('JSON 语法解析失败：请检查括号、引号或逗号是否复制完整', true);
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        showWorkshopToast('JSON 格式无效：单控件定义必须是 JSON 对象（{ ... }）', true);
+        return;
+      }
+      if (!parsed.id || !parsed.slot) {
+        showWorkshopToast('控件 JSON 缺少必填字段（至少需包含 id、slot 与 name）', true);
+        return;
+      }
+      payload.pack = parsed;
+    } else {
+      showWorkshopToast('无法识别的导入内容：请粘贴 GWIDGET1:... 口令、HTTPS JSON 链接或以 { 开头的控件 JSON', true);
+      return;
+    }
+
+    await withActionLock('安装控件', async () => {
+      try {
+        const res = await deps.hostApi('/api/widgets/install', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (!res?.ok) {
+          showWorkshopToast(`导入控件失败：${res?.error || '安全校验未通过'}`, true);
+          return;
+        }
+        if (res.config) {
+          state.config = withLocalTypo(res.config);
+          notifyHostTheme(state.config);
+        }
+        const regRes = await deps.hostApi('/api/widgets/registry').catch(() => null);
+        if (regRes?.ok) {
+          state.widgetSlotsCatalog = Array.isArray(regRes.slots) ? regRes.slots : state.widgetSlotsCatalog;
+          state.widgetRegistry = Array.isArray(regRes.registry) ? regRes.registry : state.widgetRegistry;
+        }
+        const warnHint = Array.isArray(res.warnings) && res.warnings.length > 0 ? `（安全清洗 ${res.warnings.length} 项）` : '';
+        showWorkshopToast(`🧩 已安装并启用控件「${res.pack?.name || res.pack?.id}」${warnHint}`);
+      } catch {
+        showWorkshopToast('导入控件失败：网络连接异常，请检查 Sidecar 状态', true);
+      }
+    });
+  }
+
+  async function uninstallWidgetPack(packId) {
+    const cleanId = String(packId || '').trim();
+    if (!cleanId) return;
+    if (!requireInlineConfirm(`uninstall-widget:${cleanId}`, `⚠️ 再次点击「确认卸载？」将移除本地控件「${cleanId}」（3.5 秒后自动取消）`)) {
+      return;
+    }
+    await withActionLock('卸载控件', async () => {
+      try {
+        const res = await deps.hostApi('/api/widgets/uninstall', {
+          method: 'POST',
+          body: JSON.stringify({ packId: cleanId }),
+        });
+        if (!res?.ok) {
+          showWorkshopToast(`卸载控件失败：${res?.error || '未知错误'}`, true);
+          return;
+        }
+        if (res.config) {
+          state.config = withLocalTypo(res.config);
+          notifyHostTheme(state.config);
+        }
+        const regRes = await deps.hostApi('/api/widgets/registry').catch(() => null);
+        if (regRes?.ok) {
+          state.widgetRegistry = Array.isArray(regRes.registry) ? regRes.registry : state.widgetRegistry;
+        }
+        showWorkshopToast(`🗑 已卸载本地控件 ${cleanId}`);
+      } catch {
+        showWorkshopToast('卸载控件失败：网络异常', true);
+      }
+    });
+  }
+
+  async function shareWidgetPackCode(packId) {
+    await withActionLock('生成控件口令', async () => {
+      try {
+        const res = await deps.hostApi('/api/widgets/share-code', {
+          method: 'POST',
+          body: JSON.stringify({ packId }),
+        });
+        if (!res?.ok) {
+          showWorkshopToast(`生成控件口令失败：${res?.error || '未知错误'}`, true);
+          return;
+        }
+        state.widgetShareResult = res;
+        const copied = await copyClipboardSafe(res.shareText || res.shareCode || '');
+        showWorkshopToast(copied ? `📋 「${res.pack?.name || packId}」口令已复制到剪贴板，发给好友即可 1 秒装上！` : '口令已生成，可手动全选复制');
+      } catch {
+        showWorkshopToast('生成控件口令失败：网络异常', true);
+      }
+    });
+  }
+
+  function renderWidgetPreviewMini(p, slotMeta, isDarkUi = false) {
+    const sw = Array.isArray(p.swatches) && p.swatches.length ? p.swatches : ['#8B5CF6', '#38BDF8', '#EC4899'];
+    const c1 = escWorkshopHtml(sw[0] || '#8B5CF6');
+    const c2 = escWorkshopHtml(sw[1] || '#38BDF8');
+    const c3 = escWorkshopHtml(sw[2] || '#EC4899');
+    const renderer = String(p.renderer || '').toLowerCase();
+    const slot = String(p.slot || '').toLowerCase();
+    const slotBadge = slotMeta ? `${slotMeta.icon} ${escWorkshopHtml(slotMeta.label)}` : escWorkshopHtml(p.slot || '');
+    const gid = `gkwp_${String(p.id || 'x').replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const darkScene = isDarkUi || renderer === 'terminal-log' || renderer === 'starlight-sketch' || renderer === 'quick-flash';
+    const stageBg = darkScene
+      ? `linear-gradient(135deg, ${c1}26 0%, #0F1529 52%, ${c2}22 100%)`
+      : `linear-gradient(135deg, ${c1}14 0%, #F7F9FF 48%, ${c2}18 100%)`;
+    const stageBorder = darkScene ? 'rgba(148,163,184,0.22)' : `${c1}2e`;
+    const badgeStyle = darkScene
+      ? 'background:rgba(15,23,42,0.74);color:#F8FAFC;border:1px solid rgba(255,255,255,0.16);'
+      : `background:rgba(255,255,255,0.90);color:#1E293B;border:1px solid ${c1}34;box-shadow:0 2px 6px rgba(15,23,42,0.06);`;
+    const surf = darkScene ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.92)';
+    const surfSoft = darkScene ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.68)';
+    const strokeSub = darkScene ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
+    const ink = darkScene ? '#F8FAFC' : '#1E293B';
+    const inkSub = darkScene ? '#CBD5E1' : '#64748B';
+    const inkFade = darkScene ? '#94A3B8' : '#94A3B8';
+
+    if (p.previewUrl && /^https:\/\//i.test(p.previewUrl)) {
+      return `<div class="gn-widget-preview" style="position:relative;height:106px;border-radius:11px;overflow:hidden;border:1px solid ${stageBorder};background:${stageBg};"><img src="${escWorkshopHtml(p.previewUrl)}" alt="${escWorkshopHtml(p.name)}" style="width:100%;height:100%;object-fit:cover;display:block;" /><span style="position:absolute;top:6px;left:7px;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;${badgeStyle}backdrop-filter:blur(6px);">${slotBadge}</span></div>`;
+    }
+
+    let scene = '';
+    if (renderer === 'character-roster') {
+      scene = `<rect x="14" y="12" width="76" height="62" rx="9" fill="url(#${gid}g)" opacity="0.22" stroke="${c1}" stroke-opacity="0.55"/><circle cx="52" cy="34" r="13" fill="${c1}" opacity="0.88"/><path d="M40 24 L44 14 L50 22 M64 24 L60 14 L54 22" stroke="${c3}" stroke-width="2" fill="none" stroke-linecap="round"/><rect x="24" y="54" width="56" height="4" rx="2" fill="${c2}" opacity="0.88"/><rect x="24" y="61" width="40" height="3" rx="1.5" fill="${c3}" opacity="0.72"/><rect x="98" y="14" width="128" height="16" rx="6" fill="${surf}" stroke="${c1}" stroke-opacity="0.75"/><circle cx="110" cy="22" r="3.5" fill="${c2}"/><rect x="119" y="19" width="56" height="5" rx="2.5" fill="${ink}" opacity="0.9"/><circle cx="212" cy="22" r="3" fill="${c3}"/><rect x="98" y="35" width="128" height="16" rx="6" fill="${surfSoft}" stroke="${strokeSub}"/><circle cx="110" cy="43" r="3.5" fill="${c1}" opacity="0.8"/><rect x="119" y="40" width="68" height="5" rx="2.5" fill="${inkSub}" opacity="0.8"/><rect x="98" y="56" width="128" height="16" rx="6" fill="${surfSoft}" stroke="${strokeSub}"/><circle cx="110" cy="64" r="3.5" fill="${c3}" opacity="0.75"/><rect x="119" y="61" width="48" height="5" rx="2.5" fill="${inkFade}" opacity="0.75"/>`;
+    } else if (renderer === 'element-matrix') {
+      scene = `<rect x="24" y="10" width="192" height="14" rx="7" fill="url(#${gid}g)" opacity="0.28" stroke="${c2}" stroke-opacity="0.65"/><text x="120" y="20" text-anchor="middle" font-size="8" font-weight="700" fill="${ink}">ORCHESTRATOR BRIDGE</text><g font-family="ui-monospace,monospace" font-weight="800" font-size="11" text-anchor="middle"><rect x="24" y="30" width="42" height="44" rx="8" fill="${c2}" fill-opacity="0.24" stroke="${c2}"/><text x="45" y="52" fill="${ink}">Ne</text><circle cx="45" cy="64" r="2.2" fill="${c2}"/><rect x="74" y="30" width="42" height="44" rx="8" fill="${c1}" fill-opacity="0.18" stroke="${c1}" stroke-opacity="0.65"/><text x="95" y="52" fill="${ink}">H</text><circle cx="95" cy="64" r="2.2" fill="${c1}"/><rect x="124" y="30" width="42" height="44" rx="8" fill="${c3}" fill-opacity="0.16" stroke="${c3}" stroke-opacity="0.6"/><text x="145" y="52" fill="${ink}">C</text><circle cx="145" cy="64" r="2.2" fill="${c3}"/><rect x="174" y="30" width="42" height="44" rx="8" fill="${surf}" stroke="${strokeSub}"/><text x="195" y="52" fill="${inkSub}">Fl</text><circle cx="195" cy="64" r="2.2" fill="#F59E0B"/></g>`;
+    } else if (renderer === 'galaxy-map') {
+      scene = `<line x1="26" y1="68" x2="214" y2="68" stroke="rgba(148,163,184,0.34)" stroke-dasharray="3 3"/><line x1="26" y1="14" x2="26" y2="68" stroke="rgba(148,163,184,0.34)" stroke-dasharray="3 3"/><polyline points="48,54 84,36 122,42 158,24 196,20" fill="none" stroke="url(#${gid}g)" stroke-width="1.8" stroke-opacity="0.85"/><circle cx="48" cy="54" r="4" fill="${c1}"/><circle cx="84" cy="36" r="4.8" fill="${c2}"/><circle cx="122" cy="42" r="4.2" fill="${c1}"/><circle cx="158" cy="24" r="5.5" fill="${c3}"/><circle cx="196" cy="20" r="7" fill="${c2}" stroke="#FFFFFF" stroke-width="1.5"/><circle cx="110" cy="22" r="3" fill="#F59E0B" opacity="0.88"/><circle cx="168" cy="50" r="3.2" fill="#10B981" opacity="0.88"/><rect x="142" y="58" width="70" height="16" rx="8" fill="${surf}" stroke="${c2}" stroke-opacity="0.65"/><text x="177" y="69" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">Gemini 4 Neon</text>`;
+    } else if (renderer === 'prism-fan') {
+      scene = `<g transform="translate(120,56)"><rect x="-86" y="-26" width="38" height="48" rx="7" transform="rotate(-22)" fill="${c1}" fill-opacity="0.20" stroke="${c1}" stroke-opacity="0.55"/><rect x="-48" y="-30" width="40" height="52" rx="7" transform="rotate(-10)" fill="${c2}" fill-opacity="0.24" stroke="${c2}" stroke-opacity="0.62"/><rect x="10" y="-30" width="40" height="52" rx="7" transform="rotate(10)" fill="${c3}" fill-opacity="0.24" stroke="${c3}" stroke-opacity="0.62"/><rect x="48" y="-26" width="38" height="48" rx="7" transform="rotate(22)" fill="${c1}" fill-opacity="0.20" stroke="${c1}" stroke-opacity="0.55"/><rect x="-24" y="-38" width="48" height="60" rx="9" fill="url(#${gid}g)" fill-opacity="0.34" stroke="${c1}" stroke-opacity="0.82" stroke-width="1.3"/><circle cx="0" cy="-16" r="9" fill="${c3}" opacity="0.92"/><rect x="-15" y="2" width="30" height="4" rx="2" fill="${ink}" opacity="0.92"/><rect x="-11" y="10" width="22" height="3" rx="1.5" fill="${inkSub}" opacity="0.75"/></g>`;
+    } else if (renderer === 'constellation') {
+      scene = `<polyline points="42,30 78,44 108,26 142,40 172,56 202,42" fill="none" stroke="url(#${gid}g)" stroke-width="2" stroke-linecap="round"/><polygon points="42,19 46,27 54,30 46,33 42,41 38,33 30,30 38,27" fill="${c3}" stroke="#FFFFFF" stroke-width="1.1"/><circle cx="78" cy="44" r="5" fill="${c3}"/><circle cx="108" cy="26" r="4.8" fill="${c2}"/><circle cx="142" cy="40" r="4.5" fill="${c1}"/><circle cx="172" cy="56" r="3.5" fill="${c1}" opacity="0.76"/><circle cx="202" cy="42" r="3" fill="${c2}" opacity="0.62"/><text x="42" y="56" text-anchor="middle" font-size="7.5" font-weight="700" fill="${c3}">极高</text><text x="108" y="45" text-anchor="middle" font-size="7.5" font-weight="700" fill="${c2}">中</text><text x="142" y="58" text-anchor="middle" font-size="7.5" font-weight="700" fill="${c1}">低</text>`;
+    } else if (renderer === 'astrolabe-arc') {
+      scene = `<path d="M 46 66 A 76 76 0 0 1 194 66" fill="none" stroke="url(#${gid}g)" stroke-width="2.8" stroke-linecap="round"/><path d="M 64 66 A 58 58 0 0 1 176 66" fill="none" stroke="${c2}" stroke-opacity="0.42" stroke-dasharray="3 4"/><polygon points="120,42 128,54 120,66 112,54" fill="${c1}" stroke="#FFFFFF" stroke-width="1.4"/><circle cx="62" cy="44" r="4.2" fill="#10B981"/><circle cx="96" cy="22" r="4.6" fill="${c1}"/><circle cx="144" cy="22" r="5" fill="${c2}"/><circle cx="178" cy="44" r="5.5" fill="${c3}" stroke="#FFFFFF" stroke-width="1"/>`;
+    } else if (renderer === 'gravity-core') {
+      scene = `<circle cx="120" cy="44" r="32" fill="none" stroke="${c1}" stroke-opacity="0.38" stroke-dasharray="4 3"/><circle cx="120" cy="44" r="23" fill="none" stroke="${c2}" stroke-opacity="0.70" stroke-width="1.8"/><circle cx="120" cy="44" r="14" fill="none" stroke="${c3}" stroke-opacity="0.92" stroke-width="2.2"/><polygon points="120,36 126,44 120,52 114,44" fill="${c1}" stroke="#FFFFFF" stroke-width="1.2"/><circle cx="143" cy="44" r="3.5" fill="${c2}"/><circle cx="94" cy="28" r="3" fill="${c3}"/>`;
+    } else if (renderer === 'crystal-array') {
+      scene = `<line x1="48" y1="68" x2="192" y2="68" stroke="url(#${gid}g)" stroke-width="2.2" stroke-linecap="round"/><polygon points="68,66 76,48 84,66" fill="#10B981" fill-opacity="0.86"/><polygon points="96,66 106,36 116,66" fill="${c1}" fill-opacity="0.88"/><polygon points="128,66 138,26 148,66" fill="${c2}" fill-opacity="0.92"/><polygon points="160,66 172,14 184,66" fill="${c3}" stroke="#FFFFFF" stroke-width="1.1"/>`;
+    } else if (renderer === 'prism-capsule') {
+      scene = `<rect x="44" y="12" width="12" height="62" rx="6" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c1}" stroke-opacity="0.72"/><circle cx="50" cy="24" r="2.2" fill="${inkSub}" opacity="0.65"/><circle cx="50" cy="36" r="2.2" fill="${inkSub}" opacity="0.65"/><rect x="47" y="45" width="6" height="14" rx="3" fill="${c3}"/><rect x="68" y="28" width="124" height="34" rx="9" fill="${surf}" stroke="${c2}" stroke-opacity="0.6"/><rect x="78" y="38" width="64" height="5" rx="2.5" fill="${ink}" opacity="0.9"/><rect x="78" y="48" width="96" height="4" rx="2" fill="${inkSub}" opacity="0.68"/>`;
+    } else if (renderer === 'subtle-tint') {
+      scene = `<rect x="52" y="14" width="6" height="58" rx="3" fill="${c1}" fill-opacity="0.26"/><circle cx="55" cy="26" r="2.5" fill="${c2}" opacity="0.7"/><circle cx="55" cy="40" r="3.6" fill="${c1}"/><circle cx="55" cy="56" r="2.5" fill="${c2}" opacity="0.55"/><rect x="74" y="31" width="112" height="20" rx="10" fill="${surf}" stroke="${c1}" stroke-opacity="0.4"/><rect x="86" y="39" width="72" height="4" rx="2" fill="${ink}" opacity="0.82"/>`;
+    } else if (renderer === 'minimal-line') {
+      scene = `<line x1="60" y1="14" x2="60" y2="72" stroke="rgba(148,163,184,0.48)" stroke-width="1.5"/><line x1="60" y1="36" x2="60" y2="50" stroke="${c2}" stroke-width="2.6" stroke-linecap="round"/><line x1="66" y1="43" x2="80" y2="43" stroke="${c2}" stroke-width="1.5"/><rect x="86" y="35" width="94" height="16" rx="6" fill="${surf}" stroke="${strokeSub}"/><rect x="95" y="41" width="58" height="3.5" rx="1.75" fill="${ink}" opacity="0.78"/>`;
+    } else if (renderer === 'astral-ribbon') {
+      scene = `<rect x="26" y="16" width="188" height="22" rx="11" fill="url(#${gid}g)" fill-opacity="0.22" stroke="url(#${gid}g)" stroke-width="1.4"/><text x="42" y="30" font-size="11" fill="${c1}">✦</text><rect x="56" y="24" width="76" height="5" rx="2.5" fill="${ink}" opacity="0.9"/><rect x="34" y="44" width="172" height="28" rx="8" fill="${surf}" stroke="${c1}" stroke-opacity="0.34"/><rect x="46" y="52" width="118" height="4" rx="2" fill="${inkSub}" opacity="0.78"/><rect x="46" y="61" width="84" height="3.5" rx="1.75" fill="${inkFade}" opacity="0.65"/>`;
+    } else if (renderer === 'crystal-vault') {
+      scene = `<rect x="26" y="14" width="188" height="20" rx="8" fill="${surf}" stroke="${c1}" stroke-opacity="0.68"/><rect x="38" y="21" width="84" height="5" rx="2.5" fill="${ink}" opacity="0.9"/><rect x="26" y="40" width="188" height="32" rx="9" fill="${surfSoft}" stroke="${c2}" stroke-opacity="0.52"/><rect x="26" y="40" width="3.5" height="32" rx="1.5" fill="${c1}"/><rect x="40" y="50" width="128" height="4" rx="2" fill="${ink}" opacity="0.78"/><rect x="40" y="59" width="92" height="3.5" rx="1.75" fill="${inkSub}" opacity="0.68"/>`;
+    } else if (renderer === 'terminal-log') {
+      scene = `<rect x="24" y="14" width="192" height="58" rx="6" fill="#070D14" stroke="#10B981" stroke-opacity="0.55"/><rect x="24" y="14" width="4" height="58" rx="1" fill="#10B981"/><text x="36" y="30" font-family="ui-monospace,monospace" font-size="8.5" font-weight="700" fill="#34D399">&gt; THINKING_TRACE [0.8s]</text><text x="36" y="45" font-family="ui-monospace,monospace" font-size="7.5" fill="#A7F3D0" opacity="0.86">  [ok] parse intent &amp; plan</text><text x="36" y="58" font-family="ui-monospace,monospace" font-size="7.5" fill="#6EE7B7" opacity="0.68">  [run] verify invariants_</text>`;
+    } else if (renderer === 'cat-crystal') {
+      scene = `<circle cx="120" cy="44" r="30" fill="url(#${gid}g)" opacity="0.22"/><polygon points="120,16 142,42 120,70 98,42" fill="url(#${gid}g)" fill-opacity="0.86" stroke="#FFFFFF" stroke-width="1.2"/><path d="M104 28 L108 14 L117 24 M136 28 L132 14 L123 24" fill="${c3}" fill-opacity="0.78" stroke="#FFFFFF" stroke-width="1"/><polygon points="120,26 128,42 120,56 112,42" fill="#FFFFFF" opacity="0.6"/>`;
+    } else if (renderer === 'orbital-halo') {
+      scene = `<circle cx="120" cy="44" r="34" fill="none" stroke="${c1}" stroke-opacity="0.58" stroke-dasharray="4 3"/><ellipse cx="120" cy="44" rx="44" ry="16" transform="rotate(-18 120 44)" fill="none" stroke="${c2}" stroke-opacity="0.82" stroke-width="1.6"/><polygon points="120,24 134,44 120,64 106,44" fill="url(#${gid}g)" stroke="#FFFFFF" stroke-width="1.2"/><circle cx="159" cy="31" r="3.2" fill="${c3}"/>`;
+    } else if (renderer === 'minimal-crest') {
+      scene = `<polygon points="120,26 131,44 120,62 109,44" fill="url(#${gid}g)" fill-opacity="0.78" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="1"/><circle cx="120" cy="44" r="24" fill="none" stroke="${c2}" stroke-opacity="0.34"/>`;
+    } else if (renderer === 'micro-crystal' || slot === 'chrome-controls') {
+      const winBg = darkScene ? '#141B34' : '#FFFFFF';
+      const sbFill = darkScene ? '#1B2342' : '#F2F5FC';
+      const pillFill = darkScene ? 'rgba(255,255,255,0.08)' : '#FFFFFF';
+      const navIconBg = darkScene ? `${c1}44` : `${c1}22`;
+      scene = `<rect x="14" y="10" width="212" height="72" rx="10" fill="${winBg}" stroke="${strokeSub}" stroke-width="1"/><rect x="14" y="10" width="212" height="16" rx="10" fill="${sbFill}"/><rect x="14" y="18" width="212" height="8" fill="${sbFill}"/><line x1="14" y1="26" x2="226" y2="26" stroke="${strokeSub}" stroke-width="0.8"/><rect x="20" y="13.5" width="38" height="9" rx="4.5" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.45" stroke-width="0.8"/><rect x="26" y="16.8" width="26" height="2.4" rx="1.2" fill="${c1}"/><rect x="64" y="16.8" width="16" height="2.4" rx="1.2" fill="${inkSub}" opacity="0.78"/><rect x="86" y="16.8" width="16" height="2.4" rx="1.2" fill="${inkSub}" opacity="0.78"/><rect x="180" y="13.5" width="10" height="9" rx="3" fill="${pillFill}" stroke="${c1}" stroke-opacity="0.26" stroke-width="0.8"/><rect x="193" y="13.5" width="10" height="9" rx="3" fill="${pillFill}" stroke="${c2}" stroke-opacity="0.32" stroke-width="0.8"/><rect x="206" y="13.5" width="14" height="9" rx="3" fill="${c1}" fill-opacity="0.18" stroke="${c1}" stroke-opacity="0.45" stroke-width="0.8"/><rect x="14" y="26" width="84" height="56" fill="${sbFill}" opacity="0.72"/><line x1="98" y1="26" x2="98" y2="82" stroke="${strokeSub}" stroke-width="0.8"/><circle cx="24" cy="34.5" r="4.5" fill="url(#${gid}g)"/><rect x="33" y="30" width="58" height="9" rx="4.5" fill="${pillFill}" stroke="${c1}" stroke-opacity="0.24" stroke-width="0.8"/><circle cx="42" cy="34.5" r="2" fill="${inkSub}"/><circle cx="54" cy="34.5" r="2" fill="${inkSub}"/><circle cx="66" cy="34.5" r="2" fill="${c1}"/><circle cx="78" cy="34.5" r="2" fill="${inkSub}"/><rect x="20" y="43" width="72" height="10" rx="4" fill="${c1}" fill-opacity="0.08"/><rect x="23" y="45" width="6" height="6" rx="2" fill="${navIconBg}" stroke="${c1}" stroke-opacity="0.38" stroke-width="0.7"/><rect x="33" y="46.8" width="38" height="2.6" rx="1.3" fill="${ink}" opacity="0.85"/><rect x="20" y="55" width="72" height="10" rx="4" fill="${c2}" fill-opacity="0.08"/><rect x="23" y="57" width="6" height="6" rx="2" fill="${navIconBg}" stroke="${c2}" stroke-opacity="0.42" stroke-width="0.7"/><rect x="33" y="58.8" width="32" height="2.6" rx="1.3" fill="${ink}" opacity="0.85"/><rect x="21" y="70" width="2.5" height="7" rx="1.25" fill="url(#${gid}g)"/><rect x="26" y="72.2" width="24" height="2.6" rx="1.3" fill="${c1}" opacity="0.78"/><circle cx="78" cy="73.5" r="3" fill="${pillFill}" stroke="${c1}" stroke-opacity="0.24" stroke-width="0.7"/><circle cx="87" cy="73.5" r="3" fill="${pillFill}" stroke="${c2}" stroke-opacity="0.28" stroke-width="0.7"/><rect x="108" y="34" width="62" height="5" rx="2.5" fill="${ink}" opacity="0.18"/><rect x="108" y="44" width="96" height="14" rx="6" fill="${c1}" fill-opacity="0.08" stroke="${c1}" stroke-opacity="0.20" stroke-width="0.8"/><rect x="115" y="49.5" width="54" height="3" rx="1.5" fill="${inkSub}" opacity="0.55"/><rect x="108" y="63" width="108" height="12" rx="6" fill="${pillFill}" stroke="${c2}" stroke-opacity="0.32" stroke-width="0.8"/><circle cx="209" cy="69" r="3.5" fill="url(#${gid}g)"/>`;
+    } else if (renderer === 'classic-dock') {
+      scene = `<rect x="24" y="56" width="192" height="22" rx="9" fill="${surf}" stroke="${strokeSub}"/><rect x="34" y="64" width="88" height="5" rx="2.5" fill="${inkFade}" opacity="0.55"/><circle cx="54" cy="36" r="15" fill="url(#${gid}g)" opacity="0.92"/><path d="M41 26 L44 13 L52 22 M67 26 L64 13 L56 22" fill="${c2}" stroke="#FFFFFF" stroke-width="1"/><circle cx="49" cy="35" r="2" fill="#0F172A"/><circle cx="59" cy="35" r="2" fill="#0F172A"/><rect x="76" y="23" width="128" height="26" rx="13" fill="${surf}" stroke="${c1}" stroke-opacity="0.72"/><rect x="88" y="30" width="38" height="5" rx="2.5" fill="${c3}"/><rect x="131" y="30" width="32" height="5" rx="2.5" fill="${ink}" opacity="0.88"/><rect x="88" y="39" width="72" height="4" rx="2" fill="${inkSub}" opacity="0.72"/><circle cx="190" cy="36" r="6" fill="${c1}" fill-opacity="0.24" stroke="${c2}"/>`;
+    } else if (renderer === 'mini-cat' || slot === 'composer-dock') {
+      scene = `<rect x="24" y="56" width="192" height="22" rx="9" fill="${surf}" stroke="${strokeSub}"/><rect x="34" y="64" width="96" height="5" rx="2.5" fill="${inkFade}" opacity="0.55"/><circle cx="58" cy="39" r="14" fill="url(#${gid}g)" opacity="0.92"/><path d="M46 30 L49 18 L56 26 M70 30 L67 18 L60 26" fill="${c2}" stroke="#FFFFFF" stroke-width="1"/><circle cx="53" cy="38" r="1.9" fill="#0F172A"/><circle cx="63" cy="38" r="1.9" fill="#0F172A"/><circle cx="82" cy="24" r="3" fill="${c3}" opacity="0.85"/>`;
+    } else if (renderer === 'sprite-badge') {
+      scene = `<rect x="26" y="22" width="188" height="42" rx="10" fill="${surf}" stroke="${strokeSub}"/><circle cx="52" cy="43" r="12" fill="url(#${gid}g)" opacity="0.92"/><path d="M42 34 L45 25 L50 31 M62 34 L59 25 L54 31" fill="${c1}" stroke="#FFFFFF" stroke-width="0.9"/><polygon points="66,28 68,32 72,34 68,36 66,40 64,36 60,34 64,32" fill="${c3}"/><rect x="80" y="34" width="94" height="6" rx="3" fill="${ink}" opacity="0.88"/><rect x="80" y="45" width="64" height="4.5" rx="2.25" fill="${c2}" opacity="0.78"/>`;
+    } else if (renderer === 'minimal-avatar' || slot === 'inline-cat') {
+      scene = `<rect x="28" y="26" width="184" height="34" rx="9" fill="${surf}" stroke="${strokeSub}"/><circle cx="48" cy="43" r="8.5" fill="url(#${gid}g)" opacity="0.9"/><path d="M41 37 L43 31 L47 35 M55 37 L53 31 L49 35" fill="${c2}"/><rect x="66" y="38" width="110" height="5" rx="2.5" fill="${ink}" opacity="0.82"/><rect x="66" y="47" width="68" height="3.5" rx="1.75" fill="${inkSub}" opacity="0.65"/>`;
+    } else if (renderer === 'five-cats') {
+      scene = `<rect x="16" y="14" width="208" height="60" rx="12" fill="${surf}" stroke="url(#${gid}g)" stroke-opacity="0.72"/><rect x="62" y="20" width="116" height="4" rx="2" fill="${c1}" opacity="0.78"/><g><circle cx="44" cy="46" r="10" fill="${c1}"/><circle cx="82" cy="46" r="10" fill="${c2}"/><circle cx="120" cy="44" r="11.5" fill="url(#${gid}g)" stroke="#FFFFFF" stroke-width="1"/><circle cx="158" cy="46" r="10" fill="${c3}"/><circle cx="196" cy="46" r="10" fill="#A78BFA"/></g><rect x="34" y="61" width="20" height="4" rx="2" fill="${inkSub}" opacity="0.75"/><rect x="72" y="61" width="20" height="4" rx="2" fill="${inkSub}" opacity="0.75"/><rect x="110" y="61" width="20" height="4" rx="2" fill="${ink}" opacity="0.9"/><rect x="148" y="61" width="20" height="4" rx="2" fill="${inkSub}" opacity="0.75"/><rect x="186" y="61" width="20" height="4" rx="2" fill="${inkSub}" opacity="0.75"/>`;
+    } else if (renderer === 'compact-roster' || slot === 'home-stage') {
+      scene = `<rect x="18" y="28" width="204" height="30" rx="15" fill="${surf}" stroke="url(#${gid}g)" stroke-opacity="0.65"/><circle cx="42" cy="43" r="7.5" fill="${c1}"/><circle cx="78" cy="43" r="7.5" fill="${c2}"/><circle cx="114" cy="43" r="8" fill="${c3}"/><circle cx="150" cy="43" r="7.5" fill="#A78BFA"/><circle cx="186" cy="43" r="7.5" fill="#10B981"/><rect x="52" y="41" width="16" height="4" rx="2" fill="${inkSub}" opacity="0.75"/><rect x="88" y="41" width="16" height="4" rx="2" fill="${inkSub}" opacity="0.75"/><rect x="125" y="41" width="16" height="4" rx="2" fill="${ink}" opacity="0.88"/>`;
+    } else if (renderer === 'crest-sprite') {
+      scene = `<rect x="18" y="12" width="204" height="64" rx="10" fill="${surfSoft}" stroke="${strokeSub}"/><rect x="30" y="24" width="84" height="5" rx="2.5" fill="${inkSub}" opacity="0.45"/><rect x="30" y="35" width="66" height="4.5" rx="2.25" fill="${inkFade}" opacity="0.38"/><circle cx="176" cy="46" r="24" fill="none" stroke="${c1}" stroke-opacity="0.42" stroke-dasharray="4 3"/><circle cx="176" cy="48" r="15" fill="url(#${gid}g)" opacity="0.62"/><path d="M164 38 L167 27 L174 35 M188 38 L185 27 L178 35" fill="${c2}" fill-opacity="0.72"/><rect x="150" y="66" width="52" height="4" rx="2" fill="${c3}" opacity="0.7"/>`;
+    } else if (renderer === 'heroic-live') {
+      scene = `<rect x="16" y="10" width="208" height="68" rx="10" fill="${surfSoft}" stroke="${strokeSub}"/><rect x="28" y="22" width="82" height="5" rx="2.5" fill="${inkSub}" opacity="0.42"/><rect x="28" y="33" width="64" height="4.5" rx="2.25" fill="${inkFade}" opacity="0.34"/><rect x="28" y="54" width="68" height="14" rx="7" fill="${surf}" stroke="${strokeSub}" opacity="0.88"/><circle cx="40" cy="56" r="7" fill="${c2}" opacity="0.82"/><ellipse cx="178" cy="43" rx="20" ry="27" fill="url(#${gid}g)" opacity="0.22"/><path d="M184 18 Q197 20 194 37 Q189 30 184 28 Z" fill="url(#${gid}g)" opacity="0.94"/><path d="M170 17 L172 10 L177 15 M184 17 L182 10 L177 15" fill="${c2}" stroke="#FFFFFF" stroke-width="0.9"/><circle cx="177" cy="21" r="6.5" fill="${darkScene ? '#E2E8F0' : '#FFFFFF'}" stroke="${c1}" stroke-width="1"/><path d="M171 28 L183 28 L186 45 L168 45 Z" fill="url(#${gid}g)" opacity="0.96"/><path d="M172 45 L171 63 L175 63 L177 49 L179 63 L183 63 L182 45 Z" fill="${darkScene ? '#0F172A' : '#1E293B'}" stroke="${c1}" stroke-width="0.7"/><polygon points="157,21 158.6,24.6 162.2,26.2 158.6,27.8 157,31.4 155.4,27.8 151.8,26.2 155.4,24.6" fill="${c1}" stroke="#FFFFFF" stroke-width="0.6"/><polygon points="198,42 199.2,44.8 202,46 199.2,47.2 198,50 196.8,47.2 194,46 196.8,44.8" fill="${c3}" stroke="#FFFFFF" stroke-width="0.5"/><rect x="152" y="66" width="50" height="5" rx="2.5" fill="url(#${gid}g)" opacity="0.92"/>`;
+    } else if (renderer === 'crest-only' || slot === 'corner-watermark') {
+      scene = `<rect x="18" y="12" width="204" height="64" rx="10" fill="${surfSoft}" stroke="${strokeSub}"/><rect x="30" y="24" width="92" height="5" rx="2.5" fill="${inkSub}" opacity="0.45"/><rect x="30" y="35" width="72" height="4.5" rx="2.25" fill="${inkFade}" opacity="0.38"/><polygon points="176,22 194,46 176,70 158,46" fill="none" stroke="url(#${gid}g)" stroke-width="1.8" stroke-opacity="0.78"/><circle cx="176" cy="46" r="16" fill="none" stroke="${c2}" stroke-opacity="0.48" stroke-dasharray="3 3"/><circle cx="176" cy="46" r="4.5" fill="${c3}" opacity="0.82"/>`;
+    } else if (renderer === 'ponder-stage') {
+      scene = `<rect x="14" y="12" width="212" height="64" rx="10" fill="${surf}" stroke="${c1}" stroke-opacity="0.45"/><rect x="24" y="18" width="60" height="14" rx="7" fill="${c1}" fill-opacity="0.16" stroke="${c2}" stroke-opacity="0.7"/><text x="54" y="28" text-anchor="middle" font-size="8" font-weight="800" fill="${ink}">A?  B?  C?</text><circle cx="54" cy="52" r="14" fill="url(#${gid}g)" opacity="0.92"/><path d="M43 43 L46 33 L52 40 M65 43 L62 33 L56 40" fill="${c3}"/><rect x="96" y="20" width="118" height="14" rx="5" fill="${c1}" fill-opacity="0.22" stroke="${c1}"/><rect x="96" y="38" width="118" height="14" rx="5" fill="${surfSoft}" stroke="${strokeSub}"/><rect x="96" y="56" width="118" height="14" rx="5" fill="${surfSoft}" stroke="${strokeSub}"/>`;
+    } else if (renderer === 'compact-bubble' || slot === 'ask-stage') {
+      scene = `<rect x="14" y="12" width="212" height="64" rx="10" fill="${surf}" stroke="${c2}" stroke-opacity="0.42"/><rect x="22" y="20" width="44" height="12" rx="6" fill="${c2}" fill-opacity="0.18" stroke="${c2}"/><text x="44" y="29" text-anchor="middle" font-size="7" font-weight="700" fill="${ink}">A? B?</text><circle cx="44" cy="52" r="10.5" fill="url(#${gid}g)" opacity="0.9"/><rect x="78" y="20" width="136" height="14" rx="5" fill="${c1}" fill-opacity="0.22" stroke="${c1}"/><rect x="78" y="38" width="136" height="14" rx="5" fill="${surfSoft}" stroke="${strokeSub}"/><rect x="78" y="56" width="136" height="14" rx="5" fill="${surfSoft}" stroke="${strokeSub}"/>`;
+    } else if (renderer === 'starlight-sketch') {
+      scene = `<rect x="12" y="10" width="216" height="66" rx="10" fill="#070B1E" stroke="${c1}" stroke-opacity="0.48"/><polyline points="42,56 76,30 120,22 164,30 198,56" fill="none" stroke="url(#${gid}g)" stroke-width="1.4" stroke-opacity="0.78"/><circle cx="76" cy="30" r="2.8" fill="#FFFFFF"/><circle cx="164" cy="30" r="2.8" fill="#FFFFFF"/><polygon points="120,16 125,35 144,40 125,45 120,64 115,45 96,40 115,35" fill="url(#${gid}g)" stroke="#FFFFFF" stroke-width="1"/><circle cx="120" cy="40" r="20" fill="none" stroke="${c2}" stroke-opacity="0.35" stroke-dasharray="3 3"/><text x="120" y="71" text-anchor="middle" font-size="7.5" fill="#E0F2FE" opacity="0.86">双星，再临。</text>`;
+    } else if (renderer === 'quick-flash' || slot === 'startup-stage') {
+      scene = `<rect x="12" y="10" width="216" height="66" rx="10" fill="#091026" stroke="${c2}" stroke-opacity="0.52"/><path d="M 30 58 Q 120 12 210 58" fill="none" stroke="url(#${gid}g)" stroke-width="2.4" stroke-linecap="round"/><polygon points="120,22 126,38 142,43 126,48 120,62 114,48 98,43 114,38" fill="#FFFFFF" stroke="${c3}" stroke-width="1.2"/><circle cx="64" cy="42" r="2.5" fill="${c1}"/><circle cx="176" cy="42" r="2.5" fill="${c3}"/>`;
+    } else if (renderer === 'full-cast') {
+      scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="url(#${gid}g)" stroke-opacity="0.6"/><rect x="34" y="26" width="14" height="24" rx="7" fill="url(#${gid}g)"/><path d="M29 41 A12 12 0 0 0 53 41 M41 53 L41 60 M35 60 L47 60" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round"/><g stroke="url(#${gid}g)" stroke-width="3" stroke-linecap="round"><line x1="72" y1="36" x2="72" y2="50"/><line x1="84" y1="24" x2="84" y2="62"/><line x1="96" y1="31" x2="96" y2="55"/><line x1="108" y1="20" x2="108" y2="66"/><line x1="120" y1="29" x2="120" y2="57"/><line x1="132" y1="36" x2="132" y2="50"/></g><rect x="148" y="24" width="64" height="16" rx="8" fill="${c1}" fill-opacity="0.16" stroke="${c1}"/><text x="180" y="35" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">5 角色全配音</text><rect x="148" y="46" width="64" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="180" y="56" text-anchor="middle" font-size="7" fill="${inkSub}">中 / EN 字幕</text>`;
+    } else if (renderer === 'interactive-only') {
+      scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c1}" stroke-opacity="0.5"/><circle cx="52" cy="43" r="16" fill="${c1}" fill-opacity="0.18" stroke="${c1}"/><text x="52" y="47" text-anchor="middle" font-size="14">🔔</text><path d="M84 43 Q96 30 108 43 T132 43" fill="none" stroke="url(#${gid}g)" stroke-width="2.2" stroke-linecap="round"/><rect x="144" y="26" width="68" height="15" rx="7.5" fill="${c2}" fill-opacity="0.20" stroke="${c2}"/><text x="178" y="36" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">仅主动互动</text><rect x="144" y="46" width="68" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="178" y="56" text-anchor="middle" font-size="7" fill="${inkSub}">零被动打扰</text>`;
+    } else if (renderer === 'subtitle-only' || slot === 'voice-pack') {
+      scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c2}" stroke-opacity="0.45"/><circle cx="48" cy="43" r="14" fill="${surfSoft}" stroke="${c2}" stroke-opacity="0.55"/><line x1="39" y1="34" x2="57" y2="52" stroke="#EF4444" stroke-width="2" stroke-linecap="round"/><rect x="74" y="24" width="136" height="18" rx="9" fill="${c2}" fill-opacity="0.14" stroke="${c2}" stroke-opacity="0.65"/><text x="142" y="36" text-anchor="middle" font-size="8" font-weight="700" fill="${ink}">“主人，任务顺利搞定喵~”</text><rect x="90" y="47" width="104" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="142" y="57" text-anchor="middle" font-size="7" fill="${inkSub}">0 声音 · 仅双语字幕</text>`;
+    } else {
+      scene = `<rect x="34" y="18" width="172" height="50" rx="12" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.65"/><circle cx="62" cy="43" r="12" fill="${c2}" fill-opacity="0.82"/><rect x="84" y="34" width="96" height="6" rx="3" fill="${ink}" opacity="0.88"/><rect x="84" y="46" width="66" height="4.5" rx="2.25" fill="${c3}" opacity="0.78"/>`;
+    }
+
+    return `
+      <div class="gn-widget-preview" data-ws-widget-preview="${escWorkshopHtml(p.id)}" style="position:relative;height:106px;border-radius:11px;overflow:hidden;border:1px solid ${stageBorder};background:${stageBg};">
+        <svg viewBox="0 0 240 86" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block;">
+          <defs>
+            <linearGradient id="${gid}g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${c1}" />
+              <stop offset="52%" stop-color="${c2}" />
+              <stop offset="100%" stop-color="${c3}" />
+            </linearGradient>
+          </defs>
+          ${scene}
+        </svg>
+        <span style="position:absolute;top:6px;left:7px;font-size:9.5px;font-weight:700;padding:1.5px 7.5px;border-radius:999px;${badgeStyle}backdrop-filter:blur(4px);">${slotBadge}</span>
+      </div>
+    `;
+  }
+
+  const PORTRAIT_WIDGET_DEFAULTS = {
+    'composer-dock': 'official-dock-classic',
+    'inline-cat': 'official-ic-sprite-badge',
+    'home-stage': 'official-hs-five-cats',
+    'corner-watermark': 'official-wm-crest-sprite',
+    'ask-stage': 'official-as-ponder-stage',
+    'startup-stage': 'official-ss-starlight-sketch',
+  };
+  const PORTRAIT_WIDGET_SLOT_SET = new Set(Object.keys(PORTRAIT_WIDGET_DEFAULTS));
+
+  const WIDGET_FALLBACK_SLOTS = [
+    { id: 'model-selector', label: '模型选择器', icon: '🤖', desc: '底栏模型按钮弹出形态' },
+    { id: 'reasoning-control', label: '推理档位仪', icon: '✧', desc: '推理深度星穹控件' },
+    { id: 'turn-navigator', label: '轮次导航栏', icon: '🧭', desc: '对话流左侧轮次跳转' },
+    { id: 'thinking-card', label: '思考折叠卡', icon: '💭', desc: '思考过程折叠与展开卡片' },
+    { id: 'home-emblem', label: '首页星钻图腾', icon: '💎', desc: '首页迎宾星钻与星冕' },
+    { id: 'chrome-controls', label: '外框微控件', icon: '🎛️', desc: '顶栏/侧栏/右上角可选微晶键帽（默认保持原生）' },
+    { id: 'composer-dock', label: '输入栏小猫', icon: '🐱', desc: '输入框上方实时哈基米立绘与状态气泡' },
+    { id: 'inline-cat', label: '行内活跃小猫', icon: '🐾', desc: '思考/工具活跃行旁动态小猫立绘' },
+    { id: 'home-stage', label: '首页迎宾舞台', icon: '🎭', desc: '首页 5 位哈基米集结迎宾立绘舞台' },
+    { id: 'corner-watermark', label: '角落立绘水印', icon: '🌸', desc: '对话区右下角柔焦角色立绘与纹章' },
+    { id: 'ask-stage', label: '提问沉思舞台', icon: '❓', desc: '多选提问左侧抱臂沉思立绘与轮盘气泡' },
+    { id: 'startup-stage', label: '开屏启动立绘', icon: '🌌', desc: '星穹双子星座觉醒与双子立绘开屏动画' },
+    { id: 'voice-pack', label: '哈基米语音包', icon: '🎙️', desc: '5 角色语音、防打扰轻声、纯字幕与社区音频源' },
+  ];
+
+  function resolveWidgetStoreCatalogData() {
+    const slots = Array.isArray(state.widgetSlotsCatalog) && state.widgetSlotsCatalog.length > 0
+      ? [...state.widgetSlotsCatalog]
+      : [...WIDGET_FALLBACK_SLOTS];
+    for (const fb of WIDGET_FALLBACK_SLOTS) {
+      if (!slots.some((s) => s.id === fb.id)) slots.push(fb);
+    }
+    const registryList = Array.isArray(state.widgetRegistry) ? [...state.widgetRegistry] : [];
+    if (!registryList.some((p) => p.id === 'official-cc-micro-crystal')) {
+      registryList.push({
+        id: 'official-cc-micro-crystal',
+        slot: 'chrome-controls',
+        name: '星穹微晶键帽套件',
+        version: '1.0.0',
+        renderer: 'micro-crystal',
+        builtin: true,
+        official: true,
+        installed: true,
+        author: { name: 'AEmbers', url: 'https://github.com/AEmbers' },
+        description: '可选全窗口外框微控件套件：顶栏零裁切无框柔光胶囊、侧栏顶部聚合微玻璃图标轨、彩色微图标底托轻导航行（自动托管/猫窝装扮/猫窝设置）、渐变短柱分栏眉题与右上角清透微晶键（默认不纳入主题，按需启用）。',
+        tags: ['可选外框', '微晶键帽', '深浅双态'],
+        swatches: ['#6366F1', '#38BDF8', '#EC4899'],
+      });
+    }
+    return { slots, registryList };
+  }
+
+  function renderWidgetStoreGridContent(c, slots, registryList) {
+    const activeSlots = c.widgetSlots || {};
+    const filterSlot = state.widgetFilterSlot || 'all';
+    const rawQuery = String(state.widgetSearchQuery || '');
+    const searchQuery = rawQuery.trim().toLowerCase();
+    const slotMap = new Map(slots.map((s) => [s.id, s]));
+    const slotFiltered = registryList.filter((p) => {
+      if (filterSlot === 'all') return true;
+      if (filterSlot === 'portraits') return PORTRAIT_WIDGET_SLOT_SET.has(p.slot);
+      return p.slot === filterSlot;
+    });
+    const items = searchQuery
+      ? slotFiltered.filter((p) => {
+          const slotMeta = slotMap.get(p.slot);
+          const haystack = [
+            p.name,
+            p.id,
+            p.description,
+            p.author?.name,
+            p.slot,
+            slotMeta?.label,
+            p.renderer,
+            ...(Array.isArray(p.tags) ? p.tags : []),
+          ].filter(Boolean).join(' ').toLowerCase();
+          return haystack.includes(searchQuery);
+        })
+      : slotFiltered;
+
+    const isDarkUi = c.preset === 'carbon-obsidian' || c.preset === 'starry-nest'
+      || (c.preset === 'follow-host' && typeof window !== 'undefined' && Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+    const pendingAttr = state.actionPending ? 'disabled' : '';
+
+    if (items.length === 0) {
+      if (searchQuery) {
+        return `
+          <div class="gn-ws-card" style="grid-column:1 / -1;text-align:center;padding:24px 16px;display:flex;flex-direction:column;align-items:center;gap:10px;">
+            <div style="font-size:22px;line-height:1;">🔍</div>
+            <div style="font-size:13px;font-weight:700;">未找到与「${escWorkshopHtml(rawQuery.trim())}」匹配的控件</div>
+            <div style="font-size:11.5px;opacity:0.74;">可尝试搜索槽位名（如“模型选择器”“输入栏小猫”“开屏”）、作者名或标签，或清空搜索查看全部。</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:2px;">
+              <button type="button" class="gn-pill is-primary" data-ws-act="clear-widget-search">✕ 清空搜索</button>
+              ${filterSlot !== 'all' ? '<button type="button" class="gn-pill" data-ws-act="clear-widget-search-all">🧩 切回全部槽位</button>' : ''}
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="gn-ws-card" style="grid-column:1 / -1;text-align:center;padding:22px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <div style="font-size:20px;line-height:1;">🧩</div>
+          <div style="font-size:12.5px;font-weight:700;">当前槽位暂无已收录控件</div>
+          <div style="font-size:11.5px;opacity:0.74;">你可以在下方粘贴社区分享的 <code>GWIDGET1:</code> 口令、GitHub Raw 链接或 JSON 一键安装。</div>
+          ${filterSlot !== 'all' ? '<button type="button" class="gn-pill" data-ws-act="clear-widget-search-all">🧩 查看全部槽位</button>' : ''}
+        </div>
+      `;
+    }
+
+    return items.map((p) => {
+      const slotMeta = slotMap.get(p.slot);
+      const isCurrent = activeSlots[p.slot] === p.id;
+      const isOfficial = Boolean(p.official || p.builtin);
+      const isInstalledLocal = !isOfficial && Boolean(p.installed);
+      const authorName = escWorkshopHtml(p.author?.name || (isOfficial ? 'AEmbers' : 'Community'));
+      const authorUrl = p.author?.url ? escWorkshopHtml(p.author.url) : '';
+      const swatches = (Array.isArray(p.swatches) ? p.swatches : ['#8B5CF6', '#38BDF8', '#EC4899'])
+        .slice(0, 4)
+        .map((col) => `<span style="width:9px;height:9px;border-radius:999px;background:${escWorkshopHtml(col)};border:1px solid rgba(255,255,255,0.35);display:inline-block;"></span>`)
+        .join('');
+      const tagsHtml = (Array.isArray(p.tags) ? p.tags : []).slice(0, 3)
+        .map((t) => `<span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(139,92,246,0.14);color:inherit;opacity:0.86;">${escWorkshopHtml(t)}</span>`)
+        .join('');
+      const originBadge = isOfficial
+        ? '<span style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(16,185,129,0.18);color:#34D399;flex-shrink:0;font-weight:700;">官方内置</span>'
+        : (isInstalledLocal
+          ? '<span style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.18);color:#38BDF8;flex-shrink:0;font-weight:700;">已安装</span>'
+          : '<span style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(244,114,182,0.18);color:#F472B6;flex-shrink:0;font-weight:700;">社区</span>');
+      const mountedBadge = isCurrent
+        ? '<span style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(139,92,246,0.24);color:#C4B5FD;border:1px solid rgba(167,139,250,0.45);flex-shrink:0;font-weight:700;">已挂载</span>'
+        : '';
+      const confirmUninst = state.confirmKey === `uninstall-widget:${p.id}`;
+      return `
+        <div class="gn-ws-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${isCurrent ? 'border-color:rgba(167,139,250,0.68);box-shadow:0 0 0 1px rgba(167,139,250,0.28);' : ''}">
+          <div>
+            ${renderWidgetPreviewMini(p, slotMeta, isDarkUi)}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;">
+              <div style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px;">${escWorkshopHtml(p.name)}</span>
+                ${mountedBadge}
+                ${originBadge}
+              </div>
+              <span style="display:inline-flex;align-items:center;gap:3px;flex-shrink:0;">${swatches}</span>
+            </div>
+            <div class="gn-store-author" style="margin-top:2px;">
+              by ${authorUrl ? `<a href="#" data-ws-ext="${authorUrl}">${authorName}</a>` : authorName} · v${escWorkshopHtml(p.version || '1.0.0')}
+            </div>
+            <div style="font-size:11.5px;opacity:0.74;margin-top:4px;line-height:1.45;">${escWorkshopHtml(p.description || '跨主题通用的独立单控件形态')}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">${tagsHtml}</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);">
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="gn-pill ${isCurrent ? 'is-primary' : ''}" data-ws-widget-activate="${escWorkshopHtml(p.id)}" data-ws-widget-slot="${escWorkshopHtml(p.slot)}" ${pendingAttr}>
+                ${isCurrent ? '✅ 已挂载到槽位' : '✨ 启用此控件'}
+              </button>
+              ${isCurrent ? `<button type="button" class="gn-pill" data-ws-widget-activate="native" data-ws-widget-slot="${escWorkshopHtml(p.slot)}" title="停用当前控件并还原原生" ${pendingAttr}>↺ 停用</button>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="gn-pill" data-ws-widget-share="${escWorkshopHtml(p.id)}" title="复制 GWIDGET1 分享口令" ${pendingAttr}>📋 口令</button>
+              ${!p.builtin ? `<button type="button" class="gn-pill" data-ws-widget-uninstall="${escWorkshopHtml(p.id)}" title="${confirmUninst ? '再次点击确认卸载' : '卸载本地自定义控件'}" style="${confirmUninst ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${pendingAttr}>${confirmUninst ? '⚠️ 确认卸载？' : '🗑'}</button>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function refreshWidgetStoreSearchDom() {
+    const root = document.getElementById('gn-theme-workshop');
+    if (!root || state.tab !== 'widgets' || !state.config) return;
+    const grid = root.querySelector('[data-ws-widget-grid="1"]');
+    if (!grid) return;
+    const { slots, registryList } = resolveWidgetStoreCatalogData();
+    grid.innerHTML = renderWidgetStoreGridContent(state.config, slots, registryList);
+    const clearSlot = root.querySelector('[data-ws-widget-search-clear="1"]');
+    if (clearSlot) {
+      const hasQuery = Boolean(String(state.widgetSearchQuery || '').trim());
+      clearSlot.innerHTML = hasQuery
+        ? '<button type="button" class="gn-pill" data-ws-act="clear-widget-search" title="清空搜索关键词">✕ 清空</button>'
+        : '';
+    }
+  }
+
+  function renderWidgetsTabHtml(c) {
+    const { slots, registryList } = resolveWidgetStoreCatalogData();
+    const activeSlots = c.widgetSlots || {};
+    const filterSlot = state.widgetFilterSlot || 'all';
+    const rawSearchQuery = String(state.widgetSearchQuery || '');
+    const hasSearchQuery = Boolean(rawSearchQuery.trim());
+    const portraitCount = registryList.filter((p) => PORTRAIT_WIDGET_SLOT_SET.has(p.slot)).length;
+    const anyPortraitOn = Object.keys(PORTRAIT_WIDGET_DEFAULTS).some((k) => (activeSlots[k] || PORTRAIT_WIDGET_DEFAULTS[k]) !== 'native');
+    const anyPortraitOff = Object.keys(PORTRAIT_WIDGET_DEFAULTS).some((k) => activeSlots[k] === 'native');
+    const pendingAttr = state.actionPending ? 'disabled' : '';
+
+    const slotPills = [
+      `<button type="button" class="gn-pill ${filterSlot === 'all' ? 'is-primary' : ''}" data-ws-widget-filter="all">🧩 全部槽位 (${registryList.length})</button>`,
+      `<button type="button" class="gn-pill ${filterSlot === 'portraits' ? 'is-primary' : ''}" data-ws-widget-filter="portraits">🐱 哈基米立绘 (${portraitCount})</button>`,
+      ...slots.map((s) => {
+        const cnt = registryList.filter((p) => p.slot === s.id).length;
+        return `<button type="button" class="gn-pill ${filterSlot === s.id ? 'is-primary' : ''}" data-ws-widget-filter="${escWorkshopHtml(s.id)}">${s.icon} ${escWorkshopHtml(s.label)} (${cnt})</button>`;
+      }),
+    ].join('');
+
+    const activeSlotMeta = (filterSlot !== 'all' && filterSlot !== 'portraits')
+      ? slots.find((s) => s.id === filterSlot)
+      : null;
+    const activeIsNative = activeSlotMeta && (activeSlots[activeSlotMeta.id] === 'native' || (!activeSlots[activeSlotMeta.id] && activeSlotMeta.id === 'chrome-controls'));
+
+    const cardsHtml = renderWidgetStoreGridContent(c, slots, registryList);
+
+    const curSpinner = c.spinnerStyle || 'role-motif';
+    const curScale = Math.round(Number(c.typography?.hostFontScale) || 100);
+    const curFontKey = curScale <= 96 ? 'compact' : (curScale >= 118 ? 'large' : (curScale >= 107 ? 'comfort' : 'normal'));
+    const curQ = String(c.spriteQuality || readLocalSpriteQ() || '512');
+    const curDock = c.dock || readLocalDock();
+    const curDockSide = curDock.side === 'right' ? 'right' : 'left';
+    const curCatSize = Math.max(52, Math.min(140, Math.round(Number(curDock.catSize) || 100)));
+    const curBadgeScale = Math.max(85, Math.min(150, Math.round(Number(curDock.badgeScale) || 120)));
+
+    const staleBannerHtml = state.backendStale
+      ? `
+        <div class="gn-ws-card" style="margin-bottom:10px;border-color:rgba(251,191,36,0.58);background:linear-gradient(135deg,rgba(251,191,36,0.14),rgba(56,189,248,0.10));display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="font-size:12px;line-height:1.45;">
+            <strong>♻️ 检测到后台引擎已更新</strong>：当前后台 Sidecar 仍在运行旧版进程，点击右侧按钮 2 秒无感自动拉起新版，所有新控件与立绘立即生效。
+          </div>
+          <button type="button" class="gn-pill is-primary" data-ws-act="restart-sidecar" ${state.sidecarRestarting ? 'disabled' : ''}>${state.sidecarRestarting ? '正在热重启...' : '♻️ 立即热拉新版后台'}</button>
+        </div>
+      `
+      : '';
+
+    return `
+      ${staleBannerHtml}
+      <div class="gn-ws-card" style="margin-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-size:13.5px;font-weight:800;">🧩 控件商店 / Widget Store（跨主题自由混搭 · ${slots.length || 13} 大交互槽位）</div>
+            <div style="font-size:11.5px;opacity:0.74;margin-top:2px;">主题包管氛围与配色，控件商店按槽位独立装卸形态与交互；创作者可只写单个控件并分享 <code>GWIDGET1:</code> 口令。</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${anyPortraitOn ? `<button type="button" class="gn-pill" data-ws-act="portraits-all-native" title="将全部 6 个哈基米立绘控件槽位一键切为原生隐藏（保留首页轻入口）" ${pendingAttr}>🙈 停用全部立绘</button>` : ''}
+            ${anyPortraitOff ? `<button type="button" class="gn-pill is-primary" data-ws-act="portraits-all-default" title="一键恢复全部 6 个哈基米官方默认立绘控件" ${pendingAttr}>🐱 恢复全部立绘</button>` : ''}
+            <button type="button" class="gn-pill" data-ws-act="refresh-store" ${pendingAttr}>🔄 刷新目录</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap;">
+          <input type="search" class="gn-ws-input" data-ws-widget-search="1" value="${escWorkshopHtml(rawSearchQuery)}" placeholder="🔍 搜索控件名称、描述、作者、槽位或标签..." style="flex:1;min-width:200px;" autocomplete="off" />
+          <span data-ws-widget-search-clear="1" style="display:inline-flex;align-items:center;gap:4px;">${hasSearchQuery ? '<button type="button" class="gn-pill" data-ws-act="clear-widget-search" title="清空搜索关键词">✕ 清空</button>' : ''}</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center;">
+          ${slotPills}
+          ${activeSlotMeta ? `<button type="button" class="gn-pill ${activeIsNative ? 'is-primary' : ''}" data-ws-widget-activate="native" data-ws-widget-slot="${escWorkshopHtml(activeSlotMeta.id)}" style="margin-left:auto;" ${pendingAttr}>↺ ${escWorkshopHtml(activeSlotMeta.label)}还原原生</button>` : ''}
+        </div>
+      </div>
+
+      <div class="gn-ws-grid" data-ws-widget-grid="1" style="margin-bottom:10px;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));">
+        ${cardsHtml}
+      </div>
+
+      <div class="gn-ws-card" style="margin-bottom:10px;" data-ws-widget-controls="1">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <div style="font-size:12.5px;font-weight:800;">🎛️ 交互控件微调（从主窗口快切归位，0ms 实时生效）</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="gn-pill" data-ws-act="roll-model-style" ${pendingAttr}>🎲 推理形态抽卡</button>
+            <button type="button" class="gn-pill" data-ws-act="replay-startup">✨ 重播片头</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;">
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11.5px;font-weight:700;opacity:0.86;">⏳ 运行加载动效 & 推理常驻</div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              <button type="button" class="gn-pill ${curSpinner === 'role-motif' ? 'is-primary' : ''}" data-ws-spinner="role-motif" ${pendingAttr}>角色星徽</button>
+              <button type="button" class="gn-pill ${curSpinner === 'paw-bounce' ? 'is-primary' : ''}" data-ws-spinner="paw-bounce" ${pendingAttr}>弹跳肉垫</button>
+              <button type="button" class="gn-pill ${curSpinner === 'prism-dots' ? 'is-primary' : ''}" data-ws-spinner="prism-dots" ${pendingAttr}>炫彩四点</button>
+              <button type="button" class="gn-pill ${curSpinner === 'native' ? 'is-primary' : ''}" data-ws-spinner="native" ${pendingAttr}>原生灰点</button>
+            </div>
+            ${renderSwitchRow('📌 推理星穹常驻显示（悬浮在输入框左侧）', 'data-ws-bool="modelReasoningAlwaysOn"', Boolean(c.modelReasoningAlwaysOn))}
+            ${renderSwitchRow('🔊 彩蛋专属合成音效', 'data-ws-egg-sound="1"', c.easterEggs?.soundEnabled !== false)}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11.5px;font-weight:700;opacity:0.86;">🐱 小猫停靠与大小</div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              <button type="button" class="gn-pill ${curDockSide === 'left' ? 'is-primary' : ''}" data-ws-dock-side="left" ${pendingAttr}>⬅ 输入框左侧</button>
+              <button type="button" class="gn-pill ${curDockSide === 'right' ? 'is-primary' : ''}" data-ws-dock-side="right" ${pendingAttr}>输入框右侧 ➡</button>
+            </div>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;">
+              <span>小猫立绘 <strong data-ws-dock-val="catSize">${curCatSize}px</strong></span>
+              <input type="range" min="52" max="140" step="4" value="${curCatSize}" data-ws-dock-range="catSize" style="flex:1;max-width:160px;" />
+            </label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;">
+              <span>状态气泡 <strong data-ws-dock-val="badgeScale">${curBadgeScale}%</strong></span>
+              <input type="range" min="85" max="150" step="5" value="${curBadgeScale}" data-ws-dock-range="badgeScale" style="flex:1;max-width:160px;" />
+            </label>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11.5px;font-weight:700;opacity:0.86;">🔤 字体大小 · 立绘画质 · 互动彩蛋</div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              <button type="button" class="gn-pill ${curFontKey === 'compact' ? 'is-primary' : ''}" data-ws-font-preset="compact" ${pendingAttr}>紧凑 12</button>
+              <button type="button" class="gn-pill ${curFontKey === 'normal' ? 'is-primary' : ''}" data-ws-font-preset="normal" ${pendingAttr}>标准 14</button>
+              <button type="button" class="gn-pill ${curFontKey === 'comfort' ? 'is-primary' : ''}" data-ws-font-preset="comfort" ${pendingAttr}>护眼 16</button>
+              <button type="button" class="gn-pill ${curFontKey === 'large' ? 'is-primary' : ''}" data-ws-font-preset="large" ${pendingAttr}>大字 18</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              <button type="button" class="gn-pill ${curQ === '384' ? 'is-primary' : ''}" data-ws-sprite-q="384" ${pendingAttr}>轻量 384</button>
+              <button type="button" class="gn-pill ${curQ === '512' ? 'is-primary' : ''}" data-ws-sprite-q="512" ${pendingAttr}>超清 512</button>
+              <button type="button" class="gn-pill ${curQ === '1024' ? 'is-primary' : ''}" data-ws-sprite-q="1024" ${pendingAttr}>极致 1024</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              <button type="button" class="gn-pill" data-ws-egg="stardust-rain">🐾 爪印雨</button>
+              <button type="button" class="gn-pill" data-ws-egg="hive-poke-burst">💥 捅基米窝</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gn-ws-card">
+        <div style="font-size:12.5px;font-weight:800;margin-bottom:6px;">📥 安装社区单控件（支持 <code>GWIDGET1:</code> 口令 / GitHub Raw URL / JSON）</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input type="text" class="gn-ws-input" data-ws-widget-import="1" placeholder="粘贴 GWIDGET1:... 口令、https://raw.githubusercontent.com/...json 或单控件 JSON" style="flex:1;min-width:240px;" />
+          <button type="button" class="gn-pill is-primary" data-ws-act="import-widget-smart" ${pendingAttr}>✨ 安全消毒并立即装上</button>
+        </div>
+        ${state.widgetShareResult?.shareCode ? `
+          <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(139,92,246,0.12);font-size:11px;word-break:break-all;">
+            <div style="font-weight:700;margin-bottom:4px;">📋 最新生成的控件商店口令（已复制）：</div>
+            <code>${escWorkshopHtml(state.widgetShareResult.shareCode)}</code>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderStoreTabHtml(c) {
     const activePackId = c.activeThemePackId || 'official-gemineko';
     const gh = state.github || {};
@@ -691,6 +1494,7 @@ export function createThemeWorkshopController(deps) {
       ? `🚀 发现新版 v${escWorkshopHtml(gh.latestVersion)}（当前 v${escWorkshopHtml(gh.currentVersion)}）`
       : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.5'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
+    const pendingAttr = state.actionPending ? 'disabled' : '';
     const cardsHtml = state.registry.map((t) => {
       const isActive = activePackId === t.id;
       const authorName = escWorkshopHtml(t.author?.name || 'Community');
@@ -700,10 +1504,11 @@ export function createThemeWorkshopController(deps) {
       const actBtn = isActive
         ? '<button type="button" class="gn-pill is-primary" disabled>✓ 当前使用中</button>'
         : (t.installed || t.official
-            ? `<button type="button" class="gn-pill is-primary" data-ws-activate="${escWorkshopHtml(t.id)}">应用主题</button>`
-            : `<button type="button" class="gn-pill is-primary" data-ws-install-id="${escWorkshopHtml(t.id)}">安装启用</button>`);
+            ? `<button type="button" class="gn-pill is-primary" data-ws-activate="${escWorkshopHtml(t.id)}" ${pendingAttr}>应用主题</button>`
+            : `<button type="button" class="gn-pill is-primary" data-ws-install-id="${escWorkshopHtml(t.id)}" ${pendingAttr}>安装启用</button>`);
+      const confirmUninst = state.confirmKey === `uninstall-pack:${t.id}`;
       const uninstBtn = (!t.official && t.installed)
-        ? `<button type="button" class="gn-pill" data-ws-uninstall="${escWorkshopHtml(t.id)}">卸载</button>`
+        ? `<button type="button" class="gn-pill" data-ws-uninstall="${escWorkshopHtml(t.id)}" style="${confirmUninst ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${pendingAttr}>${confirmUninst ? '⚠️ 确认卸载？' : '卸载'}</button>`
         : '';
 
       return `
@@ -886,6 +1691,31 @@ export function createThemeWorkshopController(deps) {
               <option value="native" ${c.navigatorStyle === 'native' ? 'selected' : ''}>原版原生</option>
             </select>
           </div>
+          <div class="gn-ws-row">
+            <span>推理新形态</span>
+            <div style="display:flex;align-items:center;gap:6px;flex:1;justify-content:flex-end;">
+              <select data-ws-field="modelReasoningStyle" style="flex:1;min-width:0;">
+                <option value="constellation" ${(c.modelReasoningStyle || 'constellation') === 'constellation' ? 'selected' : ''}>✧ 北斗星穹（7星纯单链×3暗星逐亮×天枢升华）</option>
+                <option value="astrolabe-arc" ${c.modelReasoningStyle === 'astrolabe-arc' ? 'selected' : ''}>✦ 星穹星盘弧（无背板全息星弧×激光连线）</option>
+                <option value="gravity-core" ${c.modelReasoningStyle === 'gravity-core' ? 'selected' : ''}>◎ 引力共振环（无背板同心星轨引力场）</option>
+                <option value="crystal-array" ${c.modelReasoningStyle === 'crystal-array' ? 'selected' : ''}>❖ 算力晶簇阵（悬浮多钻×光桥滑扫）</option>
+                <option value="native" ${c.modelReasoningStyle === 'native' ? 'selected' : ''}>↺ 原版原生（关闭美化）</option>
+              </select>
+              <button type="button" class="gn-pill" data-ws-act="roll-model-style" title="4 连抽卡切换全息推理新形态">🎲 抽卡</button>
+            </div>
+          </div>
+          <div class="gn-ws-switches" style="margin-top:4px;margin-bottom:6px;">
+            ${renderSwitchRow('推理星穹常驻显示（悬浮在输入框左侧）', 'data-ws-bool="modelReasoningAlwaysOn"', Boolean(c.modelReasoningAlwaysOn))}
+          </div>
+          <div class="gn-ws-row">
+            <span>浅色晶面</span>
+            <select data-ws-field="lightCrystalStyle" title="浅色模式下的光学液态晶面质感（深色与自定义壁纸自动避让）">
+              <option value="liquid" ${(c.lightCrystalStyle || 'liquid') === 'liquid' ? 'selected' : ''}>◈ 液态棱镜（默认 · 折射色散×悬浮晶舱）</option>
+              <option value="prism" ${c.lightCrystalStyle === 'prism' ? 'selected' : ''}>◇ 厚晶棱脊（整切玻璃×立体折射脊）</option>
+              <option value="depth" ${c.lightCrystalStyle === 'depth' ? 'selected' : ''}>❖ 极光晶柱（冷玉极光侧栏×交互涟漪）</option>
+              <option value="off" ${c.lightCrystalStyle === 'off' ? 'selected' : ''}>↺ 原版留白（关闭浅色光学晶面）</option>
+            </select>
+          </div>
           <div class="gn-font-box">
             <div class="gn-font-box-head">🔤 字体大小与阅读舒适度</div>
             <div class="gn-font-presets">
@@ -967,7 +1797,6 @@ export function createThemeWorkshopController(deps) {
         <div class="gn-ws-card">
           <div class="gn-ws-card-title">3. 工作台增强与自定义壁纸</div>
           <div class="gn-ws-switches">
-            ${renderSwitchRow('悬浮猫爪大纲', 'data-ws-wb="pawOutline"', Boolean(c.workbench?.pawOutline))}
             ${renderSwitchRow('代码块吸顶折叠', 'data-ws-wb="codeBlockFold"', Boolean(c.workbench?.codeBlockFold))}
             ${renderSwitchRow('毛玻璃右键菜单', 'data-ws-wb="contextMenu"', Boolean(c.workbench?.contextMenu))}
             ${renderSwitchRow('滚底平滑动效', 'data-ws-wb="smoothScroll"', Boolean(c.workbench?.smoothScroll))}
@@ -1044,7 +1873,10 @@ export function createThemeWorkshopController(deps) {
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
           <span>🎙️ 8. 5 角色语音与防打扰提醒</span>
-          <button type="button" class="gn-pill" data-ws-act="download-voice-pack">${vst?.installed ? '↻ 校验/重下语音包' : '⬇ 下载 4 角色语音包'}</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="gn-pill" data-ws-act="open-voice-widgets" title="在「🧩 控件商店」中切换语音包模式或导入社区语音控件">🧩 前往控件商店 ↗</button>
+            <button type="button" class="gn-pill" data-ws-act="download-voice-pack">${vst?.installed ? '↻ 校验/重下语音包' : '⬇ 下载 4 角色语音包'}</button>
+          </div>
         </div>
         <div class="gn-ws-sub">${packBadge}</div>
         <div class="gn-ws-switches">
@@ -1279,7 +2111,7 @@ export function createThemeWorkshopController(deps) {
           <span>🥚 7. 哈基米彩蛋图鉴（已发现 ${found} / ${total}）</span>
           <div style="display:flex;gap:6px;align-items:center;">
             ${allDone ? `<button type="button" class="gn-pill is-primary" data-ws-act="supreme-parade">👑 召唤至尊圆头耄耋阅兵</button>` : '<span class="gn-ws-sub">集齐 12 枚解锁终极隐藏彩蛋</span>'}
-            <button type="button" class="gn-pill" data-ws-act="reset-eggs" title="清空收集记录">↺ 重置图鉴</button>
+            <button type="button" class="gn-pill" data-ws-act="reset-eggs" title="清空收集记录" style="${state.confirmKey === 'reset-eggs' ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${state.actionPending ? 'disabled' : ''}>${state.confirmKey === 'reset-eggs' ? '⚠️ 确认重置？' : '↺ 重置图鉴'}</button>
           </div>
         </div>
         <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="width:${pct}%"></div></div>
@@ -1305,6 +2137,13 @@ export function createThemeWorkshopController(deps) {
     const qqNumber = escWorkshopHtml(state.brand?.sponsor?.qq || '1262190593');
     const contactEmail = escWorkshopHtml(state.brand?.sponsor?.email || '1262190593@qq.com');
 
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const preserveSearchFocus = Boolean(activeEl && root.contains(activeEl) && activeEl.getAttribute?.('data-ws-widget-search') === '1');
+    const prevSelStart = preserveSearchFocus ? activeEl.selectionStart : null;
+    const prevSelEnd = preserveSearchFocus ? activeEl.selectionEnd : null;
+
+    const pendingAttr = state.actionPending ? 'disabled' : '';
+    const confirmReset = state.confirmKey === 'reset';
     const achDoneCount = Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked.length : (state.achievementsData?.unlocked?.length || 0);
     root.innerHTML = `
       <div class="gn-ws-head">
@@ -1315,17 +2154,19 @@ export function createThemeWorkshopController(deps) {
         <div class="gn-ws-actions">
           <div class="gn-ws-tabs">
             <button type="button" class="gn-tab-btn ${state.tab === 'store' ? 'is-active' : ''}" data-ws-tab="store">🏪 主题商店</button>
+            <button type="button" class="gn-tab-btn ${state.tab === 'widgets' ? 'is-active' : ''}" data-ws-tab="widgets">🧩 控件商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'workshop' ? 'is-active' : ''}" data-ws-tab="workshop">🎨 精细工坊</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'achievements' ? 'is-active' : ''}" data-ws-tab="achievements">🏆 成就 (${achDoneCount}/17)</button>
           </div>
-          <button type="button" class="gn-pill" data-ws-act="toggle-enabled">${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
-          <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus">🧘 专注</button>
-          <button type="button" class="gn-pill" data-ws-act="reset" title="恢复默认配置">↺</button>
+          <button type="button" class="gn-pill" data-ws-act="toggle-enabled" ${pendingAttr}>${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
+          <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus" ${pendingAttr}>🧘 专注</button>
+          <button type="button" class="gn-pill ${c.privacyHideWorkspaces ? 'is-primary' : ''}" data-ws-act="toggle-privacy-ws" title="一键隐藏侧边栏所有工作区与对话列表，方便脱敏录屏（快捷键 Alt+Shift+H）" ${pendingAttr}>🙈 隐工作区</button>
+          <button type="button" class="gn-pill" data-ws-act="reset" title="${confirmReset ? '再次点击确认恢复默认配置' : '恢复默认配置'}" style="${confirmReset ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${pendingAttr}>${confirmReset ? '⚠️ 确认重置？' : '↺'}</button>
           <button type="button" class="gn-pill" data-ws-act="close" title="收起面板返回蜂巢实况">${isEmbedWorkshop ? '✕' : '✕ 返回蜂巢'}</button>
         </div>
       </div>
 
-      <div class="gn-ws-status ${state.warning ? 'is-warn' : ''}">${escWorkshopHtml(state.warning || '调整或启用主题后实时无损作用于主窗口与基米窝侧栏')}</div>
+      <div class="gn-ws-status ${state.toastIsWarn ? 'is-warn' : ''}">${escWorkshopHtml(state.toast || '调整或启用主题后实时无损作用于主窗口与基米窝侧栏')}</div>
       ${state.alchemy ? `
         <div class="gn-alchemy-bar">
           <span>⚗️ 哈基米炼丹炉限时盲盒试妆：<strong>${escWorkshopHtml(state.alchemy.label)}</strong>（6 秒未保留将自动还原）</span>
@@ -1336,7 +2177,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       ` : ''}
 
-      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'achievements' ? renderAchievementsTabHtml(c) : renderWorkshopTabHtml(c))}
+      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'widgets' ? renderWidgetsTabHtml(c) : (state.tab === 'achievements' ? renderAchievementsTabHtml(c) : renderWorkshopTabHtml(c)))}
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
@@ -1348,12 +2189,49 @@ export function createThemeWorkshopController(deps) {
       </div>
     `;
 
+    if (preserveSearchFocus) {
+      const nextSearchInp = root.querySelector('[data-ws-widget-search="1"]');
+      if (nextSearchInp) {
+        try {
+          nextSearchInp.focus({ preventScroll: true });
+          if (typeof prevSelStart === 'number' && typeof prevSelEnd === 'number') {
+            nextSearchInp.setSelectionRange(prevSelStart, prevSelEnd);
+          }
+        } catch {}
+      }
+    }
+
     root.onclick = (e) => {
       const tabBtn = e.target.closest('[data-ws-tab]');
       if (tabBtn) {
         state.tab = tabBtn.getAttribute('data-ws-tab') || 'store';
         render();
         deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
+        return;
+      }
+      const widgetFilterBtn = e.target.closest('[data-ws-widget-filter]');
+      if (widgetFilterBtn) {
+        state.widgetFilterSlot = widgetFilterBtn.getAttribute('data-ws-widget-filter') || 'all';
+        render();
+        return;
+      }
+      const widgetActivateBtn = e.target.closest('[data-ws-widget-activate]');
+      if (widgetActivateBtn) {
+        const packId = widgetActivateBtn.getAttribute('data-ws-widget-activate');
+        const slot = widgetActivateBtn.getAttribute('data-ws-widget-slot');
+        if (slot && packId) void activateWidgetPack(slot, packId);
+        return;
+      }
+      const widgetShareBtn = e.target.closest('[data-ws-widget-share]');
+      if (widgetShareBtn) {
+        const packId = widgetShareBtn.getAttribute('data-ws-widget-share');
+        if (packId) void shareWidgetPackCode(packId);
+        return;
+      }
+      const widgetUninstallBtn = e.target.closest('[data-ws-widget-uninstall]');
+      if (widgetUninstallBtn) {
+        const packId = widgetUninstallBtn.getAttribute('data-ws-widget-uninstall');
+        if (packId) void uninstallWidgetPack(packId);
         return;
       }
       const extBtn = e.target.closest('[data-ws-ext]');
@@ -1371,8 +2249,10 @@ export function createThemeWorkshopController(deps) {
           showWorkshopToast('正在连接 GitHub 刷新主题目录与最新版本号...');
           void loadConfig(true);
         }
+        else if (act === 'restart-sidecar') void triggerSidecarRestart('manual-banner');
         else if (act === 'toggle-enabled') void savePatch({ enabled: !c.enabled });
         else if (act === 'toggle-focus') void savePatch({ focusMode: !c.focusMode });
+        else if (act === 'toggle-privacy-ws') void savePatch({ privacyHideWorkspaces: !c.privacyHideWorkspaces });
         else if (act === 'pick-wp') void pickLocalWallpaper();
         else if (act === 'pick-wm') void pickLocalWatermark();
         else if (act === 'launch-mcp-studio') void launchMcpStudioChat();
@@ -1381,6 +2261,44 @@ export function createThemeWorkshopController(deps) {
         else if (act === 'import-smart') {
           const inp = root.querySelector('[data-ws-import-smart="1"]');
           void installFromSmartInput(inp?.value || '');
+        }
+        else if (act === 'import-widget-smart') {
+          const inp = root.querySelector('[data-ws-widget-import="1"]');
+          void installWidgetFromSmartInput(inp?.value || '');
+        }
+        else if (act === 'clear-widget-search') {
+          state.widgetSearchQuery = '';
+          const inp = root.querySelector('[data-ws-widget-search="1"]');
+          if (inp) {
+            inp.value = '';
+            refreshWidgetStoreSearchDom();
+            try { inp.focus({ preventScroll: true }); } catch {}
+          } else {
+            render();
+          }
+        }
+        else if (act === 'clear-widget-search-all') {
+          state.widgetSearchQuery = '';
+          state.widgetFilterSlot = 'all';
+          render();
+        }
+        else if (act === 'portraits-all-native') {
+          const nextSlots = { ...(c.widgetSlots || {}) };
+          for (const k of Object.keys(PORTRAIT_WIDGET_DEFAULTS)) nextSlots[k] = 'native';
+          void savePatch({ widgetSlots: nextSlots });
+          showWorkshopToast('🙈 已停用全部 6 处哈基米立绘控件（首页保留极简快切入口）');
+        }
+        else if (act === 'portraits-all-default') {
+          const nextSlots = { ...(c.widgetSlots || {}) };
+          for (const [k, defId] of Object.entries(PORTRAIT_WIDGET_DEFAULTS)) nextSlots[k] = defId;
+          void savePatch({ widgetSlots: nextSlots });
+          showWorkshopToast('🐱 已恢复全部 6 处官方哈基米立绘控件');
+        }
+        else if (act === 'open-voice-widgets') {
+          state.tab = 'widgets';
+          state.widgetFilterSlot = 'voice-pack';
+          render();
+          deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
         }
         else if (act === 'import-url') {
           const inp = root.querySelector('[data-ws-import-url="1"]');
@@ -1552,10 +2470,23 @@ export function createThemeWorkshopController(deps) {
         }
         else if (act === 'play-chorus') {
           try {
-            const a = new Audio('/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9');
+            const a = new Audio(deps.assetUrl ? deps.assetUrl('/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9') : '/gemineko-audio/voices/neon/ach-all-chorus.mp3?v=0.9');
             a.volume = Math.max(0, Math.min(1, Number(c.voice?.volume ?? 0.85)));
             a.play().catch(() => {});
           } catch {}
+        }
+        else if (act === 'roll-model-style') {
+          const cur = c.modelReasoningStyle || 'constellation';
+          const pool = [
+            { id: 'constellation', label: '✧ 北斗星穹' },
+            { id: 'astrolabe-arc', label: '✦ 星穹星盘弧' },
+            { id: 'gravity-core', label: '◎ 引力共振环' },
+            { id: 'crystal-array', label: '❖ 算力晶簇阵' },
+          ].filter((item) => item.id !== cur);
+          const pick = pool[Math.floor(Math.random() * pool.length)] || { id: 'constellation', label: '✧ 织星猫座' };
+          void savePatch({ modelReasoningStyle: pick.id }).then(() => {
+            showWorkshopToast(`🎲 推理新形态抽卡：已切换「${pick.label}」`);
+          });
         }
         return;
       }
@@ -1601,7 +2532,7 @@ export function createThemeWorkshopController(deps) {
         const lineId = playSecretBtn.getAttribute('data-ws-play-secret') || 'secret-line-1';
         const role = c.voice?.lastRole || 'neon';
         try {
-          const a = new Audio(`/gemineko-audio/voices/${encodeURIComponent(role)}/${encodeURIComponent(lineId)}.mp3?v=0.9`);
+          const a = new Audio(deps.assetUrl ? deps.assetUrl(`/gemineko-audio/voices/${encodeURIComponent(role)}/${encodeURIComponent(lineId)}.mp3?v=0.9`) : `/gemineko-audio/voices/${encodeURIComponent(role)}/${encodeURIComponent(lineId)}.mp3?v=0.9`);
           a.volume = Math.max(0, Math.min(1, Number(c.voice?.volume ?? 0.85)));
           a.play().catch(() => {});
         } catch {}
@@ -1620,6 +2551,12 @@ export function createThemeWorkshopController(deps) {
       const uninstBtn = e.target.closest('[data-ws-uninstall]');
       if (uninstBtn) {
         void uninstallPack(uninstBtn.getAttribute('data-ws-uninstall'));
+        return;
+      }
+      const spinnerBtn = e.target.closest('[data-ws-spinner]');
+      if (spinnerBtn) {
+        const sp = spinnerBtn.getAttribute('data-ws-spinner') || 'role-motif';
+        void savePatch({ enabled: true, spinnerStyle: sp });
         return;
       }
       const presetBtn = e.target.closest('[data-ws-preset]');
@@ -1667,6 +2604,15 @@ export function createThemeWorkshopController(deps) {
 
     root.oninput = (e) => {
       const target = e.target;
+      if (target?.getAttribute?.('data-ws-widget-search') === '1') {
+        state.widgetSearchQuery = String(target.value || '');
+        if (widgetSearchDebounceTimer) clearTimeout(widgetSearchDebounceTimer);
+        widgetSearchDebounceTimer = setTimeout(() => {
+          widgetSearchDebounceTimer = null;
+          refreshWidgetStoreSearchDom();
+        }, 120);
+        return;
+      }
       if (target.getAttribute('data-ws-voice-vol') === '1') {
         const valEl = root.querySelector('[data-ws-voice-vol-val="1"]');
         if (valEl) valEl.textContent = `${target.value}%`;
@@ -1892,7 +2838,11 @@ export function createThemeWorkshopController(deps) {
     window.addEventListener('message', (ev) => {
       const msg = ev?.data;
       if (msg && msg.type === 'gemineko:open-workshop') {
-        setTab(msg.tab || 'store');
+        if (msg.tab === 'hive') {
+          setOpen(false);
+        } else {
+          setTab(msg.tab || 'store');
+        }
       }
     });
     if (isEmbedWorkshop) {
@@ -1915,7 +2865,9 @@ export function createThemeWorkshopController(deps) {
           if (ev.type === 'hive-poke-burst' && ev.source === 'host') {
             deps.sidecarBanner('💥 主对话区捅了基米窝！5 位哈基米全员集结欢呼喵~');
           } else if (ev.type === 'open-workshop' && ev.source === 'host') {
-            if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
+            if (ev.tab === 'hive') {
+              setOpen(false);
+            } else if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
               setTab(ev.tab);
             } else {
               setOpen(true);
@@ -1927,7 +2879,9 @@ export function createThemeWorkshopController(deps) {
           (!ev.ts || (Date.now() - Number(ev.ts)) <= 10000)
         ) {
           // 首次挂载 iframe 时，自动消费主窗口 10 秒内发出的跳转指令，防止新开侧栏被忽略
-          if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
+          if (ev.tab === 'hive') {
+            setOpen(false);
+          } else if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
             setTab(ev.tab);
           } else {
             setOpen(true);

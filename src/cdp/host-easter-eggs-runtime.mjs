@@ -22,7 +22,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
   return `
   function initHostEasterEggs(ctx) {
     const STYLE_ID = 'gemineko-host-eggs-style-v1';
-    const STYLE_VERSION = '0.8.4-liquid-cadence';
+    const STYLE_VERSION = '0.8.5-nav-liquid-cat';
     const TOAST_ID = 'gemineko-egg-unlock-toast';
     const OVERLAY_CLASS = 'gk-egg-temp-fx';
     const CATALOG = ${catalogJson};
@@ -48,7 +48,6 @@ export function buildHostEasterEggsRuntimeSnippet() {
     let crystalLastTapAt = 0;
     let crystalRescuing = false;
     const inlineClickState = new WeakMap();
-    const outlineFlipHistory = [];
     let spinoTimer = null;
     let maodieTimer = null;
     let activeCrystalBubbleCleanup = null;
@@ -101,6 +100,12 @@ export function buildHostEasterEggsRuntimeSnippet() {
     }
 
     function isSoundOn() {
+      const vpPack = cfg?.activeWidgetPacks?.['voice-pack'];
+      const vpId = String(vpPack?.id || cfg?.widgetSlots?.['voice-pack'] || '').trim().toLowerCase();
+      const vpRenderer = vpId === 'native' ? 'native' : String(vpPack?.renderer || '').trim().toLowerCase();
+      if (vpId === 'native' || vpId === 'official-vp-subtitle-only' || vpRenderer === 'native' || vpRenderer === 'subtitle-only') {
+        return false;
+      }
       return isAllowed() && cfg.easterEggs?.soundEnabled !== false;
     }
 
@@ -463,8 +468,9 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   0% { opacity: 0; transform: translateY(28px) scale(0.65); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
-/* 5. 液体猫：悬浮猫爪大纲 */
-#gemineko-paw-outline-fab.gk-egg-liquid-stretch {
+/* 5. 液体猫：左侧对话轮次导航栏 */
+[data-testid="conversation-navigator"] ol.gk-egg-liquid-stretch,
+.gk-egg-liquid-stretch {
   animation: gkLiquidCat 1.05s cubic-bezier(.28,1.5,.42,1) !important;
 }
 @keyframes gkLiquidCat {
@@ -875,6 +881,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     // ========================================================
 
     function runDockSpinosaurus(anchor) {
+      window.__geminekoVoice?.stopHeadpat?.();
       ensureStyle();
       const dock = document.getElementById(ctx.dockId);
       const catEl = dock && !dock.classList.contains('is-hidden') ? (dock.querySelector('.gk-dock-cat') || dock) : null;
@@ -1334,28 +1341,31 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
     function runOutlineLiquidCat() {
       ensureStyle();
-      const fab = document.getElementById('gemineko-paw-outline-fab');
-      const rawFr = fab && fab.isConnected ? fab.getBoundingClientRect() : null;
-      const hasFab = Boolean(rawFr && rawFr.width > 8 && rawFr.height > 8);
-      const fr = hasFab ? rawFr : { left: window.innerWidth - 52, top: window.innerHeight * 0.48, width: 38 };
-      if (fab) {
-        fab.classList.remove('gk-egg-liquid-stretch');
-        void fab.offsetWidth;
-        fab.classList.add('gk-egg-liquid-stretch');
-        setManagedTimeout(() => fab.classList.remove('gk-egg-liquid-stretch'), 1100);
+      const navTarget = document.querySelector('[data-testid="conversation-navigator"] ol')
+        || document.querySelector('[data-testid="conversation-navigator"]');
+      const rawFr = navTarget && navTarget.isConnected ? navTarget.getBoundingClientRect() : null;
+      const hasNav = Boolean(rawFr && rawFr.width > 4 && rawFr.height > 8);
+      const fr = hasNav ? rawFr : { left: 48, right: 80, top: window.innerHeight * 0.48, width: 32, height: 64 };
+      if (navTarget) {
+        navTarget.classList.remove('gk-egg-liquid-stretch');
+        void navTarget.offsetWidth;
+        navTarget.classList.add('gk-egg-liquid-stretch');
+        setManagedTimeout(() => navTarget.classList.remove('gk-egg-liquid-stretch'), 1100);
       }
+      const baseLeft = hasNav ? (fr.right + 10) : (window.innerWidth - 70);
+      const baseTop = fr.top + (fr.height || 0) * 0.5;
       for (let i = 0; i < 6; i++) {
         setManagedTimeout(() => {
           const paw = document.createElement('div');
           paw.className = 'gk-egg-paw-step ' + OVERLAY_CLASS;
           paw.textContent = '🐾';
-          paw.style.left = Math.round(fr.left - 18 - i * 8) + 'px';
-          paw.style.top = Math.round(fr.top + (i - 2.5) * 24) + 'px';
+          paw.style.left = Math.round(baseLeft + i * 8) + 'px';
+          paw.style.top = Math.round(baseTop + (i - 2.5) * 24) + 'px';
           document.body?.appendChild(paw);
           setManagedTimeout(() => { if (paw.isConnected) paw.remove(); }, 1550);
         }, i * 70);
       }
-      spawnFloatingMsg(hasFab ? fr.left : null, hasFab ? fr.top : null, '别拽啦！哈基米已经流成一滩液体猫了喵💧', 'neon', hasFab ? fab : null);
+      spawnFloatingMsg(hasNav ? fr.right + 16 : null, hasNav ? baseTop : null, '别拽啦！哈基米已经流成一滩液体猫了喵💧', 'neon', hasNav ? navTarget : null);
       playRoleEggVoice('outline-liquid-cat', 'egg-liquid-cat.mp3', { volume: 0.88, fallbackSfx: 'boing' });
       unlockEgg('outline-liquid-cat');
     }
@@ -1658,8 +1668,8 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         runStageMamboChoir();
         return;
       }
-      // 5. 悬浮猫爪大纲双击 → 液体猫回弹
-      if (t.closest('#gemineko-paw-outline-fab')) {
+      // 5. 左侧对话轮次导航栏双击 → 液体猫回弹
+      if (t.closest('[data-testid="conversation-navigator"]')) {
         e.stopPropagation();
         runOutlineLiquidCat();
         return;
@@ -1712,29 +1722,6 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       }
     }
 
-    function onOutlineDragY(y) {
-      if (!isAllowed()) return;
-      const now = Date.now();
-      outlineFlipHistory.push({ y, ts: now });
-      while (outlineFlipHistory.length > 0 && now - outlineFlipHistory[0].ts > 1200) {
-        outlineFlipHistory.shift();
-      }
-      if (outlineFlipHistory.length < 5) return;
-      let flips = 0;
-      let lastDir = 0;
-      for (let i = 1; i < outlineFlipHistory.length; i++) {
-        const dy = outlineFlipHistory[i].y - outlineFlipHistory[i - 1].y;
-        if (Math.abs(dy) < 12) continue;
-        const dir = dy > 0 ? 1 : -1;
-        if (lastDir && dir !== lastDir) flips += 1;
-        lastDir = dir;
-      }
-      if (flips >= 3) {
-        outlineFlipHistory.length = 0;
-        runOutlineLiquidCat();
-      }
-    }
-
     function onInlineMemeClick(card, x, y) {
       if (!isAllowed()) return;
       runChubbyPopOnTarget(card, x, y);
@@ -1783,7 +1770,6 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       triggerSupremeParade,
       onHomeEmblemTap,
       onHomeStageActorClick,
-      onOutlineDragY,
       onInlineMemeClick,
       isAllowed,
       playSound: playEggSfx,

@@ -13,9 +13,9 @@ function readPackageVersion() {
   try {
     const raw = JSON.parse(readFileSync(PKG_PATH, 'utf8'));
     const ver = String(raw?.version || '').trim();
-    return ver || '0.9.5';
+    return ver || '1.0.0';
   } catch {
-    return '0.9.5';
+    return '1.0.0';
   }
 }
 
@@ -33,6 +33,7 @@ export const BRAND_META = Object.freeze({
   repoUrl: 'https://github.com/AEmbers/gemineko-hive',
   releasesUrl: 'https://github.com/AEmbers/gemineko-hive/releases',
   registryRawUrl: 'https://raw.githubusercontent.com/AEmbers/gemineko-hive/main/themes/registry.json',
+  widgetRegistryRawUrl: 'https://raw.githubusercontent.com/AEmbers/gemineko-hive/main/widgets/registry.json',
   submitThemeUrl: 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml&labels=theme-submission',
   authoringDocUrl: 'https://github.com/AEmbers/gemineko-hive/blob/main/docs/THEME_AUTHORING.md',
   license: Object.freeze({

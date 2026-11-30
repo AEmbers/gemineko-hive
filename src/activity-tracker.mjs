@@ -6,6 +6,11 @@
 import { existsSync, openSync, readSync, closeSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  parseQuotaResetDurationMs,
+  resolveModelContextLimit,
+  resolveModelQuotaGroup,
+} from './theme/quota-context-monitor.mjs';
 
 const __trackerDir = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SPRITES_DIR = resolve(__trackerDir, '..', 'assets', 'sprites');
@@ -36,6 +41,28 @@ export const DEFAULT_ACTIVE_WINDOW_MS = 45_000;
 
 /** 默认每次读取 transcript.jsonl 尾部的最大字节数（64 KB） */
 const TAIL_BYTES = 65_536;
+
+/** brain/ 目录扫描列表短 TTL 缓存（毫秒） */
+const BRAIN_DIR_CACHE_TTL_MS = 2_000;
+const MAX_BRAIN_DIR_CACHE = 64;
+const MAX_TRANSCRIPT_CACHE = 128;
+
+/** @type {Map<string, { scannedAt: number, dirMtimeMs: number, candidates: Array<{ convDir: string, logPath: string, mtimeMs: number }> }>} */
+const brainDirCache = new Map();
+
+/** @type {Map<string, { mtimeMs: number, size: number, parsed: object }>} */
+const transcriptParseCache = new Map();
+
+function trimMapCache(map, maxSize) {
+  if (map.size <= maxSize) return;
+  const excess = map.size - maxSize;
+  let removed = 0;
+  for (const key of map.keys()) {
+    map.delete(key);
+    removed += 1;
+    if (removed >= excess) break;
+  }
+}
 
 /** 工具动作中文标签映射 */
 export const ACTION_LABELS = {
@@ -155,12 +182,17 @@ export function classifyToolAction(toolName = '', hasThinking = false, isActive 
  * @param {number} maxBytes
  * @returns {string}
  */
-function readTailUtf8(filePath, maxBytes = TAIL_BYTES) {
+function readTailUtf8(filePath, maxBytes = TAIL_BYTES, knownSize = null) {
   let fd;
   try {
-    const st = statSync(filePath);
-    if (!st.isFile() || st.size === 0) return '';
-    const size = st.size;
+    let size = knownSize;
+    if (typeof size !== 'number' || size < 0) {
+      const st = statSync(filePath);
+      if (!st.isFile() || st.size === 0) return '';
+      size = st.size;
+    } else if (size === 0) {
+      return '';
+    }
     const readLen = Math.min(size, maxBytes);
     const start = Math.max(0, size - readLen);
     const buf = Buffer.allocUnsafe(readLen);
@@ -254,32 +286,86 @@ function inferPhase(recentResponses, isActive) {
 }
 
 /**
- * 解析单个会话目录下的 `.system_generated/logs/transcript.jsonl` 实时活动状态。
- * @param {string} convDir
- * @param {number} [nowMs]
- * @param {number} [activeWindowMs]
- * @returns {object|null}
+ * 从单条 transcript 记录中识别真实的对话模型 API 限流/配额耗尽信号。
+ * 严格排除普通工具/生图/MCP/钩子报错（`type === 'GENERIC'`），杜绝把非对话配额报错误判成模型额度告急。
+ * @param {any} row
+ * @returns {{ state: 'low'|'reset'|'none', resetAfterMs: number }}
  */
-export function readConversationLiveActivity(
-  convDir,
-  nowMs = Date.now(),
-  activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS
-) {
-  if (!convDir) return null;
-  const logPath = join(convDir, '.system_generated', 'logs', 'transcript.jsonl');
-  if (!existsSync(logPath)) return null;
-
-  let mtimeMs = 0;
-  let fileSize = 0;
-  try {
-    const st = statSync(logPath);
-    mtimeMs = st.mtimeMs;
-    fileSize = st.size;
-  } catch {
-    return null;
+export function detectTranscriptQuotaSignal(row) {
+  if (!row || typeof row !== 'object') return { state: 'none', resetAfterMs: 0 };
+  const rowType = String(row.type || '').toUpperCase();
+  const hasExplicitQuotaField = Boolean(row.quota || row.rateLimit);
+  const isModelErrorRow = rowType === 'ERROR_MESSAGE' || rowType === 'API_ERROR' || rowType === 'QUOTA_ERROR' || (!rowType && Boolean(row.error));
+  if (!hasExplicitQuotaField && !isModelErrorRow) {
+    return { state: 'none', resetAfterMs: 0 };
   }
 
-  const tailText = readTailUtf8(logPath, TAIL_BYTES);
+  const errRawStr = [
+    typeof row.error === 'string' ? row.error : (row.error ? JSON.stringify(row.error) : ''),
+    typeof row.quota === 'string' ? row.quota : (row.quota ? JSON.stringify(row.quota) : ''),
+    typeof row.rateLimit === 'string' ? row.rateLimit : (row.rateLimit ? JSON.stringify(row.rateLimit) : ''),
+    typeof row.content === 'string' && isModelErrorRow ? row.content : '',
+  ].filter(Boolean).join(' ');
+
+  if (!errRawStr) return { state: 'none', resetAfterMs: 0 };
+
+  // 排除明确属于外部工具/图片生成/预检查钩子的干扰报错
+  if (/image\s+generation\s+quota|pre-tool\s+hook|agy-dart\s+protection|exceeding\s+the\s+\d+\s*kb\s+context\s+limit/i.test(errRawStr)) {
+    return { state: 'none', resetAfterMs: 0 };
+  }
+
+  if (/quota[_\s-]?reset|quota[_\s-]?restored/i.test(errRawStr)) {
+    return { state: 'reset', resetAfterMs: 0 };
+  }
+
+  const isRealQuotaHit =
+    /resource[_\s-]?exhausted|exhausted\s+your\s+capacity|model\s+quota|quota\s*(?:exceeded|limit|exhausted|depleted)|(?:http|code|status)\s*[:=]?\s*429\b|\b429\b.*(?:quota|rate|limit|exhausted|capacity)|rate[_\s-]?limit.*(?:exceeded|reached|429|model|quota)|(?:weekly|5[\s-]?hour)\s+limit\s+(?:reached|exceeded)/i.test(errRawStr) ||
+    (hasExplicitQuotaField && /quota|rate[_\s-]?limit|exhausted|low|429/i.test(errRawStr));
+
+  if (isRealQuotaHit) {
+    return {
+      state: 'low',
+      resetAfterMs: parseQuotaResetDurationMs(errRawStr),
+    };
+  }
+  return { state: 'none', resetAfterMs: 0 };
+}
+
+/**
+ * 判定单条 transcript 记录是否包含工具执行失败/错误信号。
+ * @param {any} row
+ */
+function detectRowError(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.isError === true || row.is_error === true || row.status === 'ERROR') return true;
+  const errObj = row.error || row.toolResponse?.error || row.tool_response?.error || row.runCommand?.error;
+  if (errObj) return true;
+  const out = String(
+    row.runCommand?.commandOutput ||
+    row.runCommand?.output ||
+    row.toolResponse?.output ||
+    row.toolResponse?.content ||
+    ''
+  );
+  if (/Command exited with code [1-9]\d*/i.test(out)) return true;
+  if (/Encountered error in tool execution/i.test(out)) return true;
+  return false;
+}
+
+/**
+ * 解析 transcript.jsonl 尾部并缓存与时间无关的结构化摘要（按 filePath + mtimeMs + size 命中）。
+ * @param {string} logPath
+ * @param {number} mtimeMs
+ * @param {number} size
+ * @returns {object|null}
+ */
+function getParsedTranscriptCached(logPath, mtimeMs, size) {
+  const cached = transcriptParseCache.get(logPath);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+    return cached.parsed;
+  }
+
+  const tailText = readTailUtf8(logPath, TAIL_BYTES, size);
   if (!tailText) return null;
 
   const lines = tailText.split(/\r?\n/).filter(Boolean);
@@ -289,28 +375,16 @@ export function readConversationLiveActivity(
   let lastErrorLineIdx = -1;
   let turnCompletedAtMs = 0;
   let quotaState = 'ok';
+  let quotaSource = 'none';
+  let quotaResetAtMs = 0;
+  let quotaErrorLineIdx = -1;
+  let quotaErrorTsMs = 0;
+  let quotaErrorGroup = '';
+  let contextTokens = 0;
+  let contextLimit = 0;
   let tokenRatio = 0;
-
-  /**
-   * 判定单条 transcript 记录是否包含工具执行失败/错误信号。
-   * @param {any} row
-   */
-  function detectRowError(row) {
-    if (!row || typeof row !== 'object') return false;
-    if (row.isError === true || row.is_error === true || row.status === 'ERROR') return true;
-    const errObj = row.error || row.toolResponse?.error || row.tool_response?.error || row.runCommand?.error;
-    if (errObj) return true;
-    const out = String(
-      row.runCommand?.commandOutput ||
-      row.runCommand?.output ||
-      row.toolResponse?.output ||
-      row.toolResponse?.content ||
-      ''
-    );
-    if (/Command exited with code [1-9]\d*/i.test(out)) return true;
-    if (/Encountered error in tool execution/i.test(out)) return true;
-    return false;
-  }
+  let lastModelSeen = '';
+  let lastCheckpointStep = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -325,26 +399,73 @@ export function readConversationLiveActivity(
     if (Number.isFinite(parsedTsAll)) {
       latestTimestampMs = Math.max(latestTimestampMs, parsedTsAll);
     }
-    const errRawStr = JSON.stringify(obj.error || obj.quota || obj.rateLimit || '');
-    if (/quota|rate[_\s-]?limit|exhausted|429/i.test(errRawStr)) {
-      quotaState = 'low';
-    } else if (/quota[_\s-]?reset|restored/i.test(errRawStr)) {
-      quotaState = 'reset';
+
+    const rowTypeUpper = String(obj.type || '').toUpperCase();
+    const rowModelStr = String(obj.model || obj.modelName || obj.model_name || obj.plannerResponse?.model || '');
+    if (rowModelStr) lastModelSeen = rowModelStr;
+
+    // 发生 CHECKPOINT（自动压缩或 /compact）后，旧上下文已被清空，重置此前记录的 token 占用
+    if (rowTypeUpper === 'CHECKPOINT') {
+      lastCheckpointStep = Number(obj.step_index ?? obj.stepIndex ?? i) || i;
+      contextTokens = 0;
+      tokenRatio = 0;
     }
-    const usage = obj.usageMetadata || obj.usage || obj.plannerResponse?.usageMetadata;
-    if (usage && typeof usage === 'object') {
-      const totalTok = Number(usage.totalTokenCount || usage.totalTokens || usage.inputTokens || 0);
-      const limitTok = Number(usage.maxTokens || usage.contextWindow || 1_000_000);
-      if (totalTok > 0 && limitTok > 0) {
-        tokenRatio = Math.min(1, totalTok / limitTok);
+
+    const qSig = detectTranscriptQuotaSignal(obj);
+    if (qSig.state === 'low') {
+      quotaState = 'low';
+      quotaSource = 'transcript-error';
+      quotaErrorLineIdx = i;
+      quotaErrorTsMs = Number.isFinite(parsedTsAll) ? parsedTsAll : mtimeMs;
+      quotaErrorGroup = resolveModelQuotaGroup(rowModelStr || lastModelSeen);
+      quotaResetAtMs = qSig.resetAfterMs > 0 ? quotaErrorTsMs + qSig.resetAfterMs : 0;
+    } else if (qSig.state === 'reset') {
+      quotaState = 'reset';
+      quotaSource = 'transcript-error';
+      quotaResetAtMs = 0;
+    }
+
+    // 精准提取真实上下文 Token 占用：优先 Antigravity 原生顶层 input_tokens + cache_read_tokens，其次兼容 usageMetadata
+    if (rowTypeUpper !== 'CHECKPOINT') {
+      const hasDirectTokens =
+        obj.input_tokens !== undefined ||
+        obj.cache_read_tokens !== undefined ||
+        obj.plannerResponse?.input_tokens !== undefined;
+      if (hasDirectTokens) {
+        const inTok = Number(obj.input_tokens ?? obj.plannerResponse?.input_tokens ?? 0) || 0;
+        const cacheTok = Number(obj.cache_read_tokens ?? obj.plannerResponse?.cache_read_tokens ?? 0) || 0;
+        const totalIn = inTok + cacheTok;
+        if (totalIn > 0) {
+          const effLimit = resolveModelContextLimit(rowModelStr || lastModelSeen);
+          contextTokens = totalIn;
+          contextLimit = effLimit;
+          tokenRatio = Math.min(1, totalIn / effLimit);
+        }
+      } else {
+        const usage = obj.usageMetadata || obj.usage || obj.plannerResponse?.usageMetadata;
+        if (usage && typeof usage === 'object') {
+          const promptTok = Number(usage.promptTokenCount || usage.inputTokens || 0) || 0;
+          const cachedTok = Number(usage.cachedContentTokenCount || usage.cacheReadTokens || 0) || 0;
+          const totalTok = promptTok > 0
+            ? (promptTok + (usage.promptTokenCount ? 0 : cachedTok))
+            : Number(usage.totalTokenCount || usage.totalTokens || 0);
+          const limitTok = Number(usage.maxTokens || usage.contextWindow || resolveModelContextLimit(rowModelStr || lastModelSeen));
+          if (totalTok > 0 && limitTok > 0) {
+            contextTokens = totalTok;
+            contextLimit = limitTok;
+            tokenRatio = Math.min(1, totalTok / limitTok);
+          }
+        }
       }
     }
     if (detectRowError(obj)) {
       lastErrorLineIdx = i;
-      lastErrorSeq = String(obj.step_index ?? obj.stepIndex ?? parsedTsAll ?? i);
+      lastErrorSeq = String(obj.step_index ?? obj.stepIndex ?? (Number.isFinite(parsedTsAll) ? parsedTsAll : i));
     }
     const pr = extractPlannerResponse(obj);
     if (!pr) continue;
+    const prModel = String(pr.model || pr.modelName || pr.model_name || lastModelSeen || '');
+    if (prModel) lastModelSeen = prModel;
     const tools = extractToolNames(pr);
     const tsRaw = pr.createdAt || pr.created_at || tsRawAll;
     const parsedTs = tsRaw ? Date.parse(tsRaw) : NaN;
@@ -355,21 +476,100 @@ export function readConversationLiveActivity(
     if (hasFinalText) {
       turnCompletedAtMs = Number.isFinite(parsedTs) ? parsedTs : mtimeMs;
     }
+
+    // 若限流之后同模型组重新产生了正常 PLANNER_RESPONSE，自动解除 'low' 黏死
+    if (quotaState === 'low' && quotaErrorLineIdx >= 0 && i > quotaErrorLineIdx) {
+      const prGroup = resolveModelQuotaGroup(prModel);
+      if (!quotaErrorGroup || prGroup === quotaErrorGroup) {
+        const prTs = Number.isFinite(parsedTs) ? parsedTs : mtimeMs;
+        if ((quotaResetAtMs > 0 && prTs >= quotaResetAtMs) || (quotaErrorTsMs > 0 && prTs - quotaErrorTsMs >= 600_000)) {
+          quotaState = 'reset';
+          quotaSource = 'transcript-error';
+        } else {
+          quotaState = 'ok';
+          quotaSource = 'transcript-recovered';
+        }
+        quotaResetAtMs = 0;
+      }
+    }
+
     parsedResponses.push({
-      model: String(pr.model || pr.modelName || pr.model_name || ''),
+      model: prModel,
       thinking: Boolean(pr.thinking && String(pr.thinking).trim().length > 0),
       tools,
       hasFinalText,
       lineIdx: i,
-      tsMs: Number.isFinite(parsedTs) ? parsedTs : updatedFallbackTs(mtimeMs),
+      tsMs: Number.isFinite(parsedTs) ? parsedTs : mtimeMs,
     });
   }
 
-  function updatedFallbackTs(fb) {
-    return fb;
+  const parsed = {
+    recent: parsedResponses.slice(-10),
+    lineCount: lines.length,
+    latestTimestampMs,
+    lastErrorSeq,
+    lastErrorLineIdx,
+    turnCompletedAtMs,
+    quotaState,
+    quotaSource,
+    quotaResetAtMs,
+    quotaErrorGroup,
+    contextTokens,
+    contextLimit,
+    tokenRatio,
+    lastCheckpointStep,
+  };
+  transcriptParseCache.set(logPath, { mtimeMs, size, parsed });
+  trimMapCache(transcriptParseCache, MAX_TRANSCRIPT_CACHE);
+  return parsed;
+}
+
+/**
+ * 解析单个会话目录下的 `.system_generated/logs/transcript.jsonl` 实时活动状态。
+ * @param {string} convDir
+ * @param {number} [nowMs]
+ * @param {number} [activeWindowMs]
+ * @returns {object|null}
+ */
+export function readConversationLiveActivity(
+  convDir,
+  nowMs = Date.now(),
+  activeWindowMs = DEFAULT_ACTIVE_WINDOW_MS
+) {
+  if (!convDir) return null;
+  const logPath = join(convDir, '.system_generated', 'logs', 'transcript.jsonl');
+
+  let mtimeMs = 0;
+  let size = 0;
+  try {
+    const st = statSync(logPath);
+    if (!st.isFile() || st.size === 0) return null;
+    mtimeMs = st.mtimeMs;
+    size = st.size;
+  } catch {
+    return null;
   }
 
-  const recent = parsedResponses.slice(-10);
+  const parsed = getParsedTranscriptCached(logPath, mtimeMs, size);
+  if (!parsed) return null;
+
+  const {
+    recent,
+    lineCount,
+    latestTimestampMs,
+    lastErrorSeq,
+    lastErrorLineIdx,
+    turnCompletedAtMs,
+    quotaResetAtMs,
+    quotaErrorGroup,
+    contextTokens,
+    contextLimit,
+    tokenRatio,
+    lastCheckpointStep,
+  } = parsed;
+  let quotaState = parsed.quotaState;
+  let quotaSource = parsed.quotaSource;
+
   const latest = recent[recent.length - 1] || {
     model: 'gemini-4-neon',
     thinking: true,
@@ -386,7 +586,7 @@ export function readConversationLiveActivity(
   const action = classifyToolAction(lastTool, latest.thinking, active);
   const phase = inferPhase(recent, active);
   const conversationId = convDir.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || '';
-  const hasError = lastErrorLineIdx >= 0 && lastErrorLineIdx >= Math.max(0, lines.length - 6);
+  const hasError = lastErrorLineIdx >= 0 && lastErrorLineIdx >= Math.max(0, lineCount - 6);
   const hasAskQuestion = action === 'asking' || latest.tools.some((t) => /ask_question/i.test(t));
 
   let thinkingStartedAtMs = 0;
@@ -400,8 +600,17 @@ export function readConversationLiveActivity(
     }
   }
   const thinkingDurationMs = thinkingStartedAtMs > 0 ? Math.max(0, nowMs - thinkingStartedAtMs) : 0;
-  const approxByteRatio = Math.min(1, fileSize / (1.8 * 1024 * 1024));
-  const contextRatio = Number(Math.max(tokenRatio, approxByteRatio).toFixed(2));
+  // 若 429 给出的重置倒计时已到点，自动翻转为 reset
+  if (quotaState === 'low' && quotaResetAtMs > 0 && nowMs >= quotaResetAtMs) {
+    quotaState = 'reset';
+    quotaSource = 'transcript-error';
+  }
+  const activeModelName = latest.model || 'gemini-4-neon';
+  const quotaGroup = quotaState === 'low' && quotaErrorGroup
+    ? quotaErrorGroup
+    : resolveModelQuotaGroup(activeModelName);
+  const normalizedTokenRatio = Number(Math.max(0, Math.min(1, tokenRatio)).toFixed(2));
+  const resolvedContextLimit = contextLimit || resolveModelContextLimit(activeModelName);
   const turnSignature = turnCompletedAtMs > 0 ? `${conversationId}:${turnCompletedAtMs}` : '';
 
   return {
@@ -411,7 +620,7 @@ export function readConversationLiveActivity(
     active,
     phase,
     phaseLabel: PHASE_LABELS[phase] || PHASE_LABELS.idle,
-    model: latest.model || 'gemini-4-neon',
+    model: activeModelName,
     role,
     action,
     actionLabel: ACTION_LABELS[action] || ACTION_LABELS.thinking,
@@ -421,13 +630,78 @@ export function readConversationLiveActivity(
     hasAskQuestion,
     thinkingStartedAt: thinkingStartedAtMs > 0 ? new Date(thinkingStartedAtMs).toISOString() : '',
     thinkingDurationMs,
-    contextRatio,
+    contextTokens,
+    contextLimit: resolvedContextLimit,
+    tokenRatio: normalizedTokenRatio,
+    contextRatio: normalizedTokenRatio,
+    checkpointStep: lastCheckpointStep,
+    quotaGroup,
     quotaState,
+    quotaSource,
+    quotaResetAt: quotaResetAtMs > 0 ? new Date(quotaResetAtMs).toISOString() : '',
     turnSignature,
     turnCompleted: Boolean(latest.hasFinalText),
     turnCompletedAt: turnCompletedAtMs > 0 ? new Date(turnCompletedAtMs).toISOString() : '',
     spriteFile: resolveSpriteFile(role, action),
   };
+}
+
+/**
+ * 获取 brain/ 目录下的近期会话候选列表（带 2s 短 TTL + 目录 mtime 失效 + 热会话实时重探测）。
+ * @param {string} brainDir
+ * @returns {Array<{ convDir: string, logPath: string, mtimeMs: number }>}
+ */
+function listBrainCandidatesCached(brainDir) {
+  let dirMtimeMs = 0;
+  try {
+    dirMtimeMs = statSync(brainDir).mtimeMs;
+  } catch {
+    brainDirCache.delete(brainDir);
+    return [];
+  }
+
+  const wallNow = Date.now();
+  const cached = brainDirCache.get(brainDir);
+  if (cached && cached.dirMtimeMs === dirMtimeMs && wallNow - cached.scannedAt < BRAIN_DIR_CACHE_TTL_MS) {
+    // 热候选快速刷新 stat，确保当前活跃会话零延迟感知最新写入，同时跳过数百历史目录遍历
+    const refreshed = [];
+    for (let i = 0; i < Math.min(6, cached.candidates.length); i++) {
+      const item = cached.candidates[i];
+      try {
+        const st = statSync(item.logPath);
+        refreshed.push({ convDir: item.convDir, logPath: item.logPath, mtimeMs: st.mtimeMs });
+      } catch {
+        continue;
+      }
+    }
+    refreshed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return refreshed;
+  }
+
+  let entries;
+  try {
+    entries = readdirSync(brainDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const candidates = [];
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue;
+    const convDir = join(brainDir, ent.name);
+    const logPath = join(convDir, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      const st = statSync(logPath);
+      if (st.isFile()) {
+        candidates.push({ convDir, logPath, mtimeMs: st.mtimeMs });
+      }
+    } catch {
+      continue;
+    }
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  brainDirCache.set(brainDir, { scannedAt: wallNow, dirMtimeMs, candidates });
+  trimMapCache(brainDirCache, MAX_BRAIN_DIR_CACHE);
+  return candidates.slice(0, 6);
 }
 
 /**
@@ -460,28 +734,8 @@ export function findActiveConversationActivity(
   for (const appDir of appDataDirs) {
     if (!appDir) continue;
     const brainDir = join(appDir, 'brain');
-    if (!existsSync(brainDir)) continue;
-    let entries;
-    try {
-      entries = readdirSync(brainDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    const candidates = [];
-    for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
-      const convDir = join(brainDir, ent.name);
-      const logPath = join(convDir, '.system_generated', 'logs', 'transcript.jsonl');
-      if (!existsSync(logPath)) continue;
-      try {
-        const st = statSync(logPath);
-        candidates.push({ convDir, mtimeMs: st.mtimeMs });
-      } catch {
-        continue;
-      }
-    }
-    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    for (const item of candidates.slice(0, 6)) {
+    const topCandidates = listBrainCandidatesCached(brainDir);
+    for (const item of topCandidates) {
       const info = readConversationLiveActivity(item.convDir, nowMs, activeWindowMs);
       if (!info) continue;
       if (!best || Date.parse(info.updatedAt) > Date.parse(best.updatedAt)) {

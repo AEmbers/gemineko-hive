@@ -189,7 +189,7 @@ html[data-gn-preset="carbon-obsidian"] {
 }
 
 .gn-nav-card.gn-store-cta {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--gn-hive-accent) 20%, rgba(124, 108, 246, 0.12)), color-mix(in srgb, var(--gn-hive-accent2) 16%, rgba(236, 72, 153, 0.08)));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gn-hive-accent) 20%, rgba(124, 108, 246, 0.12)), color-mix(in srgb, var(--gn-hive-accent-2) 16%, rgba(236, 72, 153, 0.08)));
   border-color: color-mix(in srgb, var(--gn-hive-accent) 55%, transparent);
   box-shadow: 0 4px 14px -5px var(--gn-hive-glow);
 }
@@ -331,7 +331,7 @@ html[data-gn-preset="carbon-obsidian"] {
 }
 
 .gn-pill.gn-store-cta {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--gn-hive-accent) 22%, transparent), color-mix(in srgb, var(--gn-hive-accent2) 18%, transparent));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gn-hive-accent) 22%, transparent), color-mix(in srgb, var(--gn-hive-accent-2) 18%, transparent));
   border-color: color-mix(in srgb, var(--gn-hive-accent) 56%, transparent);
   box-shadow: 0 4px 14px -6px var(--gn-hive-glow);
   font-weight: 700;
@@ -1139,6 +1139,11 @@ html[data-gn-embed="workshop"] .gn-store-grid {
 input.gn-switch {
   appearance: none;
   -webkit-appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  box-sizing: border-box;
   width: 30px;
   height: 17px;
   border-radius: 999px;
@@ -1874,4 +1879,650 @@ body {
 .gn-ws-preset-btn.is-locked {
   opacity: 0.48;
   cursor: not-allowed;
+}
+
+/* =====================================================================
+ * v0.9.6 原生 Swarm 新版 UI 全量高定适配（.o2-* 总览 / 进度环 / Threads /
+ * 团队成员 / 截图时间线 & Lightbox / 多频道栏 / 顶底状态条 / GIF 弹窗）
+ * 严格遵循深浅双模自适应 + 零非合成层无限动画 + avatar-only 极简模式无损放行
+ * ===================================================================== */
+
+/* 1. 新版总览卡片公共变量映射（深浅双模通透晶面） */
+body:not([data-gemineko-minimal="1"]) .pane .o2 {
+  --o2-card: color-mix(in srgb, var(--gn-ws-card, var(--sw-card, #181b30)) 92%, var(--gn-hive-accent) 8%);
+  --o2-border: color-mix(in srgb, var(--gn-hive-accent) 26%, var(--sw-card-border, rgba(148, 163, 184, 0.22)));
+  --o2-info: #818cf8;
+  --o2-ok: #34d399;
+  --o2-warn: #fbbf24;
+  --o2-bad: #fb7185;
+  padding: 6px 4px 28px;
+}
+
+html[data-gn-scheme="light"] body:not([data-gemineko-minimal="1"]) .pane .o2 {
+  --o2-card: color-mix(in srgb, var(--gn-ws-card, #ffffff) 96%, var(--gn-hive-accent) 4%);
+  --o2-border: color-mix(in srgb, var(--gn-hive-accent) 22%, rgba(15, 23, 42, 0.09));
+  --o2-info: #6366f1;
+  --o2-ok: #10b981;
+  --o2-warn: #d97706;
+  --o2-bad: #e11d48;
+}
+
+/* 2. Goal 顶部目标卡：高定星光晶面 + 顶部 2px 虹彩流光光带 */
+body:not([data-gemineko-minimal="1"]) .pane .o2-goal {
+  position: relative;
+  overflow: hidden;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--gn-hive-accent) 13%, var(--gn-ws-card, var(--sw-card, #181b30))),
+    color-mix(in srgb, var(--gn-hive-accent-2) 7%, var(--gn-ws-card, var(--sw-card, #181b30)))
+  );
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 34%, var(--o2-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 26px -14px rgba(124, 108, 246, 0.38);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-goal::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #8b5cf6 52%, #f472b6);
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-glbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--gn-hive-accent) 82%, var(--o2-fg));
+  background: color-mix(in srgb, var(--gn-hive-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 30%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-glbl::before {
+  content: "✦";
+  font-size: 10px;
+  color: var(--gn-hive-accent-2);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-goal > b {
+  margin-top: 7px;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+/* 3. 任务进度折叠卡（N of M tasks done）& 运行任务卡 */
+body:not([data-gemineko-minimal="1"]) .pane .o2-prog,
+body:not([data-gemineko-minimal="1"]) .pane .o2-run,
+body:not([data-gemineko-minimal="1"]) .pane .o2-reel {
+  border-radius: 14px;
+  background: var(--o2-card);
+  border: 1px solid var(--o2-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 22px -14px rgba(15, 23, 42, 0.28);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-progh {
+  padding: 10px 14px;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-progh:hover {
+  background: color-mix(in srgb, var(--gn-hive-accent) 10%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-ring.full {
+  width: 20px;
+  height: 20px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(56, 189, 248, 0.24));
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: var(--o2-ok);
+  box-shadow: 0 0 10px -2px rgba(52, 211, 153, 0.55);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-pchip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--gn-hive-accent) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 24%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-pchip.info {
+  background: color-mix(in srgb, var(--o2-info) 14%, transparent);
+  border-color: color-mix(in srgb, var(--o2-info) 36%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-pchip.warn {
+  background: color-mix(in srgb, var(--o2-warn) 15%, transparent);
+  border-color: color-mix(in srgb, var(--o2-warn) 38%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-pchip.bad {
+  background: color-mix(in srgb, var(--o2-bad) 15%, transparent);
+  border-color: color-mix(in srgb, var(--o2-bad) 40%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-wchip {
+  background: color-mix(in srgb, var(--gn-hive-accent) 14%, var(--o2-secondary));
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 26%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-tpbar > i {
+  background: linear-gradient(90deg, #38bdf8, #8b5cf6, #ec4899);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-rundot {
+  background: linear-gradient(135deg, #38bdf8, #8b5cf6);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gn-hive-accent) 24%, transparent);
+}
+
+/* 4. 分组标题 & Threads 任务脉络卡 */
+body:not([data-gemineko-minimal="1"]) .pane .o2 .o2-h {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--o2-fg) 90%, var(--gn-hive-accent));
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2 .o2-threads > .o2-h::before,
+body:not([data-gemineko-minimal="1"]) .pane .o2 .o2-team > .o2-h::before {
+  content: "✧";
+  color: var(--gn-hive-accent);
+  font-size: 12px;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th {
+  position: relative;
+  padding: 12px 14px 13px 16px;
+  border-radius: 13px;
+  background: var(--o2-card);
+  border: 1px solid var(--o2-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 6px 18px -12px rgba(15, 23, 42, 0.28);
+  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(180deg, #38bdf8, #8b5cf6);
+  opacity: 0.85;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th.done {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--o2-ok) 8%, var(--o2-card)),
+    var(--o2-card)
+  );
+  border-color: color-mix(in srgb, var(--o2-ok) 30%, var(--o2-border));
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th.done::before {
+  background: linear-gradient(180deg, #34d399, #38bdf8);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th.needs::before,
+body:not([data-gemineko-minimal="1"]) .pane .o2-th.waiting::before {
+  background: linear-gradient(180deg, #fbbf24, #f59e0b);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th.stuck::before {
+  background: linear-gradient(180deg, #fb7185, #e11d48);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-th:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--gn-hive-accent) 46%, var(--o2-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 12px 26px -14px rgba(124, 108, 246, 0.36);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-mbar {
+  width: 34px;
+  height: 5px;
+  background: color-mix(in srgb, var(--gn-hive-accent) 16%, var(--o2-secondary));
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-mbar i.done {
+  background: linear-gradient(90deg, #34d399, #2dd4bf);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-mbar i.running {
+  background: linear-gradient(90deg, #38bdf8, #8b5cf6);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-ask {
+  border: 1px solid color-mix(in srgb, var(--o2-warn) 38%, transparent);
+  border-radius: 10px;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-ask.issue {
+  border-color: color-mix(in srgb, var(--o2-bad) 42%, transparent);
+}
+
+/* 5. The team 协调喵主卡 & 队员头像阵营 */
+body:not([data-gemineko-minimal="1"]) .pane .o2-lead {
+  position: relative;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--gn-hive-gold) 12%, var(--o2-card)),
+    color-mix(in srgb, var(--gn-hive-accent) 10%, var(--o2-card)) 56%,
+    color-mix(in srgb, var(--gn-hive-accent-2) 8%, var(--o2-card))
+  );
+  border: 1px solid color-mix(in srgb, var(--gn-hive-gold) 36%, var(--o2-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 24px -14px rgba(245, 158, 11, 0.34);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-lead .o2-tile.lg {
+  border-radius: 13px;
+  background: radial-gradient(circle at 50% 36%, color-mix(in srgb, var(--gn-hive-accent) 26%, transparent), color-mix(in srgb, var(--gn-hive-accent-2) 14%, transparent) 70%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-gold) 44%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px -8px rgba(124, 108, 246, 0.42);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-m {
+  transition: transform 0.16s ease;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-m:hover {
+  transform: translateY(-2px);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-m .o2-tile {
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--gn-hive-accent) 12%, var(--o2-card)) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gn-hive-accent) 30%, var(--o2-border));
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-m.on .o2-tile {
+  box-shadow: 0 0 0 2px var(--gn-hive-accent), 0 6px 14px -6px rgba(124, 108, 246, 0.55);
+}
+
+/* 6. 截图对比时间线 & 全屏光箱（.o2-reel / .o2-tv） */
+body:not([data-gemineko-minimal="1"]) .pane .o2-rstage {
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 34%, var(--o2-border));
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.45);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-rtag,
+body:not([data-gemineko-minimal="1"]) .pane .o2-rexp {
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(167, 139, 250, 0.36);
+  backdrop-filter: blur(8px);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-rscrub::-webkit-slider-thumb {
+  background: linear-gradient(180deg, #8b5cf6, #ec4899);
+  box-shadow: 0 0 0 3px var(--o2-card), 0 0 10px rgba(139, 92, 246, 0.55);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-btn {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gn-hive-accent) 14%, var(--o2-secondary));
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 28%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-btn:hover {
+  background: color-mix(in srgb, var(--gn-hive-accent) 24%, var(--o2-secondary));
+}
+
+body:not([data-gemineko-minimal="1"]) .o2-tv {
+  background: radial-gradient(circle at 50% 10%, rgba(49, 46, 129, 0.34), #090b16 62%);
+}
+
+body:not([data-gemineko-minimal="1"]) .o2-tvth.on {
+  box-shadow: 0 0 0 2px #a78bfa, 0 0 12px rgba(167, 139, 250, 0.55);
+}
+
+/* 7. 新版成员列表 & 蜂巢展开详情卡（.o2-members / .hv-card） */
+body:not([data-gemineko-minimal="1"]) .pane .o2-msearch {
+  border-radius: 10px;
+  background: var(--gn-ws-input, var(--sw-field));
+  border: 1px solid var(--o2-border);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-msearch:focus-within {
+  border-color: var(--gn-hive-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gn-hive-accent) 18%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-mrow.bees {
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-mrow.bees:hover {
+  background: color-mix(in srgb, var(--gn-hive-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--gn-hive-accent) 24%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .hv-card {
+  border-radius: 14px;
+  background: var(--o2-card);
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 32%, var(--o2-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 12px 28px -14px rgba(15, 23, 42, 0.32);
+}
+
+/* 8. 总览顶部状态/系统告警/底部栏（#ov-status / #ov-system / #ov-notice / #ov-footer） */
+body:not([data-gemineko-minimal="1"]) #ov-status,
+body:not([data-gemineko-minimal="1"]) #ov-label {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gn-hive-accent) 10%, var(--gn-ws-card, transparent));
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 22%, transparent);
+  margin-bottom: 8px;
+}
+
+body:not([data-gemineko-minimal="1"]) #ov-system .ov-sys {
+  border-radius: 11px;
+  padding: 8px 11px;
+  background: color-mix(in srgb, #f59e0b 12%, var(--gn-ws-card, transparent));
+  border: 1px solid color-mix(in srgb, #f59e0b 38%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) #ov-footer {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gn-hive-accent) 8%, var(--gn-ws-card, transparent));
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 20%, transparent);
+}
+
+/* 9. 多频道分流栏（#channel-tabs） */
+body:not([data-gemineko-minimal="1"]) #channel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 0 6px;
+}
+
+body:not([data-gemineko-minimal="1"]) #channel-tabs button {
+  border-radius: 999px !important;
+  padding: 3px 10px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 26%, transparent) !important;
+  background: color-mix(in srgb, var(--gn-hive-accent) 10%, var(--gn-ws-card, transparent)) !important;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #channel-tabs button:hover {
+  transform: translateY(-1px);
+  border-color: var(--gn-hive-accent) !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #channel-tabs button:is(.active, [aria-selected="true"]) {
+  background: linear-gradient(135deg, #7c6cf6, #ec4899) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px -4px rgba(124, 108, 246, 0.6) !important;
+}
+
+/* 10. GIF 回放导出弹窗 & Toast 高定星穹风格 */
+body:not([data-gemineko-minimal="1"]) #gif-modal {
+  backdrop-filter: blur(10px);
+  background: rgba(9, 11, 22, 0.62);
+}
+
+body:not([data-gemineko-minimal="1"]) #gif-modal .gif-modal-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--gn-ws-surface, var(--sw-card, #181b30));
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 42%, var(--gn-ws-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 24px 56px -14px rgba(15, 23, 42, 0.58);
+}
+
+body:not([data-gemineko-minimal="1"]) #gif-modal .gif-modal-card::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #8b5cf6 52%, #ec4899);
+}
+
+body:not([data-gemineko-minimal="1"]) #gif-modal .gif-modal-img {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent) 28%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) #toast {
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(24, 27, 50, 0.94), rgba(49, 46, 129, 0.92));
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  color: #f8fafc;
+  box-shadow: 0 10px 28px -8px rgba(124, 108, 246, 0.55);
+}
+
+/* 11. Swarm 顶栏标题、实时窝态胶囊与圆角玻璃标签栏（深浅双模自适应） */
+body:not([data-gemineko-minimal="1"]) #board > header.header {
+  padding-bottom: 8px !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--gn-hive-accent) 22%, var(--o2-border, rgba(148, 163, 184, 0.16))) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gn-hive-accent) 6%, transparent) 0%, transparent 100%);
+}
+
+body:not([data-gemineko-minimal="1"]) #board #swarm-title {
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+body:not([data-gemineko-minimal="1"]) #board #live.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+  border: 1px solid color-mix(in srgb, #10b981 36%, transparent);
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+body:not([data-gemineko-minimal="1"]) #board #live.live .live-dot {
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs {
+  gap: 6px !important;
+  padding: 4px 0 2px !important;
+  border-bottom: none !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab {
+  position: relative;
+  border: 1px solid transparent !important;
+  border-bottom: 1px solid transparent !important;
+  border-radius: 999px !important;
+  padding: 4px 11px !important;
+  font-weight: 600 !important;
+  background: color-mix(in srgb, var(--gn-hive-accent) 7%, transparent) !important;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab::after {
+  display: none !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab:hover:not(.active) {
+  background: color-mix(in srgb, var(--gn-hive-accent) 16%, transparent) !important;
+  border-color: color-mix(in srgb, var(--gn-hive-accent) 30%, transparent) !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab.active,
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab[aria-selected="true"] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gn-hive-accent, #7c6cf6) 92%, #6366f1), color-mix(in srgb, var(--gn-hive-accent-2, #ec4899) 86%, #8b5cf6)) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 4px 14px -5px rgba(124, 108, 246, 0.65) !important;
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab .tab-count {
+  margin-left: 5px;
+  padding: 0 5.5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--gn-hive-accent) 18%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab.active .tab-count,
+body:not([data-gemineko-minimal="1"]) #board nav.tabs .tab[aria-selected="true"] .tab-count {
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+
+/* 12. Swarm 首次启动引导页（.o2-onb）星穹极光玻璃舞台卡与猫娘步骤条 */
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb {
+  position: relative;
+  overflow: hidden;
+  margin: 6px 0 14px !important;
+  padding: 18px 16px 16px !important;
+  border-radius: 16px !important;
+  background:
+    radial-gradient(88% 58% at 50% 6%, color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 16%, transparent) 0%, transparent 72%),
+    radial-gradient(64% 52% at 88% 92%, color-mix(in srgb, var(--gn-hive-accent-2, #ec4899) 11%, transparent) 0%, transparent 76%),
+    var(--o2-card, rgba(22, 26, 46, 0.72)) !important;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 34%, var(--o2-border, rgba(148, 163, 184, 0.2))) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 32px -18px rgba(15, 23, 42, 0.45) !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #8b5cf6 52%, #ec4899);
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-stage {
+  margin: 2px auto 12px !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-lines path {
+  stroke: color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 56%, #38bdf8 44%) !important;
+  stroke-width: 1.8 !important;
+  stroke-dasharray: 4 5 !important;
+  opacity: 0.78;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-h {
+  margin: 0 0 14px !important;
+  font-size: 18px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.02em;
+  background: linear-gradient(110deg, var(--o2-fg, #f8fafc) 18%, color-mix(in srgb, var(--gn-hive-accent, #a78bfa) 72%, var(--o2-fg, #ffffff)) 62%, color-mix(in srgb, var(--gn-hive-accent-2, #f472b6) 66%, var(--o2-fg, #ffffff)) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-steps {
+  max-width: 420px !important;
+  gap: 8px !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-steps li {
+  grid-template-columns: 38px minmax(0, 1fr) !important;
+  column-gap: 12px !important;
+  padding: 9px 12px !important;
+  border-radius: 12px !important;
+  background: color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 8%, var(--gn-ws-card, rgba(255, 255, 255, 0.04))) !important;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 22%, var(--o2-border, rgba(148, 163, 184, 0.18))) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-steps li:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 44%, transparent) !important;
+  background: color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 13%, var(--gn-ws-card, rgba(255, 255, 255, 0.06))) !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-i {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 11px !important;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 24%, transparent), color-mix(in srgb, var(--gn-hive-accent-2, #ec4899) 12%, transparent) 78%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 36%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px -6px rgba(124, 108, 246, 0.45) !important;
+  overflow: hidden;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-i img,
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-i img.gn-onb-sprite {
+  width: 34px !important;
+  height: 34px !important;
+  object-fit: contain !important;
+  image-rendering: auto !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-i img.gn-onb-sprite.is-pixel {
+  image-rendering: pixelated !important;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-steps b {
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  margin-bottom: 1px;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-steps span {
+  font-size: 12px !important;
+  line-height: 1.45;
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-wait {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  margin: 14px auto 2px !important;
+  padding: 5px 14px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gn-hive-accent, #8b5cf6) 30%, transparent);
+}
+
+body:not([data-gemineko-minimal="1"]) .pane .o2-onb-wait::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #38bdf8, #a78bfa, #ec4899);
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.8);
+  flex-shrink: 0;
+}
+
+/* 页面隐藏或窗口最小化时零开销暂停所有无限 CSS 动画（恢复可见时 100% 原样续播） */
+html[data-gk-hidden="1"] *,
+html[data-gk-hidden="1"] *::before,
+html[data-gk-hidden="1"] *::after {
+  animation-play-state: paused !important;
 }

@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { enrichSwarmMembersWithActivity, findActiveConversationActivity } from '../activity-tracker.mjs';
 import { CdpHostInjector, buildCdpOverlayScript } from '../cdp/host-injector.mjs';
+import { buildColdStartupCacheScript } from '../cdp/host-startup-runtime.mjs';
 import {
   applyHostAsarPatch,
   getDefaultRuntimeEndpointPath,
@@ -57,6 +58,12 @@ import {
 } from '../theme/voice-catalog.mjs';
 import { compileControlsToCss } from '../theme/theme-controls.mjs';
 import { createThemePackManager, decodeThemeShareCode } from '../theme/theme-store.mjs';
+import {
+  WIDGET_SLOT_MAP,
+  createWidgetPackManager,
+  decodeWidgetShareCode,
+  encodeWidgetShareCode,
+} from '../theme/widget-store.mjs';
 import { createAssetPackManager } from './asset-pack-manager.mjs';
 import {
   buildStartupPreviewHtml,
@@ -77,17 +84,26 @@ tmp_path = f"{dst_path}.{os.getpid()}.tmp"
 
 def resize_rgba_crisp(img_rgba, sz):
     rgba = img_rgba.convert("RGBA")
-    if rgba.size == (sz, sz):
+    w, h = rgba.size
+    if w == h:
+        out_w, out_h = sz, sz
+    elif w > h:
+        out_w = sz
+        out_h = max(1, round(h * sz / w))
+    else:
+        out_h = sz
+        out_w = max(1, round(w * sz / h))
+    if rgba.size == (out_w, out_h):
         return rgba
     r, g, b, a = rgba.split()
     rgb_pre = Image.new("RGB", rgba.size, (0, 0, 0))
     rgb_pre.paste(Image.merge("RGB", (r, g, b)), mask=a)
-    rgb_scaled = rgb_pre.resize((sz, sz), Image.Resampling.LANCZOS)
-    a_scaled = a.resize((sz, sz), Image.Resampling.LANCZOS)
+    rgb_scaled = rgb_pre.resize((out_w, out_h), Image.Resampling.LANCZOS)
+    a_scaled = a.resize((out_w, out_h), Image.Resampling.LANCZOS)
     r_s, g_s, b_s = rgb_scaled.split()
     px_r, px_g, px_b, px_a = r_s.load(), g_s.load(), b_s.load(), a_scaled.load()
-    for y in range(sz):
-        for x in range(sz):
+    for y in range(out_h):
+        for x in range(out_w):
             av = px_a[x, y]
             if av == 0:
                 px_r[x, y] = 0
@@ -140,9 +156,11 @@ const NATIVE_STATIC_TYPES = {
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, X-Sidecar-Token',
 };
+
+const ALLOWED_SPRITE_PACKS = new Set(['heroic']);
 
 function safeTokenCompare(a, b) {
   const ba = Buffer.from(String(a || ''), 'utf8');
@@ -461,6 +479,58 @@ export async function createHiveSidecarServer(options = {}) {
     }
   }
 
+  const BACKEND_CORE_FILES = [
+    path.join(REPO_ROOT, 'package.json'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'server.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'asset-pack-manager.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'dev-hot-reload.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
+    path.join(REPO_ROOT, 'src', 'activity-tracker.mjs'),
+    path.join(REPO_ROOT, 'src', 'host-asar-patcher.mjs'),
+    path.join(REPO_ROOT, 'src', 'startup-asar-patcher.mjs'),
+    path.join(REPO_ROOT, 'src', 'cdp', 'host-startup-runtime.mjs'),
+    path.join(REPO_ROOT, 'src', 'native-patcher.mjs'),
+    path.join(REPO_ROOT, 'src', 'meta', 'brand.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'host-theme-config.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'theme-store.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'widget-store.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'theme-controls.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'quota-context-monitor.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'achievement-catalog.mjs'),
+    path.join(REPO_ROOT, 'src', 'theme', 'voice-catalog.mjs'),
+  ];
+  function computeBackendFingerprint() {
+    return BACKEND_CORE_FILES.map((fp) => {
+      try {
+        const st = fs.statSync(fp);
+        return `${Math.round(st.mtimeMs)}:${st.size}`;
+      } catch {
+        return 'missing';
+      }
+    }).join('|');
+  }
+  const bootBackendFingerprint = computeBackendFingerprint();
+  function isBackendCodeStale() {
+    if (options.disableStaleCheck) return false;
+    return computeBackendFingerprint() !== bootBackendFingerprint;
+  }
+  let restartScheduled = false;
+  function scheduleSidecarRestart(reason = 'manual') {
+    if (restartScheduled) return { scheduled: false, alreadyScheduled: true };
+    restartScheduled = true;
+    broadcastSse('sidecar-restarting', { reason, previousPid: process.pid, at: Date.now() });
+    const handler = typeof options.onRestartRequested === 'function' ? options.onRestartRequested : null;
+    if (handler) {
+      const t = setTimeout(() => {
+        try {
+          handler(reason);
+        } catch {}
+      }, 120);
+      t.unref?.();
+    }
+    return { scheduled: true, hasRestartHandler: Boolean(handler) };
+  }
+
   const sseClients = new Set();
   const sidecarVoiceSseClients = new Set();
   function writeSseFrame(clientSet, frame) {
@@ -480,7 +550,7 @@ export async function createHiveSidecarServer(options = {}) {
     if (sseClients.size === 0 && sidecarVoiceSseClients.size === 0) return;
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
     writeSseFrame(sseClients, frame);
-    if (eventName === 'voice-claim') {
+    if (eventName === 'voice-claim' || eventName === 'theme-config') {
       writeSseFrame(sidecarVoiceSseClients, frame);
     }
   }
@@ -490,8 +560,10 @@ export async function createHiveSidecarServer(options = {}) {
     broadcastSse('voice-claim', { clientId, at: Date.now() });
     sendJson(res, 200, { ok: true, clientId });
   }
+  let writeColdStartupCache = () => {};
   function broadcastThemeConfig(cfg) {
     broadcastSse('theme-config', cfg);
+    try { writeColdStartupCache(cfg); } catch {}
     if (cdpInjector) {
       cdpInjector.pushThemeConfig(cfg).catch(() => {});
     }
@@ -533,6 +605,12 @@ export async function createHiveSidecarServer(options = {}) {
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork,
   });
+  const widgetPackManager = createWidgetPackManager({
+    widgetsDir: options.widgetPacksDir,
+    registryPath: options.widgetRegistryPath,
+    fetchImpl: options.fetchImpl,
+    disableNetwork: options.disableNetwork,
+  });
   const githubPulse = createGithubPulseService({
     cachePath: options.githubCachePath,
     currentVersion: BRAND_META.version,
@@ -562,24 +640,60 @@ export async function createHiveSidecarServer(options = {}) {
     ? path.resolve(options.spriteCacheDir)
     : path.join(os.homedir(), '.gemini', 'gemineko-hive', 'sprite-cache');
   const spriteResizeJobs = new Map();
+  const spriteMemCache = new Map();
+  const SPRITE_MEM_CACHE_MAX = 24;
+
+  function getMemCachedSprite(key) {
+    const hit = spriteMemCache.get(key);
+    if (!hit) return null;
+    spriteMemCache.delete(key);
+    spriteMemCache.set(key, hit);
+    return hit;
+  }
+
+  function setMemCachedSprite(key, val) {
+    if (!val || !val.buf) return;
+    if (spriteMemCache.has(key)) spriteMemCache.delete(key);
+    while (spriteMemCache.size >= SPRITE_MEM_CACHE_MAX) {
+      const oldestKey = spriteMemCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      spriteMemCache.delete(oldestKey);
+    }
+    spriteMemCache.set(key, val);
+  }
 
   async function resolveTieredSpriteBuffer(absFile, fileName, requestedQ, skinTag = 'default') {
     const q = ALLOWED_SPRITE_QUALITIES.has(String(requestedQ || '')) ? String(requestedQ) : '512';
-    if (q === '512' || fileName.startsWith('home-star-gem-')) {
-      return { buf: fs.readFileSync(absFile), quality: '512', cache: 'master' };
-    }
-    let st;
+    let st = null;
     try {
       st = fs.statSync(absFile);
     } catch {
+      st = null;
+    }
+    const rawSkinTag = String(skinTag || 'default').trim().toLowerCase();
+    const safeSkinTag = /^[a-z0-9:_-]+$/i.test(rawSkinTag)
+      ? rawSkinTag.replace(/:/g, '__')
+      : 'default';
+    const memKey = st ? `${absFile}|${q}|${safeSkinTag}|${st.size}|${Math.trunc(st.mtimeMs)}` : '';
+    if (memKey) {
+      const memHit = getMemCachedSprite(memKey);
+      if (memHit) return memHit.cache === 'master' ? memHit : { ...memHit, cache: 'hit' };
+    }
+    if (q === '512' || fileName.startsWith('home-star-gem-') || (q === '1024' && rawSkinTag === 'pack:heroic')) {
+      const entry = { buf: fs.readFileSync(absFile), quality: q === '1024' ? '1024' : '512', cache: 'master' };
+      if (memKey) setMemCachedSprite(memKey, entry);
+      return entry;
+    }
+    if (!st) {
       return { buf: fs.readFileSync(absFile), quality: '512', cache: 'master' };
     }
     const tierDir = path.join(spriteCacheDir, q);
     const stem = path.parse(fileName).name;
-    const safeSkinTag = /^[a-z0-9_-]+$/i.test(String(skinTag || '')) ? String(skinTag).toLowerCase() : 'default';
     const cacheFile = path.join(tierDir, `${safeSkinTag}-${stem}-${st.size}-${Math.trunc(st.mtimeMs)}-v2.png`);
     if (fs.existsSync(cacheFile)) {
-      return { buf: fs.readFileSync(cacheFile), quality: q, cache: 'hit' };
+      const entry = { buf: fs.readFileSync(cacheFile), quality: q, cache: 'hit' };
+      if (memKey) setMemCachedSprite(memKey, entry);
+      return entry;
     }
     const jobKey = `${q}:${cacheFile}`;
     let job = spriteResizeJobs.get(jobKey);
@@ -591,7 +705,9 @@ export async function createHiveSidecarServer(options = {}) {
             timeout: 30_000,
           });
           if (fs.existsSync(cacheFile)) {
-            return { buf: fs.readFileSync(cacheFile), quality: q, cache: 'miss' };
+            const entry = { buf: fs.readFileSync(cacheFile), quality: q, cache: 'miss' };
+            if (memKey) setMemCachedSprite(memKey, entry);
+            return entry;
           }
         } catch {
           /* fallback to master 512 */
@@ -608,6 +724,7 @@ export async function createHiveSidecarServer(options = {}) {
   function getEnrichedThemeConfig(baseCfg = themeStore.get()) {
     const packId = String(baseCfg?.activeThemePackId || 'official-gemineko');
     const pack = packId && packId !== 'official-gemineko' ? packManager.getPackById(packId) : null;
+    const activeWidgetPacks = widgetPackManager.resolveActiveWidgetPacks(baseCfg?.widgetSlots || {});
     if (pack) {
       const compiledControlsCss = pack.controls && Object.keys(pack.controls).length > 0
         ? compileControlsToCss(pack.id, pack.controls)
@@ -615,9 +732,10 @@ export async function createHiveSidecarServer(options = {}) {
       return {
         ...baseCfg,
         activeThemePack: compiledControlsCss ? { ...pack, compiledControlsCss } : pack,
+        activeWidgetPacks,
       };
     }
-    return { ...baseCfg, activeThemePackId: 'official-gemineko', activeThemePack: null };
+    return { ...baseCfg, activeThemePackId: 'official-gemineko', activeThemePack: null, activeWidgetPacks };
   }
 
   function openExternalHttpsUrl(rawUrl) {
@@ -1029,6 +1147,48 @@ export async function createHiveSidecarServer(options = {}) {
         res.end(buf);
         return;
       }
+      if (rel.startsWith('headpat/')) {
+        const hm = /^headpat\/(neon|hydrogen|carbon|claude|gpt)-([1-3])\.mp3$/i.exec(rel);
+        if (!hm || rel.includes('..')) {
+          res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid headpat audio path');
+          return;
+        }
+        const role = hm[1].toLowerCase();
+        const variant = hm[2];
+        let absPat = path.join(audioSourceDir, 'headpat', `${role}-${variant}.mp3`);
+        let fallbackTag = '';
+        if (!fs.existsSync(absPat) && variant !== '1') {
+          const sameRoleFirst = path.join(audioSourceDir, 'headpat', `${role}-1.mp3`);
+          if (fs.existsSync(sameRoleFirst)) {
+            absPat = sameRoleFirst;
+            fallbackTag = `${role}-1`;
+          }
+        }
+        if (!fs.existsSync(absPat) && role !== 'neon') {
+          const neonFirst = path.join(audioSourceDir, 'headpat', 'neon-1.mp3');
+          if (fs.existsSync(neonFirst)) {
+            absPat = neonFirst;
+            fallbackTag = 'neon-1';
+          }
+        }
+        if (!fs.existsSync(absPat)) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Headpat audio not found');
+          return;
+        }
+        const buf = fs.readFileSync(absPat);
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': buf.length,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+          ...(fallbackTag ? { 'X-Gemineko-Voice-Fallback': fallbackTag } : {}),
+        });
+        res.end(buf);
+        return;
+      }
       if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(mp3|wav|ogg)$/i.test(rel)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid audio name');
@@ -1065,7 +1225,8 @@ export async function createHiveSidecarServer(options = {}) {
         fileName === 'startup-twin-sister.png' ||
         fileName === 'startup-twin-sister-lineart.png' ||
         fileName === 'home-star-gem-dark.png' ||
-        fileName === 'home-star-gem-light.png';
+        fileName === 'home-star-gem-light.png' ||
+        fileName === 'reasoning-star-gem.png';
       if (isStaticStartupAsset) {
         const absStatic = path.join(swarmPaths.spritesSourceDir, fileName);
         if (!fs.existsSync(absStatic)) {
@@ -1083,29 +1244,65 @@ export async function createHiveSidecarServer(options = {}) {
         res.end(fs.readFileSync(absStatic));
         return;
       }
+      const isEggAsset = fileName.startsWith('egg-');
+      const rawPack = String(urlObj.searchParams.get('pack') || '').trim().toLowerCase();
+      const requestedPack = ALLOWED_SPRITE_PACKS.has(rawPack) ? rawPack : '';
       const requestedSkin = String(urlObj.searchParams.get('skin') || themeStore.get()?.voice?.activeSkin || 'default')
         .trim()
         .toLowerCase();
-      const skinHit = assetPackManager.resolveSkinSpriteFile(requestedSkin, fileName);
-      let absFile = skinHit ? skinHit.absPath : path.join(swarmPaths.spritesSourceDir, fileName);
+      let skinHit = null;
+      let packHit = '';
+      let absFile = '';
       let isFallback = false;
-      if (!fs.existsSync(absFile)) {
-        const m = /^(neon|hydrogen|carbon|claude|gpt)-[a-z0-9_-]+\.png$/i.exec(fileName);
-        const roleFallback = m ? path.join(swarmPaths.spritesSourceDir, `${m[1].toLowerCase()}-thinking.png`) : '';
-        const defaultFallback = path.join(swarmPaths.spritesSourceDir, 'neon-thinking.png');
-        if (roleFallback && fs.existsSync(roleFallback)) {
-          absFile = roleFallback;
+
+      if (requestedPack && !isEggAsset) {
+        const packDir = path.join(swarmPaths.spritesSourceDir, requestedPack);
+        const roleActMatch = /^(neon|hydrogen|carbon|claude|gpt)-([a-z0-9_-]+)\.png$/i.exec(fileName);
+        const reqRole = roleActMatch ? roleActMatch[1].toLowerCase() : '';
+        const reqAct = roleActMatch ? roleActMatch[2].toLowerCase() : '';
+        const directPackFile = path.join(packDir, fileName);
+        const roleHeroicFile = reqRole ? path.join(packDir, `${reqRole}-heroic.png`) : '';
+        const neonActFile = reqAct ? path.join(packDir, `neon-${reqAct}.png`) : '';
+        const neonIdleFile = path.join(packDir, 'neon-idle.png');
+        if (fs.existsSync(directPackFile)) {
+          absFile = directPackFile;
+          packHit = requestedPack;
+        } else if (roleHeroicFile && fs.existsSync(roleHeroicFile)) {
+          absFile = roleHeroicFile;
+          packHit = requestedPack;
           isFallback = true;
-        } else if (fs.existsSync(defaultFallback)) {
-          absFile = defaultFallback;
+        } else if (neonActFile && fs.existsSync(neonActFile)) {
+          absFile = neonActFile;
+          packHit = requestedPack;
           isFallback = true;
-        } else {
-          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Sprite not found');
-          return;
+        } else if (fs.existsSync(neonIdleFile)) {
+          absFile = neonIdleFile;
+          packHit = requestedPack;
+          isFallback = true;
         }
       }
-      if (fileName.startsWith('egg-')) {
+
+      if (!absFile) {
+        skinHit = assetPackManager.resolveSkinSpriteFile(requestedSkin, fileName);
+        absFile = skinHit ? skinHit.absPath : path.join(swarmPaths.spritesSourceDir, fileName);
+        if (!fs.existsSync(absFile)) {
+          const m = /^(neon|hydrogen|carbon|claude|gpt)-[a-z0-9_-]+\.png$/i.exec(fileName);
+          const roleFallback = m ? path.join(swarmPaths.spritesSourceDir, `${m[1].toLowerCase()}-thinking.png`) : '';
+          const defaultFallback = path.join(swarmPaths.spritesSourceDir, 'neon-thinking.png');
+          if (roleFallback && fs.existsSync(roleFallback)) {
+            absFile = roleFallback;
+            isFallback = true;
+          } else if (fs.existsSync(defaultFallback)) {
+            absFile = defaultFallback;
+            isFallback = true;
+          } else {
+            res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Sprite not found');
+            return;
+          }
+        }
+      }
+      if (isEggAsset) {
         res.writeHead(200, {
           ...CORS_HEADERS,
           'Content-Type': 'image/png',
@@ -1118,19 +1315,21 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const rawQ = String(urlObj.searchParams.get('q') || themeStore.get()?.spriteQuality || '1024');
       const requestedQ = ALLOWED_SPRITE_QUALITIES.has(rawQ) ? rawQ : '1024';
+      const cacheScopeTag = packHit ? `pack:${packHit}` : (skinHit ? skinHit.skin : 'default');
       const resolved = await resolveTieredSpriteBuffer(
         absFile,
         path.basename(absFile),
         requestedQ,
-        skinHit ? skinHit.skin : 'default',
+        cacheScopeTag,
       );
       res.writeHead(200, {
         ...CORS_HEADERS,
         'Content-Type': 'image/png',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': isFallback ? 'no-cache' : 'public, max-age=300',
         'X-Gemineko-Sprite-Quality': resolved.quality,
         'X-Gemineko-Sprite-Cache': resolved.cache,
-        ...(skinHit ? { 'X-Gemineko-Sprite-Skin': skinHit.skin } : {}),
+        ...(packHit ? { 'X-Gemineko-Sprite-Pack': packHit } : {}),
+        ...(!packHit && skinHit ? { 'X-Gemineko-Sprite-Skin': skinHit.skin } : {}),
         ...(isFallback ? { 'X-Gemineko-Fallback': '1' } : {}),
       });
       res.end(resolved.buf);
@@ -1153,6 +1352,15 @@ export async function createHiveSidecarServer(options = {}) {
           action: 'idle',
           actionLabel: '打盹摸鱼',
           lastTool: '',
+          contextTokens: 0,
+          contextLimit: 500_000,
+          tokenRatio: 0,
+          contextRatio: 0,
+          checkpointStep: 0,
+          quotaGroup: 'gemini',
+          quotaState: 'ok',
+          quotaSource: 'none',
+          quotaResetAt: '',
           spriteFile: 'neon-idle.png',
         },
         spriteBaseUrl: `${origin}/gemineko-sprites`,
@@ -1186,6 +1394,8 @@ export async function createHiveSidecarServer(options = {}) {
         rolePalettes: ROLE_PALETTES,
         eggCatalog: visibleCatalog,
         brand: BRAND_META,
+        backendStale: isBackendCodeStale(),
+        sidecarPid: process.pid,
       });
       return;
     }
@@ -1573,276 +1783,6 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    if (req.method === 'GET' && pathname === '/api/voice/catalog') {
-      sendJson(res, 200, {
-        ok: true,
-        roles: VOICE_ROLES,
-        lines: VOICE_LINES,
-        keywordRules: VOICE_KEYWORD_RULES,
-        festivalDates: VOICE_FESTIVAL_DATES,
-        voiceStatus: assetPackManager.getVoicePackStatus(),
-      });
-      return;
-    }
-
-    if (req.method === 'GET' && pathname === '/api/voice/status') {
-      sendJson(res, 200, {
-        ok: true,
-        ...assetPackManager.getVoicePackStatus(),
-      });
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/voice/claim') {
-      await handleVoiceClaimRequest(req, res);
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/voice/download') {
-      if (!verifyAuth(req)) {
-        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const st = await assetPackManager.ensureVoicePackDownloaded(Boolean(body?.force));
-      sendJson(res, st.installed ? 200 : 502, {
-        ok: Boolean(st.installed),
-        status: st,
-      });
-      return;
-    }
-
-    if (req.method === 'GET' && pathname === '/api/skins/status') {
-      sendJson(res, 200, {
-        ok: true,
-        skins: assetPackManager.getSkinsStatus(),
-        activeSkin: themeStore.get()?.voice?.activeSkin || 'default',
-      });
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/skins/download') {
-      if (!verifyAuth(req)) {
-        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const skinId = String(body?.skinId || '').trim().toLowerCase();
-      const skinMeta = ACHIEVEMENT_SKINS[skinId];
-      if (!skinMeta || skinId === 'default') {
-        sendJson(res, 400, { ok: false, error: `Invalid skin id: ${skinId}` });
-        return;
-      }
-      const curCfg = themeStore.get();
-      const unlocked = new Set(curCfg?.achievements?.unlocked || []);
-      if (skinMeta.unlockAchievementId && !unlocked.has(skinMeta.unlockAchievementId)) {
-        sendJson(res, 403, { ok: false, error: '尚未解锁该成就立绘皮肤' });
-        return;
-      }
-      const resDl = await assetPackManager.downloadSkinPack(skinId, Boolean(body?.force));
-      sendJson(res, resDl.ok ? 200 : 502, {
-        ok: Boolean(resDl.ok),
-        skin: resDl.skin,
-        skins: assetPackManager.getSkinsStatus(),
-      });
-      return;
-    }
-
-    if (req.method === 'GET' && pathname === '/api/achievements') {
-      const cur = getEnrichedThemeConfig();
-      const unlocked = cur?.achievements?.unlocked || [];
-      sendJson(res, 200, {
-        ok: true,
-        catalog: ACHIEVEMENT_CATALOG,
-        presets: ACHIEVEMENT_PRESETS,
-        wallpapers: ACHIEVEMENT_WALLPAPERS,
-        skinsCatalog: ACHIEVEMENT_SKINS,
-        unlocked,
-        stats: cur?.achievements?.stats || {},
-        rewards: collectUnlockedRewards(unlocked),
-        skinsStatus: assetPackManager.getSkinsStatus(),
-        activeSkin: cur?.voice?.activeSkin || 'default',
-        activeTitle: cur?.voice?.activeTitle || '',
-      });
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/achievements/event') {
-      if (!verifyAuth(req)) {
-        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const evtType = String(body?.type || '').trim();
-      const curCfg = themeStore.get();
-      const curStats = {
-        ...(curCfg?.achievements?.stats || {}),
-        seenRoles: [...(curCfg?.achievements?.stats?.seenRoles || [])],
-        seenKeywords: [...(curCfg?.achievements?.stats?.seenKeywords || [])],
-      };
-
-      const nowDateObj = body?.nowIso ? new Date(body.nowIso) : new Date();
-      const safeNow = Number.isNaN(nowDateObj.getTime()) ? new Date() : nowDateObj;
-      const todayIso = safeNow.toISOString().slice(0, 10);
-      const localHour = Number.isInteger(body?.hour) ? Number(body.hour) : safeNow.getHours();
-
-      function touchActiveDay() {
-        if (!curStats.lastActiveDate) {
-          curStats.streakDays = 1;
-          curStats.lastActiveDate = todayIso;
-        } else if (curStats.lastActiveDate !== todayIso) {
-          const prevMs = Date.parse(`${curStats.lastActiveDate}T00:00:00Z`);
-          const curMs = Date.parse(`${todayIso}T00:00:00Z`);
-          const diffDays = Math.round((curMs - prevMs) / 86_400_000);
-          curStats.streakDays = diffDays === 1 ? Math.max(1, curStats.streakDays) + 1 : 1;
-          curStats.lastActiveDate = todayIso;
-        } else if (!curStats.streakDays) {
-          curStats.streakDays = 1;
-        }
-        if (localHour === 3) {
-          curStats.hasNightOwl = true;
-        }
-      }
-
-      if (evtType === 'conversation') {
-        curStats.conversations += Math.max(1, Math.round(Number(body?.delta) || 1));
-        touchActiveDay();
-      } else if (evtType === 'active') {
-        touchActiveDay();
-      } else if (evtType === 'role') {
-        const r = String(body?.role || '').trim().toLowerCase();
-        if (/^(neon|hydrogen|carbon|claude|gpt)$/.test(r) && !curStats.seenRoles.includes(r)) {
-          curStats.seenRoles.push(r);
-        }
-        touchActiveDay();
-      } else if (evtType === 'error') {
-        curStats.consecutiveErrors = (Number(curStats.consecutiveErrors) || 0) + 1;
-        curStats.maxConsecutiveErrors = Math.max(
-          Number(curStats.maxConsecutiveErrors) || 0,
-          curStats.consecutiveErrors,
-        );
-      } else if (evtType === 'error-reset') {
-        curStats.consecutiveErrors = 0;
-      } else if (evtType === 'ask') {
-        curStats.hasAskQuestion = true;
-      } else if (evtType === 'swarm') {
-        curStats.hasSwarm = true;
-      } else if (evtType === 'intimacy') {
-        const delta = Math.max(0, Math.round(Number(body?.delta) || 0));
-        const totalHint = Math.max(0, Math.round(Number(body?.total) || 0));
-        curStats.intimacyTotal = Math.max(curStats.intimacyTotal + delta, totalHint);
-      } else if (evtType === 'keyword') {
-        const gk = String(body?.groupKey || '').trim().toLowerCase().slice(0, 24);
-        if (gk && !curStats.seenKeywords.includes(gk)) {
-          curStats.seenKeywords.push(gk);
-        }
-      } else if (evtType !== 'sync') {
-        sendJson(res, 400, { ok: false, error: `Unknown achievement event type: ${evtType}` });
-        return;
-      }
-
-      const { nextUnlocked, newlyUnlocked } = evaluateAchievements(
-        curStats,
-        curCfg?.achievements?.unlocked || [],
-      );
-      const nextCfg = getEnrichedThemeConfig(
-        themeStore.update({
-          achievements: {
-            unlocked: nextUnlocked,
-            stats: curStats,
-          },
-        }),
-      );
-      broadcastThemeConfig(nextCfg);
-      if (newlyUnlocked.length > 0) {
-        broadcastThemeEvent({
-          seq: (themeEvents.seq += 1),
-          type: 'achievement-unlocked',
-          ids: newlyUnlocked,
-          role: nextCfg?.voice?.lastRole || 'neon',
-          ts: Date.now(),
-        });
-      }
-      sendJson(res, 200, {
-        ok: true,
-        newlyUnlocked,
-        unlocked: nextUnlocked,
-        total: ACHIEVEMENT_CATALOG.length,
-        stats: nextCfg.achievements.stats,
-        rewards: collectUnlockedRewards(nextUnlocked),
-        config: nextCfg,
-      });
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/achievements/equip') {
-      if (!verifyAuth(req)) {
-        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const curCfg = themeStore.get();
-      const rewards = collectUnlockedRewards(curCfg?.achievements?.unlocked || []);
-      const patch = {};
-      const voicePatch = { ...(curCfg?.voice || {}) };
-      let touchedVoice = false;
-
-      if (typeof body?.activeSkin === 'string') {
-        const skin = body.activeSkin.trim().toLowerCase();
-        if (!ACHIEVEMENT_SKINS[skin]) {
-          sendJson(res, 400, { ok: false, error: `无效皮肤 ID: ${skin}` });
-          return;
-        }
-        if (skin !== 'default' && !rewards.skins.includes(skin)) {
-          sendJson(res, 403, { ok: false, error: '尚未解锁该立绘皮肤奖励' });
-          return;
-        }
-        voicePatch.activeSkin = skin;
-        touchedVoice = true;
-      }
-      if (typeof body?.activeTitle === 'string') {
-        const title = body.activeTitle.trim().slice(0, 24);
-        if (title && !rewards.titles.includes(title)) {
-          sendJson(res, 403, { ok: false, error: '尚未解锁该成就称号奖励' });
-          return;
-        }
-        voicePatch.activeTitle = title;
-        touchedVoice = true;
-      }
-      if (typeof body?.preset === 'string') {
-        const pId = body.preset.trim();
-        if (!ALLOWED_PRESETS.has(pId)) {
-          sendJson(res, 400, { ok: false, error: `无效主题配色: ${pId}` });
-          return;
-        }
-        if (ACHIEVEMENT_PRESETS[pId] && !rewards.presets.includes(pId)) {
-          sendJson(res, 403, { ok: false, error: '尚未解锁该成就配色奖励' });
-          return;
-        }
-        patch.preset = pId;
-      }
-      if (typeof body?.wallpaperMode === 'string') {
-        const wm = body.wallpaperMode.trim();
-        if (!ALLOWED_WALLPAPER_MODES.has(wm)) {
-          sendJson(res, 400, { ok: false, error: `无效壁纸模式: ${wm}` });
-          return;
-        }
-        if (ACHIEVEMENT_WALLPAPERS[wm] && !rewards.wallpapers.includes(wm)) {
-          sendJson(res, 403, { ok: false, error: '尚未解锁该成就壁纸奖励' });
-          return;
-        }
-        patch.wallpaper = { ...(curCfg?.wallpaper || {}), mode: wm };
-      }
-
-      if (touchedVoice) {
-        patch.voice = voicePatch;
-      }
-      const nextCfg = getEnrichedThemeConfig(themeStore.update(patch));
-      broadcastThemeConfig(nextCfg);
-      sendJson(res, 200, { ok: true, config: nextCfg, rewards });
-      return;
-    }
-
     if (req.method === 'GET' && pathname === '/api/github/status') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const status = await githubPulse.getStatus({ forceRefresh: refresh });
@@ -1967,6 +1907,145 @@ export async function createHiveSidecarServer(options = {}) {
       const body = await readJsonBody(req);
       const exported = packManager.exportThemePack(getEnrichedThemeConfig(), body || {});
       sendJson(res, exported.ok ? 200 : 400, exported);
+      return;
+    }
+
+    // ==================== 全槽位开放控件商店（Widget Store）API（保留 /api/widgets/* 兼容并列提供 /api/widget-store/* 别名） ====================
+    if (req.method === 'GET' && (pathname === '/api/widgets/registry' || pathname === '/api/widget-store/registry')) {
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const data = await widgetPackManager.getWidgetRegistry({ forceRefresh: refresh });
+      sendJson(res, 200, {
+        ...data,
+        widgetSlots: themeStore.get().widgetSlots || {},
+        brand: BRAND_META,
+        backendStale: isBackendCodeStale(),
+        sidecarPid: process.pid,
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/widgets/install' || pathname === '/api/widget-store/install')) {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      let installRes;
+      if (typeof body?.shareCode === 'string' && body.shareCode.trim()) {
+        const decoded = decodeWidgetShareCode(body.shareCode);
+        if (!decoded.ok) {
+          sendJson(res, 400, decoded);
+          return;
+        }
+        installRes = widgetPackManager.installPack(decoded.pack);
+        if (installRes?.ok && Array.isArray(decoded.warnings) && decoded.warnings.length > 0) {
+          installRes = { ...installRes, warnings: [...decoded.warnings, ...(installRes.warnings || [])] };
+        }
+      } else if (typeof body?.url === 'string' && body.url.trim()) {
+        installRes = await widgetPackManager.installFromUrl(body.url);
+      } else if (body?.pack && typeof body.pack === 'object') {
+        installRes = widgetPackManager.installPack(body.pack);
+      } else if (typeof body?.packId === 'string' && body.packId.trim()) {
+        const found = widgetPackManager.getPackById(body.packId);
+        installRes = found
+          ? (found.builtin ? { ok: true, pack: found, warnings: [] } : widgetPackManager.installPack(found))
+          : { ok: false, error: `控件包目录中未找到 ${body.packId}` };
+      } else {
+        installRes = { ok: false, error: '请提供 shareCode、url、pack 或 packId' };
+      }
+      if (!installRes?.ok) {
+        sendJson(res, 400, installRes || { ok: false, error: '安装控件包失败' });
+        return;
+      }
+      let nextCfg = getEnrichedThemeConfig();
+      if (body?.activate === true && installRes.pack?.slot) {
+        const curSlots = { ...(themeStore.get().widgetSlots || {}) };
+        curSlots[installRes.pack.slot] = installRes.pack.id;
+        nextCfg = getEnrichedThemeConfig(themeStore.update({ widgetSlots: curSlots }));
+        broadcastThemeConfig(nextCfg);
+      }
+      sendJson(res, 200, { ...installRes, config: nextCfg });
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/widgets/activate' || pathname === '/api/widget-store/activate')) {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const slot = String(body?.slot || '').trim().toLowerCase();
+      const slotMeta = WIDGET_SLOT_MAP.get(slot);
+      if (!slotMeta) {
+        sendJson(res, 400, { ok: false, error: `未知控件槽位 ${slot || '(空)'}` });
+        return;
+      }
+      const packId = String(body?.packId || slotMeta.defaultPackId).trim().toLowerCase() || slotMeta.defaultPackId;
+      if (packId !== 'native') {
+        const found = widgetPackManager.getPackById(packId);
+        if (!found || found.slot !== slot) {
+          sendJson(res, 404, { ok: false, error: `槽位 ${slot} 未找到对应控件包 ${packId}` });
+          return;
+        }
+      }
+      const curSlots = { ...(themeStore.get().widgetSlots || {}) };
+      curSlots[slot] = packId;
+      const nextCfg = getEnrichedThemeConfig(themeStore.update({ widgetSlots: curSlots }));
+      broadcastThemeConfig(nextCfg);
+      sendJson(res, 200, {
+        ok: true,
+        slot,
+        packId,
+        config: nextCfg,
+        backendStale: isBackendCodeStale(),
+        sidecarPid: process.pid,
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/widgets/uninstall' || pathname === '/api/widget-store/uninstall')) {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const resUninstall = widgetPackManager.uninstallPack(body?.packId);
+      if (!resUninstall.ok) {
+        sendJson(res, 400, resUninstall);
+        return;
+      }
+      let nextCfg = getEnrichedThemeConfig();
+      const curSlots = { ...(themeStore.get().widgetSlots || {}) };
+      let slotReset = false;
+      for (const [slotKey, activeId] of Object.entries(curSlots)) {
+        if (activeId === resUninstall.id) {
+          curSlots[slotKey] = WIDGET_SLOT_MAP.get(slotKey)?.defaultPackId || 'native';
+          slotReset = true;
+        }
+      }
+      if (slotReset) {
+        nextCfg = getEnrichedThemeConfig(themeStore.update({ widgetSlots: curSlots }));
+        broadcastThemeConfig(nextCfg);
+      }
+      sendJson(res, 200, { ok: true, id: resUninstall.id, config: nextCfg });
+      return;
+    }
+
+    if (req.method === 'POST' && (pathname === '/api/widgets/share-code' || pathname === '/api/widget-store/share-code')) {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const targetPack = body?.pack && typeof body.pack === 'object'
+        ? body.pack
+        : (typeof body?.packId === 'string' ? widgetPackManager.getPackById(body.packId) : null);
+      if (!targetPack) {
+        sendJson(res, 404, { ok: false, error: '未找到要生成口令的控件包' });
+        return;
+      }
+      const encoded = encodeWidgetShareCode(targetPack);
+      sendJson(res, encoded.ok ? 200 : 400, encoded);
       return;
     }
 
@@ -2105,12 +2184,49 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/dev/restart-sidecar') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const reason = String(body?.reason || 'workshop-upgrade').trim().slice(0, 64) || 'workshop-upgrade';
+      const st = scheduleSidecarRestart(reason);
+      sendJson(res, 200, {
+        ok: true,
+        restarting: true,
+        alreadyScheduled: Boolean(st.alreadyScheduled),
+        hasRestartHandler: Boolean(st.hasRestartHandler),
+        previousPid: process.pid,
+        reason,
+      });
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/dev/reload-host') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
       try {
+        const body = await readJsonBody(req);
+        const wantAutoRestart = body?.restartSidecarIfStale !== false;
+        const forceRestart = body?.forceRestartSidecar === true;
+        const stale = isBackendCodeStale();
+        if ((forceRestart || (wantAutoRestart && stale)) && typeof options.onRestartRequested === 'function') {
+          const reason = forceRestart ? 'force-restart' : 'stale-backend-code';
+          scheduleSidecarRestart(reason);
+          sendJson(res, 200, {
+            ok: true,
+            reloaded: true,
+            restartedSidecar: true,
+            backendStale: stale,
+            previousPid: process.pid,
+            transport: 'sidecar-restart',
+            message: '检测到后端源码更新，已自动优雅重启 Sidecar 拉起新版并同步刷新主窗口',
+          });
+          return;
+        }
         const activeToken = validTokens[0] || generatedToken;
         const transport = sseClients.size > 0 ? 'native-asar' : 'cdp';
         const freshScript = await compileFreshHostBootstrap(REPO_ROOT, {
@@ -2127,6 +2243,8 @@ export async function createHiveSidecarServer(options = {}) {
           sendJson(res, 200, {
             ok: true,
             reloaded: true,
+            restartedSidecar: false,
+            backendStale: stale,
             transport: 'native-asar',
             clients: sseClients.size,
             version: hotReloadVersion,
@@ -2138,6 +2256,8 @@ export async function createHiveSidecarServer(options = {}) {
           const cdpRes = await cdpInjector.reloadOverlay(freshScript);
           sendJson(res, 200, {
             ...cdpRes,
+            restartedSidecar: false,
+            backendStale: stale,
             transport: 'cdp',
             version: hotReloadVersion,
             bytes: Buffer.byteLength(freshScript, 'utf8'),
@@ -2147,6 +2267,8 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 200, {
           ok: true,
           reloaded: false,
+          restartedSidecar: false,
+          backendStale: stale,
           transport: 'cached',
           version: hotReloadVersion,
           bytes: Buffer.byteLength(freshScript, 'utf8'),
@@ -2447,9 +2569,20 @@ export async function createHiveSidecarServer(options = {}) {
   });
 
   await new Promise((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
+    const onInitialError = (err) => {
+      if (err?.code === 'EADDRINUSE' && listenPort !== 0) {
+        server.once('error', rejectListen);
+        server.listen(0, '127.0.0.1', () => {
+          server.off('error', rejectListen);
+          resolveListen();
+        });
+        return;
+      }
+      rejectListen(err);
+    };
+    server.once('error', onInitialError);
     server.listen(listenPort, '127.0.0.1', () => {
-      server.off('error', rejectListen);
+      server.off('error', onInitialError);
       resolveListen();
     });
   });
@@ -2480,7 +2613,49 @@ export async function createHiveSidecarServer(options = {}) {
       /* 忽略名片写入异常，不影响 Sidecar 主循环 */
     }
   };
+  writeColdStartupCache = (overrideCfg = null) => {
+    try {
+      const dir = path.dirname(runtimeEndpointPath);
+      fs.mkdirSync(dir, { recursive: true });
+      const cfg = overrideCfg && typeof overrideCfg === 'object' ? overrideCfg : getEnrichedThemeConfig();
+      const startupRenderer = String(
+        cfg?.activeWidgetPacks?.['startup-stage']?.renderer ||
+        (cfg?.widgetSlots?.['startup-stage'] === 'native' ? 'native' : '') ||
+        'starlight-sketch',
+      ).trim().toLowerCase();
+      const canAutoPlay = Boolean(
+        cfg?.enabled !== false &&
+        cfg?.focusMode !== true &&
+        cfg?.motionLevel !== 'off' &&
+        cfg?.startup?.enabled !== false &&
+        startupRenderer !== 'native',
+      );
+      const cacheScriptPath = path.join(dir, 'cold-startup-cache.js');
+      const cacheMetaPath = path.join(dir, 'cold-startup-meta.json');
+      const meta = {
+        version: BRAND_META.version,
+        canAutoPlay,
+        pluginRoot: REPO_ROOT,
+        spritesDir: path.join(REPO_ROOT, 'assets', 'sprites'),
+        audioDir: path.join(REPO_ROOT, 'assets', 'audio'),
+        customVideoPath: String(cfg?.startup?.customVideoPath || '').trim(),
+        preset: String(cfg?.preset || 'auto'),
+        style: String(cfg?.startup?.style || 'starlight-sketch'),
+        updatedAt: Date.now(),
+      };
+      const scriptContent = buildColdStartupCacheScript({ themeConfig: cfg });
+      const tmpScript = `${cacheScriptPath}.tmp.${process.pid}`;
+      const tmpMeta = `${cacheMetaPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpScript, scriptContent, 'utf8');
+      fs.renameSync(tmpScript, cacheScriptPath);
+      fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2), 'utf8');
+      fs.renameSync(tmpMeta, cacheMetaPath);
+    } catch {
+      /* 忽略冷启动缓存写入异常，不影响 Sidecar 主循环 */
+    }
+  };
   writeRuntimeEndpoint();
+  writeColdStartupCache();
 
   if (options.enableCdp !== false) {
     cdpInjector = new CdpHostInjector({

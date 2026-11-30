@@ -10,11 +10,29 @@ import { createHiveSidecarServer } from '../../src/sidecar/server.mjs';
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isMain) {
-  const srv = await createHiveSidecarServer();
-  console.log(`[gemineko-hive/hive_board] listening on ${srv.origin} (pid=${process.pid})`);
-  const shutdown = () => {
-    srv.close().finally(() => process.exit(0));
+  let srv = null;
+  let exiting = false;
+  const triggerExit = (exitCode) => {
+    if (exiting) return;
+    exiting = true;
+    const done = () => process.exit(exitCode);
+    if (srv && typeof srv.close === 'function') {
+      Promise.race([
+        srv.close().catch(() => {}),
+        new Promise((r) => setTimeout(r, 1800)),
+      ]).finally(done);
+    } else {
+      done();
+    }
   };
+  srv = await createHiveSidecarServer({
+    onRestartRequested: (reason) => {
+      console.log(`[gemineko-hive/hive_board] 收到热重启请求 (${reason || 'upgrade'})，以退出码 75 交由宿主 on-failure 策略拉起新版 Sidecar...`);
+      triggerExit(75);
+    },
+  });
+  console.log(`[gemineko-hive/hive_board] listening on ${srv.origin} (pid=${process.pid})`);
+  const shutdown = () => triggerExit(0);
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 }

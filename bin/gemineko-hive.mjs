@@ -6,6 +6,7 @@
  *   node bin/gemineko-hive.mjs apply [--json] [--swarm-dir <path>] [--bundle <path>]
  *   node bin/gemineko-hive.mjs restore [--json] [--swarm-dir <path>]
  *   node bin/gemineko-hive.mjs host-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]
+ *   node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]
  */
 
 import { applyHostAsarPatch, getHostAsarStatus, restoreHostAsarPatch } from '../src/host-asar-patcher.mjs';
@@ -132,7 +133,13 @@ function main() {
       '  node bin/gemineko-hive.mjs status [--json] [--swarm-dir <path>]',
       '  node bin/gemineko-hive.mjs apply [--json] [--swarm-dir <path>] [--bundle <path>]',
       '  node bin/gemineko-hive.mjs restore [--json] [--swarm-dir <path>]',
-      '  node bin/gemineko-hive.mjs host-asar <status|apply|restore> [--no-kill] [--no-restart] [--json]',
+      '  node bin/gemineko-hive.mjs host-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]',
+      '  node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]',
+      '',
+      '安全提示:',
+      '  - host-asar / startup-asar 会对 Antigravity app.asar 写入极薄引导钩子并自动保留 .bak 原版备份，可随时执行 restore 无损还原。',
+      '  - 建议先完全退出 Antigravity 再执行 apply/restore；如不希望自动结束运行中的客户端进程，请附加 --no-kill。',
+      '  - 推荐优先使用 host-asar（已统一包含 0ms 防白屏、自动播音与免 19222 端口直连）；startup-asar 仅用于旧版独立开屏补丁维护。',
     ].join('\n'));
     return;
   }

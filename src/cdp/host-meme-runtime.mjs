@@ -85,7 +85,44 @@ export function buildHostMemeRuntimeSnippet() {
     let scanTimer = null;
     let firstPendingAt = 0;
     let activeTag = 'all';
+    let toastTimer = null;
     const activeGroups = new Set();
+    const dirtyBubbles = new Set();
+    let needFullScan = false;
+
+    function isRectVisible(el, minW = 20, minH = 20) {
+      if (!el || !el.isConnected) return false;
+      try {
+        const r = el.getBoundingClientRect?.();
+        if (!r || r.width < minW || r.height < minH) return false;
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05)) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function isFinishStickerBlockedView() {
+      const homeStage = document.getElementById('gemineko-home-stage');
+      if (isRectVisible(homeStage, 40, 20)) return true;
+      const askStage = document.querySelector('[data-gk-ask-stage="1"]');
+      if (isRectVisible(askStage, 40, 40)) return true;
+      const hasTurns = document.querySelectorAll(
+        '[data-testid="agent-response"], [data-testid="planner-response-text"], [data-testid="user-input-step"], [data-testid="user-message-bubble"]'
+      ).length > 0;
+      if (!hasTurns) return true;
+      return false;
+    }
+
+    function dismissFinishSticker() {
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      const old = document.getElementById(TOAST_ID);
+      if (old) old.remove();
+    }
 
     function isMemeEnabled() {
       return cfg.enabled !== false && cfg.memes?.enabled !== false;
@@ -441,36 +478,41 @@ export function buildHostMemeRuntimeSnippet() {
       }
     }
 
-    function scanChatMarkers() {
+    function scanBubble(box) {
+      if (!box || !box.isConnected) return;
+      if (box.closest('#gemineko-cdp-composer-dock, #gemineko-home-stage')) return;
+      const runs = collectInlineRuns(box);
+      for (const run of runs) {
+        if (run.blockEl && run.blockEl.querySelector('[data-ag-meme-slot], img[data-ag-meme-img], img[data-agy-meme]')) {
+          continue;
+        }
+        let fullText = '';
+        for (let i = 0; i < run.nodes.length; i++) {
+          fullText += run.nodes[i].nodeValue || '';
+        }
+        if (!fullText) continue;
+        MARKER_SCAN_RE.lastIndex = 0;
+        const matches = [];
+        let m;
+        while ((m = MARKER_SCAN_RE.exec(fullText)) !== null) {
+          const caption = String(m[1] || '').trim();
+          if (!caption) continue;
+          matches.push({ raw: m[0], caption, index: m.index, end: m.index + m[0].length });
+        }
+        if (!matches.length) continue;
+        MARKER_SCAN_RE.lastIndex = 0;
+        const isStandalone = fullText.replace(MARKER_SCAN_RE, '').trim().length === 0 && matches.length === 1;
+        applyMatchesToRun(run, matches, isStandalone);
+      }
+    }
+
+    function scanChatMarkers(targets = null) {
       if (stopped || !isInlineEnabled() || !catalog.length || !document.body) return;
       ensureStyle();
       pruneStaleGroups();
-      const containers = document.querySelectorAll(BUBBLE_SEL);
+      const containers = targets ? Array.from(targets) : document.querySelectorAll(BUBBLE_SEL);
       for (const box of containers) {
-        if (box.closest('#gemineko-cdp-composer-dock, #gemineko-home-stage')) continue;
-        const runs = collectInlineRuns(box);
-        for (const run of runs) {
-          if (run.blockEl && run.blockEl.querySelector('[data-ag-meme-slot], img[data-ag-meme-img], img[data-agy-meme]')) {
-            continue;
-          }
-          let fullText = '';
-          for (let i = 0; i < run.nodes.length; i++) {
-            fullText += run.nodes[i].nodeValue || '';
-          }
-          if (!fullText) continue;
-          MARKER_SCAN_RE.lastIndex = 0;
-          const matches = [];
-          let m;
-          while ((m = MARKER_SCAN_RE.exec(fullText)) !== null) {
-            const caption = String(m[1] || '').trim();
-            if (!caption) continue;
-            matches.push({ raw: m[0], caption, index: m.index, end: m.index + m[0].length });
-          }
-          if (!matches.length) continue;
-          MARKER_SCAN_RE.lastIndex = 0;
-          const isStandalone = fullText.replace(MARKER_SCAN_RE, '').trim().length === 0 && matches.length === 1;
-          applyMatchesToRun(run, matches, isStandalone);
-        }
+        scanBubble(box);
       }
     }
 
@@ -489,32 +531,58 @@ export function buildHostMemeRuntimeSnippet() {
 
     function triggerFinishSticker() {
       if (stopped || !isMemeEnabled() || cfg.memes?.autoFinishSticker === false || !catalog.length) return;
+      if (isFinishStickerBlockedView()) {
+        dismissFinishSticker();
+        return;
+      }
       const resps = document.querySelectorAll('[data-testid="agent-response"], [data-testid="planner-response-text"]');
       const lastResp = resps.length ? resps[resps.length - 1] : null;
       if (lastResp && lastResp.querySelector('.' + INLINE_CARD_CLS + ', img[src*="meme"]')) return;
 
       ensureStyle();
-      const old = document.getElementById(TOAST_ID);
-      if (old) old.remove();
+      dismissFinishSticker();
       const pool = catalog.filter((m) => m.tag === 'happy');
       const picked = (pool.length ? pool : catalog)[Math.floor(Math.random() * (pool.length ? pool.length : catalog.length))];
       if (!picked) return;
 
+      const vw = Math.max(320, window.innerWidth || 1280);
+      const vh = Math.max(240, window.innerHeight || 800);
+      let anchorCenterX = vw - 110;
+      let anchorTop = vh - 108;
+
       const dock = document.getElementById(ctx.dockId);
-      const dr = dock && !dock.classList.contains('is-hidden') ? dock.getBoundingClientRect() : null;
-      const rect = dr && dr.width > 0
-        ? dr
-        : { left: Math.max(24, window.innerWidth - 220), right: Math.max(214, window.innerWidth - 24), width: 190, top: Math.max(160, window.innerHeight - 96) };
+      const dockVisible = Boolean(dock && dock.isConnected && !dock.classList.contains('is-hidden'));
+      const catEl = dockVisible ? (dock.querySelector('.gk-dock-cat') || dock) : null;
+      const cr = catEl ? catEl.getBoundingClientRect() : null;
+      if (cr && cr.width > 20 && cr.height > 20 && !(Math.abs(cr.left) < 1 && Math.abs(cr.top) < 1)) {
+        anchorCenterX = cr.left + cr.width / 2;
+        anchorTop = cr.top;
+      } else {
+        const inputBox = document.getElementById('antigravity.agentSidePanelInputBox');
+        const composer = inputBox?.closest?.('.surface-composer-card, .surface-composer') || inputBox;
+        const ir = isRectVisible(composer, 120, 32) ? composer.getBoundingClientRect() : null;
+        if (ir) {
+          const isRight = window.__GEMINEKO_THEME_API__?.getDockConfig?.()?.side === 'right';
+          anchorCenterX = isRight ? Math.max(ir.left + 84, ir.right - 96) : Math.min(ir.right - 84, ir.left + 96);
+          anchorTop = ir.top;
+        }
+      }
+
       const toast = document.createElement('div');
       toast.id = TOAST_ID;
+      toast.style.visibility = 'hidden';
       toast.innerHTML = \`<img src="\${picked.url}" alt="" /><span>收工啦 · \${picked.caption}</span>\`;
-      const estW = 190;
-      const anchorMid = rect.left + Math.min(rect.width || estW, 180) / 2;
-      toast.style.left = Math.max(12, Math.min(Math.max(12, window.innerWidth - estW - 12), Math.round(anchorMid - estW / 2))) + 'px';
-      toast.style.top = Math.max(20, Math.min(window.innerHeight - 136, Math.round(rect.top - 122))) + 'px';
-      toast.addEventListener('click', () => toast.remove());
+      toast.addEventListener('click', () => dismissFinishSticker());
       document.body?.appendChild(toast);
-      setTimeout(() => { if (toast.isConnected) toast.remove(); }, 5500);
+
+      const measuredW = Math.ceil(toast.offsetWidth || toast.getBoundingClientRect?.().width || 180);
+      const measuredH = Math.ceil(toast.offsetHeight || toast.getBoundingClientRect?.().height || 124);
+      const left = Math.max(12, Math.min(Math.max(12, vw - measuredW - 12), Math.round(anchorCenterX - measuredW / 2)));
+      const top = Math.max(16, Math.min(Math.max(16, vh - measuredH - 16), Math.round(anchorTop - measuredH - 10)));
+      toast.style.left = left + 'px';
+      toast.style.top = top + 'px';
+      toast.style.visibility = '';
+      toastTimer = setTimeout(() => { dismissFinishSticker(); }, 5500);
     }
 
     function insertMemeToComposer(caption) {
@@ -623,31 +691,102 @@ export function buildHostMemeRuntimeSnippet() {
       return true;
     }
 
-    function scheduleScan() {
+    function collectDirtyBubblesFromMutations(mutations) {
+      let foundAny = false;
+      if (!Array.isArray(mutations) || !mutations.length) return false;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (!m) continue;
+        const t = m.target;
+        const el = t && t.nodeType === 1 ? t : t?.parentElement;
+        if (el && typeof el.closest === 'function' && el.closest(OWN_MUTATION_SEL)) {
+          continue;
+        }
+        if (el && typeof el.closest === 'function') {
+          const directBubble = el.closest(BUBBLE_SEL);
+          if (directBubble) {
+            dirtyBubbles.add(directBubble);
+            foundAny = true;
+          }
+        }
+        if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
+          for (let j = 0; j < m.addedNodes.length; j++) {
+            const node = m.addedNodes[j];
+            if (!node) continue;
+            if (node.nodeType === 1) {
+              if (node.matches?.(OWN_MUTATION_SEL) || node.closest?.(OWN_MUTATION_SEL)) continue;
+              if (node.matches?.(BUBBLE_SEL)) {
+                dirtyBubbles.add(node);
+                foundAny = true;
+              } else {
+                const anc = node.closest?.(BUBBLE_SEL);
+                if (anc) {
+                  dirtyBubbles.add(anc);
+                  foundAny = true;
+                } else if (node.querySelectorAll) {
+                  const nested = node.querySelectorAll(BUBBLE_SEL);
+                  for (let k = 0; k < nested.length; k++) {
+                    dirtyBubbles.add(nested[k]);
+                    foundAny = true;
+                  }
+                }
+              }
+            } else if (node.nodeType === 3) {
+              const anc = node.parentElement?.closest?.(BUBBLE_SEL);
+              if (anc && !node.parentElement?.closest?.(OWN_MUTATION_SEL)) {
+                dirtyBubbles.add(anc);
+                foundAny = true;
+              }
+            }
+          }
+        }
+      }
+      return foundAny;
+    }
+
+    function flushScheduledScan() {
+      scanTimer = null;
+      firstPendingAt = 0;
+      if (stopped) return;
+      if (needFullScan) {
+        needFullScan = false;
+        dirtyBubbles.clear();
+        scanChatMarkers(null);
+        return;
+      }
+      if (dirtyBubbles.size === 0) return;
+      const batch = Array.from(dirtyBubbles);
+      dirtyBubbles.clear();
+      scanChatMarkers(batch);
+    }
+
+    function scheduleScan(forceFull = false) {
+      if (forceFull) needFullScan = true;
       const now = Date.now();
       if (!firstPendingAt) firstPendingAt = now;
       const elapsed = now - firstPendingAt;
       if (elapsed >= SCAN_MAX_WAIT_MS) {
         if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
-        firstPendingAt = 0;
-        scanChatMarkers();
+        flushScheduledScan();
         return;
       }
       if (scanTimer) clearTimeout(scanTimer);
       const delay = Math.min(SCAN_DEBOUNCE_MS, Math.max(0, SCAN_MAX_WAIT_MS - elapsed));
-      scanTimer = setTimeout(() => {
-        scanTimer = null;
-        firstPendingAt = 0;
-        scanChatMarkers();
-      }, delay);
+      scanTimer = setTimeout(flushScheduledScan, delay);
     }
 
     function ensureObserver() {
       if (observer || !document.body) return;
       observer = new MutationObserver((mutations) => {
-        if (stopped || !isInlineEnabled()) return;
+        if (stopped) return;
+        if (document.getElementById(TOAST_ID) && isFinishStickerBlockedView()) {
+          dismissFinishSticker();
+        }
+        if (!isInlineEnabled()) return;
         if (isOwnDomMutation(mutations)) return;
-        scheduleScan();
+        if (collectDirtyBubblesFromMutations(mutations)) {
+          scheduleScan(false);
+        }
       });
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     }
@@ -686,7 +825,10 @@ export function buildHostMemeRuntimeSnippet() {
     function unmount() {
       stopped = true;
       if (scanTimer) clearTimeout(scanTimer);
+      dismissFinishSticker();
       firstPendingAt = 0;
+      needFullScan = false;
+      dirtyBubbles.clear();
       if (observer) { observer.disconnect(); observer = null; }
       document.removeEventListener('click', onDocClickClosePicker, true);
       restoreInlineCards();
@@ -701,7 +843,7 @@ export function buildHostMemeRuntimeSnippet() {
     refreshCatalog();
     applyConfig(cfg);
 
-    const api = { applyConfig, triggerFinishSticker, toggleMemePicker, scanChatMarkers, getStats, unmount };
+    const api = { applyConfig, triggerFinishSticker, dismissFinishSticker, toggleMemePicker, scanChatMarkers, getStats, unmount };
     window.__GEMINEKO_MEME_API__ = api;
     return api;
   }

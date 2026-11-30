@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { buildHostEasterEggsRuntimeSnippet } from './host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
 import { buildHostMemeRuntimeSnippet } from './host-meme-runtime.mjs';
+import { buildHostModelReasoningRuntimeSnippet } from './host-model-reasoning-runtime.mjs';
 import { buildHostStartupRuntimeSnippet } from './host-startup-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from './host-theme-runtime.mjs';
 import { buildHostVoiceRuntimeSnippet } from './host-voice-runtime.mjs';
@@ -272,6 +273,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const eggsSnippet = buildHostEasterEggsRuntimeSnippet();
   const startupSnippet = buildHostStartupRuntimeSnippet();
   const voiceSnippet = buildHostVoiceRuntimeSnippet();
+  const modelReasoningSnippet = buildHostModelReasoningRuntimeSnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -296,18 +298,37 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     document.querySelectorAll('.gk-step-avatar').forEach((n) => n.remove());
     document.querySelectorAll('[data-gemineko-step]').forEach((el) => el.removeAttribute('data-gemineko-step'));
     document.querySelectorAll('.' + INLINE_CLASS).forEach((n) => n.remove());
+    document.querySelectorAll('.gk-heart-pop').forEach((n) => n.remove());
   }
   cleanupLegacyNodes();
 
   let stopped = false;
   let pollTimer = null;
+  let pollSeq = 0;
+  let pollAbortCtrl = null;
   let routeI18nTimer = null;
+  let domSyncTimer = null;
   let syncRaf = null;
+  let scrollDockRaf = null;
+  let mutatingOwnDom = false;
+  let swarmPillEl = null;
+  let lastSwarmPillScanAt = 0;
   let hostEventSource = null;
   let domObserver = null;
   let anchorResizeObserver = null;
+  let layoutResizeObserver = null;
   let dockResizeObserver = null;
   let currentAnchor = null;
+  let smoothFollowRaf = 0;
+  let smoothFollowDeadline = 0;
+  let smoothLastLeft = NaN;
+  let smoothLastTop = NaN;
+  let smoothLastWidth = NaN;
+  let smoothStableFrames = 0;
+  let lastBlockingOverlayCheckAt = 0;
+  let cachedBlockingOverlay = false;
+  let reloadAbortCtrl = null;
+  let reloadInFlight = false;
   let lastDockW = 180;
   let lastDockH = 100;
   let lastPathname = location.pathname;
@@ -326,6 +347,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     phaseLabel: '待机中',
     model: 'gemini-4-neon',
     lastTool: '',
+    contextTokens: 0,
+    contextLimit: 500000,
+    tokenRatio: 0,
+    contextRatio: 0,
+    quotaGroup: 'gemini',
+    quotaState: 'ok',
+    quotaSource: 'none',
+    quotaResetAt: '',
     turnCompleted: false,
     spriteFile: 'neon-idle.png'
   };
@@ -398,6 +427,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         display: flex;
         align-items: flex-end;
         justify-content: center;
+        contain: layout paint style;
+        transform: translateZ(0);
       }
       #\${DOCK_ID} img.gk-dock-sprite {
         width: var(--gk-dock-cat-size, 100px);
@@ -408,13 +439,27 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         border: none !important;
         box-shadow: none !important;
         display: block;
-        filter: drop-shadow(0 3px 6px rgba(124, 108, 246, 0.24));
         transform-origin: center bottom;
-        transition: transform 0.18s ease, filter 0.18s ease;
+        transition: transform 0.18s ease;
       }
       #\${DOCK_ID} .gk-dock-cat:hover img.gk-dock-sprite {
         transform: translateY(-2px);
-        filter: drop-shadow(0 5px 10px rgba(236, 72, 153, 0.34));
+      }
+      @keyframes gkHeadpatSquish {
+        0% { transform: scale(1, 1) translateY(0); }
+        32% { transform: scale(1.08, 0.9) translateY(3px); }
+        68% { transform: scale(0.97, 1.04) translateY(-2px); }
+        100% { transform: scale(1, 1) translateY(0); }
+      }
+      #\${DOCK_ID} .gk-dock-cat.gk-headpat-squish img.gk-dock-sprite,
+      .gk-headpat-squish {
+        animation: gkHeadpatSquish 0.32s cubic-bezier(.22, 1.35, .36, 1);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #\${DOCK_ID} .gk-dock-cat.gk-headpat-squish img.gk-dock-sprite,
+        .gk-headpat-squish {
+          animation: none !important;
+        }
       }
       #\${DOCK_ID} .gk-dock-badge {
         pointer-events: auto;
@@ -422,7 +467,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         align-items: center;
         gap: calc(7px * var(--gk-dock-badge-scale, 1.15));
         margin-bottom: 6px;
-        padding: calc(5px * var(--gk-dock-badge-scale, 1.15)) calc(9px * var(--gk-dock-badge-scale, 1.15)) calc(5px * var(--gk-dock-badge-scale, 1.15)) calc(10px * var(--gk-dock-badge-scale, 1.15));
+        padding: calc(5.5px * var(--gk-dock-badge-scale, 1.15)) calc(10px * var(--gk-dock-badge-scale, 1.15));
         border-radius: calc(14px * var(--gk-dock-badge-scale, 1.15));
         background: rgba(255, 252, 255, 0.96);
         border: 1px solid rgba(139, 92, 246, 0.38);
@@ -430,7 +475,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         color: #261d3d;
         -webkit-font-smoothing: auto;
         text-rendering: geometricPrecision;
-        max-width: min(calc(270px * var(--gk-dock-badge-scale, 1.15)), calc(var(--gk-composer-w, 640px) - var(--gk-dock-cat-size, 88px) - 32px), calc(100vw - 120px));
+        max-width: min(calc(340px * var(--gk-dock-badge-scale, 1.15)), calc(var(--gk-composer-w, 640px) - var(--gk-dock-cat-size, 88px) - 24px), calc(100vw - 96px));
         overflow: hidden;
       }
       #\${DOCK_ID}.is-dark .gk-dock-badge {
@@ -450,16 +495,20 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       #\${DOCK_ID} .gk-dock-badge-body {
         display: flex;
         flex-direction: column;
-        gap: calc(2.5px * var(--gk-dock-badge-scale, 1.15));
+        justify-content: center;
+        gap: calc(3px * var(--gk-dock-badge-scale, 1.15));
         min-width: 0;
+        flex: 1 1 auto;
       }
       #\${DOCK_ID} .gk-top-row {
         display: flex;
         align-items: center;
-        gap: calc(5px * var(--gk-dock-badge-scale, 1.15));
+        gap: calc(6px * var(--gk-dock-badge-scale, 1.15));
         font-size: calc(11.5px * var(--gk-dock-badge-scale, 1.15)) !important;
         font-weight: 700;
+        line-height: 1.25;
         white-space: nowrap;
+        min-width: 0;
       }
       #\${DOCK_ID} .gk-phase {
         padding: calc(1.5px * var(--gk-dock-badge-scale, 1.15)) calc(7px * var(--gk-dock-badge-scale, 1.15));
@@ -480,21 +529,36 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         border-radius: 999px;
         font-size: calc(9.5px * var(--gk-dock-badge-scale, 1.15)) !important;
         font-weight: 700;
-        color: #fbbf24;
-        background: rgba(251, 191, 36, 0.14);
-        border: 1px solid rgba(251, 191, 36, 0.36);
+        line-height: 1.3;
+        color: #92400e;
+        background: linear-gradient(135deg, rgba(254, 243, 199, 0.95), rgba(253, 230, 138, 0.72));
+        border: 1px solid rgba(217, 119, 6, 0.42);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
         white-space: nowrap;
-        flex-shrink: 0;
+        max-width: calc(185px * var(--gk-dock-badge-scale, 1.15));
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 0 1 auto;
         display: none;
       }
+      #\${DOCK_ID}.is-dark .gk-title-chip {
+        color: #fde68a;
+        background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.14));
+        border-color: rgba(251, 191, 36, 0.46);
+        box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.14), 0 0 8px rgba(245, 158, 11, 0.16);
+      }
       #\${DOCK_ID} .gk-title-chip.is-visible {
-        display: inline-block;
+        display: inline-flex;
+        align-items: center;
       }
       #\${DOCK_ID} .gk-action {
         color: #6d28d9;
         font-size: calc(11.5px * var(--gk-dock-badge-scale, 1.15)) !important;
+        min-width: 0;
+        flex: 0 1 auto;
         overflow: hidden;
         text-overflow: ellipsis;
+        white-space: nowrap;
       }
       #\${DOCK_ID}.is-dark .gk-action {
         color: #d8b4fe;
@@ -502,12 +566,16 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       #\${DOCK_ID} .gk-sub-row {
         display: flex;
         align-items: center;
-        gap: calc(5px * var(--gk-dock-badge-scale, 1.2));
-        font-size: calc(11px * var(--gk-dock-badge-scale, 1.2)) !important;
+        gap: calc(5px * var(--gk-dock-badge-scale, 1.15));
+        font-size: calc(10.5px * var(--gk-dock-badge-scale, 1.15)) !important;
+        line-height: 1.25;
         color: #4c3e6b;
         white-space: nowrap;
         min-width: 0;
         overflow: hidden;
+      }
+      #\${DOCK_ID} .gk-sub-row.is-empty {
+        display: none;
       }
       #\${DOCK_ID}.is-dark .gk-sub-row {
         color: #e2e8f0;
@@ -516,6 +584,9 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         font-weight: 700;
         flex-shrink: 0;
         white-space: nowrap;
+      }
+      #\${DOCK_ID}.has-title .gk-model {
+        display: none;
       }
       #\${DOCK_ID} .gk-tool {
         min-width: 0;
@@ -570,7 +641,6 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         border: none !important;
         box-shadow: none !important;
         display: block;
-        filter: drop-shadow(0 2px 6px rgba(124, 108, 246, 0.34));
         transform-origin: center bottom;
       }
       .\${INLINE_CLASS} .gk-inline-spark {
@@ -581,6 +651,27 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         line-height: 1;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
         animation: gkSparkPulse 1.4s ease-in-out infinite;
+      }
+      /* 单控件包变体：纯迷你小猫挂件（composer-dock: mini-cat）与极简行内微头像（inline-cat: minimal-avatar） */
+      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] .gk-dock-badge {
+        display: none !important;
+      }
+      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] .gk-dock-cat {
+        width: calc(var(--gk-dock-cat-size, 100px) * 0.78);
+        height: calc(var(--gk-dock-cat-size, 100px) * 0.78);
+      }
+      .\${INLINE_CLASS}[data-gk-inline-mode="minimal-avatar"] {
+        width: calc(20px * var(--gk-host-font-scale, 1));
+        height: calc(20px * var(--gk-host-font-scale, 1));
+        margin-right: 4px;
+      }
+      .\${INLINE_CLASS}[data-gk-inline-mode="minimal-avatar"] img.gk-inline-sprite {
+        width: calc(20px * var(--gk-host-font-scale, 1));
+        height: calc(20px * var(--gk-host-font-scale, 1));
+        animation: none !important;
+      }
+      .\${INLINE_CLASS}[data-gk-inline-mode="minimal-avatar"] .gk-inline-spark {
+        display: none !important;
       }
       /* APNG 本身含 4 帧动作动画，去掉叠在立绘上的 CSS 小数位 scale/rotate 重采样避免小图发糊 */
       .gk-act-thinking,
@@ -605,6 +696,11 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       @keyframes gkFloatUp {
         0% { opacity: 1; transform: translateY(0) scale(0.9); }
         100% { opacity: 0; transform: translateY(-28px) scale(1.25); }
+      }
+      html[data-gk-hidden="1"] *,
+      html[data-gk-hidden="1"] *::before,
+      html[data-gk-hidden="1"] *::after {
+        animation-play-state: paused !important;
       }
     \`;
     document.head.appendChild(style);
@@ -664,6 +760,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     dock = document.createElement('div');
     dock.id = DOCK_ID;
+    dock.setAttribute('data-gk-dock-mode', resolveHostSlotRenderer('composer-dock', 'classic-dock'));
     dock.classList.add('is-hidden');
     if (collapsed) dock.classList.add('is-collapsed');
 
@@ -675,10 +772,10 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         <div class="gk-dock-badge-body">
           <div class="gk-top-row">
             <span class="gk-phase">编排模式</span>
-            <span class="gk-title-chip"></span>
             <span class="gk-action">思考中</span>
           </div>
           <div class="gk-sub-row">
+            <span class="gk-title-chip"></span>
             <span class="gk-model">gemini-4-neon</span>
             <span class="gk-tool"></span>
           </div>
@@ -744,7 +841,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   }
 
   const NATIVE_OVERLAY_SEL = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-state="open"][role]';
-  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #gemineko-dock-minibar, #gemineko-paw-outline-pop, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark';
+  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark, #gemineko-reasoning-slider-pop';
 
   function hasBlockingNativeOverlay(dockBox) {
     const els = document.querySelectorAll(NATIVE_OVERLAY_SEL);
@@ -767,12 +864,56 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     return false;
   }
 
-  function syncDockPosition() {
+  function resolveHostSlotRenderer(slotKey, fallbackRenderer) {
+    const cfgObj = window.__GEMINEKO_THEME_API__?.getConfig?.() || latestThemeConfig || INITIAL_THEME_CONFIG || {};
+    const pack = cfgObj?.activeWidgetPacks?.[slotKey];
+    const rawId = String(cfgObj?.widgetSlots?.[slotKey] || pack?.id || '').trim().toLowerCase();
+    if (rawId === 'native') return 'native';
+    // 官方内置包 ID 优先映射，防止旧版 Sidecar 缓存将新渲染器降级回默认
+    if (slotKey === 'composer-dock') {
+      if (rawId === 'official-dock-mini-cat') return 'mini-cat';
+      if (rawId === 'official-dock-classic') return 'classic-dock';
+    }
+    if (slotKey === 'inline-cat') {
+      if (rawId === 'official-ic-minimal-avatar') return 'minimal-avatar';
+      if (rawId === 'official-ic-sprite-badge') return 'sprite-badge';
+    }
+    if (pack && typeof pack.renderer === 'string' && pack.renderer) return pack.renderer;
+    return fallbackRenderer;
+  }
+
+  function syncDockPosition(opts = {}) {
     if (stopped) return;
+    const fastFollow = Boolean(opts && opts.skipHeavyOverlayCheck);
+    const dockRenderer = resolveHostSlotRenderer('composer-dock', 'classic-dock');
+    if (dockRenderer === 'native') {
+      const oldDock = document.getElementById(DOCK_ID);
+      if (oldDock) {
+        if (dockResizeObserver) {
+          dockResizeObserver.disconnect();
+          dockResizeObserver = null;
+        }
+        oldDock.remove();
+      }
+      lastDockW = 0;
+      lastDockH = 0;
+      modelReasoningEngine?.reposition?.();
+      return;
+    }
     const dock = ensureDock();
+    const modeChanged = dock.getAttribute('data-gk-dock-mode') !== dockRenderer;
+    if (modeChanged) {
+      dock.setAttribute('data-gk-dock-mode', dockRenderer);
+      lastDockW = 0;
+      lastDockH = 0;
+      renderDockState();
+      scheduleSync();
+    }
     const dockCfg = getHostDockConfig();
     const isRight = dockCfg.side === 'right';
-    dock.classList.toggle('is-dark', isHostDarkTheme());
+    if (!fastFollow) {
+      dock.classList.toggle('is-dark', isHostDarkTheme());
+    }
     dock.classList.toggle('is-right', isRight);
     const catEl = dock.querySelector('.gk-dock-cat');
     if (catEl) {
@@ -785,39 +926,54 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (collapseBtn.textContent !== nextGlyph) collapseBtn.textContent = nextGlyph;
     }
 
-    const anchor = findComposerAnchor();
+    const anchor = (fastFollow && isElementVisible(currentAnchor)) ? currentAnchor : findComposerAnchor();
     if (anchor !== currentAnchor) {
       if (anchorResizeObserver) anchorResizeObserver.disconnect();
+      if (layoutResizeObserver) layoutResizeObserver.disconnect();
       currentAnchor = anchor;
       if (anchor && typeof ResizeObserver === 'function') {
-        anchorResizeObserver = new ResizeObserver(() => scheduleSync());
+        anchorResizeObserver = new ResizeObserver(() => startSmoothDockFollow(360));
         anchorResizeObserver.observe(anchor);
+        layoutResizeObserver = new ResizeObserver(() => startSmoothDockFollow(520));
+        const mainView = anchor.closest ? anchor.closest('[data-testid="conversation-view"], .agy-home, main') : null;
+        let curLayout = mainView || anchor.parentElement;
+        for (let lvl = 0; lvl < 3 && curLayout && curLayout !== document.body && curLayout !== document.documentElement; lvl += 1) {
+          layoutResizeObserver.observe(curLayout);
+          curLayout = curLayout.parentElement;
+        }
       }
     }
 
     if (!anchor) {
       dock.classList.add('is-hidden');
+      modelReasoningEngine?.reposition?.();
       return;
     }
 
-    // 空白首页迎宾舞台或活跃 ask_question 提问舞台出现时自动隐藏小猫 Dock，消除重叠
+    // 空白首页迎宾舞台或活跃 ask_question 提问舞台出现时自动隐藏小猫 Dock，并同步清理残留收工贴纸，消除重叠
+    // 当首页迎宾舞台处于 native 极简轻入口条模式（挂在输入框下方）时不遮挡输入框上方，允许小猫独立显示
     const homeStage = document.getElementById('gemineko-home-stage');
-    if (homeStage && homeStage.isConnected) {
+    if (homeStage && homeStage.isConnected && !homeStage.classList.contains('is-native-bar')) {
       const hr = homeStage.getBoundingClientRect();
       if (hr.width > 60 && hr.height > 20) {
         dock.classList.add('is-hidden');
+        memeEngine?.dismissFinishSticker?.();
+        modelReasoningEngine?.reposition?.();
         return;
       }
     }
     const askStage = document.querySelector('[data-gk-ask-stage="1"]');
     if (askStage && askStage.isConnected && askStage.offsetHeight > 40) {
       dock.classList.add('is-hidden');
+      memeEngine?.dismissFinishSticker?.();
+      modelReasoningEngine?.reposition?.();
       return;
     }
 
     const r = anchor.getBoundingClientRect();
     if (r.width < 120 || r.top < 80 || r.bottom > window.innerHeight + 40) {
       dock.classList.add('is-hidden');
+      modelReasoningEngine?.reposition?.();
       return;
     }
 
@@ -825,16 +981,26 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     const dr = dock.getBoundingClientRect();
     const measuredW = Math.ceil(dr.width || dock.offsetWidth || 0);
     const measuredH = Math.ceil(dr.height || dock.offsetHeight || 0);
+    const baseCatSize = dockCfg.catSize || 100;
+    const fallbackDockH = dockRenderer === 'mini-cat' ? Math.ceil(baseCatSize * 0.78) : baseCatSize;
     const dockW = measuredW > 20 ? measuredW : lastDockW;
-    const dockH = measuredH > 20 ? measuredH : (lastDockH || dockCfg.catSize || 100);
+    const dockH = measuredH > 20 ? measuredH : (lastDockH || fallbackDockH);
     const rawLeft = isRight ? Math.round(r.right - dockW - 12) : Math.round(r.left + 12);
     const left = Math.max(8, Math.min(Math.max(8, window.innerWidth - dockW - 8), rawLeft));
     // 严格停靠在输入栏顶部 2px 之上，确保小猫与气泡无论放大缩小都不压入输入区
     const top = Math.max(40, Math.round(r.top - dockH - 2));
     const dockBox = { left, top, right: left + dockW, bottom: top + dockH };
 
-    if (hasBlockingNativeOverlay(dockBox)) {
+    const nowMs = Date.now();
+    let blocked = cachedBlockingOverlay;
+    if (!fastFollow || nowMs - lastBlockingOverlayCheckAt >= 120) {
+      blocked = hasBlockingNativeOverlay(dockBox);
+      cachedBlockingOverlay = blocked;
+      lastBlockingOverlayCheckAt = nowMs;
+    }
+    if (blocked) {
       dock.classList.add('is-hidden');
+      modelReasoningEngine?.reposition?.();
       return;
     }
 
@@ -845,6 +1011,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (dock.style.left !== left + 'px') dock.style.left = left + 'px';
     if (dock.style.top !== top + 'px') dock.style.top = top + 'px';
     dock.classList.remove('is-hidden');
+    modelReasoningEngine?.reposition?.();
   }
 
   function actionClassFor(action) {
@@ -889,18 +1056,24 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   }
 
   function getHostSkinParam() {
-    const s = String(window.__GEMINEKO_THEME_API__?.getConfig?.()?.voice?.activeSkin || INITIAL_THEME_CONFIG?.voice?.activeSkin || 'default').trim().toLowerCase();
+    const cfgObj = window.__GEMINEKO_THEME_API__?.getConfig?.() || latestThemeConfig || INITIAL_THEME_CONFIG || {};
+    const s = String(cfgObj?.voice?.activeSkin || 'default').trim().toLowerCase();
     return s && s !== 'default' ? '&skin=' + encodeURIComponent(s) : '';
   }
 
   function bindImgFallback(imgEl, role) {
-    if (!imgEl || imgEl.dataset.gkErrBound === '1') return;
+    if (!imgEl) return;
+    const safeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
+    imgEl.dataset.gkRole = safeRole;
+    if (imgEl.dataset.gkErrBound === '1') return;
     imgEl.dataset.gkErrBound = '1';
     imgEl.addEventListener('error', () => {
       if (imgEl.dataset.gkFallback === '1') return;
       imgEl.dataset.gkFallback = '1';
-      const safeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
-      imgEl.src = \`\${SERVER}/gemineko-sprites/\${safeRole}-thinking.png?q=\${getHostSpriteQuality()}\${getHostSkinParam()}&v=0.9.0\`;
+      const curRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(imgEl.dataset.gkRole || latestState.role || ''))
+        ? String(imgEl.dataset.gkRole || latestState.role)
+        : 'neon';
+      imgEl.src = \`\${SERVER}/gemineko-sprites/\${curRole}-thinking.png?q=\${getHostSpriteQuality()}\${getHostSkinParam()}&v=0.9.0\`;
     });
   }
 
@@ -952,6 +1125,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
   function buildEffectiveSig(st) {
     return [
+      st.conversationId || '',
       st.role || '',
       st.model || '',
       st.action || '',
@@ -960,11 +1134,16 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       st.lastTool || '',
       st.spriteFile || '',
       st.turnSignature || '',
+      st.turnCompleted ? '1' : '0',
       st.errorSeq || '',
+      String(st.contextRatio ?? ''),
+      String(st.quotaState || ''),
+      String(st.quotaResetAt || ''),
     ].join('|');
   }
 
   function reconcileDockActivity(forceNotify = false) {
+    if (stopped) return;
     const hostSelected = readHostSelectedModel();
     const observedModel = hostSelected?.model || '';
     if (!hostModelInitialized) {
@@ -981,17 +1160,21 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       hostModelSwitchedAt: lastHostModelSwitchAt,
     });
     const nextSig = buildEffectiveSig(nextState);
-    if (forceNotify || nextSig !== lastEffectiveSig) {
+    const sigChanged = nextSig !== lastEffectiveSig;
+    if (forceNotify || sigChanged) {
       lastEffectiveSig = nextSig;
       latestState = nextState;
       renderDockState();
       syncActiveStatusSprite();
       themeSuite?.onActivityUpdate?.(latestState);
-      voiceEngine?.onActivity?.(latestState);
+      if (sigChanged) {
+        voiceEngine?.onActivity?.(latestState);
+      }
     }
   }
 
   function renderDockState() {
+    if (resolveHostSlotRenderer('composer-dock', 'classic-dock') === 'native') return;
     const dock = document.getElementById(DOCK_ID);
     if (!dock) return;
     const img = dock.querySelector('img.gk-dock-sprite');
@@ -1021,12 +1204,17 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (!spinoActive && actionEl.textContent !== nextActText) actionEl.textContent = nextActText;
 
     const titleEl = dock.querySelector('.gk-title-chip');
+    const subRowEl = dock.querySelector('.gk-sub-row');
+    const titleTxt = String((window.__GEMINEKO_THEME_API__?.getConfig?.() || latestThemeConfig || INITIAL_THEME_CONFIG)?.voice?.activeTitle || '').trim();
+    const hasTitle = Boolean(titleTxt);
+    dock.classList.toggle('has-title', hasTitle);
     if (titleEl) {
-      const titleTxt = String(window.__GEMINEKO_THEME_API__?.getConfig?.()?.voice?.activeTitle || INITIAL_THEME_CONFIG?.voice?.activeTitle || '').trim();
-      titleEl.classList.toggle('is-visible', Boolean(titleTxt));
-      if (titleEl.textContent !== (titleTxt ? '👑 ' + titleTxt : '')) {
-        titleEl.textContent = titleTxt ? '👑 ' + titleTxt : '';
+      titleEl.classList.toggle('is-visible', hasTitle);
+      const nextTitleText = hasTitle ? '👑 ' + titleTxt : '';
+      if (titleEl.textContent !== nextTitleText) {
+        titleEl.textContent = nextTitleText;
       }
+      if (titleEl.title !== titleTxt) titleEl.title = titleTxt;
     }
 
     const fullModel = String(latestState.model || 'gemini-4-neon').replace(/-preview$/i, '');
@@ -1037,9 +1225,15 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     const rawTool = String(latestState.lastTool || '').trim();
     const shortTool = formatDockToolDisplay(rawTool);
-    const nextTool = shortTool ? \`· \${shortTool}\` : '';
+    const nextTool = hasTitle
+      ? (shortTool ? \`· \${shortTool}\` : (isEnglish ? '· Gemineko' : '· 基米窝'))
+      : (shortTool ? \`· \${shortTool}\` : '');
     if (toolEl.textContent !== nextTool) toolEl.textContent = nextTool;
-    if (toolEl.title !== rawTool) toolEl.title = rawTool;
+    const nextToolTitle = rawTool || (hasTitle ? fullModel : '');
+    if (toolEl.title !== nextToolTitle) toolEl.title = nextToolTitle;
+    if (subRowEl) {
+      subRowEl.classList.toggle('is-empty', !hasTitle && !displayModel && !nextTool);
+    }
   }
 
   function isInsideChecklistOrCard(el, scope) {
@@ -1087,6 +1281,20 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
   function syncActiveStatusSprite() {
     if (stopped) return;
+    const inlineRenderer = resolveHostSlotRenderer('inline-cat', 'sprite-badge');
+    if (inlineRenderer === 'native') {
+      const stale = document.querySelectorAll('.' + INLINE_CLASS);
+      if (stale.length > 0) {
+        mutatingOwnDom = true;
+        try {
+          stale.forEach((el) => el.remove());
+        } finally {
+          try { domObserver?.takeRecords?.(); } catch {}
+          mutatingOwnDom = false;
+        }
+      }
+      return;
+    }
     const scope = document.querySelector('[data-testid="conversation-view"]') || document.body;
     const anchor = findComposerAnchor();
     const maxY = anchor ? anchor.getBoundingClientRect().top - 4 : window.innerHeight - 60;
@@ -1159,8 +1367,17 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (!bestCandidate && generating) {
         const activePattern = /^(?:Thinking(?:\\s+for\\s+\\d|\\s*\\d|$)|Working(?:\\b|\\s*$)|Running\\b|Planning\\b|Editing\\b|Reading\\b|Searching\\b|Writing\\b|思考中|猫脑运转|猫脑高速运转|处理中|认真干活|运行中|飞速狂奔|规划中|军师规划|分析中|阅读中|修改中|改文件中)/i;
         const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+        const turnBubbles = scope.querySelectorAll('[data-testid="user-message-bubble"], .agy-user-bubble');
+        if (turnBubbles.length > 0) {
+          const lastTurnBubble = turnBubbles[turnBubbles.length - 1];
+          if (lastTurnBubble && scope.contains(lastTurnBubble)) {
+            walker.currentNode = lastTurnBubble;
+          }
+        }
         let node;
-        while ((node = walker.nextNode())) {
+        let walkedNodes = 0;
+        while ((node = walker.nextNode()) && walkedNodes < 600) {
+          walkedNodes += 1;
           const txt = (node.nodeValue || '').trim();
           if (!txt || txt.length > 72 || !activePattern.test(txt)) continue;
           if (/[+-]\\d+\\s+[+-]\\d+/.test(txt)) continue;
@@ -1199,58 +1416,155 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
     }
 
-    // 清除不再活跃或非当前命中的历史挂件
-    document.querySelectorAll('.' + INLINE_CLASS).forEach((el) => {
-      if (!bestCandidate || el.parentElement !== bestCandidate) {
-        el.remove();
+    // 清除不再活跃或非当前命中的历史挂件（加自变更保护，杜绝反馈触发 domObserver）
+    mutatingOwnDom = true;
+    try {
+      document.querySelectorAll('.' + INLINE_CLASS).forEach((el) => {
+        if (!bestCandidate || el.parentElement !== bestCandidate) {
+          el.remove();
+        }
+      });
+
+      if (!bestCandidate) return;
+
+      let wrap = bestCandidate.querySelector('.' + INLINE_CLASS);
+      if (!wrap) {
+        wrap = document.createElement('span');
+        wrap.className = INLINE_CLASS;
+        wrap.setAttribute('data-gemineko-own', '1');
+        wrap.innerHTML = '<img class="gk-inline-sprite" alt="" /><span class="gk-inline-spark"></span>';
+        bestCandidate.prepend(wrap);
       }
-    });
+      if (wrap.getAttribute('data-gk-inline-mode') !== inlineRenderer) {
+        wrap.setAttribute('data-gk-inline-mode', inlineRenderer);
+      }
 
-    if (!bestCandidate) return;
-
-    let wrap = bestCandidate.querySelector('.' + INLINE_CLASS);
-    if (!wrap) {
-      wrap = document.createElement('span');
-      wrap.className = INLINE_CLASS;
-      wrap.innerHTML = '<img class="gk-inline-sprite" alt="" /><span class="gk-inline-spark"></span>';
-      bestCandidate.prepend(wrap);
+      const spriteUrl = getActiveSpriteUrl();
+      const effectiveAction = generating ? (latestState.action || 'thinking') : 'thinking';
+      const img = wrap.querySelector('img.gk-inline-sprite');
+      const spark = wrap.querySelector('.gk-inline-spark');
+      bindImgFallback(img, latestState.role);
+      if (img && img.getAttribute('data-src') !== spriteUrl) {
+        img.dataset.gkFallback = '0';
+        img.setAttribute('data-src', spriteUrl);
+        img.src = spriteUrl;
+      }
+      const imgCls = 'gk-inline-sprite ' + actionClassFor(effectiveAction);
+      if (img && img.className !== imgCls) img.className = imgCls;
+      const sp = actionSparkFor(effectiveAction);
+      if (spark && spark.textContent !== sp) spark.textContent = sp;
+    } finally {
+      try { domObserver?.takeRecords?.(); } catch {}
+      mutatingOwnDom = false;
     }
-
-    const spriteUrl = getActiveSpriteUrl();
-    const effectiveAction = generating ? (latestState.action || 'thinking') : 'thinking';
-    const img = wrap.querySelector('img.gk-inline-sprite');
-    const spark = wrap.querySelector('.gk-inline-spark');
-    bindImgFallback(img, latestState.role);
-    if (img && img.getAttribute('data-src') !== spriteUrl) {
-      img.dataset.gkFallback = '0';
-      img.setAttribute('data-src', spriteUrl);
-      img.src = spriteUrl;
-    }
-    const imgCls = 'gk-inline-sprite ' + actionClassFor(effectiveAction);
-    if (img && img.className !== imgCls) img.className = imgCls;
-    const sp = actionSparkFor(effectiveAction);
-    if (spark && spark.textContent !== sp) spark.textContent = sp;
   }
 
-  function replaceOpenSwarmPillLogo() {
+  function replaceOpenSwarmPillLogo(force = false) {
     if (!LOGO_URI) return;
-    const links = document.querySelectorAll('a, button');
-    for (const node of links) {
-      if (node.getAttribute('data-gemineko-pill') === '1') continue;
-      if (!/(?:Open the Swarm UI|打开基米窝面板)/i.test(node.textContent || '')) continue;
-      const svg = node.querySelector('svg');
-      if (svg) {
-        const img = document.createElement('img');
-        img.src = LOGO_URI;
-        img.style.width = '16px';
-        img.style.height = '16px';
-        img.style.borderRadius = '4px';
-        img.style.verticalAlign = 'middle';
-        img.style.marginRight = '4px';
-        svg.replaceWith(img);
-        node.setAttribute('data-gemineko-pill', '1');
+    const now = Date.now();
+    // 廉价复核：已命中的按钮仍连接且仍保留我们注入的 <img> 时直接 O(1) 返回；若 React 重渲染还原了 <svg> 则在冷却后自动重新替换
+    const alreadyReplaced = Boolean(
+      swarmPillEl && swarmPillEl.isConnected && swarmPillEl.querySelector('img[data-gemineko-own="1"]')
+    );
+    if (!force && (alreadyReplaced || now - lastSwarmPillScanAt < 1500)) return;
+    lastSwarmPillScanAt = now;
+    const roots = document.querySelectorAll('[data-testid="conversation-view"], [data-testid="title-menu-bar"], .agy-home');
+    const containers = roots.length > 0 ? roots : [document];
+    for (const root of containers) {
+      const links = root.querySelectorAll('a, button');
+      for (const node of links) {
+        if (node.getAttribute('data-gemineko-pill') === '1' && node.querySelector('img[data-gemineko-own="1"]')) {
+          swarmPillEl = node;
+          return;
+        }
+        if (!/(?:Open the Swarm UI|打开基米窝面板)/i.test(node.textContent || '')) continue;
+        const svg = node.querySelector('svg');
+        if (svg) {
+          mutatingOwnDom = true;
+          try {
+            const img = document.createElement('img');
+            img.src = LOGO_URI;
+            img.setAttribute('data-gemineko-own', '1');
+            img.style.width = '16px';
+            img.style.height = '16px';
+            img.style.borderRadius = '4px';
+            img.style.verticalAlign = 'middle';
+            img.style.marginRight = '4px';
+            svg.replaceWith(img);
+            node.setAttribute('data-gemineko-pill', '1');
+            swarmPillEl = node;
+          } finally {
+            try { domObserver?.takeRecords?.(); } catch {}
+            mutatingOwnDom = false;
+          }
+          return;
+        }
       }
     }
+    swarmPillEl = null;
+  }
+
+  function startSmoothDockFollow(durationMs = 520) {
+    if (stopped || document.hidden) return;
+    const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    smoothFollowDeadline = Math.max(smoothFollowDeadline, now + durationMs);
+    smoothStableFrames = 0;
+    if (smoothFollowRaf) return;
+    const step = () => {
+      smoothFollowRaf = 0;
+      if (stopped || document.hidden) return;
+      syncDockPosition({ skipHeavyOverlayCheck: true });
+      if (currentAnchor && currentAnchor.isConnected) {
+        const ar = currentAnchor.getBoundingClientRect();
+        const sameRect =
+          Math.abs(ar.left - smoothLastLeft) < 0.5 &&
+          Math.abs(ar.top - smoothLastTop) < 0.5 &&
+          Math.abs(ar.width - smoothLastWidth) < 0.5;
+        smoothLastLeft = ar.left;
+        smoothLastTop = ar.top;
+        smoothLastWidth = ar.width;
+        smoothStableFrames = sameRect ? smoothStableFrames + 1 : 0;
+      } else {
+        smoothStableFrames += 1;
+      }
+      const curNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      if (curNow < smoothFollowDeadline && smoothStableFrames < 4) {
+        smoothFollowRaf = requestAnimationFrame(step);
+      } else {
+        smoothFollowDeadline = 0;
+        smoothStableFrames = 0;
+        syncDockPosition({ skipHeavyOverlayCheck: false });
+      }
+    };
+    smoothFollowRaf = requestAnimationFrame(step);
+  }
+
+  const LAYOUT_TRANSITION_PROPS = new Set([
+    'width',
+    'min-width',
+    'max-width',
+    'flex-basis',
+    'flex-grow',
+    'margin-left',
+    'margin-right',
+    'padding-left',
+    'padding-right',
+    'left',
+    'right',
+    'transform',
+    'grid-template-columns',
+  ]);
+
+  function onLayoutTransition(ev) {
+    if (stopped || document.hidden) return;
+    const prop = String(ev?.propertyName || '').toLowerCase();
+    if (prop && !LAYOUT_TRANSITION_PROPS.has(prop)) return;
+    const target = ev?.target;
+    if (target && target.nodeType === 1) {
+      if (target.id === DOCK_ID) return;
+      if (typeof target.closest === 'function' && target.closest(SELF_OVERLAY_SEL)) return;
+    }
+    startSmoothDockFollow(520);
   }
 
   function scheduleSync() {
@@ -1261,45 +1575,131 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       reconcileDockActivity(false);
       syncDockPosition();
       syncActiveStatusSprite();
-      replaceOpenSwarmPillLogo();
+      replaceOpenSwarmPillLogo(false);
+      modelReasoningEngine?.refresh?.();
+    });
+  }
+
+  function scheduleDomSync() {
+    if (stopped || domSyncTimer) return;
+    domSyncTimer = setTimeout(() => {
+      domSyncTimer = null;
+      if (stopped) return;
+      scheduleSync();
+      themeSuite?.onDomChanged?.();
+    }, 180);
+  }
+
+  function onScrollViewportChange(ev) {
+    if (stopped || scrollDockRaf) return;
+    const t = ev?.target;
+    if (t && t !== document && t !== window && currentAnchor && typeof t.contains === 'function' && !t.contains(currentAnchor)) {
+      return;
+    }
+    scrollDockRaf = requestAnimationFrame(() => {
+      scrollDockRaf = null;
+      if (!stopped) syncDockPosition();
     });
   }
 
   async function pollActivity() {
-    if (stopped) return;
+    if (stopped || document.hidden) return;
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (pollAbortCtrl) { try { pollAbortCtrl.abort(); } catch {} pollAbortCtrl = null; }
+    const mySeq = ++pollSeq;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    pollAbortCtrl = ctrl;
     try {
       const convId = getCurrentConversationId();
       const qs = convId ? \`?conversationId=\${encodeURIComponent(convId)}\` : '';
-      const res = await fetch(\`\${SERVER}/api/live-activity\${qs}\`);
+      const res = await fetch(\`\${SERVER}/api/live-activity\${qs}\`, ctrl ? { signal: ctrl.signal } : undefined);
+      if (stopped || mySeq !== pollSeq) return;
       if (res.ok) {
         const data = await res.json();
+        if (stopped || mySeq !== pollSeq) return;
         if (data && data.activity) {
-          rawActivityState = { ...rawActivityState, ...data.activity };
+          const nextConvId = String(data.activity.conversationId || '');
+          const prevConvId = String(rawActivityState.conversationId || '');
+          if (nextConvId !== prevConvId) {
+            rawActivityState = {
+              conversationId: nextConvId,
+              active: false,
+              role: 'neon',
+              action: 'idle',
+              actionLabel: '打盹摸鱼',
+              phase: 'idle',
+              phaseLabel: '待机中',
+              model: 'gemini-4-neon',
+              lastTool: '',
+              contextTokens: 0,
+              contextLimit: 500000,
+              tokenRatio: 0,
+              contextRatio: 0,
+              quotaGroup: 'gemini',
+              quotaState: 'ok',
+              quotaSource: 'none',
+              quotaResetAt: '',
+              turnCompleted: false,
+              spriteFile: 'neon-idle.png',
+              ...data.activity,
+            };
+          } else {
+            rawActivityState = { ...rawActivityState, ...data.activity };
+          }
           reconcileDockActivity(true);
         }
       }
     } catch {}
+    if (pollAbortCtrl === ctrl) pollAbortCtrl = null;
+    if (stopped || mySeq !== pollSeq) return;
     syncDockPosition();
-    if (!stopped) {
+    if (!stopped && !document.hidden && mySeq === pollSeq) {
       pollTimer = setTimeout(pollActivity, ${POLL_INTERVAL_MS});
     }
   }
 
+  const syncDocumentHiddenFlag = () => {
+    try {
+      document.documentElement.dataset.gkHidden = document.hidden ? '1' : '';
+    } catch {}
+  };
+  const onVisibilityChange = () => {
+    syncDocumentHiddenFlag();
+    if (stopped) return;
+    if (document.hidden) {
+      pollSeq += 1;
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      if (pollAbortCtrl) { try { pollAbortCtrl.abort(); } catch {} pollAbortCtrl = null; }
+      if (smoothFollowRaf) { cancelAnimationFrame(smoothFollowRaf); smoothFollowRaf = 0; }
+      smoothFollowDeadline = 0;
+      smoothStableFrames = 0;
+    } else {
+      pollActivity();
+      scheduleSync();
+    }
+  };
+
   const onViewportChange = () => scheduleSync();
-  const onOverlayTrigger = () => requestAnimationFrame(() => scheduleSync());
+  const onOverlayTrigger = (ev) => {
+    if (ev?.type === 'keydown' && ev.key !== 'Escape' && ev.key !== 'Enter') return;
+    scheduleDomSync();
+  };
   const onUrlCheck = () => {
     if (location.pathname !== lastPathname) {
       lastPathname = location.pathname;
+      swarmPillEl = null;
+      lastSwarmPillScanAt = 0;
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       pollActivity();
       i18nEngine?.rescan?.();
+      themeSuite?.onRouteChange?.();
       if (routeI18nTimer) clearTimeout(routeI18nTimer);
       routeI18nTimer = setTimeout(() => {
         routeI18nTimer = null;
         if (!stopped) i18nEngine?.rescan?.();
       }, 180);
+      scheduleSync();
     }
-    scheduleSync();
   };
 
   ${i18nSnippet}
@@ -1308,16 +1708,19 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   ${eggsSnippet}
   ${startupSnippet}
   ${voiceSnippet}
+  ${modelReasoningSnippet}
 
-  const i18nEngine = initHostI18nEngine(INITIAL_THEME_CONFIG);
-  const memeEngine = initHostMemeEngine({
-    server: SERVER,
-    dockId: DOCK_ID,
-    initialConfig: INITIAL_THEME_CONFIG,
-  });
+  let latestThemeConfig = INITIAL_THEME_CONFIG || {};
+  let i18nEngine = null;
+  let memeEngine = null;
   let eggEngine = null;
   let startupEngine = null;
   let voiceEngine = null;
+  let modelReasoningEngine = null;
+  let deferredBootTimer = null;
+  let deferredMounted = false;
+  const coldStartupRunning = Boolean(window.__GEMINEKO_COLD_STARTUP_ACTIVE__ && window.__GEMINEKO_STARTUP_PLAYING__);
+
   const themeSuite = initHostThemeSuite({
     server: SERVER,
     token: SIDE_TOKEN,
@@ -1325,44 +1728,162 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     getActivity: () => latestState,
     initialConfig: INITIAL_THEME_CONFIG,
     onConfigApplied: (nextCfg) => {
+      if (nextCfg && typeof nextCfg === 'object') {
+        latestThemeConfig = nextCfg;
+      }
       i18nEngine?.applyConfig?.(nextCfg);
       memeEngine?.applyConfig?.(nextCfg);
       eggEngine?.applyConfig?.(nextCfg);
       startupEngine?.applyConfig?.(nextCfg);
       voiceEngine?.updateConfig?.(nextCfg);
-      renderDockState();
-      syncActiveStatusSprite();
-      syncDockPosition();
-      scheduleSync();
+      modelReasoningEngine?.applyConfig?.(nextCfg);
+      if (deferredMounted) {
+        renderDockState();
+        syncActiveStatusSprite();
+        syncDockPosition();
+        scheduleSync();
+      }
     },
     onLongTaskFinished: () => memeEngine?.triggerFinishSticker?.(),
     openMemePicker: (anchorEl) => memeEngine?.toggleMemePicker?.(anchorEl),
     replayStartup: (opts) => startupEngine?.replay?.({ ...(opts || {}), manual: true }),
   });
-  voiceEngine = initHostVoiceRuntime({
-    server: SERVER,
-    sideToken: SIDE_TOKEN,
-    initialConfig: INITIAL_THEME_CONFIG,
-    showBubble: themeSuite?.showSpeechBubble,
-  });
+
   startupEngine = initHostStartupEngine({
     server: SERVER,
     initialConfig: INITIAL_THEME_CONFIG,
     spawnStardust: themeSuite?.spawnStardust,
   });
-  eggEngine = initHostEasterEggs({
-    server: SERVER,
-    token: SIDE_TOKEN,
-    dockId: DOCK_ID,
-    initialConfig: INITIAL_THEME_CONFIG,
-    getActivity: () => latestState,
-    showSpeechBubble: themeSuite?.showSpeechBubble,
-    spawnStardust: themeSuite?.spawnStardust,
-    triggerHiveParadeBurst: themeSuite?.triggerHiveParadeBurst,
-  });
+
+  if (!coldStartupRunning) {
+    startupEngine?.maybeAutoPlay?.();
+  }
+
+  const deferredSliceTimers = [];
+  let visualMounted = false;
+  let backgroundMounted = false;
+  window.__GEMINEKO_HOST_VISUAL_READY__ = false;
+
+  const scheduleDeferredSlice = (fn, delayMs) => {
+    const tid = setTimeout(() => {
+      if (!stopped) {
+        try { fn(); } catch {}
+      }
+    }, delayMs);
+    deferredSliceTimers.push(tid);
+  };
+
+  // 第一阶段（幕布下静默完成）：挂载全部用户可见 UI（主题已就位 -> 停靠小猫 -> 中文汉化 -> 模型/推理/表情控件）
+  // 这样掀开幕布那一毫秒就是 100% 完整成品主题，绝不会出现“原版控件突然卡一下变形”
+  const mountVisualEngines = (staggered = false) => {
+    if (stopped || visualMounted) return;
+    visualMounted = true;
+    const step1 = () => {
+      ensureStyle();
+      if (resolveHostSlotRenderer('composer-dock', 'classic-dock') !== 'native') {
+        ensureDock();
+      }
+      syncDockPosition();
+      syncActiveStatusSprite();
+      replaceOpenSwarmPillLogo(true);
+    };
+    const step2 = () => {
+      const cfgNow = latestThemeConfig || INITIAL_THEME_CONFIG;
+      i18nEngine = initHostI18nEngine(cfgNow);
+    };
+    const step3 = () => {
+      const cfgNow = latestThemeConfig || INITIAL_THEME_CONFIG;
+      memeEngine = initHostMemeEngine({
+        server: SERVER,
+        dockId: DOCK_ID,
+        initialConfig: cfgNow,
+      });
+      modelReasoningEngine = initHostModelReasoningEngine({
+        server: SERVER,
+        token: SIDE_TOKEN,
+        initialConfig: cfgNow,
+        getActivity: () => latestState,
+        showSpeechBubble: themeSuite?.showSpeechBubble,
+        spawnStardust: themeSuite?.spawnStardust,
+      });
+    };
+    const markReady = () => {
+      deferredMounted = true;
+      window.__GEMINEKO_HOST_VISUAL_READY__ = true;
+    };
+    // 幕布下轻量首页图腾探测器：打破“动画等图腾 ↔ 图腾等 domObserver”的死锁，最多探 2.5s 自动销毁
+    const startEmblemReadyProbe = () => {
+      let probeTries = 0;
+      const tickProbe = () => {
+        if (stopped || !window.__GEMINEKO_STARTUP_PLAYING__) return;
+        try { themeSuite?.onDomChanged?.(); } catch {}
+        try { i18nEngine?.rescan?.(); } catch {}
+        const hasEmblem = Boolean(document.getElementById('gemineko-home-emblem'));
+        const hasConv = Boolean(document.querySelector('[data-testid="conversation-view"]'));
+        if (hasEmblem || hasConv || ++probeTries >= 20) return;
+        scheduleDeferredSlice(tickProbe, 120);
+      };
+      scheduleDeferredSlice(tickProbe, 80);
+    };
+    if (!staggered) {
+      try { step1(); } catch {}
+      try { step2(); } catch {}
+      try { step3(); } catch {}
+      markReady();
+      return;
+    }
+    // 幕布盖着期间用 3 个 60ms 轻切片错峰装配，并用 finally 确保 __GEMINEKO_HOST_VISUAL_READY__ 100% 必达
+    startEmblemReadyProbe();
+    scheduleDeferredSlice(() => { try { step1(); } catch {} }, 50);
+    scheduleDeferredSlice(() => { try { step2(); } catch {} }, 110);
+    scheduleDeferredSlice(() => {
+      try { step3(); } catch {}
+      finally { markReady(); }
+    }, 170);
+  };
+
+  // 第二阶段（涟漪特效结束后静默接入）：纯不可见的后台监听、语音、彩蛋与活动轮询，零视觉跳变、零帧抖动
+  const mountBackgroundEngines = (delayMs = 0) => {
+    if (stopped || backgroundMounted) return;
+    backgroundMounted = true;
+    if (deferredBootTimer) {
+      clearTimeout(deferredBootTimer);
+      deferredBootTimer = null;
+    }
+    const runBg = () => {
+      const cfgNow = latestThemeConfig || INITIAL_THEME_CONFIG;
+      voiceEngine = initHostVoiceRuntime({
+        server: SERVER,
+        sideToken: SIDE_TOKEN,
+        initialConfig: cfgNow,
+        showBubble: themeSuite?.showSpeechBubble,
+      });
+      eggEngine = initHostEasterEggs({
+        server: SERVER,
+        token: SIDE_TOKEN,
+        dockId: DOCK_ID,
+        initialConfig: cfgNow,
+        getActivity: () => latestState,
+        showSpeechBubble: themeSuite?.showSpeechBubble,
+        spawnStardust: themeSuite?.spawnStardust,
+        triggerHiveParadeBurst: themeSuite?.triggerHiveParadeBurst,
+      });
+      if (document.body && domObserver) {
+        domObserver.observe(document.body, { childList: true, subtree: true });
+      }
+      if (!document.hidden) {
+        pollActivity();
+      }
+    };
+    if (delayMs > 0) {
+      scheduleDeferredSlice(runBg, delayMs);
+    } else {
+      runBg();
+    }
+  };
   fetch(\`\${SERVER}/api/theme/config\`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((d) => { if (d?.config) themeSuite.applyConfig(d.config); })
+    .then((d) => { if (!stopped && d?.config) themeSuite.applyConfig(d.config); })
     .catch(() => {});
 
   if (typeof window.EventSource === 'function') {
@@ -1402,6 +1923,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         }
       });
       hostEventSource.addEventListener('host-reload', (ev) => {
+        if (stopped || reloadInFlight) return;
         try {
           const data = JSON.parse(String(ev?.data || 'null'));
           const nextUrl = String(
@@ -1409,22 +1931,37 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
               (SERVER + '/api/host-bootstrap.js?token=' + encodeURIComponent(SIDE_TOKEN) + '&fresh=1&v=' + Date.now()),
           );
           const prevUnmount = window.__GEMINEKO_CDP_UNMOUNT__;
-          fetch(nextUrl, { cache: 'no-store' })
+          reloadInFlight = true;
+          reloadAbortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+          fetch(nextUrl, { cache: 'no-store', ...(reloadAbortCtrl ? { signal: reloadAbortCtrl.signal } : {}) })
             .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
             .then((code) => {
-              if (!code || code.length < 100) return;
+              if (stopped || !code || code.length < 100) return;
               try { prevUnmount?.(); } catch {}
               const runner = new Function(code);
               runner();
             })
             .catch(() => {
+              if (stopped) return;
               try {
                 const sc = document.createElement('script');
                 sc.src = nextUrl;
                 sc.async = false;
                 (document.head || document.documentElement)?.appendChild(sc);
               } catch {}
+            })
+            .finally(() => {
+              reloadInFlight = false;
+              reloadAbortCtrl = null;
             });
+        } catch {}
+      });
+      hostEventSource.addEventListener('sidecar-restarting', () => {
+        try {
+          const hw = document.getElementById('gemineko-home-workshop');
+          if (hw && hw.classList.contains('is-open')) {
+            sessionStorage.setItem('gemineko_reopen_workshop_at', String(Date.now()));
+          }
         } catch {}
       });
       hostEventSource.addEventListener('voice-claim', (ev) => {
@@ -1438,35 +1975,67 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     }
   }
 
-  ensureDock();
-  syncDockPosition();
-  syncActiveStatusSprite();
-  replaceOpenSwarmPillLogo();
-  startupEngine?.maybeAutoPlay?.();
+  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"]';
 
-  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast';
+  function isOwnMutationNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (typeof node.matches === 'function' && node.matches(SELF_MUTATION_SEL)) return true;
+    if (typeof node.closest === 'function' && node.closest(SELF_MUTATION_SEL)) return true;
+    const id = String(node.id || '');
+    if (id.startsWith('gemineko-')) return true;
+    if (node.getAttribute && (node.getAttribute('data-gemineko-own') === '1' || node.getAttribute('data-gk-mr-injected') === '1')) return true;
+    return false;
+  }
+
+  function isOwnMutationRecord(m) {
+    if (!m) return true;
+    const t = m.target;
+    const el = t && t.nodeType === 1 ? t : t?.parentElement;
+    if (el && typeof el.closest === 'function' && el.closest(SELF_MUTATION_SEL)) return true;
+    if (m.type === 'childList') {
+      const added = m.addedNodes ? Array.from(m.addedNodes) : [];
+      const removed = m.removedNodes ? Array.from(m.removedNodes) : [];
+      const all = added.concat(removed).filter((n) => n && n.nodeType === 1);
+      if (all.length > 0 && all.every(isOwnMutationNode)) return true;
+    }
+    return false;
+  }
 
   domObserver = new MutationObserver((mutations) => {
-    if (stopped) return;
+    if (stopped || mutatingOwnDom) return;
     if (Array.isArray(mutations) && mutations.length > 0) {
-      const allOwn = mutations.every((m) => {
-        const t = m?.target;
-        const el = t && t.nodeType === 1 ? t : t?.parentElement;
-        return Boolean(el && typeof el.closest === 'function' && el.closest(SELF_MUTATION_SEL));
-      });
-      if (allOwn) return;
+      if (mutations.every(isOwnMutationRecord)) return;
     }
-    onUrlCheck();
+    if (location.pathname !== lastPathname) {
+      onUrlCheck();
+    } else {
+      scheduleDomSync();
+    }
   });
-  if (document.body) {
-    domObserver.observe(document.body, { childList: true, subtree: true });
-  }
+  syncDocumentHiddenFlag();
   window.addEventListener('resize', onViewportChange);
-  window.addEventListener('scroll', onViewportChange, true);
+  window.addEventListener('scroll', onScrollViewportChange, true);
   window.addEventListener('popstate', onUrlCheck);
   document.addEventListener('click', onOverlayTrigger, true);
   document.addEventListener('keydown', onOverlayTrigger, true);
-  pollActivity();
+  document.addEventListener('transitionrun', onLayoutTransition, true);
+  document.addEventListener('transitionstart', onLayoutTransition, true);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  // 若开屏动画正在播放：趁幕布还盖着时用轻切片提前装完全部可见 UI，仅把无视觉变化的后台轮询/语音留到涟漪结束后挂载
+  if (window.__GEMINEKO_STARTUP_PLAYING__) {
+    mountVisualEngines(true);
+    if (!Array.isArray(window.__GEMINEKO_ON_STARTUP_END_QUEUE__)) {
+      window.__GEMINEKO_ON_STARTUP_END_QUEUE__ = [];
+    }
+    window.__GEMINEKO_ON_STARTUP_END_QUEUE__.push(() => {
+      mountBackgroundEngines(3050);
+    });
+    deferredBootTimer = setTimeout(() => mountBackgroundEngines(0), 13500);
+  } else {
+    mountVisualEngines(false);
+    mountBackgroundEngines(0);
+  }
 
   window.__GEMINEKO_HOST_TRANSPORT__ = TRANSPORT;
   window.__GEMINEKO_HOST_SERVER__ = SERVER;
@@ -1477,26 +2046,45 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   window.__GEMINEKO_CDP_OVERLAY_V7__ = true;
   window.__GEMINEKO_CDP_UNMOUNT__ = () => {
     stopped = true;
-    if (pollTimer) clearTimeout(pollTimer);
+    pollSeq += 1;
+    if (pollAbortCtrl) { try { pollAbortCtrl.abort(); } catch {} pollAbortCtrl = null; }
+    if (reloadAbortCtrl) { try { reloadAbortCtrl.abort(); } catch {} reloadAbortCtrl = null; }
+    reloadInFlight = false;
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (deferredBootTimer) { clearTimeout(deferredBootTimer); deferredBootTimer = null; }
+    while (deferredSliceTimers.length) { clearTimeout(deferredSliceTimers.pop()); }
     if (routeI18nTimer) { clearTimeout(routeI18nTimer); routeI18nTimer = null; }
-    if (syncRaf) cancelAnimationFrame(syncRaf);
+    if (domSyncTimer) { clearTimeout(domSyncTimer); domSyncTimer = null; }
+    if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
+    if (scrollDockRaf) { cancelAnimationFrame(scrollDockRaf); scrollDockRaf = null; }
+    if (smoothFollowRaf) { cancelAnimationFrame(smoothFollowRaf); smoothFollowRaf = 0; }
+    smoothFollowDeadline = 0;
+    smoothStableFrames = 0;
     if (hostEventSource) {
       try { hostEventSource.close(); } catch {}
       hostEventSource = null;
     }
-    if (domObserver) domObserver.disconnect();
-    if (anchorResizeObserver) anchorResizeObserver.disconnect();
-    if (dockResizeObserver) dockResizeObserver.disconnect();
+    if (domObserver) { domObserver.disconnect(); domObserver = null; }
+    if (anchorResizeObserver) { anchorResizeObserver.disconnect(); anchorResizeObserver = null; }
+    if (layoutResizeObserver) { layoutResizeObserver.disconnect(); layoutResizeObserver = null; }
+    if (dockResizeObserver) { dockResizeObserver.disconnect(); dockResizeObserver = null; }
+    currentAnchor = null;
+    swarmPillEl = null;
     window.removeEventListener('resize', onViewportChange);
-    window.removeEventListener('scroll', onViewportChange, true);
+    window.removeEventListener('scroll', onScrollViewportChange, true);
     window.removeEventListener('popstate', onUrlCheck);
     document.removeEventListener('click', onOverlayTrigger, true);
     document.removeEventListener('keydown', onOverlayTrigger, true);
+    document.removeEventListener('transitionrun', onLayoutTransition, true);
+    document.removeEventListener('transitionstart', onLayoutTransition, true);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    try { delete document.documentElement.dataset.gkHidden; } catch {}
     i18nEngine?.unmount?.();
     memeEngine?.unmount?.();
     eggEngine?.unmount?.();
     startupEngine?.unmount?.();
     voiceEngine?.unmount?.();
+    modelReasoningEngine?.unmount?.();
     themeSuite?.unmount?.();
     cleanupLegacyNodes();
     const dock = document.getElementById(DOCK_ID);
@@ -1505,6 +2093,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (st) st.remove();
     window.__GEMINEKO_HOST_TRANSPORT__ = '';
     window.__GEMINEKO_HOST_SERVER__ = '';
+    window.__GEMINEKO_HOST_VISUAL_READY__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V2__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V3__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V5__ = false;

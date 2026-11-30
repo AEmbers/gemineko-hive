@@ -31,7 +31,9 @@ export const HOST_I18N_EXACT_ZH = {
   'Search conversations': '搜索对话',
   'Add Project': '添加项目',
   'Open Folder': '打开文件夹',
+  'Open File': '打开文件',
   'Open Workspace': '打开工作区',
+  'Search or enter a URL': '搜索或输入网址',
   'Opens the New Conversation screen for this project': '打开此项目的新建对话界面',
   'Edits the conversation title': '编辑对话标题',
   'Pin conversation': '置顶对话',
@@ -45,6 +47,7 @@ export const HOST_I18N_EXACT_ZH = {
   Files: '文件',
   Plugins: '插件',
   Subagents: '子智能体',
+  'Side Question': '支线提问',
   'Side Questions': '侧边追问',
   'Background Tasks': '后台任务',
   Artifacts: '产物文档',
@@ -88,6 +91,8 @@ export const HOST_I18N_EXACT_ZH = {
   Expand: '展开',
   'Expand all': '全部展开',
   'Collapse all': '全部收起',
+  Split: '分屏视图',
+  'Remote Control': '远程控制',
   Clear: '清空',
   Filter: '筛选',
   Refresh: '刷新',
@@ -180,6 +185,7 @@ export const HOST_I18N_EXACT_ZH = {
   'This Computer': '本机电脑',
   'This computer': '本机电脑',
   'Local Checkout': '本地检出',
+  'Configure Branches': '配置分支',
   Remote: '远程主机',
   'New project': '新建项目',
   'Add folder': '添加文件夹',
@@ -187,7 +193,9 @@ export const HOST_I18N_EXACT_ZH = {
   // Settings 设置弹窗侧栏与全内页（通用 / 应用 / 通知 / 模型 / 浏览器 / 语音 / 输入框）
   Application: '应用程序',
   Notifications: '通知',
+  Model: '模型',
   Models: '模型',
+  'View Usage': '查看配额与用量',
   Browser: '浏览器',
   'Show All': '显示全部',
   'Not in Project': '未归属项目',
@@ -254,9 +262,18 @@ export const HOST_I18N_EXACT_ZH = {
   'Default model': '默认模型',
   'Enabled models': '已启用模型',
   'Reasoning effort': '推理强度',
+  'Reasoning Effort': '推理强度',
+  'Thinking Effort': '思考深度',
+  'Thinking effort': '思考深度',
+  'Extra High': '极高',
+  Max: '最高',
   High: '高',
   Medium: '中',
   Low: '低',
+  Minimal: '极低',
+  New: '上新',
+  'Leaving Soon': '即将下线',
+  Notice: '提示',
   Default: '默认',
   Custom: '自定义',
   Manage: '管理',
@@ -339,6 +356,7 @@ export const HOST_I18N_EXACT_ZH = {
   'Default uses server-managed routing and Orchestrator quota. Custom pins specific models for orchestration and execution.': '默认模式由服务端自动路由并使用编排器配额；自定义模式可为规划与执行固定指定模型。',
   'Orchestrator model selection': '编排器模型选择',
   'Orchestrator Model': '规划编排模型',
+  'Offloads routine steps to a faster executor. Same quality, fewer tokens used.': '将常规步骤分流给更快的执行模型：同等质量，更省 Token。',
   'Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.': '负责规划任务、制定设计决策与复核结果，建议选择旗舰模型（也可在单次对话的模型菜单中按需切换）。',
   'Executor Model': '代码执行模型',
   'Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.': '负责按计划检索、编辑、构建与验证，建议选择更快更轻量的模型。',
@@ -485,6 +503,8 @@ export const HOST_I18N_EXACT_NEKO = {
   Settings: '猫窝设置',
   Search: '寻宝搜索',
   'Search conversations': '翻找历史喵聊',
+  'Search or enter a URL': '搜索工作区或输入网址…',
+  'Open File': '打开文件',
   'Add Project': '新添猫窝项目',
   Overview: '猫窝总览',
   Review: '爪印审阅',
@@ -492,7 +512,10 @@ export const HOST_I18N_EXACT_NEKO = {
   Terminal: '喵令终端',
   Plugins: '猫窝插件',
   Subagents: '蜂巢小猫',
+  'Side Question': '支线快问喵',
   'Side Questions': '悄悄插嘴',
+  'Remote Control': '远程托管',
+  Split: '分屏视图',
   'Background Tasks': '后台打工喵',
   Artifacts: '喵爪手稿',
   Customize: '整理面板',
@@ -529,6 +552,7 @@ export const HOST_I18N_EXACT_NEKO = {
   'This Computer': '这台猫窝主机',
   'This computer': '这台猫窝主机',
   'Local Checkout': '本地仓库检出',
+  'Configure Branches': '配置分支喵',
   Remote: '远端窝点',
   'Knowledge Work': '轻量知识喵',
   'Software Engineering': '全能工程喵',
@@ -539,6 +563,10 @@ export const HOST_I18N_EXACT_NEKO = {
   Explored: '已探路喵',
   'Explored files': '翻看过的文件',
   'Models & Usage': '模型与猫粮配额',
+  Model: '模型与推理',
+  'View Usage': '查看猫粮用量',
+  'Leaving Soon': '即将退场',
+  'Offloads routine steps to a faster executor. Same quality, fewer tokens used.': '把日常小活交给疾风执行喵：质量不打折，猫粮（Token）更省哦~',
   'Your plan:': '当前猫窝方案：',
   'Weekly Limit Remaining': '本周剩余猫粮',
   'Five Hour Limit Remaining': '5 小时剩余猫粮',
@@ -548,14 +576,14 @@ export const HOST_I18N_EXACT_NEKO = {
 /** 动态正则模板定义（以字面串数组存放，便于无损耗注入与直接单测） */
 export const HOST_I18N_PATTERN_SPECS = [
   { id: 'orchestrator-model', source: '^Orchestrator\\s+(.+)$', flags: 'i', zh: '编排模式 $1', neko: '总管编排喵 $1' },
-  { id: 'welcome-back-full', source: '^Welcome back,\\s*(.+?)\\.\\s*Where should we pick up\\?$', flags: 'i', zh: '欢迎回来，$1，我们从哪里继续？', neko: '欢迎回窝，$1！今天想从哪开工喵？' },
-  { id: 'welcome-back-short', source: '^Welcome back,\\s*(.+?)!?$', flags: 'i', zh: '欢迎回来，$1！', neko: '欢迎回窝，$1 喵！' },
-  { id: 'hey-build-today', source: '^Hey\\s+(.+?),\\s*what should we build today\\?$', flags: 'i', zh: '你好，$1，今天想构建什么？', neko: '嗨 $1，今天带哈基米一起造点什么喵？' },
-  { id: 'hey-what-general', source: '^Hey\\s+(.+?),\\s*what(?:\\s+are\\s+we|\\s+can\\s+I|\\s+would\\s+you\\s+like\\s+to)\\s+(.+?)\\?$', flags: 'i', zh: '你好，$1，今天打算做什么？', neko: '嗨 $1，今天想让基米窝帮你搞定什么喵？' },
-  { id: 'hi-what-general', source: '^Hi\\s+(.+?),\\s*what\\s+(.+?)\\?$', flags: 'i', zh: '你好，$1，今天要做什么？', neko: '喵呜 $1，今天先从哪里开工呀？' },
-  { id: 'good-to-see-you-next', source: "^Good to see you,\\s*(.+?)\\.\\s*What's next\\?$", flags: 'i', zh: '很高兴见到你，$1，接下来做什么？', neko: '见到你真开心，$1 喵！接下来干点啥？' },
-  { id: 'good-to-see-you', source: '^Good to see you,\\s*(.+?)[.!?]?$', flags: 'i', zh: '很高兴见到你，$1！', neko: '见到你真开心，$1 喵！' },
-  { id: 'good-time-greeting', source: '^(?:Good\\s+(?:morning|afternoon|evening)),\\s*(.+?)[.!?]?$', flags: 'i', zh: '你好，$1！', neko: '哈基米向你问好，$1 喵！' },
+  { id: 'welcome-back-full', maskName: true, source: '^Welcome back,\\s*(.+?)\\.\\s*Where should we pick up\\?$', flags: 'i', zh: '欢迎回来，$1，我们从哪里继续？', neko: '欢迎回窝，$1！今天想从哪开工喵？' },
+  { id: 'welcome-back-short', maskName: true, source: '^Welcome back,\\s*(.+?)!?$', flags: 'i', zh: '欢迎回来，$1！', neko: '欢迎回窝，$1 喵！' },
+  { id: 'hey-build-today', maskName: true, source: '^Hey\\s+(.+?),\\s*what should we build today\\?$', flags: 'i', zh: '你好，$1，今天想构建什么？', neko: '嗨 $1，今天带哈基米一起造点什么喵？' },
+  { id: 'hey-what-general', maskName: true, source: '^Hey\\s+(.+?),\\s*what(?:\\s+are\\s+we|\\s+can\\s+I|\\s+would\\s+you\\s+like\\s+to)\\s+(.+?)\\?$', flags: 'i', zh: '你好，$1，今天打算做什么？', neko: '嗨 $1，今天想让基米窝帮你搞定什么喵？' },
+  { id: 'hi-what-general', maskName: true, source: '^Hi\\s+(.+?),\\s*what\\s+(.+?)\\?$', flags: 'i', zh: '你好，$1，今天要做什么？', neko: '喵呜 $1，今天先从哪里开工呀？' },
+  { id: 'good-to-see-you-next', maskName: true, source: "^Good to see you,\\s*(.+?)\\.\\s*What's next\\?$", flags: 'i', zh: '很高兴见到你，$1，接下来做什么？', neko: '见到你真开心，$1 喵！接下来干点啥？' },
+  { id: 'good-to-see-you', maskName: true, source: '^Good to see you,\\s*(.+?)[.!?]?$', flags: 'i', zh: '很高兴见到你，$1！', neko: '见到你真开心，$1 喵！' },
+  { id: 'good-time-greeting', maskName: true, source: '^(?:Good\\s+(?:morning|afternoon|evening)),\\s*(.+?)[.!?]?$', flags: 'i', zh: '你好，$1！', neko: '哈基米向你问好，$1 喵！' },
   { id: 'plan-name', source: '^Your plan:\\s*(.+)$', flags: 'i', zh: '当前订阅：$1', neko: '当前猫窝方案：$1' },
   { id: 'upgrade-plan', source: '^You can upgrade to a higher\\s+(.+?)\\s+plan to receive the highest rate limits\\.$', flags: 'i', zh: '可升级至更高档位的 $1 方案以获取最高速率限额。', neko: '升级更高档位 $1 方案即可解锁最高速率限额喵。' },
   { id: 'available-credits', source: '^Available AI credits:\\s*(.+)$', flags: 'i', zh: '可用 AI 额度：$1', neko: '可用 AI 额度：$1' },
@@ -565,7 +593,7 @@ export const HOST_I18N_PATTERN_SPECS = [
   { id: 'read-n-files', source: '^Read\\s+(\\d+)\\s+files?$', flags: 'i', zh: '已读取 $1 个文件', neko: '凑近看了 $1 个文件' },
   { id: 'edited-n-files', source: '^Edited\\s+(\\d+)\\s+files?$', flags: 'i', zh: '已编辑 $1 个文件', neko: '爪子改了 $1 个文件' },
   { id: 'ran-n-commands', source: '^Ran\\s+(\\d+)\\s+commands?$', flags: 'i', zh: '已运行 $1 条命令', neko: '跑了 $1 条命令喵' },
-  { id: 'worked-for', source: '^Worked for\\s+(.+)$', flags: 'i', zh: '已工作 $1', neko: '猫猫打工 $1' },
+  { id: 'worked-for', source: '^Worked\\s+for\\s+(.+)$', flags: 'i', zh: '已工作 $1', neko: '猫猫打工 $1' },
   { id: 'thought-for', source: '^Thought for\\s+(.+)$', flags: 'i', zh: '已思考 $1', neko: '转猫脑 $1' },
   { id: 'thinking-for', source: '^Thinking for\\s+(.+)$', flags: 'i', zh: '思考中 $1', neko: '猫脑运转 $1' },
   { id: 'steps-pair', source: '^(\\d+)\\s*/\\s*(\\d+)\\s*steps?$', flags: 'i', zh: '$1/$2 步', neko: '$1/$2 爪步' },
@@ -576,6 +604,8 @@ export const HOST_I18N_PATTERN_SPECS = [
   { id: 'ago-min', source: '^(\\d+)\\s*m(?:ins?)?\\s+ago$', flags: 'i', zh: '$1 分钟前', neko: '$1 分钟前喵' },
   { id: 'ago-hr', source: '^(\\d+)\\s*h(?:rs?)?\\s+ago$', flags: 'i', zh: '$1 小时前', neko: '$1 小时前喵' },
   { id: 'ago-day', source: '^(\\d+)\\s*d(?:ays?)?\\s+ago$', flags: 'i', zh: '$1 天前', neko: '$1 天前喵' },
+  { id: 'slash-swarm-desc', source: '^\\(Preview\\s*&\\s*Quota\\s+Heavy\\)\\s*Run a swarm:?\\s*.*$', flags: 'i', zh: '（预览 · 较高额度）启动 Swarm 蜂巢：多智能体并行协同完成任务', neko: '（预览 · 高猫粮）启动基米蜂巢：多只哈基米在共享猫窝并发协同干活喵' },
+  { id: 'slash-run-swarm', source: '^Run a swarm:?\\s*.*$', flags: 'i', zh: '启动 Swarm 蜂巢：多位智能体并行协同', neko: '启动基米蜂巢：多只哈基米并行协同喵' },
 ];
 
 function formatDurationZh(text) {
@@ -599,7 +629,7 @@ const COMPILED_PATTERNS = HOST_I18N_PATTERN_SPECS.map((sp) => ({
  * @param {'zh'|'neko-zh'} [style]
  * @returns {string|null}
  */
-export function translateHostText(rawText, style = 'neko-zh') {
+export function translateHostText(rawText, style = 'neko-zh', opts = {}) {
   if (typeof rawText !== 'string' || !rawText) return null;
   const trimmed = rawText.trim();
   if (!trimmed || trimmed.length > 260) return null;
@@ -607,6 +637,7 @@ export function translateHostText(rawText, style = 'neko-zh') {
   if (!/[A-Za-z]/.test(trimmed) || /^Antigravity$/i.test(trimmed)) return null;
 
   const isNeko = style !== 'zh';
+  const privacyMask = Boolean(opts && opts.privacyMask);
   const dict = isNeko ? HOST_I18N_EXACT_NEKO : HOST_I18N_EXACT_ZH;
   let translated = null;
 
@@ -615,7 +646,11 @@ export function translateHostText(rawText, style = 'neko-zh') {
   } else {
     for (const pat of COMPILED_PATTERNS) {
       if (pat.regex.test(trimmed)) {
-        const tpl = isNeko ? pat.neko : pat.zh;
+        let tpl = isNeko ? pat.neko : pat.zh;
+        if (privacyMask && pat.maskName) {
+          const alias = isNeko ? '喵主' : '指挥官';
+          tpl = tpl.replace(/\$1\s*喵/g, alias).replace(/\$1/g, alias);
+        }
         translated = trimmed.replace(pat.regex, tpl);
         if (pat.id === 'quota-refresh-weekly' || pat.id === 'quota-refresh-5h') {
           translated = formatDurationZh(translated);
@@ -648,15 +683,24 @@ export function buildHostI18nRuntimeSnippet() {
     const PATTERN_SPECS = ${patternSpecsJson};
     const PATTERNS = PATTERN_SPECS.map((sp) => ({
       id: sp.id,
+      maskName: Boolean(sp.maskName),
       regex: new RegExp(sp.source, sp.flags),
       zh: sp.zh,
       neko: sp.neko,
     }));
 
-    const SKIP_CONTAINER_SEL = [
+    const ALLOWED_IN_AGENT_RESP_SEL = [
+      '[data-testid="worked-for-collapsible"]',
+      '[data-testid="thinking-collapsible-trigger"]',
+      '[data-testid="tool-group-collapsible"]',
+    ].join(',');
+
+    const HARD_SKIP_CONTAINER_SEL = [
       '[data-testid="planner-response-text"]',
       '[data-testid="user-message-bubble"]',
       '[data-testid="user-message-content"]',
+      '.agy-user-bubble',
+      '.ProseMirror',
       'pre',
       'code',
       '.monaco-editor',
@@ -667,27 +711,50 @@ export function buildHostI18nRuntimeSnippet() {
       'style',
       '#gemineko-cdp-composer-dock',
       '#gemineko-home-stage',
+      '#gemineko-home-emblem',
+      '#gemineko-conv-aurora',
       '#gemineko-corner-watermark',
       '#gemineko-dock-minibar',
-      '#gemineko-paw-outline-pop',
+      '#gemineko-privacy-ws-toggle',
       '#gemineko-context-menu',
+      '#gemineko-ask-cat-stage',
+      '#gemineko-home-right-workshop',
+      '#gemineko-reasoning-pill-trigger',
+      '#gemineko-reasoning-slider-pop',
+      '.gk-live-inline-wrap',
+      '.gk-inline-meme-card',
+      '#gemineko-meme-picker-pop',
     ].join(',');
+
+    const SKIP_CONTAINER_SEL = '[data-testid="agent-response"],' + HARD_SKIP_CONTAINER_SEL;
 
     // 属性翻译仍允许覆盖输入框本身的 placeholder / data-placeholder / aria-placeholder，仅排除插件自绘容器与代码区
     const SKIP_ATTR_CONTAINER_SEL = [
+      '[data-testid="planner-response-text"]',
+      '[data-testid="agent-response"]',
       'pre',
       'code',
       '.monaco-editor',
       '#gemineko-cdp-composer-dock',
       '#gemineko-home-stage',
+      '#gemineko-home-emblem',
+      '#gemineko-conv-aurora',
       '#gemineko-corner-watermark',
       '#gemineko-dock-minibar',
-      '#gemineko-paw-outline-pop',
+      '#gemineko-privacy-ws-toggle',
       '#gemineko-context-menu',
+      '#gemineko-ask-cat-stage',
+      '#gemineko-home-right-workshop',
+      '#gemineko-reasoning-pill-trigger',
+      '#gemineko-reasoning-slider-pop',
+      '.gk-live-inline-wrap',
+      '.gk-inline-meme-card',
+      '#gemineko-meme-picker-pop',
     ].join(',');
 
     const ATTR_NAMES = ['placeholder', 'data-placeholder', 'aria-placeholder', 'title', 'aria-label'];
     const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'PRE', 'CODE', 'TEXTAREA', 'SVG', 'HEAD', 'NOSCRIPT']);
+    const MAX_INCREMENTAL_BATCH = 64;
 
     let nodeStateMap = new WeakMap();
     let attrStateMap = new WeakMap();
@@ -697,8 +764,9 @@ export function buildHostI18nRuntimeSnippet() {
     let cfg = initialCfg && typeof initialCfg === 'object' ? initialCfg : {};
     let observer = null;
     let flushTimer = null;
-    let safetyTimer = null;
+    let pruneTimer = null;
     let clickRescanTimer = null;
+    let lastFocusRescanAt = 0;
     let listenersBound = false;
     let applying = false;
     let disposed = false;
@@ -730,6 +798,18 @@ export function buildHostI18nRuntimeSnippet() {
       if (!trimmed || trimmed.length > 260 || !/[A-Za-z]/.test(trimmed) || /^Antigravity$/i.test(trimmed)) return null;
 
       const isNeko = style !== 'zh';
+      const privacyMask = Boolean(cfg && cfg.privacyHideWorkspaces) ||
+        (document.documentElement && document.documentElement.getAttribute('data-gk-privacy-workspaces') === '1');
+      if (privacyMask) {
+        const zhGreetingRe = /^(见到你真开心，|欢迎回窝，|欢迎回来，|很高兴见到你，|哈基米向你问好，|你好，|嗨\\s+|喵呜\\s+)([A-Za-z0-9_.-]+)(\\s*喵)?([！!，,。?？].*)?$/;
+        const gm = zhGreetingRe.exec(trimmed);
+        if (gm) {
+          const alias = isNeko ? '喵主' : '指挥官';
+          const lead = rawText.match(/^\\s*/)?.[0] || '';
+          const trail = rawText.match(/\\s*$/)?.[0] || '';
+          return lead + gm[1] + alias + (gm[4] || '') + trail;
+        }
+      }
       const dict = isNeko ? EXACT_NEKO : EXACT_ZH;
       let hit = null;
 
@@ -738,7 +818,12 @@ export function buildHostI18nRuntimeSnippet() {
       } else {
         for (const p of PATTERNS) {
           if (p.regex.test(trimmed)) {
-            hit = trimmed.replace(p.regex, isNeko ? p.neko : p.zh);
+            let tpl = isNeko ? p.neko : p.zh;
+            if (privacyMask && p.maskName) {
+              const alias = isNeko ? '喵主' : '指挥官';
+              tpl = tpl.replace(/\\$1\\s*喵/g, alias).replace(/\\$1/g, alias);
+            }
+            hit = trimmed.replace(p.regex, tpl);
             if (p.id === 'quota-refresh-weekly' || p.id === 'quota-refresh-5h') {
               hit = formatDurationZh(hit);
             }
@@ -760,10 +845,49 @@ export function buildHostI18nRuntimeSnippet() {
       return lead + hit + trail;
     }
 
+    function getNextSiblingNode(node) {
+      if (!node) return null;
+      if (node.nextSibling !== undefined) return node.nextSibling;
+      const list = node.parentNode && node.parentNode.children;
+      if (!Array.isArray(list)) return null;
+      const idx = list.indexOf(node);
+      return idx >= 0 && idx + 1 < list.length ? list[idx + 1] : null;
+    }
+
+    function translateSplitDurationPrefix(node, rawText, style, parent) {
+      if (style === 'off' || typeof rawText !== 'string' || !rawText) return null;
+      const trimmed = rawText.trim();
+      const m = /^(Worked|Thought|Thinking)\\s+for$/i.exec(trimmed);
+      if (!m) return null;
+      let sib = getNextSiblingNode(node);
+      if (!sib && parent && parent.tagName === 'SPAN') {
+        sib = getNextSiblingNode(parent);
+      }
+      if (!sib) return null;
+      const sibTxt = String(sib.nodeType === 3 ? sib.nodeValue : sib.textContent || '');
+      if (!/^\\s*\\d+\\s*(?:ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)\\b/i.test(sibTxt)) {
+        return null;
+      }
+      const isNeko = style !== 'zh';
+      const kw = m[1].toLowerCase();
+      const prefix = kw === 'worked'
+        ? (isNeko ? '猫猫打工' : '已工作')
+        : kw === 'thought'
+          ? (isNeko ? '转猫脑' : '已思考')
+          : (isNeko ? '猫脑运转' : '思考中');
+      const lead = rawText.match(/^\\s*/)?.[0] || '';
+      const trail = rawText.match(/\\s*$/)?.[0] || '';
+      return lead + prefix + trail;
+    }
+
     function shouldSkipElement(el) {
       if (!el || el.nodeType !== 1) return true;
       if (SKIP_TAGS.has(el.tagName)) return true;
-      return Boolean(el.closest && el.closest(SKIP_CONTAINER_SEL));
+      if (el.closest && el.closest(HARD_SKIP_CONTAINER_SEL)) return true;
+      if (el.closest && el.closest('[data-testid="agent-response"]')) {
+        return !el.closest(ALLOWED_IN_AGENT_RESP_SEL);
+      }
+      return false;
     }
 
     function shouldSkipAttrElement(el) {
@@ -795,7 +919,7 @@ export function buildHostI18nRuntimeSnippet() {
         return;
       }
 
-      const next = translateRaw(rec.orig, style, parent);
+      const next = translateRaw(rec.orig, style, parent) || translateSplitDurationPrefix(node, rec.orig, style, parent);
       if (next) {
         if (cur !== next) node.nodeValue = next;
         rec.applied = next;
@@ -849,6 +973,30 @@ export function buildHostI18nRuntimeSnippet() {
       }
     }
 
+    function walkTriggerTextNodes(triggerEl, style, shadowRoots) {
+      if (!triggerEl || triggerEl.nodeType !== 1) return;
+      if (triggerEl.closest && triggerEl.closest(HARD_SKIP_CONTAINER_SEL)) return;
+      const acceptTriggerNode = (node) => {
+        if (node.nodeType === 1) {
+          if (SKIP_TAGS.has(node.tagName) || (node.matches && node.matches(HARD_SKIP_CONTAINER_SEL))) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          if (node.shadowRoot) shadowRoots.push(node.shadowRoot);
+          return NodeFilter.FILTER_SKIP;
+        }
+        return node.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      };
+      const tw = document.createTreeWalker(
+        triggerEl,
+        NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+        { acceptNode: acceptTriggerNode },
+      );
+      let tn;
+      while ((tn = tw.nextNode())) {
+        processTextNode(tn, style);
+      }
+    }
+
     function walkSubtree(rootEl, style) {
       const targetRoot = rootEl || document.body || document.documentElement;
       if (!targetRoot) return;
@@ -869,25 +1017,47 @@ export function buildHostI18nRuntimeSnippet() {
           for (const el of attrEls) processElementAttrs(el, style);
         }
 
-        const acceptNode = (node) => {
-          if (node.nodeType === 1) {
-            if (SKIP_TAGS.has(node.tagName) || (node.matches && node.matches(SKIP_CONTAINER_SEL))) {
-              return NodeFilter.FILTER_REJECT;
-            }
-            if (node.shadowRoot) shadowRoots.push(node.shadowRoot);
-            return NodeFilter.FILTER_SKIP;
-          }
-          return node.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-        };
-
-        const walker = document.createTreeWalker(
-          targetRoot,
-          NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-          { acceptNode },
+        const isAgentRespRoot = Boolean(
+          targetRoot.nodeType === 1 &&
+          targetRoot.closest &&
+          targetRoot.closest('[data-testid="agent-response"]') &&
+          !targetRoot.closest(ALLOWED_IN_AGENT_RESP_SEL)
         );
-        let n;
-        while ((n = walker.nextNode())) {
-          processTextNode(n, style);
+        const isHardSkippedRoot = Boolean(
+          targetRoot.nodeType === 1 &&
+          (SKIP_TAGS.has(targetRoot.tagName) || (targetRoot.closest && targetRoot.closest(HARD_SKIP_CONTAINER_SEL)))
+        );
+
+        if (!isHardSkippedRoot && !isAgentRespRoot) {
+          const acceptNode = (node) => {
+            if (node.nodeType === 1) {
+              if (SKIP_TAGS.has(node.tagName) || (node.matches && node.matches(SKIP_CONTAINER_SEL))) {
+                return NodeFilter.FILTER_REJECT;
+              }
+              if (node.shadowRoot) shadowRoots.push(node.shadowRoot);
+              return NodeFilter.FILTER_SKIP;
+            }
+            return node.nodeType === 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          };
+
+          const walker = document.createTreeWalker(
+            targetRoot,
+            NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+            { acceptNode },
+          );
+          let n;
+          while ((n = walker.nextNode())) {
+            processTextNode(n, style);
+          }
+        }
+
+        if (!isHardSkippedRoot && targetRoot.querySelectorAll) {
+          const nestedTriggers = targetRoot.querySelectorAll(ALLOWED_IN_AGENT_RESP_SEL);
+          for (const trg of nestedTriggers) {
+            if (trg.closest && trg.closest('[data-testid="agent-response"]')) {
+              walkTriggerTextNodes(trg, style, shadowRoots);
+            }
+          }
         }
 
         for (const sr of shadowRoots) {
@@ -958,15 +1128,18 @@ export function buildHostI18nRuntimeSnippet() {
         pendingRoots.clear();
         return;
       }
-      const batch = Array.from(pendingRoots);
-      pendingRoots.clear();
-      if (batch.length === 0) return;
+      if (pendingRoots.size === 0) return;
 
-      const rootHost = document.body || document.documentElement;
-      if (batch.length > 40) {
-        if (rootHost) walkSubtree(rootHost, style);
-        return;
+      // 严禁批大小超限时退化为整树 walkSubtree(document.body)：改为有界增量切片扫描，剩余节点顺延下一帧
+      const batch = [];
+      for (const node of pendingRoots) {
+        pendingRoots.delete(node);
+        if (node && node.isConnected) {
+          batch.push(node);
+          if (batch.length >= MAX_INCREMENTAL_BATCH) break;
+        }
       }
+      if (batch.length === 0) return;
 
       const rootSet = new Set(batch);
       for (const root of batch) {
@@ -980,6 +1153,10 @@ export function buildHostI18nRuntimeSnippet() {
         }
         if (!redundant) walkSubtree(root, style);
       }
+
+      if (pendingRoots.size > 0 && !disposed) {
+        scheduleFlush();
+      }
     }
 
     function enqueueNode(node) {
@@ -992,6 +1169,28 @@ export function buildHostI18nRuntimeSnippet() {
       }
       if (node.nodeType === 1) {
         if (SKIP_TAGS.has(node.tagName) && node.tagName !== 'TEXTAREA') return;
+        if (node.closest && node.closest(HARD_SKIP_CONTAINER_SEL)) {
+          if (shouldSkipAttrElement(node)) return;
+          const hasAttr = ATTR_NAMES.some((a) => node.hasAttribute && node.hasAttribute(a));
+          if (!hasAttr) return;
+          pendingRoots.add(node);
+          return;
+        }
+        if (node.closest && node.closest('[data-testid="agent-response"]')) {
+          if (node.closest(ALLOWED_IN_AGENT_RESP_SEL)) {
+            pendingRoots.add(node);
+            return;
+          }
+          if (node.querySelectorAll) {
+            const nested = node.querySelectorAll(ALLOWED_IN_AGENT_RESP_SEL);
+            for (let i = 0; i < nested.length; i++) {
+              if (!nested[i].closest || !nested[i].closest(HARD_SKIP_CONTAINER_SEL)) {
+                pendingRoots.add(nested[i]);
+              }
+            }
+          }
+          return;
+        }
         if (shouldSkipAttrElement(node)) return;
         if (shouldSkipElement(node)) {
           // 对跳过容器（如 contenteditable 输入框），仅允许包含待翻属性的元素入队
@@ -1005,7 +1204,7 @@ export function buildHostI18nRuntimeSnippet() {
     function scheduleFlush() {
       // 固定节流窗口（不 clearTimeout），彻底消灭高频 DOM 更新导致的防抖饥饿
       if (flushTimer || disposed) return;
-      flushTimer = setTimeout(flushPending, 60);
+      flushTimer = setTimeout(flushPending, 90);
     }
 
     function rescan(targetRoot) {
@@ -1016,18 +1215,35 @@ export function buildHostI18nRuntimeSnippet() {
       if (host) walkSubtree(host, style);
     }
 
-    function onDocClickRescan() {
+    function onDocClickRescan(ev) {
       if (disposed || clickRescanTimer) return;
       if (resolveEffectiveStyle() === 'off') return;
+      const t = ev?.target;
+      const isUiChromeClick = Boolean(
+        t && typeof t.closest === 'function' &&
+        t.closest('aside, header, nav, [role="menu"], [role="dialog"], [data-testid="title-menu-bar"], [data-testid="settings-button"], [data-testid="model-selector-trigger"], [data-testid="permissions-selector-trigger"]')
+      );
       clickRescanTimer = setTimeout(() => {
         clickRescanTimer = null;
-        if (!disposed) rescan();
+        if (disposed) return;
+        const style = resolveEffectiveStyle();
+        if (style === 'off') return;
+        const overlays = document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], .agy-overlay, [cmdk-list], [data-radix-popper-content-wrapper], [data-floating-ui-portal]');
+        if (overlays.length > 0) {
+          for (const ov of overlays) walkSubtree(ov, style);
+        } else if (isUiChromeClick) {
+          const chromeHost = document.querySelector('aside.bg-sidebar, [data-testid="title-menu-bar"]');
+          if (chromeHost) walkSubtree(chromeHost, style);
+        }
       }, 120);
     }
 
     function onWinFocusOrVisible() {
       if (disposed) return;
       if (typeof document.hidden === 'boolean' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusRescanAt < 2000) return;
+      lastFocusRescanAt = now;
       rescan();
     }
 
@@ -1037,22 +1253,18 @@ export function buildHostI18nRuntimeSnippet() {
       document.addEventListener('click', onDocClickRescan, true);
       window.addEventListener('focus', onWinFocusOrVisible);
       document.addEventListener('visibilitychange', onWinFocusOrVisible);
-      if (!safetyTimer) {
-        safetyTimer = setInterval(() => {
+      if (!pruneTimer) {
+        // 废除 1500ms 定时全树 walkSubtree 盲扫，仅每 30 秒做一次纯内存失联引用裁剪
+        pruneTimer = setInterval(() => {
           if (disposed || applying) return;
-          if (typeof document.hidden === 'boolean' && document.hidden) return;
-          const style = resolveEffectiveStyle();
-          if (style === 'off') return;
-          const host = document.body || document.documentElement;
-          if (host) walkSubtree(host, style);
           pruneTrackedRefs();
-        }, 1500);
+        }, 30_000);
       }
     }
 
     function stopListeners() {
       if (clickRescanTimer) { clearTimeout(clickRescanTimer); clickRescanTimer = null; }
-      if (safetyTimer) { clearInterval(safetyTimer); safetyTimer = null; }
+      if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null; }
       if (listenersBound) {
         listenersBound = false;
         document.removeEventListener('click', onDocClickRescan, true);
@@ -1074,11 +1286,23 @@ export function buildHostI18nRuntimeSnippet() {
           for (let i = 0; i < records.length; i++) {
             const rec = records[i];
             if (rec.type === 'childList') {
+              const parentEl = rec.target && rec.target.nodeType === 1 ? rec.target : rec.target?.parentElement;
+              const inAgentRespChrome = Boolean(
+                parentEl &&
+                parentEl.closest &&
+                parentEl.closest('[data-testid="agent-response"]') &&
+                !parentEl.closest(HARD_SKIP_CONTAINER_SEL)
+              );
+              if (parentEl && shouldSkipElement(parentEl) && shouldSkipAttrElement(parentEl) && !inAgentRespChrome) continue;
               const added = rec.addedNodes;
               for (let j = 0; j < added.length; j++) {
                 enqueueNode(added[j]);
               }
-            } else if (rec.type === 'characterData' || rec.type === 'attributes') {
+            } else if (rec.type === 'characterData') {
+              const p = rec.target?.parentElement;
+              if (!p || shouldSkipElement(p)) continue;
+              enqueueNode(rec.target);
+            } else if (rec.type === 'attributes') {
               enqueueNode(rec.target);
             }
           }
