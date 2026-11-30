@@ -20,6 +20,10 @@
 - **🤖 Theme Studio MCP v1.0 升级（[theme-studio-server.mjs](src/mcp/theme-studio-server.mjs)）**：
   - 工具集扩展至 **11 个 MCP 工具**：新增 `theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share` 4 个控件商店专有工具；
   - 升级 `theme_studio_get_spec`、`theme_studio_inspect_current` 与 `theme_studio_patch_theme`，支持 14 CSS 控件与 13 交互槽位 `widgetSlots` 同步热配置及动态版本号读取。
+- **🚀 插件内一键自动更新引擎与后台静默升级开关（[self-updater.mjs](src/sidecar/self-updater.mjs)、[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - 新增 `GET /api/system/update-status` 与鉴权 `POST /api/system/self-update`，支持 GitHub Release 官方归档 + 国内加速镜像回退、跨平台原生解压、符号链接逃逸拦截与核心文件完整性校验；
+  - 原子同步插件目录并支持失败全量回滚，100% 保留用户配置、壁纸、皮肤、成就与 `local.config.json`，并保护性拦截 `.git` 开发仓库误覆盖；
+  - 升级后自动重刷原生 Swarm 补丁并通过 SSE（`self-update-progress`）实时反馈进度、自动热重启 Sidecar 触发主窗口 0 秒刷新；顶栏新版横幅升级为 **`⚡ 一键更新`**，精细工坊新增 **「🚀 9. 自动更新与版本推送」**（支持立即检查与开启「发现新版自动静默更新」）。
 
 ### Changed
 - **全仓统一为「控件商店（Widget Store）」正式版口径与 2K 动静实机画廊**：统一 [theme-workshop.js](src/theme/theme-workshop.js)、[widget-store.mjs](src/theme/widget-store.mjs)、[host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs)、[package.json](package.json)、[sidecar.json](sidecars/hive_board/sidecar.json)、[agy-market.json](agy-market.json)、[brand.mjs](src/meta/brand.mjs) 与全套项目文档/技能至 `v1.0.0`，并将 [README.md](README.md) 展示画廊全面升级为 11 张 2K 脱敏实机 Animated WebP 动图与细节静图；同时完整保留 `widgetSlots` 配置键、`/api/widgets/*` 与 `GWIDGET1:` 口令向后兼容。
