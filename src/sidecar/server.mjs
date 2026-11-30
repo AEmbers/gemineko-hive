@@ -30,6 +30,7 @@ import {
   ROLE_PALETTES,
   THEME_PRESETS,
   createThemeConfigStore,
+  validateStartupVideoPath,
   validateWallpaperFilePath,
   validateWatermarkImagePath,
 } from '../theme/host-theme-config.mjs';
@@ -47,8 +48,14 @@ import {
   VOICE_LINES,
   VOICE_ROLES,
 } from '../theme/voice-catalog.mjs';
+import { compileControlsToCss } from '../theme/theme-controls.mjs';
 import { createThemePackManager, decodeThemeShareCode } from '../theme/theme-store.mjs';
 import { createAssetPackManager } from './asset-pack-manager.mjs';
+import {
+  buildStartupPreviewHtml,
+  compileFreshHostBootstrap,
+  compileFreshStartupPreviewData,
+} from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -425,6 +432,7 @@ export async function createHiveSidecarServer(options = {}) {
   if (fs.existsSync(logoPngPath)) {
     logoDataUri = `data:image/png;base64,${fs.readFileSync(logoPngPath).toString('base64')}`;
   }
+  let hotReloadVersion = 0;
 
   function sendJson(res, status, data) {
     const body = JSON.stringify(data);
@@ -569,6 +577,7 @@ export async function createHiveSidecarServer(options = {}) {
     ? path.resolve(options.spriteCacheDir)
     : path.join(os.homedir(), '.gemini', 'gemineko-hive', 'sprite-cache');
   const spriteResizeJobs = new Map();
+  let pythonResizeDisabled = false;
 
   async function resolveTieredSpriteBuffer(absFile, fileName, requestedQ, skinTag = 'default') {
     const q = ALLOWED_SPRITE_QUALITIES.has(String(requestedQ || '')) ? String(requestedQ) : '512';
@@ -588,6 +597,9 @@ export async function createHiveSidecarServer(options = {}) {
     if (fs.existsSync(cacheFile)) {
       return { buf: fs.readFileSync(cacheFile), quality: q, cache: 'hit' };
     }
+    if (pythonResizeDisabled) {
+      return { buf: fs.readFileSync(absFile), quality: '512', cache: 'fallback' };
+    }
     const jobKey = `${q}:${cacheFile}`;
     let job = spriteResizeJobs.get(jobKey);
     if (!job) {
@@ -596,11 +608,16 @@ export async function createHiveSidecarServer(options = {}) {
           fs.mkdirSync(tierDir, { recursive: true });
           await execFileAsync('python', ['-c', PY_RESIZE_APNG, absFile, cacheFile, q], {
             timeout: 30_000,
+            windowsHide: true,
           });
           if (fs.existsSync(cacheFile)) {
             return { buf: fs.readFileSync(cacheFile), quality: q, cache: 'miss' };
           }
-        } catch {
+        } catch (err) {
+          const msg = `${err?.code || ''} ${err?.message || ''} ${err?.stderr || ''}`;
+          if (err?.code === 'ENOENT' || /No module named ['"]?PIL\b/i.test(msg)) {
+            pythonResizeDisabled = true;
+          }
           /* fallback to master 512 */
         }
         return { buf: fs.readFileSync(absFile), quality: '512', cache: 'fallback' };
@@ -616,7 +633,13 @@ export async function createHiveSidecarServer(options = {}) {
     const packId = String(baseCfg?.activeThemePackId || 'official-gemineko');
     const pack = packId && packId !== 'official-gemineko' ? packManager.getPackById(packId) : null;
     if (pack) {
-      return { ...baseCfg, activeThemePack: pack };
+      const compiledControlsCss = pack.controls && Object.keys(pack.controls).length > 0
+        ? compileControlsToCss(pack.id, pack.controls)
+        : '';
+      return {
+        ...baseCfg,
+        activeThemePack: compiledControlsCss ? { ...pack, compiledControlsCss } : pack,
+      };
     }
     return { ...baseCfg, activeThemePackId: 'official-gemineko', activeThemePack: null };
   }
@@ -877,6 +900,59 @@ export async function createHiveSidecarServer(options = {}) {
     fs.createReadStream(check.path).pipe(res);
   }
 
+  /**
+   * 从已校验保存的 config.startup.customVideoPath 读取自定义有声开机视频流（支持 206 Range）。
+   */
+  function handleStartupVideoStream(req, res) {
+    const cfg = themeStore.get();
+    if (!cfg?.startup?.customVideoPath) {
+      res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('No custom startup video configured');
+      return;
+    }
+    const check = validateStartupVideoPath(cfg.startup.customVideoPath);
+    if (!check.ok) {
+      res.writeHead(403, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(check.error || 'Startup video path rejected');
+      return;
+    }
+    const totalSize = check.size || 0;
+    const rangeHeader = String(req.headers.range || '').trim();
+    if (rangeHeader && totalSize > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+      if (!m) {
+        res.writeHead(416, { ...CORS_HEADERS, 'Content-Range': `bytes */${totalSize}` });
+        res.end();
+        return;
+      }
+      const start = m[1] ? Number(m[1]) : Math.max(0, totalSize - Number(m[2] || 0));
+      const end = m[1] && m[2] ? Math.min(totalSize - 1, Number(m[2])) : totalSize - 1;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+        res.writeHead(416, { ...CORS_HEADERS, 'Content-Range': `bytes */${totalSize}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        ...CORS_HEADERS,
+        'Content-Type': check.mime,
+        'Content-Length': end - start + 1,
+        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+      });
+      fs.createReadStream(check.path, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      'Content-Type': check.mime,
+      'Content-Length': totalSize,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-cache',
+    });
+    fs.createReadStream(check.path).pipe(res);
+  }
+
   async function dispatch(req, res) {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = urlObj.pathname;
@@ -943,6 +1019,40 @@ export async function createHiveSidecarServer(options = {}) {
         res.end(buf);
         return;
       }
+      if (rel.startsWith('startup-relay/')) {
+        const sm = /^startup-relay\/(neon|hydrogen|carbon|claude|gpt)\.mp3$/i.exec(rel);
+        if (!sm || rel.includes('..')) {
+          res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid startup relay audio path');
+          return;
+        }
+        const role = sm[1].toLowerCase();
+        let absRelay = path.join(audioSourceDir, 'startup-relay', `${role}.mp3`);
+        let fallbackRole = '';
+        if (!fs.existsSync(absRelay) && role !== 'neon') {
+          const neonFallback = path.join(audioSourceDir, 'startup-relay', 'neon.mp3');
+          if (fs.existsSync(neonFallback)) {
+            absRelay = neonFallback;
+            fallbackRole = 'neon';
+          }
+        }
+        if (!fs.existsSync(absRelay)) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Startup relay audio not found');
+          return;
+        }
+        const buf = fs.readFileSync(absRelay);
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': buf.length,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+          ...(fallbackRole ? { 'X-Gemineko-Voice-Fallback': fallbackRole } : {}),
+        });
+        res.end(buf);
+        return;
+      }
       if (!/^[a-z0-9][a-z0-9_-]{0,60}\.(mp3|wav|ogg)$/i.test(rel)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid audio name');
@@ -973,6 +1083,28 @@ export async function createHiveSidecarServer(options = {}) {
       if (!/^[a-z0-9_-]+\.png$/i.test(fileName)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid sprite name');
+        return;
+      }
+      const isStaticStartupAsset =
+        fileName === 'startup-twin-sister.png' ||
+        fileName === 'startup-twin-sister-lineart.png' ||
+        fileName === 'home-star-gem-dark.png' ||
+        fileName === 'home-star-gem-light.png';
+      if (isStaticStartupAsset) {
+        const absStatic = path.join(swarmPaths.spritesSourceDir, fileName);
+        if (!fs.existsSync(absStatic)) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Startup sprite not found');
+          return;
+        }
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'image/png',
+          'Cache-Control': 'no-cache',
+          'X-Gemineko-Sprite-Quality': '1024',
+          'X-Gemineko-Sprite-Cache': 'static-startup',
+        });
+        res.end(fs.readFileSync(absStatic));
         return;
       }
       const requestedSkin = String(urlObj.searchParams.get('skin') || themeStore.get()?.voice?.activeSkin || 'default')
@@ -1898,6 +2030,8 @@ export async function createHiveSidecarServer(options = {}) {
         seq: themeEvents.seq,
         type: evtType,
         tab: String(body?.tab || '').trim(),
+        prompt: typeof body?.prompt === 'string' ? body.prompt.slice(0, 600) : '',
+        newChat: body?.newChat !== false,
         eggId: String(body?.eggId || '').trim(),
         role: String(body?.role || 'neon'),
         combo: Number(body?.combo) || 0,
@@ -1968,6 +2102,86 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/startup-preview') {
+      try {
+        const previewData = await compileFreshStartupPreviewData(REPO_ROOT);
+        const curCfg = getEnrichedThemeConfig();
+        const reqStyle = String(urlObj.searchParams.get('style') || curCfg?.startup?.style || 'starlight-sketch');
+        const reqRole = String(urlObj.searchParams.get('role') || curCfg?.voice?.lastRole || 'neon');
+        const html = buildStartupPreviewHtml({
+          origin,
+          startupSnippet: previewData.startupSnippet,
+          astroSvg: previewData.astroSvg,
+          initialStyle: reqStyle,
+          initialRole: reqRole,
+          customVideoPath: curCfg?.startup?.customVideoPath || '',
+        });
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+      } catch (err) {
+        res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Startup preview build failed: ${err?.message || String(err)}`);
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dev/reload-host') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      try {
+        const activeToken = validTokens[0] || generatedToken;
+        const transport = sseClients.size > 0 ? 'native-asar' : 'cdp';
+        const freshScript = await compileFreshHostBootstrap(REPO_ROOT, {
+          origin,
+          logoDataUri,
+          sideToken: activeToken,
+          themeConfig: getEnrichedThemeConfig(),
+          transport,
+        });
+        hotReloadVersion = Date.now();
+        const freshUrl = `${origin}/api/host-bootstrap.js?token=${encodeURIComponent(activeToken)}&fresh=1&v=${hotReloadVersion}`;
+        if (sseClients.size > 0) {
+          broadcastSse('host-reload', { ts: hotReloadVersion, url: freshUrl });
+          sendJson(res, 200, {
+            ok: true,
+            reloaded: true,
+            transport: 'native-asar',
+            clients: sseClients.size,
+            version: hotReloadVersion,
+            bytes: Buffer.byteLength(freshScript, 'utf8'),
+          });
+          return;
+        }
+        if (cdpInjector && typeof cdpInjector.reloadOverlay === 'function') {
+          const cdpRes = await cdpInjector.reloadOverlay(freshScript);
+          sendJson(res, 200, {
+            ...cdpRes,
+            transport: 'cdp',
+            version: hotReloadVersion,
+            bytes: Buffer.byteLength(freshScript, 'utf8'),
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          reloaded: false,
+          transport: 'cached',
+          version: hotReloadVersion,
+          bytes: Buffer.byteLength(freshScript, 'utf8'),
+          message: '最新主窗口脚本已编译就绪，当前未检测到在线主窗口客户端',
+        });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, reloaded: false, error: err?.message || String(err) });
+      }
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/host-bootstrap.js') {
       if (!verifyAuth(req, urlObj)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid sidecar token' });
@@ -1978,12 +2192,22 @@ export async function createHiveSidecarServer(options = {}) {
         res.end('if (window.__GEMINEKO_CDP_UNMOUNT__) { try { window.__GEMINEKO_CDP_UNMOUNT__(); } catch {} }');
         return;
       }
-      const script = buildCdpOverlayScript(origin, logoDataUri, {
+      const bootstrapOpts = {
         sideToken: validTokens[0] || generatedToken,
         themeConfig: getEnrichedThemeConfig(),
         transport: 'native-asar',
         managedByAgyDock,
-      });
+      };
+      let script = '';
+      if (urlObj.searchParams.get('fresh') === '1' || hotReloadVersion > 0) {
+        try {
+          script = await compileFreshHostBootstrap(REPO_ROOT, { origin, logoDataUri, ...bootstrapOpts });
+        } catch {
+          script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+        }
+      } else {
+        script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+      }
       res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(script);
       return;
@@ -2084,13 +2308,39 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/startup/pick-video') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const picked = await openNativeMediaDialog(
+        '选择自定义开机动画视频（MP4/WebM/MOV）',
+        '视频文件 (*.mp4;*.webm;*.mov;*.m4v)|*.mp4;*.webm;*.mov;*.m4v',
+        validateStartupVideoPath,
+      );
+      sendJson(res, 200, picked);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/startup/video') {
+      handleStartupVideoStream(req, res);
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/startup/replay') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
+      const body = await readJsonBody(req);
+      const rawStyle = String(body?.style || '').trim();
+      const style = ['twin-goddess', 'role-awakening', 'rhine-terminal'].includes(rawStyle)
+        ? 'starlight-sketch'
+        : (['starlight-sketch', 'custom-video'].includes(rawStyle) ? rawStyle : undefined);
+      const role = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
+      const replayPayload = { manual: true, ...(style ? { style } : {}), ...(role ? { role } : {}), ts: Date.now() };
       if (sseClients.size > 0) {
-        broadcastSse('startup-replay', { manual: true, ts: Date.now() });
+        broadcastSse('startup-replay', replayPayload);
         sendJson(res, 200, { ok: true, replayed: true, transport: 'native-asar' });
         return;
       }
@@ -2099,7 +2349,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       try {
-        const result = await cdpInjector.replayStartup();
+        const result = await cdpInjector.replayStartup({ style, role });
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, 500, { ok: false, replayed: false, error: err?.message || String(err) });

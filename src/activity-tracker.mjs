@@ -189,10 +189,18 @@ function readTailUtf8(filePath, maxBytes = TAIL_BYTES) {
 function extractPlannerResponse(row) {
   if (!row || typeof row !== 'object') return null;
   if (row.plannerResponse && typeof row.plannerResponse === 'object') return row.plannerResponse;
-  if (row.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' || row.planner_response) {
+  if (row.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' || row.type === 'PLANNER_RESPONSE' || row.planner_response) {
     return row.planner_response || row;
   }
-  if (row.model && (row.toolCalls || row.tool_calls || row.thinking !== undefined)) {
+  if (
+    row.model &&
+    (row.toolCalls ||
+      row.tool_calls ||
+      row.thinking !== undefined ||
+      row.content !== undefined ||
+      row.response !== undefined ||
+      row.text !== undefined)
+  ) {
     return row;
   }
   return null;
@@ -343,13 +351,15 @@ export function readConversationLiveActivity(
     if (Number.isFinite(parsedTs)) {
       latestTimestampMs = Math.max(latestTimestampMs, parsedTs);
     }
-    if (tools.length === 0 && (pr.response || pr.text)) {
+    const hasFinalText = Boolean(tools.length === 0 && (pr.response || pr.text || pr.content));
+    if (hasFinalText) {
       turnCompletedAtMs = Number.isFinite(parsedTs) ? parsedTs : mtimeMs;
     }
     parsedResponses.push({
       model: String(pr.model || pr.modelName || pr.model_name || ''),
       thinking: Boolean(pr.thinking && String(pr.thinking).trim().length > 0),
       tools,
+      hasFinalText,
       lineIdx: i,
       tsMs: Number.isFinite(parsedTs) ? parsedTs : updatedFallbackTs(mtimeMs),
     });
@@ -360,11 +370,18 @@ export function readConversationLiveActivity(
   }
 
   const recent = parsedResponses.slice(-10);
-  const latest = recent[recent.length - 1] || { model: 'gemini-4-neon', thinking: true, tools: [], lineIdx: -1, tsMs: mtimeMs };
+  const latest = recent[recent.length - 1] || {
+    model: 'gemini-4-neon',
+    thinking: true,
+    tools: [],
+    hasFinalText: false,
+    lineIdx: -1,
+    tsMs: mtimeMs,
+  };
   const updatedAt = Math.max(mtimeMs, latestTimestampMs);
   const ageMs = Math.max(0, nowMs - updatedAt);
   const active = ageMs <= activeWindowMs;
-  const lastTool = latest.tools.length ? latest.tools[latest.tools.length - 1] : '';
+  const lastTool = active && latest.tools.length ? latest.tools[latest.tools.length - 1] : '';
   const role = classifyModelRole(latest.model);
   const action = classifyToolAction(lastTool, latest.thinking, active);
   const phase = inferPhase(recent, active);
@@ -407,6 +424,7 @@ export function readConversationLiveActivity(
     contextRatio,
     quotaState,
     turnSignature,
+    turnCompleted: Boolean(latest.hasFinalText),
     turnCompletedAt: turnCompletedAtMs > 0 ? new Date(turnCompletedAtMs).toISOString() : '',
     spriteFile: resolveSpriteFile(role, action),
   };

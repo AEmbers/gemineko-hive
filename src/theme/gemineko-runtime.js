@@ -545,8 +545,19 @@ export function bootGeminekoHive() {
     sidecarIsSpeaking = true;
 
     if (item.subtitle && !item.suppressBubble) {
-      const anchor = item.anchorEl?.getBoundingClientRect ? item.anchorEl.getBoundingClientRect() : { left: window.innerWidth / 2, top: 88, width: 0 };
-      spawnBubbleAt((anchor.left || 80) + (anchor.width || 0) / 2, Math.max(82, anchor.top || 88), item.subtitle);
+      const vw = window.innerWidth || 400;
+      const vh = window.innerHeight || 600;
+      let targetEl = item.anchorEl && item.anchorEl.isConnected ? item.anchorEl : null;
+      let anchor = targetEl && typeof targetEl.getBoundingClientRect === 'function' ? targetEl.getBoundingClientRect() : null;
+      const validRect = (r) => Boolean(r && r.width > 4 && r.height > 4 && r.right > 2 && r.left < vw - 2 && r.bottom > 2 && r.top < vh - 2);
+      if (!validRect(anchor)) {
+        const hostSprite = document.querySelector(`.gn-sprite-host[data-role="${item.role}"], .gn-sprite-host`);
+        const sr = hostSprite && hostSprite.getBoundingClientRect ? hostSprite.getBoundingClientRect() : null;
+        anchor = validRect(sr) ? sr : null;
+      }
+      const bx = anchor ? anchor.left + anchor.width / 2 : vw / 2;
+      const by = anchor ? anchor.top : 96;
+      spawnBubbleAt(bx, by, item.subtitle);
     }
     if (item.soundOn && item.vol > 0 && item.audioUrl) {
       try {
@@ -1044,18 +1055,41 @@ export function bootGeminekoHive() {
     const el = document.createElement('div');
     el.className = 'gn-float-bubble';
     el.textContent = text;
+    el.style.visibility = 'hidden';
+    el.style.left = '0px';
+    el.style.top = '0px';
     document.body.appendChild(el);
     const vw = window.innerWidth || 400;
     const vh = window.innerHeight || 600;
-    const bw = Math.min(vw - 20, el.offsetWidth || 200);
-    const bh = el.offsetHeight || 34;
+    const padX = 10;
+    const topSafe = 14;
+    const bottomSafe = 14;
+    const r1 = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    const bw = Math.min(Math.max(48, vw - padX * 2), Math.ceil((r1 && r1.width) || el.offsetWidth || 200));
+    const bh = Math.ceil((r1 && r1.height) || el.offsetHeight || 34);
     const half = Math.ceil(bw / 2);
-    const minLeft = Math.min(vw - 10, half + 10);
-    const maxLeft = Math.max(minLeft, vw - half - 10);
-    const safeLeft = Math.max(minLeft, Math.min(maxLeft, x));
-    const safeTop = Math.max(bh + 12, Math.min(vh - 16, y));
+    const minLeft = Math.min(vw - padX, half + padX);
+    const maxLeft = Math.max(minLeft, vw - half - padX);
+    const safeX = Number.isFinite(x) ? x : vw / 2;
+    const safeY = Number.isFinite(y) ? y : 96;
+    let safeLeft = Math.max(minLeft, Math.min(maxLeft, Math.round(safeX)));
     el.style.left = `${safeLeft}px`;
+    const r2 = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    const finalW = Math.ceil((r2 && r2.width) || el.offsetWidth || bw);
+    const finalH = Math.ceil((r2 && r2.height) || el.offsetHeight || bh);
+    if (finalW !== bw) {
+      const half2 = Math.ceil(finalW / 2);
+      const minL2 = Math.min(vw - padX, half2 + padX);
+      const maxL2 = Math.max(minL2, vw - half2 - padX);
+      safeLeft = Math.max(minL2, Math.min(maxL2, Math.round(safeX)));
+      el.style.left = `${safeLeft}px`;
+    }
+    const aboveTop = Math.round(safeY - finalH - 8);
+    const safeTop = aboveTop >= topSafe
+      ? Math.min(Math.max(topSafe, vh - finalH - bottomSafe), aboveTop)
+      : Math.max(topSafe, Math.min(Math.max(topSafe, vh - finalH - bottomSafe), Math.round(safeY + 8)));
     el.style.top = `${safeTop}px`;
+    el.style.visibility = '';
     setTimeout(() => el.remove(), 2350);
   }
 
@@ -2122,7 +2156,7 @@ export function bootGeminekoHive() {
         </div>`
       : '';
 
-    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.2');
+    const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.5');
     const activeTitleText = String(lastSidecarThemeConfig?.voice?.activeTitle || '').trim();
     const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴成就称号">👑 ${activeTitleText}</span>` : '';
 

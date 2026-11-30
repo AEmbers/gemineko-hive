@@ -88,6 +88,92 @@ export function formatDockToolDisplay(rawTool) {
 }
 
 /**
+ * 解析宿主底栏模型选择器文本，提取角色与归一化模型名（自包含纯函数，可供浏览器内联注入）。
+ * @param {string} rawText
+ * @returns {{ role: 'neon'|'hydrogen'|'carbon'|'claude'|'gpt', model: string, isOrchestrator: boolean }|null}
+ */
+export function parseHostSelectedModel(rawText) {
+  const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  const isOrchestrator = /^(?:Orchestrator|总管编排喵|编排模式)(?:\s|$)/i.test(cleaned);
+  const stripped = cleaned
+    .replace(/^(?:Orchestrator|总管编排喵|编排模式|Planning|军师规划中|Fast|闪电冲刺)\s+/i, '')
+    .trim();
+  if (!stripped) return null;
+  const lower = stripped.toLowerCase();
+  let role = '';
+  if (/claude|sonnet|opus|haiku|克劳德/.test(lower)) role = 'claude';
+  else if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(lower)) role = 'gpt';
+  else if (/carbon|ultra|argon|碳基米|氩基米/.test(lower)) role = 'carbon';
+  else if (/hydrogen|flash|lite|氢基米|闪基米/.test(lower)) role = 'hydrogen';
+  else if (/neon|\bpro\b|gemini|氖基米/.test(lower)) role = 'neon';
+  if (!role) return null;
+  return {
+    role,
+    model: stripped,
+    isOrchestrator,
+  };
+}
+
+/**
+ * 结合服务端 transcript 活动与宿主底栏选中模型，计算最终用于悬浮 Dock 渲染的有效状态（自包含纯函数）。
+ * @param {object} activityState
+ * @param {{ role: string, model: string, isOrchestrator?: boolean }|null} hostSelected
+ * @param {{ hasDomCancelButton?: boolean, hostModelSwitchedAt?: number }} [options]
+ * @returns {object}
+ */
+export function resolveEffectiveDockActivity(activityState, hostSelected, options) {
+  const act = activityState && typeof activityState === 'object' ? activityState : {};
+  const opts = options && typeof options === 'object' ? options : {};
+  const hasDomCancelButton = Boolean(opts.hasDomCancelButton);
+  const hostModelSwitchedAt = Number(opts.hostModelSwitchedAt) || 0;
+  const actUpdatedAtMs = act.updatedAt ? Date.parse(act.updatedAt) : 0;
+  const isTurnFinishedIdle = Boolean(act.turnCompleted) && !hasDomCancelButton;
+  const isIdleNow = !act.active || isTurnFinishedIdle;
+
+  if (isIdleNow) {
+    const nextRole = hostSelected && hostSelected.role ? hostSelected.role : (act.role || 'neon');
+    const nextModel = hostSelected && hostSelected.model ? hostSelected.model : (act.model || 'gemini-4-neon');
+    return {
+      ...act,
+      active: false,
+      phase: 'idle',
+      phaseLabel: '待机中',
+      action: 'idle',
+      actionLabel: '打盹摸鱼',
+      role: nextRole,
+      model: nextModel,
+      lastTool: '',
+      spriteFile: nextRole + '-idle.png',
+    };
+  }
+
+  const switchedAfterLog =
+    !hasDomCancelButton &&
+    Boolean(hostSelected && hostSelected.role) &&
+    hostModelSwitchedAt > 0 &&
+    (!Number.isFinite(actUpdatedAtMs) || hostModelSwitchedAt > actUpdatedAtMs);
+
+  if (switchedAfterLog) {
+    const nextRole = hostSelected.role;
+    return {
+      ...act,
+      active: false,
+      phase: 'idle',
+      phaseLabel: '待机中',
+      action: 'idle',
+      actionLabel: '打盹摸鱼',
+      role: nextRole,
+      model: hostSelected.model,
+      lastTool: '',
+      spriteFile: nextRole + '-idle.png',
+    };
+  }
+
+  return { ...act };
+}
+
+/**
  * 验证 Host 仅允许本地回环地址，杜绝远程连接。
  * @param {string} host
  * @returns {boolean}
@@ -232,7 +318,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     collapsed = localStorage.getItem(COLLAPSE_PREF_KEY) === '1';
   } catch {}
 
-  let latestState = {
+  let rawActivityState = {
     conversationId: '',
     active: false,
     role: 'neon',
@@ -242,8 +328,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     phaseLabel: '待机中',
     model: 'gemini-4-neon',
     lastTool: '',
+    turnCompleted: false,
     spriteFile: 'neon-idle.png'
   };
+  let latestState = { ...rawActivityState };
+  let lastObservedHostModel = '';
+  let lastHostModelSwitchAt = 0;
+  let hostModelInitialized = false;
+  let lastEffectiveSig = '';
 
   function getCurrentConversationId() {
     const m = String(window.location.pathname || '').match(/\\/c\\/([0-9a-f-]{8,})/i);
@@ -574,6 +666,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     dock = document.createElement('div');
     dock.id = DOCK_ID;
+    dock.classList.add('is-hidden');
     if (collapsed) dock.classList.add('is-collapsed');
 
     dock.innerHTML = \`
@@ -747,13 +840,13 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       return;
     }
 
-    dock.classList.remove('is-hidden');
     if (measuredW > 20 && measuredH > 20) {
       lastDockW = measuredW;
       lastDockH = measuredH;
     }
     if (dock.style.left !== left + 'px') dock.style.left = left + 'px';
     if (dock.style.top !== top + 'px') dock.style.top = top + 'px';
+    dock.classList.remove('is-hidden');
   }
 
   function actionClassFor(action) {
@@ -822,6 +915,83 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
   const formatDockModelDisplay = ${formatDockModelDisplay.toString()};
   const formatDockToolDisplay = ${formatDockToolDisplay.toString()};
+  const parseHostSelectedModel = ${parseHostSelectedModel.toString()};
+  const resolveEffectiveDockActivity = ${resolveEffectiveDockActivity.toString()};
+
+  function hasHostCancelButton() {
+    return Boolean(document.querySelector('[data-testid="input-cancel-button"], [data-testid="stop-button"]'));
+  }
+
+  function readHostSelectedModel() {
+    const tryElement = (el) => {
+      if (!el || !el.isConnected) return null;
+      const candidates = [
+        el.getAttribute && el.getAttribute('title'),
+        el.getAttribute && el.getAttribute('aria-label'),
+        el.textContent,
+      ];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const parsed = parseHostSelectedModel(candidates[i]);
+        if (parsed) return parsed;
+      }
+      return null;
+    };
+    const trigger = document.querySelector('[data-testid="model-selector-trigger"]');
+    const direct = tryElement(trigger);
+    if (direct) return direct;
+    const anchor = findComposerAnchor();
+    if (anchor) {
+      const nodes = anchor.querySelectorAll('button, [role="combobox"]');
+      for (let i = 0; i < nodes.length; i += 1) {
+        const el = nodes[i];
+        if (!el || (el.closest && el.closest('#' + DOCK_ID))) continue;
+        const parsed = tryElement(el);
+        if (parsed) return parsed;
+      }
+    }
+    return null;
+  }
+
+  function buildEffectiveSig(st) {
+    return [
+      st.role || '',
+      st.model || '',
+      st.action || '',
+      st.phase || '',
+      st.active ? '1' : '0',
+      st.lastTool || '',
+      st.spriteFile || '',
+      st.turnSignature || '',
+      st.errorSeq || '',
+    ].join('|');
+  }
+
+  function reconcileDockActivity(forceNotify = false) {
+    const hostSelected = readHostSelectedModel();
+    const observedModel = hostSelected?.model || '';
+    if (!hostModelInitialized) {
+      if (observedModel) {
+        lastObservedHostModel = observedModel;
+        hostModelInitialized = true;
+      }
+    } else if (observedModel && observedModel !== lastObservedHostModel) {
+      lastObservedHostModel = observedModel;
+      lastHostModelSwitchAt = Date.now();
+    }
+    const nextState = resolveEffectiveDockActivity(rawActivityState, hostSelected, {
+      hasDomCancelButton: hasHostCancelButton(),
+      hostModelSwitchedAt: lastHostModelSwitchAt,
+    });
+    const nextSig = buildEffectiveSig(nextState);
+    if (forceNotify || nextSig !== lastEffectiveSig) {
+      lastEffectiveSig = nextSig;
+      latestState = nextState;
+      renderDockState();
+      syncActiveStatusSprite();
+      themeSuite?.onActivityUpdate?.(latestState);
+      voiceEngine?.onActivity?.(latestState);
+    }
+  }
 
   function renderDockState() {
     const dock = document.getElementById(DOCK_ID);
@@ -901,7 +1071,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   function isHostCurrentlyGenerating() {
     return Boolean(
       latestState.active ||
-      document.querySelector('[data-testid="input-cancel-button"], [data-testid="stop-button"]')
+      hasHostCancelButton()
     );
   }
 
@@ -1090,6 +1260,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     syncRaf = requestAnimationFrame(() => {
       syncRaf = null;
       if (stopped) return;
+      reconcileDockActivity(false);
       syncDockPosition();
       syncActiveStatusSprite();
       replaceOpenSwarmPillLogo();
@@ -1105,11 +1276,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (res.ok) {
         const data = await res.json();
         if (data && data.activity) {
-          latestState = { ...latestState, ...data.activity };
-          renderDockState();
-          syncActiveStatusSprite();
-          themeSuite?.onActivityUpdate?.(latestState);
-          voiceEngine?.onActivity?.(latestState);
+          rawActivityState = { ...rawActivityState, ...data.activity };
+          reconcileDockActivity(true);
         }
       }
     } catch {}
@@ -1171,7 +1339,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     },
     onLongTaskFinished: () => memeEngine?.triggerFinishSticker?.(),
     openMemePicker: (anchorEl) => memeEngine?.toggleMemePicker?.(anchorEl),
-    replayStartup: () => startupEngine?.replay?.({ manual: true }),
+    replayStartup: (opts) => startupEngine?.replay?.({ ...(opts || {}), manual: true }),
   });
   voiceEngine = initHostVoiceRuntime({
     server: SERVER,
@@ -1223,8 +1391,43 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
           }
         } catch {}
       });
-      hostEventSource.addEventListener('startup-replay', () => {
-        try { startupEngine?.replay?.({ manual: true }); } catch {}
+      hostEventSource.addEventListener('startup-replay', (ev) => {
+        try {
+          const data = JSON.parse(String(ev?.data || 'null'));
+          startupEngine?.replay?.({
+            manual: true,
+            ...(data?.style ? { style: data.style } : {}),
+            ...(data?.role ? { role: data.role } : {}),
+          });
+        } catch {
+          try { startupEngine?.replay?.({ manual: true }); } catch {}
+        }
+      });
+      hostEventSource.addEventListener('host-reload', (ev) => {
+        try {
+          const data = JSON.parse(String(ev?.data || 'null'));
+          const nextUrl = String(
+            data?.url ||
+              (SERVER + '/api/host-bootstrap.js?token=' + encodeURIComponent(SIDE_TOKEN) + '&fresh=1&v=' + Date.now()),
+          );
+          const prevUnmount = window.__GEMINEKO_CDP_UNMOUNT__;
+          fetch(nextUrl, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
+            .then((code) => {
+              if (!code || code.length < 100) return;
+              try { prevUnmount?.(); } catch {}
+              const runner = new Function(code);
+              runner();
+            })
+            .catch(() => {
+              try {
+                const sc = document.createElement('script');
+                sc.src = nextUrl;
+                sc.async = false;
+                (document.head || document.documentElement)?.appendChild(sc);
+              } catch {}
+            });
+        } catch {}
       });
       hostEventSource.addEventListener('voice-claim', (ev) => {
         try {
@@ -1375,17 +1578,37 @@ export class CdpHostInjector {
    * 触发主窗口重播一次剧场级反重力启动动画。
    * @returns {Promise<{ ok: boolean, replayed: boolean }>}
    */
-  async replayStartup() {
+  async replayStartup(opts = {}) {
     if (!this.enabled) return { ok: false, replayed: false };
     if (this.state !== 'attached') {
       await this.tryAttach();
     }
+    const payload = {
+      manual: true,
+      ...(opts?.style ? { style: opts.style } : {}),
+      ...(opts?.role ? { role: opts.role } : {}),
+    };
     const resp = await this.evaluateOnTarget(
-      'Boolean(typeof window.__GEMINEKO_REPLAY_STARTUP__ === "function" && window.__GEMINEKO_REPLAY_STARTUP__({ manual: true }))',
+      `Boolean(typeof window.__GEMINEKO_REPLAY_STARTUP__ === "function" && window.__GEMINEKO_REPLAY_STARTUP__(${JSON.stringify(payload)}))`,
       true,
     );
     const replayed = Boolean(resp?.result?.value);
     return { ok: replayed, replayed };
+  }
+
+  /**
+   * 零重启原地热替换主窗口注入脚本（先安全卸载旧实例再求值最新脚本）。
+   * @param {string} scriptText
+   * @returns {Promise<{ ok: boolean, reloaded: boolean }>}
+   */
+  async reloadOverlay(scriptText) {
+    if (!this.enabled || !scriptText) return { ok: false, reloaded: false };
+    if (this.state !== 'attached') {
+      await this.tryAttach();
+    }
+    if (this.state !== 'attached') return { ok: false, reloaded: false };
+    await this.evaluateOnTarget(scriptText, false);
+    return { ok: true, reloaded: true };
   }
 
   /**

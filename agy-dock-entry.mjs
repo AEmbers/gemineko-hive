@@ -139,10 +139,13 @@ function syncSettingsJsonToThemeStore() {
 async function handleStop() {
   const state = readJsonSafe(PID_FILE);
   if (!state) {
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   if (state.origin && state.token && isPidAlive(state.pid)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch(`${state.origin}/__agy_dock_stop`, {
         method: 'POST',
@@ -151,21 +154,24 @@ async function handleStop() {
           'Content-Type': 'application/json',
         },
         body: '{}',
-        signal: AbortSignal.timeout(4000),
+        signal: controller.signal,
       });
+      await res.body?.cancel().catch(() => {});
       if (res.ok) {
         for (let i = 0; i < 20; i += 1) {
           if (!isPidAlive(state.pid)) break;
           await new Promise((r) => setTimeout(r, 150));
         }
       }
-    } catch {}
+    } catch {} finally {
+      clearTimeout(timer);
+    }
   }
 
   if (!isPidAlive(state.pid)) {
     removeFileQuiet(PID_FILE);
   }
-  process.exit(0);
+  process.exitCode = 0;
 }
 
 async function handleDaemon(cdpPortFlag) {

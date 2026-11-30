@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.9.5] - 2026-11-30
+
+### Added & Changed
+- **2K/4K 满帧「星穹觉醒」剧场版启动动画、影院级定制 BGM 与自定义开机视频（#20）**：
+  - **唯一内置剧场版启动动画 `starlight-sketch`（[host-startup-runtime.mjs](src/cdp/host-startup-runtime.mjs)）**：升级为 2K/4K 满帧 3D 镜头星穹矢量星座唤醒演出（分层亮宏星轨 + 细微轮廓星线 + 流动星云星海 + 8 源并发波前点亮 → 脉冲碎晶光爆 → 双子立绘径向柔光显影 → 双语思源宋体电影字幕 → 收尾星钻飞落精准对接首页 `#gemineko-home-emblem`）；搭配 8.15s 影院级定制融合 BGM（[startup-awakening-bgm.mp3](assets/audio/startup-awakening-bgm.mp3)）同步卡点，并移除旧版临时终端预设以保持架构精简。
+  - **自定义有声 MP4/WebM 开机视频与实时预览（[theme-workshop.js](src/theme/theme-workshop.js) & [dev-hot-reload.mjs](src/sidecar/dev-hot-reload.mjs)）**：支持在精细工坊导入本地 MP4/WebM 有声开机视频，并新增主窗口 0 秒免重启热重载与 `/startup-preview` 本地实时预览调参页。
+- **首页星钻极简光学羽化光晕 × 全屏液态光学水面涟漪（#20）**：
+  - **全主题自适应极简光学光晕（[host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) & [twin-constellation.mjs](src/cdp/twin-constellation.mjs)）**：以浅薄羽化双层渐变光环、横向青粉眩光束与疏朗微星场衬托中央 3D 星钻，深色模式通透星核折射、浅色模式清透水彩棱镜，自动融合全部主题配色。
+  - **全屏液态光学水面涟漪交互（[host-easter-eggs-runtime.mjs](src/cdp/host-easter-eggs-runtime.mjs)）**：点击首页星钻即以星钻核心为波源激荡全屏液态光学水波纹（拆离强指数阻尼位移曲线与渐隐包络，实现可视屏内“先快后慢、前紧后疏”的物理水波列节律与波源光晕受压回弹，配清澈水滴反馈音）。
+
+### Fixed
+- **全场景字幕气泡防错位定位引擎（#20）**：
+  - **主窗口语音与交互气泡（[host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) & [host-injector.mjs](src/cdp/host-injector.mjs)）**：重写 `showSpeechBubble` 分层可见性锚点解析，优先精准锁定可见 `.gk-dock-cat` 猫头中心（完美适配左右停靠 Dock 与任意尺寸），在 Dock 隐藏、`ask_question` 提问或空白首页场景自动切换锁定思考小猫 `.gk-ask-ponder-img`、首页对应角色 `.gk-home-actor`、星钻或输入栏；新增 Dock 初始防 `(0,0)` 闪现、靠边二阶段防折行重测、顶部 `44px` 菜单栏避让自动下翻（`.is-below`）及气泡存活期间实时跟随锚点。
+  - **首页星钻与 Sidecar 面板气泡防越界（[host-easter-eggs-runtime.mjs](src/cdp/host-easter-eggs-runtime.mjs) & [gemineko-runtime.js](src/theme/gemineko-runtime.js)）**：改为挂载瞬间实时重测目标实体几何与二阶段安全夹紧，切页自动收起杜绝孤儿气泡，并修复 Sidecar 浮动字幕遮挡立绘与底边裁切问题。
+- **修复悬浮立绘与底栏模型选择器不同步及新版 `transcript.jsonl` 最终回复漏解析（#22）**：
+  - **底栏模型选择器实时同步（[host-injector.mjs](src/cdp/host-injector.mjs)）**：新增 `parseHostSelectedModel` 与 `resolveEffectiveDockActivity`，在待机态、回合刚完成且停止生成、或用户手动切换 `[data-testid="model-selector-trigger"]` 模型时，立即将悬浮 Dock 立绘、模型名、动态主题色与语音角色同步为底栏当前选中的模型；实际生成/执行期间继续如实展示 `transcript.jsonl` 活跃执行模型（如 4n 编排 → 氢基米执行）。
+  - **新版日志收尾解析修复（[activity-tracker.mjs](src/activity-tracker.mjs)）**：兼容 `type: "PLANNER_RESPONSE"` 与纯文本 `content` 字段，新增 `turnCompleted` 标识并恢复 `turnSignature` / `turnCompletedAt` 触发，同时在待机与纯文本收尾态清空残留的 `lastTool`（不再一直粘着 `· run_command`）。
+
+## [0.9.4] - 2026-11-29
+
+### Added
+- **Gemineko Theme Studio MCP 全控件原子化定制工坊、一键开聊定制与官方墙一键投稿（#17）**：
+  - **14 控件原子化槽位引擎（[theme-controls.mjs](src/theme/theme-controls.mjs)）**：支持 `window.canvas`、`titlebar`、`sidebar.left`、`sidebar.activeRow`、`sidebar.newChatBtn`、`composer.card`、`composer.sendBtn`、`message.userBubble`、`message.aiCard`、`message.codeBlock`、`navigator.turns`、`overview.panel`、`home.stage`、`mascot.dock` 共 14 个 UI 控件的 22 项安全 CSS 属性白名单清洗、作用域 CSS 编译与 `browser-hole` 透明保护；`controls` 字段同步融入 [theme-store.mjs](src/theme/theme-store.mjs) `GHIVE1:...` 皮肤口令码与 [server.mjs](src/sidecar/server.mjs) / [host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs) 0ms 热注入层。
+  - **零依赖 Stdio MCP Server（[theme-studio-server.mjs](src/mcp/theme-studio-server.mjs) & [mcp_config.json](mcp_config.json)）**：提供 `theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`、`theme_studio_validate_pack`、`theme_studio_export_share`、`theme_studio_submit_to_wall`、`theme_studio_reset_or_switch` 7 个 MCP 工具；Sidecar 在线时直连 0ms SSE 热预览，离线时自动落盘本地配置。
+  - **商店醒目横幅卡 & 点击自动开新会话预填前缀**：在 [theme-workshop.js](src/theme/theme-workshop.js) 与 [gemineko-theme.css](src/theme/gemineko-theme.css) 新增顶栏高光按钮 `🤖 AI 帮我捏皮肤` 与满宽发光横幅卡 `.gn-mcp-banner`，点击后经 `/api/theme/event` (`launch-mcp-studio`) 触发宿主 `handleLaunchMcpStudio()` 自动开启新对话并在底部输入框自动写入 MCP 调用前缀（光标停在末尾，直接补充风格描述或贴图即可发送）。
+  - **配套 Skill 与本地部署同步**：新增 [skills/gemineko-theme-studio/SKILL.md](skills/gemineko-theme-studio/SKILL.md)，更新 [install-local.ps1](scripts/install-local.ps1) 自动部署 `mcp_config.json`。
+
+## [0.9.3] - 2026-11-29
+
+### Community & Sponsor
+- **开源赞助入口、双赞赏码与原创主题定制体系**：新增 [.github/FUNDING.yml](.github/FUNDING.yml) 与 [docs/sponsor/](docs/sponsor/) 微信/支付宝双赞赏码，完善 [README.md](README.md) 版权合规边界说明、Google Antigravity / DSH 原创主题定制通道、QQ 群 `973540084` 一键加群链接，以及侧边栏「主题商店」底部爱发电/定制快捷入口（[brand.mjs](src/meta/brand.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）。
+
 ## [0.9.2] - 2026-11-29
 
 ### Added & Improved

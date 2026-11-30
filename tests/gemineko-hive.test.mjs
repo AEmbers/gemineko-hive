@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -26,9 +27,16 @@ import {
   resolveSpriteFile,
 } from '../src/activity-tracker.mjs';
 import { applyNativePatch, getNativePatchStatus, restoreNativePatch } from '../src/native-patcher.mjs';
+import { buildHostEasterEggsRuntimeSnippet } from '../src/cdp/host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet, translateHostText } from '../src/cdp/host-i18n-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from '../src/cdp/host-theme-runtime.mjs';
-import { buildCdpOverlayScript, formatDockModelDisplay, formatDockToolDisplay } from '../src/cdp/host-injector.mjs';
+import {
+  buildCdpOverlayScript,
+  formatDockModelDisplay,
+  formatDockToolDisplay,
+  parseHostSelectedModel,
+  resolveEffectiveDockActivity,
+} from '../src/cdp/host-injector.mjs';
 import {
   buildHostMemeRuntimeSnippet,
   extractMemeMatchesFromSegments,
@@ -50,10 +58,15 @@ import {
   matchKeywordRule,
 } from '../src/cdp/host-voice-runtime.mjs';
 import { ACHIEVEMENT_CATALOG, evaluateAchievements } from '../src/theme/achievement-catalog.mjs';
-import { VOICE_KEYWORD_RULES, VOICE_LINES } from '../src/theme/voice-catalog.mjs';
+import { STARTUP_RELAY_VOICES, VOICE_KEYWORD_RULES, VOICE_LINES, getVoiceLineEntry } from '../src/theme/voice-catalog.mjs';
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
+import {
+  THEME_CONTROL_CATALOG,
+  compileControlsToCss,
+  sanitizeThemeControls,
+} from '../src/theme/theme-controls.mjs';
 import {
   createThemePackManager,
   decodeThemeShareCode,
@@ -1179,6 +1192,7 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
   for (const af of [
     'crystal-rattle.mp3',
     'crystal-ch1-help.mp3',
+    'crystal-ch1-sleep-pout.mp3',
     'egg-spinosaurus-hiss.mp3',
     'egg-maodie-boss.mp3',
     'egg-mambo-choir.mp3',
@@ -1244,13 +1258,18 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
     assert.doesNotMatch(cdpScript, /gk-egg-spino-pop/, 'Dock 脊背龙彩蛋应使用原位立绘变身而非额外弹窗叠罗汉');
     assert.match(cdpScript, /restoreDockSpinosaurus/, '应具备 3.6s 还原与 unmount 原位还原函数');
     assert.match(cdpScript, /onHomeEmblemTap/, '应注入首页水晶 10 连击触发入口');
-    assert.match(cdpScript, /主人，救救我……/, '应包含第 1 章水晶呼救台词');
+    assert.match(cdpScript, /主人，喵喵在睡觉呀/, '应包含第 1 章水晶梦呓台词');
+    assert.match(cdpScript, /gk-liquid-ripple-wave/, '应包含首页星钻全屏液态光学水面波纹特效');
     assert.match(cdpScript, /gkEggStyleVer/, '应校验彩蛋样式版本以防止热更新后保留旧版 CSS');
     assert.match(cdpScript, /getElementById\(STYLE_ID\)\?\.remove\(\)/, 'unmount 应清除旧版彩蛋样式标签');
 
-    const audioOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-help.mp3?v=0.8.2' });
+    const audioOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-help.mp3?v=1.0.3-sleep' });
     assert.equal(audioOk.statusCode, 200);
     assert.equal(audioOk.headers['content-type'], 'audio/mpeg');
+    const audioPoutOk = await srv.inject({ url: '/gemineko-audio/crystal-ch1-sleep-pout.mp3?v=1.0.3-sleep' });
+    assert.equal(audioPoutOk.statusCode, 200);
+    assert.equal(audioPoutOk.headers['content-type'], 'audio/mpeg');
+    assert.match(cdpScript, /crystal-ch1-sleep-pout\.mp3/, '应包含第 1 章水晶梦呓双语音随机池');
     const audioRattle = await srv.inject({ url: '/gemineko-audio/crystal-rattle.mp3' });
     assert.equal(audioRattle.statusCode, 200);
     const audioBad = await srv.inject({ url: '/gemineko-audio/../../package.json' });
@@ -1858,36 +1877,61 @@ test('原生 Swarm 更新覆盖自动自愈：曾开启换肤则自动恢复，�
 });
 
 test('剧场级反重力启动动画：配置清洗、运行时代码安全、双模 0ms app.asar 无损共存补丁与路由闭环', async () => {
-  // 1. startup 配置默认值与字段清洗
+  // 1. startup 配置默认值与字段清洗（三大爆款预设 + 自定义开机视频路径安全门禁）
   assert.deepEqual(DEFAULT_HOST_THEME_CONFIG.startup, {
     enabled: true,
     soundEnabled: true,
     voiceEnabled: true,
+    style: 'starlight-sketch',
+    customVideoPath: '',
   });
   const cleanedStartup = sanitizeHostThemeConfig({
-    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false },
+    startup: { enabled: false, soundEnabled: 'invalid', voiceEnabled: false, style: 'rhine-terminal', customVideoPath: '\\\\evil\\share\\a.mp4' },
   });
   assert.deepEqual(cleanedStartup.startup, {
     enabled: false,
     soundEnabled: true,
     voiceEnabled: false,
+    style: 'starlight-sketch',
+    customVideoPath: '',
   });
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'twin-goddess' } }).startup.style, 'starlight-sketch');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'role-awakening' } }).startup.style, 'starlight-sketch');
+  assert.equal(sanitizeHostThemeConfig({ startup: { style: 'unknown-style' } }).startup.style, 'starlight-sketch');
 
-  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing）
+  // 2. 启动动画运行时代码语法与关键特性断言（绝不含 cursor: grabbing，彻底移除旧星钻×五哈基米与莱茵终端代码）
   const startupSnippet = buildHostStartupRuntimeSnippet();
   assert.doesNotMatch(startupSnippet, /cursor:\s*grabbing/);
+  assert.doesNotMatch(startupSnippet, /gk-st-roster|is-wave-out|rhine-terminal/);
   assert.match(startupSnippet, /gemineko-startup-stage/);
   assert.match(startupSnippet, /__GEMINEKO_0MS_SPLASH__/);
   assert.match(startupSnippet, /__GEMINEKO_REPLAY_STARTUP__/);
-  assert.match(startupSnippet, /startup-chime\.mp3/);
-  assert.match(startupSnippet, /startup-welcome\.mp3/);
+  assert.match(startupSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
+  assert.match(startupSnippet, /starlight-sketch/);
+  assert.match(startupSnippet, /custom-video/);
+  assert.match(startupSnippet, /startup-twin-sister-lineart\.png/);
+  assert.match(startupSnippet, /startup-twin-sister\.png/);
+  assert.match(startupSnippet, /startup-awakening-bgm\.mp3/);
+  assert.match(startupSnippet, /\/api\/startup\/video/);
   assert.match(startupSnippet, /is-docking/);
-  assert.match(startupSnippet, /is-wave-out/);
+  assert.match(startupSnippet, /is-disperse/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
+
+  // 2b. 首页常驻多层旋转占星法阵与 motionLevel=off 静态规则验证
+  const themeSnippet = buildHostThemeRuntimeSnippet();
+  assert.match(themeSnippet, /gk-he-constellation/);
+  assert.match(themeSnippet, /gk-ac-outer/);
+  assert.match(themeSnippet, /__GEMINEKO_CONSTELLATION_HANDOFF__/);
+  assert.match(themeSnippet, /\[data-gk-motion="off"\][\s\S]*?\.gk-he-constellation/);
+  assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 5);
+  assert.equal(getVoiceLineEntry('gpt', 'startup-relay')?.existingFile, 'startup-relay/gpt.mp3');
 
   const cdpFull = buildCdpOverlayScript('http://127.0.0.1:19876', '', { sideToken: 'tk' });
   assert.match(cdpFull, /initHostStartupEngine/);
   assert.match(cdpFull, /data-act="replay-startup"/);
+  const wsSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'theme', 'theme-workshop.js'), 'utf8');
+  assert.match(wsSrc, /actBtn\.getAttribute\('data-style'\)/);
+  assert.match(wsSrc, /actBtn\.getAttribute\('data-role'\)/);
 
   // 3. 合成含第三方补丁（汉化 + agy-meme）的模拟 app.asar 并验证无损叠加/剥离与既有 .bak 保护
   const tmpResDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-asar-test-'));
@@ -1928,6 +1972,8 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     assert.ok(patchedPreload.includes(locMarker), '必须完整保留汉化补丁');
     assert.ok(patchedPreload.includes(memeMarker), '必须完整保留表情包补丁');
     assert.ok(patchedPreload.includes('__GEMINEKO_0MS_SPLASH__'));
+    assert.ok(patchedPreload.includes('#060812'), '0ms 首帧占位必须统一为深色夜空背景');
+    assert.ok(!patchedPreload.includes('#F4F7FF'), '0ms 首帧占位不应再包含浅色白底');
 
     const ap2 = applyStartupAsarPatch({ resourcesDir: tmpResDir, allowKillRunning: false, noRestart: true });
     assert.equal(ap2.ok, true);
@@ -1942,7 +1988,7 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
     assert.ok(restoredPreload.includes(locMarker));
     assert.ok(restoredPreload.includes(memeMarker));
 
-    // 4. Sidecar 音频与启动动画接口校验
+    // 4. Sidecar 音频与启动动画接口校验（含 5 角色 startup-relay 语音与双子姐姐立绘静态直出）
     const sb = createFakeSwarmSandbox();
     const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-startup-cfg-'));
     const srv = await createHiveSidecarServer({
@@ -1966,6 +2012,47 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
       assert.equal(welcomeRes.statusCode, 200);
       assert.equal(welcomeRes.headers['content-type'], 'audio/mpeg');
       assert.ok(Number(welcomeRes.headers['content-length']) > 5000);
+
+      for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+        const relayRes = await srv.inject({ url: `/gemineko-audio/startup-relay/${role}.mp3` });
+        assert.equal(relayRes.statusCode, 200, `${role} 开机语音路由应返回 200`);
+        assert.equal(relayRes.headers['content-type'], 'audio/mpeg');
+        assert.ok(Number(relayRes.headers['content-length']) > 5000);
+      }
+      const badRelay1 = await srv.inject({ url: '/gemineko-audio/startup-relay/unknown.mp3' });
+      assert.equal(badRelay1.statusCode, 400);
+      const badRelay2 = await srv.inject({ url: '/gemineko-audio/startup-relay/..%2Fneon.mp3' });
+      assert.equal(badRelay2.statusCode, 400);
+
+      const sisterRes = await srv.inject({ url: '/gemineko-sprites/startup-twin-sister.png' });
+      assert.equal(sisterRes.statusCode, 200);
+      assert.equal(sisterRes.headers['content-type'], 'image/png');
+      assert.equal(sisterRes.headers['x-gemineko-sprite-cache'], 'static-startup');
+
+      const lineartRes = await srv.inject({ url: '/gemineko-sprites/startup-twin-sister-lineart.png' });
+      assert.equal(lineartRes.statusCode, 200);
+      assert.equal(lineartRes.headers['content-type'], 'image/png');
+      assert.equal(lineartRes.headers['x-gemineko-sprite-cache'], 'static-startup');
+
+      const noCustomVid = await srv.inject({ url: '/api/startup/video' });
+      assert.equal(noCustomVid.statusCode, 404);
+
+      const fakeVidFile = path.join(cfgDir, 'demo-intro.mp4');
+      fs.writeFileSync(fakeVidFile, Buffer.from('0123456789ABCDEF0123456789ABCDEF'));
+      const saveVidRes = await srv.inject({
+        method: 'POST',
+        url: '/api/theme/config',
+        headers: { 'x-sidecar-token': 'test-startup-tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startup: { style: 'custom-video', customVideoPath: fakeVidFile } }),
+      });
+      assert.equal(saveVidRes.statusCode, 200);
+      const vidRangeRes = await srv.inject({
+        url: '/api/startup/video',
+        headers: { Range: 'bytes=0-15' },
+      });
+      assert.equal(vidRangeRes.statusCode, 206);
+      assert.equal(vidRangeRes.headers['content-type'], 'video/mp4');
+      assert.equal(vidRangeRes.headers['content-range'], 'bytes 0-15/32');
 
       const asarStRes = await srv.inject({ url: '/api/startup-asar/status' });
       assert.equal(asarStRes.statusCode, 200);
@@ -2110,6 +2197,13 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
   assert.equal(envReady.store.get('__gemineko_startup_played_v1__'), '1');
   engReady.unmount();
 
+  // 2c. motionLevel === 'off' 时禁止自动播出片头
+  const envOff = makeMockEnv('', false);
+  const engOff = envOff.init({ server: '', initialConfig: { enabled: true, motionLevel: 'off' } });
+  assert.equal(engOff.maybeAutoPlay(), false);
+  assert.equal(envOff.addedEls.length, 0);
+  engOff.unmount();
+
   // 3. 验证 native-asar SSE 在线时 POST /api/startup/replay 通过 SSE 广播触发
   const { outPath: bundlePath } = buildGeminekoBundle();
   const sb = createFakeSwarmSandbox();
@@ -2155,6 +2249,38 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
 
     await new Promise((r) => setTimeout(r, 60));
     assert.match(allFrames, /event: startup-replay/);
+
+    // 4. 验证主窗口 0 秒热重载 (/api/dev/reload-host + host-reload SSE) 与本地实时预览页 (/startup-preview)
+    const reloadNoAuth = await srv.inject({ method: 'POST', url: '/api/dev/reload-host', body: '{}' });
+    assert.equal(reloadNoAuth.statusCode, 403);
+
+    const reloadOk = await srv.inject({
+      method: 'POST',
+      url: '/api/dev/reload-host',
+      headers: { 'X-Sidecar-Token': 'test-replay-sse', 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(reloadOk.statusCode, 200);
+    const reloadJson = reloadOk.json();
+    assert.equal(reloadJson.ok, true);
+    assert.equal(reloadJson.reloaded, true);
+    assert.equal(reloadJson.transport, 'native-asar');
+    assert.ok(reloadJson.bytes > 20000);
+
+    await new Promise((r) => setTimeout(r, 60));
+    assert.match(allFrames, /event: host-reload/);
+
+    const freshBoot = await srv.inject({ url: '/api/host-bootstrap.js?token=test-replay-sse&fresh=1' });
+    assert.equal(freshBoot.statusCode, 200);
+    assert.match(freshBoot.text, /addEventListener\('host-reload'/);
+
+    const previewRes = await srv.inject({ url: '/startup-preview?style=starlight-sketch&role=gpt' });
+    assert.equal(previewRes.statusCode, 200);
+    assert.match(previewRes.headers['content-type'], /text\/html/);
+    assert.match(previewRes.text, /initHostStartupEngine/);
+    assert.match(previewRes.text, /gemineko-home-emblem/);
+    assert.match(previewRes.text, /btn-play-sketch/);
+    assert.match(previewRes.text, /btn-play-video/);
   } finally {
     try { sseRes?.destroy(); } catch {}
     try { sseReq?.destroy(); } catch {}
@@ -2549,6 +2675,826 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
 });
 
+test('v0.9.4 Gemineko Theme Studio MCP：全控件槽位编译、Stdio 协议、0ms 实时热预览、口令往返与官方墙投稿准备', async () => {
+  // 1. 静态文件与部署配置检查
+  const mcpCfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
+  assert.ok(mcpCfg?.mcpServers?.['gemineko-theme-studio']);
+  const skillMd = fs.readFileSync(path.join(REPO_ROOT, 'skills/gemineko-theme-studio/SKILL.md'), 'utf8');
+  assert.match(skillMd, /theme_studio_get_spec/);
+  assert.match(skillMd, /theme_studio_patch_theme/);
+  assert.match(skillMd, /theme_studio_submit_to_wall/);
+
+  const installPs1 = fs.readFileSync(path.join(REPO_ROOT, 'scripts/install-local.ps1'), 'utf8');
+  assert.match(installPs1, /"mcp_config\.json"/);
+
+  // 2. 控件白名单、驼峰归一化、危险 CSS 拦截与作用域编译校验
+  assert.equal(THEME_CONTROL_CATALOG.length, 14);
+  const ctrlSan = sanitizeThemeControls({
+    'composer.card': {
+      borderRadius: '20px',
+      border: '1.5px solid rgba(56, 189, 248, 0.5)',
+      background: 'javascript:alert(1)',
+      unknownProp: 'red',
+    },
+    'unknown.widget': { background: '#000' },
+  });
+  assert.equal(ctrlSan.controls['composer.card']['border-radius'], '20px');
+  assert.equal(ctrlSan.controls['composer.card'].background, undefined);
+  assert.equal(ctrlSan.controls['unknown.widget'], undefined);
+  assert.ok(ctrlSan.warnings.length >= 3);
+
+  const compiled = compileControlsToCss('mcp-test-pack', ctrlSan.controls);
+  assert.match(compiled, /html\[data-gk-theme\]\[data-gk-pack="mcp-test-pack"\] \.surface-composer-card/);
+  assert.match(compiled, /border-radius: 20px !important;/);
+
+  // 3. 启动独立 Sidecar 与真实 Stdio MCP 子进程执行全闭环端到端测试
+  const sb = createFakeSwarmSandbox();
+  const endpointPath = path.join(sb.root, 'runtime-endpoint.json');
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    appDataDirs: [sb.appDataDir],
+    swarmDir: sb.swarmDir,
+    bundlePath: path.join(REPO_ROOT, 'dist', 'gemineko-hive.js'),
+    spritesSourceDir: path.join(REPO_ROOT, 'assets', 'sprites'),
+    logoPngPath: path.join(REPO_ROOT, 'assets', 'logo.png'),
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    runtimeEndpointPath: endpointPath,
+    autoHealNativePatch: false,
+    themePacksDir: path.join(sb.root, 'installed-themes'),
+    githubCachePath: path.join(sb.root, 'github-cache.json'),
+    disableNetwork: true,
+    sideToken: 'test-mcp-secret',
+    enableCdp: false,
+  });
+
+  const child = spawn(process.execPath, [path.join(REPO_ROOT, 'src/mcp/theme-studio-server.mjs')], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      GEMINEKO_RUNTIME_ENDPOINT: endpointPath,
+    },
+  });
+
+  const pending = new Map();
+  let stdoutBuf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk;
+    while (true) {
+      const nl = stdoutBuf.indexOf('\n');
+      if (nl === -1) break;
+      const line = stdoutBuf.slice(0, nl).trim();
+      stdoutBuf = stdoutBuf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || 'MCP error'));
+        else resolve(msg.result);
+      }
+    }
+  });
+
+  let rpcSeq = 1;
+  const rpcCall = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = rpcSeq++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`MCP RPC 超时: ${method}`));
+    }, 5000);
+    pending.set(id, {
+      resolve: (res) => { clearTimeout(timer); resolve(res); },
+      reject: (err) => { clearTimeout(timer); reject(err); },
+    });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+
+  try {
+    const initRes = await rpcCall('initialize', { protocolVersion: '2024-11-05', capabilities: {} });
+    assert.equal(initRes.serverInfo.name, 'gemineko-theme-studio');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+
+    const toolsRes = await rpcCall('tools/list');
+    assert.equal(toolsRes.tools.length, 7);
+    assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_patch_theme'));
+
+    const specCall = await rpcCall('tools/call', { name: 'theme_studio_get_spec', arguments: {} });
+    const specData = JSON.parse(specCall.content[0].text);
+    assert.equal(specData.sidecarOnline, true);
+    assert.equal(specData.controlCount, 14);
+
+    // 首次创建并实时热预览全控件皮肤
+    const patch1 = await rpcCall('tools/call', {
+      name: 'theme_studio_patch_theme',
+      arguments: {
+        id: 'cyber-glass-demo',
+        name: '赛博天蓝玻璃',
+        authorName: 'TestDesigner',
+        scheme: 'dark',
+        basePreset: 'starry-nest',
+        controls: {
+          'composer.card': {
+            borderRadius: '22px',
+            border: '1.5px solid rgba(56, 189, 248, 0.52)',
+          },
+          'message.codeBlock': {
+            backgroundColor: 'rgba(12, 16, 30, 0.94)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+          },
+          'titlebar': {
+            background: 'javascript:alert(1)',
+          },
+        },
+      },
+    });
+    const patch1Data = JSON.parse(patch1.content[0].text);
+    assert.equal(patch1Data.ok, true);
+    assert.equal(patch1Data.liveHotReload, true);
+    assert.ok(patch1Data.warnings.length >= 1);
+    assert.match(patch1Data.compiledControlsCss, /\.surface-composer-card/);
+
+    // 校验 Sidecar 运行时已经实时装配 compiledControlsCss
+    const cfgAfterPatch1 = await srv.inject({ url: '/api/theme/config' });
+    assert.equal(cfgAfterPatch1.json().config.activeThemePackId, 'cyber-glass-demo');
+    assert.match(cfgAfterPatch1.json().config.activeThemePack.compiledControlsCss, /\.surface-composer-card/);
+
+    // 第二轮增量微调，应保留 composer.card 和 message.codeBlock，新增 message.userBubble
+    const patch2 = await rpcCall('tools/call', {
+      name: 'theme_studio_patch_theme',
+      arguments: {
+        id: 'cyber-glass-demo',
+        controls: {
+          'message.userBubble': {
+            borderRadius: '18px',
+            border: '1px solid rgba(168, 85, 247, 0.48)',
+          },
+        },
+      },
+    });
+    const patch2Data = JSON.parse(patch2.content[0].text);
+    assert.equal(patch2Data.ok, true);
+    assert.ok(patch2Data.customizedControlIds.includes('composer.card'));
+    assert.ok(patch2Data.customizedControlIds.includes('message.codeBlock'));
+    assert.ok(patch2Data.customizedControlIds.includes('message.userBubble'));
+
+    // 校验 & 导出 GHIVE1 口令并验证 controls 无损往返
+    const valCall = await rpcCall('tools/call', { name: 'theme_studio_validate_pack', arguments: {} });
+    const valData = JSON.parse(valCall.content[0].text);
+    assert.equal(valData.ok, true);
+    assert.equal(valData.customizedControlCount, 3);
+
+    const expCall = await rpcCall('tools/call', {
+      name: 'theme_studio_export_share',
+      arguments: { saveToFile: true, outputDir: path.join(sb.root, 'exports') },
+    });
+    const expData = JSON.parse(expCall.content[0].text);
+    assert.equal(expData.ok, true);
+    assert.ok(expData.shareCode.startsWith('GHIVE1:'));
+    assert.ok(fs.existsSync(expData.savedFilePath));
+    const decodedShare = decodeThemeShareCode(expData.shareText);
+    assert.equal(decodedShare.ok, true);
+    assert.equal(decodedShare.pack.controls['composer.card']['border-radius'], '22px');
+    assert.equal(decodedShare.pack.controls['message.userBubble']['border-radius'], '18px');
+
+    // 官方墙投稿准备与未确认防护
+    const subPrep = await rpcCall('tools/call', {
+      name: 'theme_studio_submit_to_wall',
+      arguments: { mode: 'prepare', highlights: '测试全控件热预览主题' },
+    });
+    const subPrepData = JSON.parse(subPrep.content[0].text);
+    assert.equal(subPrepData.ok, true);
+    assert.ok(subPrepData.prefillUrl.includes('theme-submission'));
+    assert.match(subPrepData.issueBody, /GHIVE1:/);
+    assert.match(subPrepData.issueBody, /composer\.card/);
+
+    const subGuard = await rpcCall('tools/call', {
+      name: 'theme_studio_submit_to_wall',
+      arguments: { mode: 'gh_issue', confirmPublish: false },
+    });
+    assert.equal(subGuard.isError, true);
+
+    // 一键开新会话调用 MCP 事件透传 prompt 与 newChat 字段校验
+    const mcpEvtRes = await srv.inject({
+      method: 'POST',
+      url: '/api/theme/event',
+      headers: { 'x-sidecar-token': 'test-mcp-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'launch-mcp-studio',
+        source: 'sidecar',
+        newChat: true,
+        prompt: '请使用 Gemineko Theme Studio MCP 帮我定制皮肤：',
+      }),
+    });
+    assert.equal(mcpEvtRes.statusCode, 200);
+    assert.equal(mcpEvtRes.json().event.type, 'launch-mcp-studio');
+    assert.equal(mcpEvtRes.json().event.newChat, true);
+    assert.match(mcpEvtRes.json().event.prompt, /Gemineko Theme Studio MCP/);
+
+    const generatedHost = buildHostThemeRuntimeSnippet({ server: 'http://127.0.0.1:1', token: 't' });
+    assert.match(generatedHost, /async function handleLaunchMcpStudio\s*\(/);
+    assert.match(generatedHost, /launch-mcp-studio/);
+
+    const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+    assert.match(workshopSrc, /gn-mcp-banner/);
+    assert.match(workshopSrc, /launch-mcp-studio/);
+    assert.match(workshopSrc, /一键开新会话 · 召唤 AI 捏皮肤/);
+
+    const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+    assert.match(cssSrc, /\.gn-mcp-banner/);
+    assert.match(cssSrc, /\.gn-pill\.gn-mcp-cta/);
+
+    // 切回官方旗舰版
+    const resetCall = await rpcCall('tools/call', {
+      name: 'theme_studio_reset_or_switch',
+      arguments: { packId: 'official-gemineko' },
+    });
+    const resetData = JSON.parse(resetCall.content[0].text);
+    assert.equal(resetData.ok, true);
+    assert.equal(resetData.activeThemePackId, 'official-gemineko');
+  } finally {
+    try { child.stdin.end(); child.kill(); } catch {}
+    await srv.close();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+});
+
+test('开源赞助、双赞赏码与原创主题定制配置完整且合规', () => {
+  assert.equal(BRAND_META.sponsor?.afdianUrl, 'https://ifdian.net/a/sophialin');
+  assert.equal(BRAND_META.sponsor?.customUrl, 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom');
+  assert.equal(BRAND_META.sponsor?.qqGroup, '973540084');
+  assert.match(BRAND_META.sponsor?.qqGroupJoinUrl || '', /^https:\/\/qm\.qq\.com\/cgi-bin\/qm\/qr\?/);
+  assert.equal(BRAND_META.sponsor?.qq, '1262190593');
+  assert.equal(BRAND_META.sponsor?.email, '1262190593@qq.com');
+
+  const fundingPath = path.join(REPO_ROOT, '.github', 'FUNDING.yml');
+  assert.ok(fs.existsSync(fundingPath), '缺少 .github/FUNDING.yml');
+  const fundingText = fs.readFileSync(fundingPath, 'utf8');
+  assert.match(fundingText, /https:\/\/ifdian\.net\/a\/sophialin/);
+  assert.match(fundingText, /#sponsor-and-custom/);
+
+  for (const imgName of ['wechat-sponsor.jpg', 'alipay-sponsor.jpg']) {
+    const imgPath = path.join(REPO_ROOT, 'docs', 'sponsor', imgName);
+    assert.ok(fs.existsSync(imgPath), `缺少赞赏码图片 ${imgName}`);
+    assert.ok(fs.statSync(imgPath).size > 10_000, `赞赏码图片 ${imgName} 过小`);
+  }
+
+  const readmeText = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.match(readmeText, /id="sponsor-and-custom"/);
+  assert.match(readmeText, /https:\/\/ifdian\.net\/a\/sophialin/);
+  assert.match(readmeText, /https:\/\/qm\.qq\.com\/cgi-bin\/qm\/qr\?/);
+  assert.match(readmeText, /docs\/sponsor\/wechat-sponsor\.jpg/);
+  assert.match(readmeText, /docs\/sponsor\/alipay-sponsor\.jpg/);
+  assert.match(readmeText, /Google Antigravity/);
+  assert.match(readmeText, /DSH/);
+  assert.match(readmeText, /973540084/);
+  assert.match(readmeText, /1262190593@qq\.com/);
+  assert.match(readmeText, /CC BY-NC-SA 4\.0/);
+
+  const workshopText = fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'theme-workshop.js'), 'utf8');
+  assert.match(workshopText, /gn-store-footer-actions/);
+  assert.match(workshopText, /💖 爱发电/);
+  assert.match(workshopText, /🎨 主题定制 \/ 赞赏/);
+});
+
+test('新版 transcript.jsonl 最终纯文本回复解析与底栏模型选择器同步 (#22)', () => {
+  // 1. 验证新版 PLANNER_RESPONSE + content 最终回复不再被跳过，清空残留工具名并恢复 turnSignature
+  const sb = createFakeSwarmSandbox();
+  try {
+    const logPath = path.join(sb.convDir, '.system_generated', 'logs', 'transcript.jsonl');
+    const now = Date.now();
+    const lines = [
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(now - 5000).toISOString(),
+        model: 'gemini-4-hydrogen-high',
+        tool_calls: [{ name: 'run_command' }],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(now - 2000).toISOString(),
+        model: 'gemini-4-hydrogen-high',
+        content: '全部命令执行完毕，测试全绿。',
+      }),
+    ];
+    fs.writeFileSync(logPath, `${lines.join('\n')}\n`, 'utf8');
+
+    const freshInfo = readConversationLiveActivity(sb.convDir, now);
+    assert.ok(freshInfo);
+    assert.equal(freshInfo.role, 'hydrogen');
+    assert.equal(freshInfo.lastTool, '');
+    assert.equal(freshInfo.turnCompleted, true);
+    assert.ok(freshInfo.turnSignature.startsWith(`${sb.convId}:`));
+    assert.ok(freshInfo.turnCompletedAt.length > 0);
+
+    // 超过活跃窗口进入待机时，即使最后一条是工具调用也不应残留工具名
+    fs.writeFileSync(logPath, `${lines[0]}\n`, 'utf8');
+    const idleInfo = readConversationLiveActivity(sb.convDir, now + 120_000);
+    assert.ok(idleInfo);
+    assert.equal(idleInfo.active, false);
+    assert.equal(idleInfo.lastTool, '');
+    assert.equal(idleInfo.turnCompleted, false);
+  } finally {
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+
+  // 2. 验证底栏模型选择器文本解析（支持英文、汉化、猫娘化前缀与无效占位符过滤）
+  assert.deepEqual(parseHostSelectedModel('Orchestrator Gemini 4 Neon High'), {
+    role: 'neon',
+    model: 'Gemini 4 Neon High',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('总管编排喵 Gemini 4 Neon High'), {
+    role: 'neon',
+    model: 'Gemini 4 Neon High',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('编排模式 Gemini 4 Carbon (High)'), {
+    role: 'carbon',
+    model: 'Gemini 4 Carbon (High)',
+    isOrchestrator: true,
+  });
+  assert.deepEqual(parseHostSelectedModel('Gemini 4 Hydrogen'), {
+    role: 'hydrogen',
+    model: 'Gemini 4 Hydrogen',
+    isOrchestrator: false,
+  });
+  assert.deepEqual(parseHostSelectedModel('Claude Sonnet 5.5 High'), {
+    role: 'claude',
+    model: 'Claude Sonnet 5.5 High',
+    isOrchestrator: false,
+  });
+  assert.deepEqual(parseHostSelectedModel('GPT-6.2 Sol'), {
+    role: 'gpt',
+    model: 'GPT-6.2 Sol',
+    isOrchestrator: false,
+  });
+  assert.equal(parseHostSelectedModel('Select model'), null);
+  assert.equal(parseHostSelectedModel('Models'), null);
+  assert.equal(parseHostSelectedModel(''), null);
+
+  // 3. 验证有效状态合并 4 大核心场景
+  const hostNeon = parseHostSelectedModel('总管编排喵 Gemini 4 Neon High');
+  const hostClaude = parseHostSelectedModel('Claude Sonnet 5.5 High');
+  const nowIso = new Date().toISOString();
+
+  // 场景 A：待机态，底栏选 4n 覆盖日志里的氢基米 + run_command
+  const effIdle = resolveEffectiveDockActivity(
+    {
+      active: false,
+      phase: 'idle',
+      phaseLabel: '待机中',
+      action: 'idle',
+      actionLabel: '打盹摸鱼',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-idle.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: false },
+  );
+  assert.equal(effIdle.role, 'neon');
+  assert.equal(effIdle.model, 'Gemini 4 Neon High');
+  assert.equal(effIdle.spriteFile, 'neon-idle.png');
+  assert.equal(effIdle.lastTool, '');
+  assert.equal(effIdle.active, false);
+
+  // 场景 B：回合刚完成（仍在 45s 窗口内但无取消按钮），立即回切底栏 4n 待机
+  const effFinished = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: true,
+      phase: 'executor',
+      phaseLabel: '执行模式',
+      action: 'thinking',
+      actionLabel: '思考中',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: '',
+      spriteFile: 'hydrogen-thinking.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: false },
+  );
+  assert.equal(effFinished.active, false);
+  assert.equal(effFinished.role, 'neon');
+  assert.equal(effFinished.spriteFile, 'neon-idle.png');
+
+  // 场景 C：正在生成中（有取消按钮），保持日志里真实执行模型氢基米不被底栏 4n 覆盖
+  const effRunning = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: false,
+      phase: 'executor',
+      phaseLabel: '执行模式',
+      action: 'running',
+      actionLabel: '跑终端中',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-running.png',
+      updatedAt: nowIso,
+    },
+    hostNeon,
+    { hasDomCancelButton: true },
+  );
+  assert.equal(effRunning.active, true);
+  assert.equal(effRunning.role, 'hydrogen');
+  assert.equal(effRunning.spriteFile, 'hydrogen-running.png');
+  assert.equal(effRunning.lastTool, 'run_command');
+
+  // 场景 D：用户手动切换底栏模型（晚于日志更新时间且未在生成），立即切换立绘
+  const effSwitched = resolveEffectiveDockActivity(
+    {
+      active: true,
+      turnCompleted: false,
+      phase: 'executor',
+      role: 'hydrogen',
+      model: 'gemini-4-hydrogen-high',
+      lastTool: 'run_command',
+      spriteFile: 'hydrogen-running.png',
+      updatedAt: new Date(Date.now() - 5000).toISOString(),
+    },
+    hostClaude,
+    { hasDomCancelButton: false, hostModelSwitchedAt: Date.now() },
+  );
+  assert.equal(effSwitched.role, 'claude');
+  assert.equal(effSwitched.spriteFile, 'claude-idle.png');
+  assert.equal(effSwitched.lastTool, '');
+
+  // 4. 验证注入脚本包含新函数且通过 V8 语法检查
+  const overlayScript = buildCdpOverlayScript('http://127.0.0.1:19876', '');
+  assert.match(overlayScript, /parseHostSelectedModel/);
+  assert.match(overlayScript, /resolveEffectiveDockActivity/);
+  new vm.Script(overlayScript, { filename: 'gemineko-overlay-model-sync.js' });
+});
+
+test('主窗口与彩蛋字幕气泡全场景精准定位回归（右停靠 Dock / ask_question / 首页角色 / 防折行 / 星钻实时重测）', () => {
+  function createBubbleMockEnv({ vw = 1280, vh = 800 } = {}) {
+    const byId = new Map();
+    const selectors = new Map();
+    const bodyChildren = [];
+    const timers = [];
+    let nextTimerId = 1;
+
+    function makeClassList(initial = []) {
+      const set = new Set(initial);
+      return {
+        add(...cls) { cls.forEach((c) => c && set.add(c)); },
+        remove(...cls) { cls.forEach((c) => set.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (set.has(c)) { set.delete(c); return false; }
+            set.add(c); return true;
+          }
+          if (force) set.add(c); else set.delete(c);
+          return Boolean(force);
+        },
+        contains(c) { return set.has(c); },
+      };
+    }
+
+    function makeEl(tag, opts = {}) {
+      const props = new Map();
+      const attrs = new Map();
+      const children = [];
+      let rect = opts.rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      const el = {
+        tagName: String(tag || 'div').toUpperCase(),
+        id: opts.id || '',
+        className: opts.className || '',
+        classList: makeClassList((opts.className || '').split(/\s+/).filter(Boolean)),
+        dataset: {},
+        style: {
+          left: '',
+          top: '',
+          visibility: '',
+          setProperty(k, v) { props.set(k, String(v)); },
+          getPropertyValue(k) { return props.get(k) || ''; },
+          removeProperty(k) { props.delete(k); },
+        },
+        isConnected: opts.connected !== false,
+        parentElement: opts.parent || null,
+        children,
+        textContent: '',
+        innerHTML: '',
+        offsetWidth: opts.offsetWidth || 220,
+        offsetHeight: opts.offsetHeight || 40,
+        setRect(next) { rect = next; },
+        getBoundingClientRect() {
+          if (typeof opts.getRect === 'function') return opts.getRect(el);
+          return rect;
+        },
+        appendChild(child) {
+          child.parentElement = el;
+          child.isConnected = true;
+          children.push(child);
+          return child;
+        },
+        prepend(child) {
+          child.parentElement = el;
+          child.isConnected = true;
+          children.unshift(child);
+          return child;
+        },
+        remove() {
+          el.isConnected = false;
+          const idx = bodyChildren.indexOf(el);
+          if (idx >= 0) bodyChildren.splice(idx, 1);
+        },
+        querySelector(sel) { return opts.queryMap?.[sel] || null; },
+        querySelectorAll(sel) { return opts.queryAllMap?.[sel] || []; },
+        closest(sel) { return opts.closestMap?.[sel] || null; },
+        addEventListener() {},
+        removeEventListener() {},
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) || null; },
+        removeAttribute(k) { attrs.delete(k); },
+      };
+      return el;
+    }
+
+    const head = makeEl('head');
+    const body = makeEl('body');
+    body.appendChild = (child) => {
+      child.parentElement = body;
+      child.isConnected = true;
+      bodyChildren.push(child);
+      return child;
+    };
+    const docEl = makeEl('html');
+
+    let nextBubbleMeasure = null;
+    const doc = {
+      head,
+      body,
+      documentElement: docEl,
+      getElementById(id) { return byId.get(id) || null; },
+      querySelector(sel) { return selectors.get(sel) || null; },
+      querySelectorAll(sel) {
+        if (sel.includes('.gk-speech-bubble')) {
+          return bodyChildren.filter((c) => String(c.className).includes('gk-speech-bubble'));
+        }
+        if (sel.includes('.gk-egg-crystal-bubble')) {
+          return bodyChildren.filter((c) => String(c.className).includes('gk-egg-crystal-bubble'));
+        }
+        return selectors.get(sel) ? [selectors.get(sel)] : [];
+      },
+      createElement(tag) {
+        const created = makeEl(tag, {
+          connected: false,
+          getRect(self) {
+            if (typeof nextBubbleMeasure === 'function') return nextBubbleMeasure(self);
+            return { left: parseFloat(self.style.left) || 0, top: parseFloat(self.style.top) || 0, width: self.offsetWidth, height: self.offsetHeight, right: (parseFloat(self.style.left) || 0) + self.offsetWidth, bottom: (parseFloat(self.style.top) || 0) + self.offsetHeight };
+          },
+        });
+        return created;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    const win = {
+      innerWidth: vw,
+      innerHeight: vh,
+      document: doc,
+      localStorage: { getItem: () => null, setItem: () => {} },
+      matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+      addEventListener() {},
+      removeEventListener() {},
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+      fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve(null) }),
+      setTimeout(fn, ms) {
+        const id = nextTimerId++;
+        timers.push({ id, fn, ms: Number(ms) || 0, cleared: false });
+        return id;
+      },
+      clearTimeout(id) {
+        const t = timers.find((x) => x.id === id);
+        if (t) t.cleared = true;
+      },
+      setInterval: () => 0,
+      clearInterval() {},
+      requestAnimationFrame: null,
+      cancelAnimationFrame() {},
+    };
+
+    return {
+      win,
+      doc,
+      byId,
+      selectors,
+      bodyChildren,
+      makeEl,
+      setBubbleMeasure(fn) { nextBubbleMeasure = fn; },
+      runTimers(maxMs = Infinity) {
+        for (const t of [...timers]) {
+          if (!t.cleared && t.ms <= maxMs) {
+            t.cleared = true;
+            t.fn();
+          }
+        }
+      },
+    };
+  }
+
+  // 1. 测试主窗口 showSpeechBubble 全场景
+  const env = createBubbleMockEnv({ vw: 1280, vh: 800 });
+  const themeCode = buildHostThemeRuntimeSnippet() + '\ninitHostThemeSuite;';
+  const initHostThemeSuite = vm.runInNewContext(themeCode, {
+    window: env.win,
+    document: env.doc,
+    localStorage: env.win.localStorage,
+    getComputedStyle: env.win.getComputedStyle,
+    fetch: env.win.fetch,
+    setTimeout: env.win.setTimeout,
+    clearTimeout: env.win.clearTimeout,
+    setInterval: env.win.setInterval,
+    clearInterval: env.win.clearInterval,
+    console,
+    MutationObserver: class { observe() {} disconnect() {} },
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    encodeURIComponent,
+    URL,
+  });
+
+  const suite = initHostThemeSuite({
+    server: 'http://127.0.0.1:19876',
+    token: 'tok',
+    dockId: 'gemineko-cdp-composer-dock',
+    initialConfig: { enabled: true },
+    getActivity: () => ({ role: 'neon', active: false }),
+  });
+
+  // 场景 1：Dock 右停靠（is-right），猫本体在 [1120, 1220]，气泡与箭头必须对准猫头中心 1170（而非 Dock 左侧 900+110）
+  const catRight = env.makeEl('div', {
+    className: 'gk-dock-cat',
+    rect: { left: 1120, top: 640, right: 1220, bottom: 740, width: 100, height: 100 },
+  });
+  const dockRight = env.makeEl('div', {
+    id: 'gemineko-cdp-composer-dock',
+    className: 'is-right',
+    rect: { left: 900, top: 640, right: 1220, bottom: 740, width: 320, height: 100 },
+    queryMap: { '.gk-dock-cat': catRight },
+  });
+  env.byId.set('gemineko-cdp-composer-dock', dockRight);
+
+  suite.showSpeechBubble('右停靠测试字幕', 3000, { role: 'neon' });
+  let bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.ok(bubble, '应渲染字幕气泡');
+  // 宽 220，右边缘安全留白 12 -> left = 1280 - 220 - 12 = 1048；猫中心 1170 -> tailX = 1170 - 1048 = 122
+  assert.equal(bubble.style.left, '1048px');
+  assert.equal(bubble.style.top, '588px'); // 640 - 40 - 12
+  assert.equal(bubble.style.getPropertyValue('--gk-tail-x'), '122px');
+  assert.equal(bubble.classList.contains('is-below'), false);
+
+  // 场景 2：靠右二次折行防砸穿（left=0 测高 38，移到右侧后重测变高 66 -> top 必须按 66 重新上移）
+  env.setBubbleMeasure((self) => {
+    const l = parseFloat(self.style.left) || 0;
+    const h = l > 500 ? 66 : 38;
+    return { left: l, top: parseFloat(self.style.top) || 0, width: 220, height: h, right: l + 220, bottom: (parseFloat(self.style.top) || 0) + h };
+  });
+  suite.showSpeechBubble('靠右长字幕防折行校验', 3000, { role: 'hydrogen' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.style.top, '562px', '二次折行变高后 top 应同步上移至 640 - 66 - 12 = 562px');
+  env.setBubbleMeasure(null);
+
+  // 场景 3：ask_question 舞台激活导致 Dock 隐藏 -> 自动锚定思考小猫 .gk-ask-ponder-img，不掉到底部
+  dockRight.classList.add('is-hidden');
+  const ponderCat = env.makeEl('img', {
+    className: 'gk-ask-ponder-img',
+    rect: { left: 320, top: 410, right: 400, bottom: 490, width: 80, height: 80 },
+  });
+  const askStage = env.makeEl('div', {
+    rect: { left: 300, top: 380, right: 900, bottom: 520, width: 600, height: 140 },
+    queryMap: { '.gk-ask-ponder-img': ponderCat },
+  });
+  env.selectors.set('[data-gk-ask-stage="1"]', askStage);
+  suite.showSpeechBubble('主人选哪个方案喵？', 3000, { role: 'claude' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  // ponderCat 中心 360 -> left = 360 - 110 = 250，top = 410 - 40 - 12 = 358
+  assert.equal(bubble.style.left, '250px');
+  assert.equal(bubble.style.top, '358px');
+  assert.equal(bubble.style.getPropertyValue('--gk-tail-x'), '110px');
+
+  // 场景 4：首页舞台激活且 Dock 隐藏 -> 精准锚定对应角色（claude）按钮正上方
+  env.selectors.delete('[data-gk-ask-stage="1"]');
+  const claudeActor = env.makeEl('button', {
+    className: 'gk-home-actor',
+    rect: { left: 740, top: 470, right: 820, bottom: 560, width: 80, height: 90 },
+  });
+  const homeStage = env.makeEl('div', {
+    id: 'gemineko-home-stage',
+    rect: { left: 340, top: 440, right: 980, bottom: 580, width: 640, height: 140 },
+    queryMap: { '.gk-home-actor[data-home-role="claude"]': claudeActor },
+  });
+  env.byId.set('gemineko-home-stage', homeStage);
+  suite.showSpeechBubble('优雅审查就位喵', 3000, { role: 'claude' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.style.left, '670px'); // 780 - 110
+  assert.equal(bubble.style.top, '418px');  // 470 - 40 - 12
+
+  // 场景 5：Dock 处于未定位 (0,0) 时被过滤，且锚点贴近顶部菜单栏（top = 34）时自动翻转 is-below 避开标题栏
+  env.byId.delete('gemineko-home-stage');
+  const topAnchor = env.makeEl('div', {
+    rect: { left: 500, top: 34, right: 560, bottom: 70, width: 60, height: 36 },
+  });
+  suite.showSpeechBubble('贴顶自动下翻测试', 3000, { el: topAnchor, role: 'neon' });
+  bubble = env.bodyChildren.find((n) => String(n.className).includes('gk-speech-bubble'));
+  assert.equal(bubble.classList.contains('is-below'), true, '顶部空间不足 44px 时应翻转至下方');
+  assert.equal(bubble.style.top, '82px', '应在锚点底部 70 + 12 = 82px 处弹出');
+
+  suite.unmount();
+
+  // 2. 测试首页星钻 10 连击「晶中梦呓」气泡 480ms 后实时重测 .gk-he-stage 与切页取消
+  const eggEnv = createBubbleMockEnv({ vw: 1280, vh: 800 });
+  const eggCode = buildHostEasterEggsRuntimeSnippet() + '\ninitHostEasterEggs;';
+  const initHostEasterEggs = vm.runInNewContext(eggCode, {
+    window: eggEnv.win,
+    document: eggEnv.doc,
+    localStorage: eggEnv.win.localStorage,
+    getComputedStyle: eggEnv.win.getComputedStyle,
+    fetch: eggEnv.win.fetch,
+    setTimeout: eggEnv.win.setTimeout,
+    clearTimeout: eggEnv.win.clearTimeout,
+    setInterval: eggEnv.win.setInterval,
+    clearInterval: eggEnv.win.clearInterval,
+    console,
+    MutationObserver: class { observe() {} disconnect() {} },
+    Math,
+    Date,
+    Number,
+    String,
+    Array,
+    Object,
+    Set,
+    Map,
+    JSON,
+    encodeURIComponent,
+  });
+
+  const eggApi = initHostEasterEggs({
+    server: 'http://127.0.0.1:19876',
+    token: 'tok',
+    dockId: 'gemineko-cdp-composer-dock',
+    initialConfig: { enabled: true, focusMode: false, easterEggs: { soundEnabled: false, unlocked: [] } },
+    showSpeechBubble: () => {},
+    spawnStardust: () => {},
+  });
+
+  const gemStage = eggEnv.makeEl('div', {
+    className: 'gk-he-stage',
+    rect: { left: 540, top: 220, right: 740, bottom: 420, width: 200, height: 200 },
+  });
+  const emblem = eggEnv.makeEl('div', {
+    id: 'gemineko-home-emblem',
+    rect: { left: 540, top: 220, right: 740, bottom: 420, width: 200, height: 200 },
+    queryMap: { '.gk-he-stage': gemStage },
+  });
+  eggEnv.byId.set('gemineko-home-emblem', emblem);
+
+  // 连续轻戳 10 下触发晶中梦呓
+  for (let i = 0; i < 10; i++) {
+    eggApi.onHomeEmblemTap({ el: emblem, x: 640, y: 320 });
+  }
+  // 在 480ms 延迟内模拟侧栏展开导致星钻右移至 [680, 880] 且上移至 top=180
+  gemStage.setRect({ left: 680, top: 180, right: 880, bottom: 380, width: 200, height: 200 });
+  eggEnv.runTimers(500);
+
+  const crystalBubble = eggEnv.bodyChildren.find((n) => String(n.className).includes('gk-egg-crystal-bubble'));
+  assert.ok(crystalBubble, '480ms 后应弹出晶中梦呓气泡');
+  // 新中心 780，宽 220 -> left = 780 - 110 = 670；top = 180 - 40 - 12 = 128
+  assert.equal(crystalBubble.style.left, '670px', '应按 480ms 后重测的最新星钻位置居中');
+  assert.equal(crystalBubble.style.top, '128px', '应紧贴最新星钻尖顶上方');
+  assert.equal(crystalBubble.style.getPropertyValue('--gk-tail-x'), '110px');
+
+  // 跑完 6800ms 冷却后，再触发一次但在 480ms 前模拟切离首页（emblem 断开）-> 绝不弹孤儿气泡
+  eggEnv.runTimers(8000);
+  for (let i = 0; i < 10; i++) {
+    eggApi.onHomeEmblemTap({ el: emblem, x: 780, y: 280 });
+  }
+  emblem.isConnected = false;
+  eggEnv.byId.delete('gemineko-home-emblem');
+  eggEnv.runTimers(500);
+  const orphanBubble = eggEnv.bodyChildren.find((n) => String(n.className).includes('gk-egg-crystal-bubble'));
+  assert.equal(orphanBubble, undefined, '切离首页后不应弹出孤儿晶中梦呓气泡');
+
+  eggApi.unmount();
+});
+
 test('AGY Dock 托管模式与纯净打包产物校验（无 app.asar / taskkill 残留）', async () => {
   const sb = createFakeSwarmSandbox();
   const outDir = path.join(sb.root, 'agy-dock-out');
@@ -2588,4 +3534,17 @@ test('AGY Dock 托管模式与纯净打包产物校验（无 app.asar / taskkill
   } finally {
     await srv.close();
   }
+});
+
+test('AGY Dock 调色板开关保持可用、隐藏原生侧边栏跳转，且 Windows 子进程隐藏控制台窗口', () => {
+  const serverSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'sidecar', 'server.mjs'), 'utf8');
+  assert.match(serverSrc, /execFileAsync\(\s*'python'[\s\S]{0,180}windowsHide:\s*true/);
+  const patcherSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'native-patcher.mjs'), 'utf8');
+  const matches = patcherSrc.match(/execFileSync\(process\.execPath[\s\S]{0,140}windowsHide:\s*true/g) || [];
+  assert.equal(matches.length, 2);
+
+  const runtimeSrc = buildHostThemeRuntimeSnippet();
+  assert.match(runtimeSrc, /gemineko-host-core-ui-v1/);
+  assert.match(runtimeSrc, /window\.__GEMINEKO_MANAGED_BY_AGY_DOCK__/);
+  assert.match(runtimeSrc, /主题总开关：开/);
 });

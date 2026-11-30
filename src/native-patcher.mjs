@@ -245,7 +245,7 @@ export function applyNativePatch(opts = {}) {
   const syntaxTmp = path.join(os.tmpdir(), `gemineko-hive-check-${process.pid}.mjs`);
   try {
     fs.writeFileSync(syntaxTmp, nextMain, 'utf8');
-    execFileSync(process.execPath, ['--check', syntaxTmp], { stdio: 'pipe', timeout: 10000 });
+    execFileSync(process.execPath, ['--check', syntaxTmp], { stdio: 'pipe', timeout: 10000, windowsHide: true });
   } finally {
     fs.rmSync(syntaxTmp, { force: true });
   }
@@ -305,7 +305,7 @@ export function restoreNativePatch(opts = {}) {
     const syntaxTmp = path.join(os.tmpdir(), `gemineko-hive-restore-check-${process.pid}.mjs`);
     try {
       fs.writeFileSync(syntaxTmp, nextMain, 'utf8');
-      execFileSync(process.execPath, ['--check', syntaxTmp], { stdio: 'pipe', timeout: 10000 });
+      execFileSync(process.execPath, ['--check', syntaxTmp], { stdio: 'pipe', timeout: 10000, windowsHide: true });
     } finally {
       fs.rmSync(syntaxTmp, { force: true });
     }

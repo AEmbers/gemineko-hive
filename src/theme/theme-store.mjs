@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BRAND_META } from '../meta/brand.mjs';
 import { ALLOWED_PRESETS, ALLOWED_THEME_INTENSITIES, ROLE_PALETTES, THEME_PRESETS } from './host-theme-config.mjs';
+import { sanitizeThemeControls } from './theme-controls.mjs';
 
 const STORE_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_BUNDLED_REGISTRY_PATH = resolve(STORE_DIR, '..', '..', 'themes', 'registry.json');
@@ -45,7 +46,7 @@ function sanitizeHttpsUrl(rawUrl) {
   }
 }
 
-function isSafeTokenOrCssValue(val) {
+export function isSafeTokenOrCssValue(val) {
   if (typeof val !== 'string') return false;
   const s = val.trim();
   if (!s || s.length > 360) return false;
@@ -204,6 +205,11 @@ export function sanitizeThemePack(rawPack, options = {}) {
     warnings.push(...cssRes.warnings);
   }
 
+  const ctrlRes = sanitizeThemeControls(rawPack.controls, isSafeTokenOrCssValue);
+  if (ctrlRes.warnings.length > 0) {
+    warnings.push(...ctrlRes.warnings);
+  }
+
   const homepage = rawPack.homepage ? sanitizeHttpsUrl(rawPack.homepage) : '';
   if (rawPack.homepage && !homepage) {
     warnings.push('homepage 非有效 HTTPS 链接，已忽略');
@@ -232,6 +238,7 @@ export function sanitizeThemePack(rawPack, options = {}) {
     tokens,
     aurora,
     accent,
+    controls: ctrlRes.controls,
     customCss: cssRes.css,
     watermarkText: String(rawPack.watermarkText || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 48),
     ...(homepage ? { homepage } : {}),
@@ -266,6 +273,7 @@ export function encodeThemeShareCode(rawPack) {
   if (p.tokens && Object.keys(p.tokens).length > 0) compact.tokens = p.tokens;
   if (Array.isArray(p.aurora) && p.aurora.length > 0) compact.aurora = p.aurora;
   if (p.accent && Object.keys(p.accent).length > 0) compact.accent = p.accent;
+  if (p.controls && Object.keys(p.controls).length > 0) compact.controls = p.controls;
   if (p.customCss) compact.customCss = p.customCss;
   if (p.watermarkText) compact.watermarkText = p.watermarkText;
 
@@ -632,6 +640,9 @@ export function createThemePackManager(options = {}) {
         glow: activeRole.glow,
         gradient: activeRole.gradient,
       },
+      controls: meta.controls && typeof meta.controls === 'object'
+        ? { ...(cfg.activeThemePack?.controls || {}), ...meta.controls }
+        : (cfg.activeThemePack?.controls || {}),
       customCss: typeof meta.customCss === 'string' ? meta.customCss : (cfg.activeThemePack?.customCss || ''),
       watermarkText: String(meta.watermarkText || `${id} · Powered by Gemineko Hive`).slice(0, 48),
       homepage: BRAND_META.repoUrl,

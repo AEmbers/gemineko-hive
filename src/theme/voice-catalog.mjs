@@ -2263,6 +2263,43 @@ export const VOICE_LINES = {
 };
 
 /**
+ * 「巨型哈基米星座觉醒」启动动画定格降临时播出的「双子星穹女神」统一专属神圣台词（存放在 startup-relay/<role>.mp3）。
+ * 5 位角色位统一呈现双子星穹女神的空灵圣谕，切换角色不破画风；与 VOICE_LINES（v0.9 角色配音工坊）独立导出，互不污染完整性校验。
+ */
+const ASTRAL_GODDESS_LINE = Object.freeze({
+  zh: '双星，再临。',
+  en: 'Twin Stars, Descend Again.',
+});
+
+export const STARTUP_RELAY_VOICES = Object.freeze({
+  neon: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/neon.mp3',
+  },
+  hydrogen: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/hydrogen.mp3',
+  },
+  carbon: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/carbon.mp3',
+  },
+  claude: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/claude.mp3',
+  },
+  gpt: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/gpt.mp3',
+  },
+});
+
+/**
  * 解析指定角色与语音 ID 的台词条目；支持传入基础事件名（如 switch-in）或具体变体 ID（如 switch-in-1）。
  * @param {string} role
  * @param {string} voiceId
@@ -2270,6 +2307,17 @@ export const VOICE_LINES = {
  */
 export function getVoiceLineEntry(role = 'neon', voiceId = '') {
   const safeRole = VOICE_ROLES[role] ? role : 'neon';
+  if (voiceId === 'startup-relay') {
+    const line = STARTUP_RELAY_VOICES[safeRole] || STARTUP_RELAY_VOICES.neon;
+    return {
+      id: 'startup-relay',
+      category: 'startup',
+      role: safeRole,
+      zh: line.zh,
+      en: line.en,
+      existingFile: line.file,
+    };
+  }
   const entry = VOICE_LINES[voiceId];
   if (!entry) return null;
   const line = entry.roles?.[safeRole] || entry.roles?.neon;

@@ -491,6 +491,27 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
+  const MCP_STUDIO_PROMPT_PREFIX = '请使用 Gemineko Theme Studio MCP（先调 theme_studio_get_spec）帮我定制一套全控件皮肤并实时热预览，我想要的风格是：';
+
+  async function launchMcpStudioChat() {
+    await copyClipboardSafe(MCP_STUDIO_PROMPT_PREFIX);
+    try {
+      await deps.hostApi('/api/theme/event', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'launch-mcp-studio',
+          role: 'neon',
+          source: 'sidecar',
+          newChat: true,
+          prompt: MCP_STUDIO_PROMPT_PREFIX,
+        }),
+      });
+      showWorkshopToast('✨ 正在主窗口开启新会话并预填 AI 捏皮肤前缀，直接在后面描述风格或贴图即可！');
+    } catch {
+      showWorkshopToast('📋 已复制 AI 捏皮肤调用前缀，在新会话输入框粘贴即可开始定制！');
+    }
+  }
+
   async function triggerSidecarEgg(type, extra = {}) {
     try {
       await deps.hostApi('/api/theme/event', {
@@ -668,7 +689,7 @@ export function createThemeWorkshopController(deps) {
     const starTxt = Number.isFinite(Number(gh.stars)) ? `⭐ ${gh.stars} Star` : '⭐ 点 Star 支持';
     const verTxt = gh.hasUpdate
       ? `🚀 发现新版 v${escWorkshopHtml(gh.latestVersion)}（当前 v${escWorkshopHtml(gh.currentVersion)}）`
-      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.2'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
+      : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.5'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
     const cardsHtml = state.registry.map((t) => {
       const isActive = activePackId === t.id;
@@ -716,6 +737,7 @@ export function createThemeWorkshopController(deps) {
           <span class="gn-store-hero-sub">${verTxt} · 人人都能 30 秒捏皮肤、发口令给好友一键穿上</span>
         </div>
         <div class="gn-store-hero-btns">
+          <button type="button" class="gn-pill gn-mcp-cta" data-ws-act="launch-mcp-studio" title="自动打开 Antigravity 新会话并预填 AI 捏皮肤指令前缀">🤖 AI 帮我捏皮肤</button>
           <button type="button" class="gn-pill" data-ws-act="focus-import" title="粘贴好友口令或拖入皮肤文件 1 秒穿上">🎁 装好友皮肤</button>
           <button type="button" class="gn-pill is-primary" data-ws-act="focus-share" title="零代码生成皮肤口令发给好友或投稿">✨ 分享我的皮肤</button>
           <button type="button" class="gn-pill gn-star-pill" data-ws-ext="${escWorkshopHtml(gh.repoUrl || state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive')}">${starTxt}</button>
@@ -725,6 +747,17 @@ export function createThemeWorkshopController(deps) {
       </div>
 
       <div class="gn-store-grid">${cardsHtml || '<div class="gn-ws-sub">暂无主题条目</div>'}</div>
+
+      <section class="gn-mcp-banner" aria-label="AI 主题工坊 MCP 一键启动">
+        <div class="gn-mcp-banner-copy">
+          <div class="gn-mcp-banner-title">
+            <span>🤖 AI 主题工坊 MCP · 对话定制 14 个界面控件</span>
+            <span class="gn-mcp-banner-badge">0ms 实时热预览</span>
+          </div>
+          <div class="gn-mcp-banner-sub">不用懂 CSS 或 JSON！点击右侧按钮自动开启新会话并写好调用前缀，你只需在后面描述风格或贴一张参考图</div>
+        </div>
+        <button type="button" class="gn-pill gn-mcp-cta gn-mcp-cta-lg" data-ws-act="launch-mcp-studio">✨ 一键开新会话 · 召唤 AI 捏皮肤 ↗</button>
+      </section>
 
       <div class="gn-engine-hub">
         <section id="gn-engine-import-card" class="gn-engine-card is-import">
@@ -1143,16 +1176,30 @@ export function createThemeWorkshopController(deps) {
           ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
           : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验');
 
+    const curStyle = ['starlight-sketch', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
+    const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
     return `
       <div class="gn-ws-card">
         <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🚀 6. 反重力启动动画（星钻 × 五哈基米）</span>
+          <span>🌌 6. 启动动画（巨型哈基米星座觉醒 + 自定义 MP4）</span>
           <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
+        </div>
+        <div class="gn-ws-row" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="gn-pill ${curStyle === 'starlight-sketch' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="starlight-sketch">🌌 巨型哈基米星座觉醒</button>
+          <button type="button" class="gn-pill ${curStyle === 'custom-video' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="custom-video">🎬 自定义开机视频</button>
+        </div>
+        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;align-items:center;">
+          <button type="button" class="gn-pill" data-ws-act="pick-startup-video">📁 选择本地 MP4/WebM 视频</button>
+          ${customVidName ? `<span class="gn-ws-sub" style="margin:0;">已选：${escWorkshopHtml(customVidName)}</span><button type="button" class="gn-pill" data-ws-act="clear-startup-video">✕ 清除</button>` : '<span class="gn-ws-sub" style="margin:0;">支持任意本机有声 MP4/WebM（播完丝滑淡出）</span>'}
+        </div>
+        <div class="gn-ws-row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="gn-pill" data-ws-act="reload-host" title="无需重启 Antigravity，直接原地热重载主窗口动画与皮肤脚本">♻️ 热重载主窗口</button>
+          <button type="button" class="gn-pill" data-ws-act="open-startup-preview" title="在独立浏览器页打开实时读盘启动动画预览台">🎬 打开独立预览页</button>
         </div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('冷启自动播放启动动画', 'data-ws-startup="enabled"', st.enabled !== false)}
-          ${renderSwitchRow('星晶反重力开机音效', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
-          ${renderSwitchRow('猫娘招牌开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
+          ${renderSwitchRow('启动音效与机械提示音', 'data-ws-startup="soundEnabled"', st.soundEnabled !== false)}
+          ${renderSwitchRow('角色专属开机问候语音', 'data-ws-startup="voiceEnabled"', st.voiceEnabled !== false)}
         </div>
         <div class="gn-ws-sub" style="margin-top:6px;">${escWorkshopHtml(modeHint)}</div>
         ${legacyAsar?.found && legacyAsar.patched ? `
@@ -1265,6 +1312,11 @@ export function createThemeWorkshopController(deps) {
     const c = state.config;
     const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)');
     const repoUrl = escWorkshopHtml(state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
+    const afdianUrl = escWorkshopHtml(state.brand?.sponsor?.afdianUrl || 'https://ifdian.net/a/sophialin');
+    const customUrl = escWorkshopHtml(state.brand?.sponsor?.customUrl || 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom');
+    const qqGroup = escWorkshopHtml(state.brand?.sponsor?.qqGroup || '973540084');
+    const qqNumber = escWorkshopHtml(state.brand?.sponsor?.qq || '1262190593');
+    const contactEmail = escWorkshopHtml(state.brand?.sponsor?.email || '1262190593@qq.com');
 
     const achDoneCount = Array.isArray(c.achievements?.unlocked) ? c.achievements.unlocked.length : (state.achievementsData?.unlocked?.length || 0);
     root.innerHTML = `
@@ -1301,7 +1353,11 @@ export function createThemeWorkshopController(deps) {
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
-        <button type="button" class="gn-pill" data-ws-ext="${repoUrl}">⭐ GitHub · AEmbers/gemineko-hive</button>
+        <div class="gn-store-footer-actions">
+          <button type="button" class="gn-pill" data-ws-ext="${afdianUrl}" title="纯自愿赞助开源主题引擎维护（爱发电）">💖 爱发电</button>
+          <button type="button" class="gn-pill" data-ws-ext="${customUrl}" title="支持 Google Antigravity / DSH 原创主题定制与双码赞赏 · QQ群 ${qqGroup} · QQ ${qqNumber} · ${contactEmail}">🎨 主题定制 / 赞赏</button>
+          <button type="button" class="gn-pill" data-ws-ext="${repoUrl}">⭐ GitHub · AEmbers/gemineko-hive</button>
+        </div>
       </div>
     `;
 
@@ -1332,6 +1388,7 @@ export function createThemeWorkshopController(deps) {
         else if (act === 'toggle-focus') void savePatch({ focusMode: !c.focusMode });
         else if (act === 'pick-wp') void pickLocalWallpaper();
         else if (act === 'pick-wm') void pickLocalWatermark();
+        else if (act === 'launch-mcp-studio') void launchMcpStudioChat();
         else if (act === 'focus-import') focusEngineCard('gn-engine-import-card');
         else if (act === 'focus-share') focusEngineCard('gn-engine-share-card');
         else if (act === 'import-smart') {
@@ -1367,8 +1424,62 @@ export function createThemeWorkshopController(deps) {
         else if (act === 'reset-eggs') void resetEggProgress();
         else if (act === 'replay-startup') {
           void deps.hostApi('/api/startup/replay', { method: 'POST', body: '{}' }).then((r) => {
-            showWorkshopToast(r?.replayed ? '✨ 已在主窗口播放反重力启动动画！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+            showWorkshopToast(r?.replayed ? '✨ 已在主窗口播放反重力觉醒启动动画！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
           }).catch(() => showWorkshopToast('重播请求失败', true));
+        }
+        else if (act === 'preview-startup-style') {
+          const rawS = String(actBtn.getAttribute('data-style') || 'starlight-sketch');
+          const style = ['starlight-sketch', 'custom-video'].includes(rawS) ? rawS : 'starlight-sketch';
+          const labelMap = {
+            'starlight-sketch': '🌌 已切换并试播：巨型哈基米星座觉醒',
+            'custom-video': '🎬 已切换并试播：自定义 MP4 视频',
+          };
+          void savePatch({ startup: { ...(c.startup || {}), style } }).then(() =>
+            deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style }) }),
+          ).then((r) => {
+            showWorkshopToast(r?.replayed ? labelMap[style] : '已保存风格，主窗口尚未附着', !r?.replayed);
+          }).catch(() => showWorkshopToast('试播请求失败', true));
+        }
+        else if (act === 'pick-startup-video') {
+          showWorkshopToast('正在打开系统视频选择器...');
+          void deps.hostApi('/api/startup/pick-video', { method: 'POST', body: '{}' }).then((res) => {
+            if (!res?.ok || !res?.path) {
+              if (!res?.canceled) showWorkshopToast(res?.error || '未选择有效视频', true);
+              return;
+            }
+            return savePatch({ startup: { ...(c.startup || {}), style: 'custom-video', customVideoPath: res.path } })
+              .then(() => deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'custom-video' }) }))
+              .then((r) => showWorkshopToast(r?.replayed ? '🎬 已保存并开始试播自定义开机视频！' : '✅ 已保存自定义开机视频'));
+          }).catch(() => showWorkshopToast('选择视频失败', true));
+        }
+        else if (act === 'clear-startup-video') {
+          void savePatch({ startup: { ...(c.startup || {}), customVideoPath: '', style: 'starlight-sketch' } })
+            .then(() => showWorkshopToast('已清除自定义开机视频并切回「巨型哈基米星座觉醒」'));
+        }
+        else if (act === 'preview-startup-role') {
+          const role = String(actBtn.getAttribute('data-role') || 'neon');
+          void deps.hostApi('/api/startup/replay', { method: 'POST', body: JSON.stringify({ style: 'starlight-sketch', role }) }).then((r) => {
+            showWorkshopToast(r?.replayed ? '🌌 正在试播巨型哈基米星座觉醒！' : '主窗口尚未附着，请确认 Antigravity 已打开', !r?.replayed);
+          }).catch(() => showWorkshopToast('开机试播失败', true));
+        }
+        else if (act === 'reload-host') {
+          showWorkshopToast('♻️ 正在编译并原地热重载主窗口脚本...');
+          void deps.hostApi('/api/dev/reload-host', { method: 'POST', body: '{}' }).then((r) => {
+            showWorkshopToast(
+              r?.reloaded
+                ? '✅ 主窗口脚本已 0 秒热重载生效（无需重启 Antigravity）！'
+                : (r?.message || '已编译最新脚本，主窗口尚未附着'),
+              !r?.ok,
+            );
+          }).catch(() => showWorkshopToast('热重载失败，请检查 Sidecar 日志', true));
+        }
+        else if (act === 'open-startup-preview') {
+          const baseOrigin = (typeof window !== 'undefined' && window.location && window.location.origin && /^https?:/i.test(window.location.origin))
+            ? window.location.origin
+            : '';
+          const previewUrl = baseOrigin ? `${baseOrigin}/startup-preview` : '/startup-preview';
+          void openExternal(previewUrl);
+          showWorkshopToast('🎬 已打开本地实时启动动画预览页');
         }
         else if (act === 'apply-startup-asar') {
           showWorkshopToast('正在检测并写入 0ms app.asar 启动强化...');
