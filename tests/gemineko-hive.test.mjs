@@ -1016,11 +1016,12 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
     assert.match(bundleContent, /\.gn-live-sub[\s\S]{0,160}--gn-font-scale/);
     assert.match(bundleContent, /image-rendering:\s*auto\s*!important/);
     assert.match(bundleContent, /\.msg-av\.bee\s*\{[\s\S]{0,180}--gn-font-scale/);
-    for (const relSrc of ['src/cdp/host-injector.mjs', 'src/cdp/host-theme-runtime.mjs', 'src/cdp/host-meme-runtime.mjs']) {
+    for (const relSrc of ['src/cdp/host-injector.mjs', 'src/cdp/host-meme-runtime.mjs']) {
       const srcTxt = fs.readFileSync(path.join(REPO_ROOT, relSrc), 'utf8');
       assert.match(srcTxt, /var\(--gk-host-font-scale,\s*1\)/, `${relSrc} 应接入 --gk-host-font-scale 动态缩放`);
     }
-    const themeRuntimeTxt = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+    const themeRuntimeTxt = buildHostThemeRuntimeSnippet();
+    assert.match(themeRuntimeTxt, /var\(--gk-host-font-scale,\s*1\)/, 'host-theme-runtime 应接入 --gk-host-font-scale 动态缩放');
     assert.match(themeRuntimeTxt, /--gk-tail-x/, '气泡应支持动态指向尾巴 --gk-tail-x');
     assert.match(themeRuntimeTxt, /function onDockPoke\(role,\s*clientX,\s*clientY,\s*anchorEl\s*=\s*null\)/);
     assert.match(themeRuntimeTxt, /elapsed\s*>=\s*4000/, '自动收工贴纸阈值应降至 4000ms');
@@ -1433,8 +1434,15 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
     assert.equal(secretItem.storyChapter, undefined);
 
     // 防剧透回归校验：首页星钻悬停与全部公开文档不得泄露隐藏彩蛋线索
-    const hostThemeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'cdp', 'host-theme-runtime.mjs'), 'utf8');
-    assert.doesNotMatch(hostThemeSrc, /沉睡着哈基米|试着连续敲击/);
+    const hostThemeDir = path.join(REPO_ROOT, 'src', 'cdp', 'theme');
+    const hostThemeSources = [
+      fs.readFileSync(path.join(REPO_ROOT, 'src', 'cdp', 'host-theme-runtime.mjs'), 'utf8'),
+      ...fs.readdirSync(hostThemeDir).filter((f) => f.endsWith('.mjs')).map((f) => fs.readFileSync(path.join(hostThemeDir, f), 'utf8')),
+      buildHostThemeRuntimeSnippet(),
+    ];
+    for (const srcChunk of hostThemeSources) {
+      assert.doesNotMatch(srcChunk, /沉睡着哈基米|试着连续敲击/);
+    }
     const spoilerRe = /晶中|拯救物语|救救我|沉睡水晶|连点\s*10|10\s*连击|crystal-rattle|crystal-ch1|CRYSTAL_STORY|初绽裂纹|掌心星光|棱镜共鸣|破壳新生/;
     for (const docRel of ['README.md', 'CHANGELOG.md', 'docs/SPEC.md', 'skills/gemineko-hive/SKILL.md']) {
       const docTxt = fs.readFileSync(path.join(REPO_ROOT, docRel), 'utf8');
@@ -2662,7 +2670,7 @@ test('左侧原生对话轮次导航栏恢复防误伤、4 档样式配置归一
   assert.equal('pawOutline' in sanitizeHostThemeConfig({ workbench: { pawOutline: true } }).workbench, false);
 
   // 2. 宿主运行时精准前景层叠保护、低视口响应式首页居中与 3 套轮次导航样式校验
-  const runtimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const runtimeSrc = buildHostThemeRuntimeSnippet();
   assert.match(runtimeSrc, /\[data-gk-fg="static"\]/);
   assert.match(runtimeSrc, /\[data-gk-fg="rel"\]/);
   assert.match(runtimeSrc, /function syncForegroundStacking\s*\(/);
@@ -2704,7 +2712,7 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(voiceRuntimeSrc, /activityBaselineSynced/);
   assert.match(voiceRuntimeSrc, /function isHomePageView\s*\(/);
 
-  const hostRuntimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const hostRuntimeSrc = buildHostThemeRuntimeSnippet();
   assert.match(hostRuntimeSrc, /async function openNativeSidecarWorkshop\s*\(/);
   assert.match(hostRuntimeSrc, /function findPluginsMenuTrigger\s*\(/);
   assert.match(hostRuntimeSrc, /function triggerMenuElement\s*\(/);
@@ -3768,7 +3776,7 @@ test('模型与推理区域 4 套反胶囊化全息新范式（含织星猫座�
   assert.match(workshopSrc, /引力共振环/);
   assert.match(workshopSrc, /算力晶簇阵/);
   assert.doesNotMatch(workshopSrc, /精密光学游标/);
-  const themeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const themeSrc = buildHostThemeRuntimeSnippet();
   assert.match(themeSrc, /data-gk-model-style/);
   assert.match(themeSrc, /data-act="open-widgets"/);
   assert.doesNotMatch(themeSrc, /data-mr-style="constellation"/, '推理新形态按钮应从快切拆出并归位至「🧩 控件包」');
@@ -4142,7 +4150,7 @@ test('主题切换全链路闭环回归：浅色晶面不压死预设底色、�
 });
 
 test('主窗口全链路性能防退化回归：零 :has()、零非合成层无限动画、无定时全树盲扫与自变更过滤闭环', () => {
-  const themeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const themeSrc = buildHostThemeRuntimeSnippet();
   const liquidSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/light-crystal-labs/card-liquid.mjs'), 'utf8');
   const depthSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/light-crystal-labs/card-depth.mjs'), 'utf8');
   const prismSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/light-crystal-labs/card-prism.mjs'), 'utf8');
@@ -4446,7 +4454,7 @@ test('北斗星穹分屏自适应停靠回归：基于真实 convRect 左优先 
 });
 
 test('浅色晶面侧栏透光回归：[class*="bg-sidebar"] 严禁误伤 new-conversation-button 等侧栏按钮导致白底白字消失', () => {
-  const themeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const themeSrc = buildHostThemeRuntimeSnippet();
   const lines = themeSrc.split(/\r?\n/);
   const bgSidebarCssLines = lines
     .map((line, idx) => ({ line, num: idx + 1 }))
@@ -4457,12 +4465,13 @@ test('浅色晶面侧栏透光回归：[class*="bg-sidebar"] 严禁误伤 new-co
     assert.match(
       line,
       /:not\(button\)[\s\S]*:not\(\[data-testid="new-conversation-button"\]\)/,
-      `host-theme-runtime.mjs 第 ${num} 行 [class*="bg-sidebar"] 必须排除 button 与 new-conversation-button`,
+      `host-theme-runtime 组装片段第 ${num} 行 [class*="bg-sidebar"] 必须排除 button 与 new-conversation-button`,
     );
   }
 
-  const lightSidebarTransparentIdx = themeSrc.indexOf('浅色晶面侧栏内部纯结构容器透光');
-  const lightCrystalCssIdx = themeSrc.indexOf('\\${LIGHT_CRYSTAL_CSS}');
+  const themeControlsSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-css-controls.mjs'), 'utf8');
+  const lightSidebarTransparentIdx = themeControlsSrc.indexOf('浅色晶面侧栏内部纯结构容器透光');
+  const lightCrystalCssIdx = themeControlsSrc.indexOf('\\${LIGHT_CRYSTAL_CSS}');
   assert.ok(lightSidebarTransparentIdx > 0 && lightCrystalCssIdx > 0, '应包含浅色晶面侧栏透光规则与 LIGHT_CRYSTAL_CSS 注入点');
   assert.ok(
     lightSidebarTransparentIdx < lightCrystalCssIdx,
@@ -5551,7 +5560,7 @@ test('收工贴纸气泡（#gemineko-meme-finish-toast）首页/提问舞台防�
 });
 
 test('对话干活页承接并丰富深浅色双翼疏朗星空（严格避让专注/壁纸/Browser Hole 与零动效）', () => {
-  const runtimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8');
+  const runtimeSrc = buildHostThemeRuntimeSnippet();
   assert.match(
     runtimeSrc,
     /\[data-gk-scheme="dark"\]:not\(\[data-gk-intensity="minimal"\]\):not\(\[data-gk-focus="1"\]\):not\(\[data-gk-wallpaper="on"\]\)\s+\[data-testid="conversation-view"\]:not\(\[data-has-browser-hole="true"\]\)::before/,
@@ -8389,6 +8398,36 @@ test('发布纪律与对外化门禁：四方版本号强一致、无硬编码�
   assert.match(ciYaml, /npm run build/);
   assert.match(ciYaml, /npm test/);
   assert.match(ciYaml, /dist\/gemineko-hive\.js/);
+});
+
+test('host-theme-runtime 模块化拆分结构门禁：顶层门面 <= 250 行且 11 个子模块完整均衡', () => {
+  const facadePath = path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs');
+  const facadeLines = fs.readFileSync(facadePath, 'utf8').split(/\r?\n/).length;
+  assert.ok(facadeLines <= 250, `src/cdp/host-theme-runtime.mjs 行数应 <= 250，当前为 ${facadeLines}`);
+
+  const expectedModules = [
+    'theme-svg-assets.mjs',
+    'theme-config-state.mjs',
+    'theme-css-base.mjs',
+    'theme-css-stages.mjs',
+    'theme-css-controls.mjs',
+    'theme-widget-slots.mjs',
+    'theme-dom-sync.mjs',
+    'theme-visual-stages.mjs',
+    'theme-effects-bubbles.mjs',
+    'theme-bridge-interactions.mjs',
+    'theme-lifecycle-entry.mjs',
+  ];
+  const themeDir = path.join(REPO_ROOT, 'src/cdp/theme');
+  const actualModules = fs.readdirSync(themeDir).filter((f) => f.endsWith('.mjs')).sort();
+  assert.deepEqual(actualModules, [...expectedModules].sort(), 'src/cdp/theme/ 应精确包含 11 个约定子模块');
+
+  for (const modName of expectedModules) {
+    const modPath = path.join(themeDir, modName);
+    assert.ok(fs.existsSync(modPath), `缺少子模块 ${modName}`);
+    const lineCount = fs.readFileSync(modPath, 'utf8').split(/\r?\n/).length;
+    assert.ok(lineCount > 0 && lineCount <= 1850, `src/cdp/theme/${modName} 行数应在 1~1850 内，当前为 ${lineCount}`);
+  }
 });
 
 
