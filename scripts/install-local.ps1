@@ -110,6 +110,7 @@ $backendFiles = @(
     (Join-Path $TargetDir "src\sidecar\asset-pack-manager.mjs"),
     (Join-Path $TargetDir "src\sidecar\dev-hot-reload.mjs"),
     (Join-Path $TargetDir "src\sidecar\github-pulse.mjs"),
+    (Join-Path $TargetDir "src\sidecar\self-updater.mjs"),
     (Join-Path $TargetDir "src\activity-tracker.mjs"),
     (Join-Path $TargetDir "src\native-patcher.mjs"),
     (Join-Path $TargetDir "src\host-asar-patcher.mjs"),

@@ -58,6 +58,8 @@ export function createThemeWorkshopController(deps) {
     voiceStatus: null,
     backendStale: false,
     sidecarRestarting: false,
+    selfUpdate: null,
+    selfUpdatePending: false,
   };
 
   let confirmResetTimer = null;
@@ -333,6 +335,10 @@ export function createThemeWorkshopController(deps) {
       }
       if (ghRes?.ok) {
         state.github = ghRes;
+        if (ghRes.selfUpdate && typeof ghRes.selfUpdate === 'object') {
+          state.selfUpdate = ghRes.selfUpdate;
+          state.selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(ghRes.selfUpdate.state);
+        }
       }
       if (hostAsarRes?.ok) {
         state.hostAsar = hostAsarRes;
@@ -837,6 +843,53 @@ export function createThemeWorkshopController(deps) {
         <input type="checkbox" class="gn-switch" ${attrsHtml} ${checked ? 'checked' : ''} />
       </label>
     `;
+  }
+
+  async function triggerSelfUpdate(trigger = 'workshop-panel') {
+    if (state.selfUpdatePending) return;
+    state.selfUpdatePending = true;
+    state.selfUpdate = {
+      ...(state.selfUpdate || {}),
+      state: 'checking',
+      progress: 5,
+      message: '正在连接 GitHub 获取最新版更新包...',
+    };
+    showWorkshopToast('⚡ 正在检查并下载最新版 Gemineko Hive...');
+    render();
+    try {
+      const res = await deps.hostApi('/api/system/self-update', {
+        method: 'POST',
+        body: JSON.stringify({ trigger }),
+      });
+      if (res?.status) state.selfUpdate = res.status;
+      if (res?.ok) {
+        if (res.alreadyLatest) {
+          showWorkshopToast(`✅ 当前已是最新版本 v${res.currentVersion || state.github?.currentVersion || '1.0.0'}`);
+        } else {
+          if (state.github) {
+            state.github = {
+              ...state.github,
+              hasUpdate: false,
+              currentVersion: res.toVersion,
+              latestVersion: res.toVersion,
+            };
+          }
+          const extra = res.asarUpdateHint ? ` ${res.asarUpdateHint}` : '';
+          showWorkshopToast(
+            res.restarting
+              ? `🎉 已更新至 v${res.toVersion}，正在自动热重启后台并刷新主窗口（约 2 秒）...${extra}`
+              : `🎉 已更新至 v${res.toVersion}！请重新开关插件或重启 Antigravity 生效。${extra}`,
+          );
+        }
+      } else {
+        showWorkshopToast(res?.error || '自动更新失败，请检查网络连接后重试', true);
+      }
+    } catch (err) {
+      showWorkshopToast(`自动更新失败：${err?.message || err}`, true);
+    } finally {
+      state.selfUpdatePending = false;
+      render();
+    }
   }
 
   async function triggerSidecarRestart(reason = 'workshop-upgrade') {
@@ -1542,6 +1595,7 @@ export function createThemeWorkshopController(deps) {
           <span class="gn-store-hero-sub">${verTxt} · 人人都能 30 秒捏皮肤、发口令给好友一键穿上</span>
         </div>
         <div class="gn-store-hero-btns">
+          ${gh.hasUpdate && state.selfUpdate?.canSelfUpdate !== false ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${state.selfUpdatePending ? 'disabled' : ''}>${state.selfUpdatePending ? '⏳ 更新中...' : `⚡ 一键更新 v${escWorkshopHtml(gh.latestVersion)}`}</button>` : ''}
           <button type="button" class="gn-pill gn-mcp-cta" data-ws-act="launch-mcp-studio" title="自动打开 Antigravity 新会话并预填 AI 捏皮肤指令前缀">🤖 AI 帮我捏皮肤</button>
           <button type="button" class="gn-pill" data-ws-act="focus-import" title="粘贴好友口令或拖入皮肤文件 1 秒穿上">🎁 装好友皮肤</button>
           <button type="button" class="gn-pill is-primary" data-ws-act="focus-share" title="零代码生成皮肤口令发给好友或投稿">✨ 分享我的皮肤</button>
@@ -1854,6 +1908,45 @@ export function createThemeWorkshopController(deps) {
         ${renderEggDexCardHtml(c)}
 
         ${renderVoiceSettingsCardHtml(c)}
+
+        ${renderAutoUpdateCardHtml(c)}
+      </div>
+    `;
+  }
+
+  function renderAutoUpdateCardHtml(c) {
+    const updCfg = c.updater || { autoCheck: true, autoInstall: false };
+    const gh = state.github || {};
+    const st = state.selfUpdate || {};
+    const curVer = escWorkshopHtml(gh.currentVersion || state.brand?.version || '1.0.0');
+    const latestVer = escWorkshopHtml(gh.latestVersion || curVer);
+    const hasUpdate = Boolean(gh.hasUpdate);
+    const canSelfUpdate = st.canSelfUpdate !== false;
+    const busy = state.selfUpdatePending || ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(st.progress) || 0)));
+    let statusLine = `当前版本 v${curVer}（已是最新正式版）`;
+    if (busy && st.message) statusLine = escWorkshopHtml(st.message);
+    else if (st.state === 'error' && st.lastError) statusLine = `⚠️ ${escWorkshopHtml(st.lastError)}`;
+    else if (hasUpdate) statusLine = `🚀 发现新版本 v${latestVer}（当前 v${curVer}），支持一键原地升级并完整保留你的壁纸、配置与已装皮肤`;
+    else if (!canSelfUpdate) statusLine = `当前版本 v${curVer} · 检测到 Git 开发源码仓库，自动覆盖已保护性关闭`;
+
+    return `
+      <div class="gn-ws-card">
+        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span>🚀 9. 自动更新与版本推送</span>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="gn-pill" data-ws-act="check-update" ${busy ? 'disabled' : ''}>🔍 立即检查</button>
+            ${hasUpdate && canSelfUpdate ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${busy ? 'disabled' : ''}>${busy ? '⏳ 更新中...' : `⚡ 一键更新到 v${latestVer}`}</button>` : ''}
+            <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(gh.releaseUrl || gh.releasesUrl || 'https://github.com/AEmbers/gemineko-hive/releases')}">📋 发行日志 ↗</button>
+          </div>
+        </div>
+        <div class="gn-ws-sub">${statusLine}</div>
+        ${busy ? `<div class="gn-egg-progress-track" style="margin:6px 0;"><div class="gn-egg-progress-fill" style="width:${Math.max(8, pct)}%"></div></div>` : ''}
+        <div class="gn-ws-switches" style="margin-top:6px;">
+          ${renderSwitchRow('启动与定时检查新版本（每 6 小时）', 'data-ws-updater-bool="autoCheck"', updCfg.autoCheck !== false)}
+          ${renderSwitchRow('发现新版时自动后台静默更新并热生效', 'data-ws-updater-bool="autoInstall"', updCfg.autoInstall === true)}
+        </div>
+        ${st.asarUpdateHint ? `<div class="gn-ws-sub" style="margin-top:4px;color:var(--gn-hive-gold);">${escWorkshopHtml(st.asarUpdateHint)}</div>` : ''}
       </div>
     `;
   }
@@ -2249,6 +2342,17 @@ export function createThemeWorkshopController(deps) {
           showWorkshopToast('正在连接 GitHub 刷新主题目录与最新版本号...');
           void loadConfig(true);
         }
+        else if (act === 'check-update') {
+          showWorkshopToast('🔍 正在连接 GitHub 检查最新版本...');
+          void loadConfig(true).then(() => {
+            if (state.github?.hasUpdate) {
+              showWorkshopToast(`🚀 发现新版本 v${state.github.latestVersion}（当前 v${state.github.currentVersion}），可点击「⚡ 一键更新」原地升级！`);
+            } else {
+              showWorkshopToast(`✅ 当前已是最新版本 v${state.github?.currentVersion || state.brand?.version || '1.0.0'}`);
+            }
+          });
+        }
+        else if (act === 'self-update') void triggerSelfUpdate('workshop-panel');
         else if (act === 'restart-sidecar') void triggerSidecarRestart('manual-banner');
         else if (act === 'toggle-enabled') void savePatch({ enabled: !c.enabled });
         else if (act === 'toggle-focus') void savePatch({ focusMode: !c.focusMode });
@@ -2686,6 +2790,12 @@ export function createThemeWorkshopController(deps) {
         void savePatch(patch);
         return;
       }
+      const updaterBoolKey = target.getAttribute('data-ws-updater-bool');
+      if (updaterBoolKey) {
+        const val = Boolean(target.checked);
+        void savePatch({ updater: { ...(c.updater || { autoCheck: true, autoInstall: false }), [updaterBoolKey]: val } });
+        return;
+      }
       if (target.getAttribute('data-ws-voice-vol') === '1') {
         void savePatch({ voice: { ...(c.voice || {}), volume: Number((Number(target.value) / 100).toFixed(2)) } });
         return;
@@ -2924,6 +3034,13 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
+  function syncSelfUpdateStatus(st) {
+    if (!st || typeof st !== 'object') return;
+    state.selfUpdate = { ...(state.selfUpdate || {}), ...st };
+    state.selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
+    if (state.open) render();
+  }
+
   return {
     isOpen: () => state.open,
     getTab: () => state.tab,
@@ -2937,5 +3054,6 @@ export function createThemeWorkshopController(deps) {
     triggerAlchemy,
     syncExternalTypography,
     syncExternalConfig,
+    syncSelfUpdateStatus,
   };
 }

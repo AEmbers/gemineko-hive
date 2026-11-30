@@ -189,6 +189,8 @@ export function bootGeminekoHive() {
   let nativePatchPending = false;
   let lastGithubPulse = null;
   let updateBannerDismissed = false;
+  let lastSelfUpdateStatus = null;
+  let selfUpdatePending = false;
   let lastSidecarThemeConfig = null;
   let lastSidecarThemeTs = 0;
   let lastReportedHostScheme = '';
@@ -540,6 +542,16 @@ export function bootGeminekoHive() {
             syncSidecarHostTheme(cfg, hostScheme);
             workshop?.syncExternalConfig?.(cfg);
           }
+        } catch {}
+      });
+      sidecarVoiceSse.addEventListener('self-update-progress', (ev) => {
+        try {
+          const st = JSON.parse(String(ev.data || 'null'));
+          if (!st || typeof st !== 'object') return;
+          lastSelfUpdateStatus = st;
+          selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
+          renderToolbar();
+          workshop?.syncSelfUpdateStatus?.(st);
         } catch {}
       });
       sidecarVoiceSse.onerror = () => {
@@ -2610,7 +2622,13 @@ export function bootGeminekoHive() {
       }
       if (ghResp.ok) {
         const g = await ghResp.json();
-        if (g?.ok) lastGithubPulse = g;
+        if (g?.ok) {
+          lastGithubPulse = g;
+          if (g.selfUpdate && typeof g.selfUpdate === 'object') {
+            lastSelfUpdateStatus = g.selfUpdate;
+            selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(g.selfUpdate.state);
+          }
+        }
       }
       if (themeResp.ok) {
         const th = await themeResp.json();
@@ -2767,13 +2785,26 @@ export function bootGeminekoHive() {
     const starCountText = Number.isFinite(Number(lastGithubPulse?.stars))
       ? `⭐ ${lastGithubPulse.stars}`
       : '⭐ Star';
-    const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && lastGithubPulse?.hasUpdate && !updateBannerDismissed)
+    const canAutoUpdate = lastSelfUpdateStatus?.canSelfUpdate !== false;
+    const isUpdatingNow = selfUpdatePending || ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(lastSelfUpdateStatus?.state);
+    const updateBtnLabel = isUpdatingNow
+      ? (lastSelfUpdateStatus?.state === 'restarting'
+          ? '♻️ 正在重启生效...'
+          : (lastSelfUpdateStatus?.state === 'applying'
+              ? '📦 正在安装...'
+              : (lastSelfUpdateStatus?.state === 'verifying' ? '🔍 正在校验...' : '⏳ 正在下载...')))
+      : '⚡ 一键更新';
+    const updateBannerMsg = isUpdatingNow && lastSelfUpdateStatus?.message
+      ? lastSelfUpdateStatus.message
+      : `🚀 发现新版本 <strong>v${lastGithubPulse?.latestVersion || ''}</strong>（当前 v${lastGithubPulse?.currentVersion || ''}）`;
+    const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && (lastGithubPulse?.hasUpdate || isUpdatingNow) && !updateBannerDismissed)
       ? `<div class="gn-update-banner">
-          <span>🚀 发现新版本 <strong>v${lastGithubPulse.latestVersion}</strong>（当前 v${lastGithubPulse.currentVersion}）</span>
+          <span>${updateBannerMsg}</span>
           <div class="gn-update-actions">
-            <button type="button" class="gn-pill is-primary" data-gn-act="open-releases">查看更新</button>
-            <button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse.updateCommand || ''}">复制更新命令</button>
-            <button type="button" class="gn-pill" data-gn-act="dismiss-update">×</button>
+            ${canAutoUpdate ? `<button type="button" class="gn-pill is-primary" data-gn-act="self-update" ${isUpdatingNow ? 'disabled' : ''}>${updateBtnLabel}</button>` : ''}
+            <button type="button" class="gn-pill ${canAutoUpdate ? '' : 'is-primary'}" data-gn-act="open-releases">查看更新</button>
+            ${!canAutoUpdate ? `<button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse?.updateCommand || ''}">复制更新命令</button>` : ''}
+            ${!isUpdatingNow ? '<button type="button" class="gn-pill" data-gn-act="dismiss-update">×</button>' : ''}
           </div>
         </div>`
       : '';
@@ -2904,6 +2935,49 @@ export function bootGeminekoHive() {
             }
           } catch {}
           renderToolbar();
+          return;
+        } else if (act === 'self-update') {
+          if (selfUpdatePending || btn.disabled) return;
+          selfUpdatePending = true;
+          lastSelfUpdateStatus = {
+            ...(lastSelfUpdateStatus || {}),
+            state: 'checking',
+            progress: 5,
+            message: '正在检查并准备下载新版本...',
+          };
+          renderToolbar();
+          try {
+            const headers = { 'Content-Type': 'application/json' };
+            if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
+            const r = await originalFetch(resolveApiUrl('/api/system/self-update'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ trigger: 'toolbar-banner' }),
+            });
+            const resJson = await r.json().catch(() => null);
+            if (resJson?.status) lastSelfUpdateStatus = resJson.status;
+            const rect = btn.getBoundingClientRect();
+            if (resJson?.ok) {
+              const tip = resJson.alreadyLatest
+                ? `✨ 当前已是最新版本 v${resJson.currentVersion}`
+                : (resJson.restarting
+                    ? `🎉 已更新至 v${resJson.toVersion}，后台正在热重启并自动刷新主窗口！`
+                    : `🎉 已更新至 v${resJson.toVersion}！重新开关插件即可生效~`);
+              spawnBubbleAt(rect.left + 30, rect.bottom + 20, tip);
+              if (resJson.updated) {
+                lastGithubPulse = { ...(lastGithubPulse || {}), hasUpdate: false, currentVersion: resJson.toVersion, latestVersion: resJson.toVersion };
+              }
+            } else {
+              spawnBubbleAt(rect.left + 30, rect.bottom + 20, resJson?.error || `自动更新失败（HTTP ${r.status}）`);
+            }
+          } catch {
+            const rect = btn.getBoundingClientRect();
+            spawnBubbleAt(rect.left + 30, rect.bottom + 20, '连接本地 Sidecar 失败，请稍后重试');
+          } finally {
+            selfUpdatePending = false;
+            renderToolbar();
+            workshop?.syncSelfUpdateStatus?.(lastSelfUpdateStatus);
+          }
           return;
         } else if (act === 'open-releases') {
           void openExternalSafe(lastGithubPulse?.releaseUrl || lastGithubPulse?.releasesUrl || 'https://github.com/AEmbers/gemineko-hive/releases');

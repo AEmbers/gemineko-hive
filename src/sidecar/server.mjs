@@ -71,6 +71,7 @@ import {
   compileFreshStartupPreviewData,
 } from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
+import { createSelfUpdaterService } from './self-updater.mjs';
 
 const execFileAsync = promisify(execFile);
 const PY_RESIZE_APNG = String.raw`
@@ -485,6 +486,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'sidecar', 'asset-pack-manager.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'dev-hot-reload.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'self-updater.mjs'),
     path.join(REPO_ROOT, 'src', 'activity-tracker.mjs'),
     path.join(REPO_ROOT, 'src', 'host-asar-patcher.mjs'),
     path.join(REPO_ROOT, 'src', 'startup-asar-patcher.mjs'),
@@ -550,7 +552,7 @@ export async function createHiveSidecarServer(options = {}) {
     if (sseClients.size === 0 && sidecarVoiceSseClients.size === 0) return;
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
     writeSseFrame(sseClients, frame);
-    if (eventName === 'voice-claim' || eventName === 'theme-config') {
+    if (eventName === 'voice-claim' || eventName === 'theme-config' || eventName === 'self-update-progress') {
       writeSseFrame(sidecarVoiceSseClients, frame);
     }
   }
@@ -613,10 +615,73 @@ export async function createHiveSidecarServer(options = {}) {
   });
   const githubPulse = createGithubPulseService({
     cachePath: options.githubCachePath,
-    currentVersion: BRAND_META.version,
+    currentVersion: options.currentVersion || BRAND_META.version,
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork,
   });
+  const selfUpdater = createSelfUpdaterService({
+    repoRoot: options.selfUpdateTargetDir ? path.resolve(options.selfUpdateTargetDir) : REPO_ROOT,
+    currentVersion: options.currentVersion || BRAND_META.version,
+    githubPulse,
+    fetchFn: options.fetchImpl,
+    extractFn: options.selfUpdateExtractFn,
+    allowGitRepo: options.allowSelfUpdateInGitRepo === true,
+    onProgress: (st) => {
+      broadcastSse('self-update-progress', st);
+    },
+    onAfterFilesUpdated: async () => {
+      const out = { nativePatched: false, asarUpdateHint: '' };
+      try {
+        const nativeSt = getNativePatchStatus({
+          swarmDir: swarmPaths.swarmBoardDir,
+          bundlePath: swarmPaths.bundlePath,
+          spritesSourceDir: swarmPaths.spritesSourceDir,
+          logoPngPath: swarmPaths.logoPngPath,
+        });
+        if (nativeSt.swarmExists && nativeSt.bundleBuilt && (nativeSt.patched || nativeSt.logoBackupExists)) {
+          applyNativePatch({
+            swarmDir: swarmPaths.swarmBoardDir,
+            bundlePath: swarmPaths.bundlePath,
+            spritesSourceDir: swarmPaths.spritesSourceDir,
+            logoPngPath: swarmPaths.logoPngPath,
+          });
+          out.nativePatched = true;
+        }
+      } catch {
+        /* 忽略原生 Swarm 同步异常 */
+      }
+      try {
+        const hAsar = getHostAsarStatus(options.hostAsarOpts);
+        if (hAsar?.patched && !hAsar?.upToDate) {
+          out.asarUpdateHint = '检测到新版 0ms 宿主引导补丁，可在「精细工坊」一键同步刷新 app.asar。';
+        }
+      } catch {
+        /* ignore */
+      }
+      return out;
+    },
+    scheduleRestart: (reason) => scheduleSidecarRestart(reason),
+  });
+  let autoUpdateTimer = null;
+  const autoUpdateCheckAllowed =
+    options.autoUpdateCheck === true ||
+    (options.disableNetwork !== true && options.port === undefined && !process.env.NODE_TEST_CONTEXT);
+  if (autoUpdateCheckAllowed && themeStore.get()?.updater?.autoCheck !== false) {
+    autoUpdateTimer = setTimeout(async () => {
+      autoUpdateTimer = null;
+      try {
+        const curCfg = themeStore.get();
+        if (curCfg?.updater?.autoCheck === false) return;
+        const gh = await githubPulse.getStatus({ forceRefresh: false });
+        if (gh?.hasUpdate && curCfg?.updater?.autoInstall === true && selfUpdater.getStatus().canSelfUpdate) {
+          await selfUpdater.runUpdate({ trigger: 'auto-startup', targetVersion: gh.latestVersion });
+        }
+      } catch {
+        /* 静默检查异常不影响主流程 */
+      }
+    }, 9000);
+    autoUpdateTimer.unref?.();
+  }
   const assetPackManager = createAssetPackManager({
     voicePackDir: options.voicePackDir,
     skinsDir: options.skinsDir,
@@ -1786,7 +1851,37 @@ export async function createHiveSidecarServer(options = {}) {
     if (req.method === 'GET' && pathname === '/api/github/status') {
       const refresh = urlObj.searchParams.get('refresh') === '1';
       const status = await githubPulse.getStatus({ forceRefresh: refresh });
-      sendJson(res, 200, status);
+      sendJson(res, 200, {
+        ...status,
+        selfUpdate: selfUpdater.getStatus(),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/system/update-status') {
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const gh = await githubPulse.getStatus({ forceRefresh: refresh });
+      sendJson(res, 200, {
+        ok: true,
+        updater: selfUpdater.getStatus(),
+        github: gh,
+        config: themeStore.get()?.updater || { autoCheck: true, autoInstall: false },
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/system/self-update') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const result = await selfUpdater.runUpdate({
+        force: body?.force === true,
+        targetVersion: typeof body?.targetVersion === 'string' ? body.targetVersion : '',
+        trigger: typeof body?.trigger === 'string' ? body.trigger.slice(0, 32) : 'manual',
+      });
+      sendJson(res, result?.ok ? 200 : 400, result);
       return;
     }
 
@@ -2694,6 +2789,10 @@ export async function createHiveSidecarServer(options = {}) {
     cdpInjector,
     inject,
     close: () => {
+      if (autoUpdateTimer) {
+        clearTimeout(autoUpdateTimer);
+        autoUpdateTimer = null;
+      }
       clearInterval(ssePingTimer);
       for (const client of Array.from(sseClients)) {
         try { client.end(); } catch {}
