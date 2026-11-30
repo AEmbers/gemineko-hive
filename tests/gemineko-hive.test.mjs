@@ -8430,6 +8430,43 @@ test('host-theme-runtime 模块化拆分结构门禁：顶层门面 <= 250 行�
   }
 });
 
+test('Windows 可视化安装器构建器：动态密钥流加密可逆、复合 SHA-256 防篡改且生成头文件零品牌明文泄露', async () => {
+  const {
+    buildProtectedBrandPayload,
+    computePayloadIntegrityHash,
+    decryptVaultString,
+    encryptVaultString,
+    generateVaultHeaderSource,
+  } = await import('../scripts/build-win-installer.mjs');
+
+  const payload = buildProtectedBrandPayload(BRAND_META.version);
+  assert.equal(payload.author_name, BRAND_META.author.name);
+  assert.equal(payload.qq_group, BRAND_META.sponsor.qqGroup);
+  assert.match(payload.confirm_checkbox, /免费开源/);
+
+  // 1. 加解密往返一致，且两次随机加密密文必须不同
+  const master = Buffer.alloc(32, 0x5c);
+  const encA = encryptVaultString(payload.free_notice, master);
+  const encB = encryptVaultString(payload.free_notice, master);
+  assert.notDeepEqual(encA.cipher, encB.cipher, '同明文两次加密须产生不同随机盐密文');
+  assert.equal(decryptVaultString(encA.cipher, encA.salts, master), payload.free_notice);
+  assert.equal(decryptVaultString(encB.cipher, encB.salts, master), payload.free_notice);
+
+  // 2. 篡改 QQ 群号或作者名必须导致复合 SHA-256 立即失配
+  const origDigest = computePayloadIntegrityHash(payload);
+  const tamperedQq = computePayloadIntegrityHash({ ...payload, qq_group: '111111111' });
+  const tamperedAuthor = computePayloadIntegrityHash({ ...payload, author_name: 'Reseller' });
+  assert.notDeepEqual(origDigest, tamperedQq);
+  assert.notDeepEqual(origDigest, tamperedAuthor);
+
+  // 3. 生成的 C++ Vault 头文件不得包含作者、QQ 群或仓库明文
+  const headerSrc = generateVaultHeaderSource(payload);
+  assert.match(headerSrc, /loadAndVerifyBrand/);
+  assert.doesNotMatch(headerSrc, /AEmbers/);
+  assert.doesNotMatch(headerSrc, /973540084/);
+  assert.doesNotMatch(headerSrc, /gemineko-hive/);
+});
+
 
 
 

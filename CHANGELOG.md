@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.2] - 2026-12-01
+
+### Added
+- **Windows 原生可视化安装向导（[installer/win/](installer/win/)、[scripts/build-win-installer.mjs](scripts/build-win-installer.mjs)）**：
+  - 采用纯原生 C++17 Win32 + WinHTTP + Windows CNG SHA-256 构建约 `1.3 MB` 零外部运行依赖的 `x64` 安装器，提供 4 步图形化向导（强制勾选「已确认本软件为免费开源」→ 本机环境与运行进程检测 → 自动代理多源下载与原子安装 → 完成与官方直达入口），并内置一键无损卸载与官方外观还原；
+  - 构建期对作者名、GitHub 仓库地址、官方免费 QQ 群号、防倒卖声明与官方下载源执行每次构建随机密钥流加密与复合 SHA-256 掩码签名，编译后强制执行二进制零明文自检，运行时被篡改即拒绝执行。
+
+### Refactored
+- **无损拆解 `8811` 行 `host-theme-runtime.mjs` 为 11 个独立子模块（[src/cdp/host-theme-runtime.mjs](src/cdp/host-theme-runtime.mjs)、[src/cdp/theme/](src/cdp/theme/)）**：
+  - 将原先 8811 行的巨型单文件按职责拆分为 `src/cdp/theme/` 下的 11 个模块（SVG 资产、配置状态、3 份分层 CSS、控件槽位、两阶段 DOM 同步、视觉舞台、光学动效气泡、Sidecar 桥接与生命周期入口），顶层装配门面瘦身至 `101` 行（`-98.8%`）；
+  - 经严格 SHA-256 校验，重构前后 `buildHostThemeRuntimeSnippet()` 输出的 `556,594` 字节完全逐字节一致，并新增门面与子模块行数结构门禁测试。
+
+### Changed
+- **规则与文档同步（[AGENTS.md](AGENTS.md)、[README.md](README.md)）**：在仓库级 `AGENTS.md` 新增「对外文案去浮夸与实测口径纪律」，并在 `README.md` 补充 Windows 一键安装器使用说明。
+
 ## [1.0.1] - 2026-12-01
 
 ### Fixed
