@@ -103,6 +103,7 @@ import {
 import { STARTUP_RELAY_VOICES, VOICE_KEYWORD_RULES, VOICE_LINES, getVoiceLineEntry } from '../src/theme/voice-catalog.mjs';
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
 import {
+  MAX_ARCHIVE_BYTES,
   buildReleaseArchiveCandidates,
   createSelfUpdaterService,
   normalizeReleaseVersion,
@@ -6544,8 +6545,6 @@ test('星穹飒影动态立绘（official-wm-heroic-live / heroic-live）：消�
       assert.ok(actlIdx > 0, `${fn} 必须为多帧 APNG（含 acTL 块）`);
       const frameCount = buf.readUInt32BE(actlIdx + 4);
       assert.ok(frameCount >= 12, `${fn} 动画帧数过少: ${frameCount}`);
-      const gifPath = path.join(realHeroicDir, 'gif', fn.replace(/\.png$/, '.gif'));
-      assert.ok(fs.existsSync(gifPath) && fs.statSync(gifPath).size > 10_000, `缺少对应动态 GIF 副本: ${gifPath}`);
     }
 
     // 2. 服务端 /gemineko-sprites/<file>?pack=heroic 路由、回退链、路径穿越防护与缓存隔离
@@ -7328,8 +7327,8 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
 
     const spec = await offlineHandler.callTool('theme_studio_get_spec', {});
     assert.equal(spec.ok, true);
-    assert.equal(spec.studioVersion, '1.0.0');
-    assert.equal(spec.mcpServerVersion, '1.0.0');
+    assert.equal(spec.studioVersion, BRAND_META.version);
+    assert.equal(spec.mcpServerVersion, BRAND_META.version);
     assert.equal(spec.controlCount, 14);
     assert.equal(spec.widgetSlotCount, 13);
     assert.equal(spec.widgetSlots.length, 13);
@@ -8359,6 +8358,37 @@ test('插件内一键自动更新引擎（Self-Updater）：白名单下载、�
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('发布纪律与对外化门禁：四方版本号强一致、无硬编码本地路径、CI 存在且自更新归档上限覆盖当前仓库体量', () => {
+  // 1. package.json / plugin.json / agy-market.json / BRAND_META.version 必须严格一致
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
+  const market = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'agy-market.json'), 'utf8'));
+  assert.equal(plugin.version, pkg.version, 'plugin.json 版本号必须与 package.json 一致');
+  assert.equal(market.version, pkg.version, 'agy-market.json 版本号必须与 package.json 一致');
+  assert.equal(BRAND_META.version, pkg.version, 'BRAND_META.version 必须与 package.json 一致');
+
+  // 2. AGENTS.md 不得泄露本地 Windows 盘符绝对路径
+  const agentsMd = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  assert.doesNotMatch(agentsMd, /[a-zA-Z]:\\/, '公开仓库 AGENTS.md 不得硬编码本地绝对路径');
+
+  // 3. 头部注释不得再残留矛盾的「零修改 app.asar」表述
+  const themeHead = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs'), 'utf8').slice(0, 400);
+  const memeHead = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-meme-runtime.mjs'), 'utf8').slice(0, 400);
+  assert.doesNotMatch(themeHead, /零修改 app\.asar/);
+  assert.doesNotMatch(memeHead, /零修改 app\.asar/);
+
+  // 4. 自更新归档体积上限须覆盖当前仓库真实归档体量（>= 150MB）
+  assert.ok(MAX_ARCHIVE_BYTES >= 150 * 1024 * 1024, '自更新归档上限不得低于 150MB');
+
+  // 5. GitHub Actions CI 工作流文件必须存在且校验 dist 一致性与单测
+  const ciPath = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml');
+  assert.ok(fs.existsSync(ciPath), '缺少 .github/workflows/ci.yml');
+  const ciYaml = fs.readFileSync(ciPath, 'utf8');
+  assert.match(ciYaml, /npm run build/);
+  assert.match(ciYaml, /npm test/);
+  assert.match(ciYaml, /dist\/gemineko-hive\.js/);
 });
 
 

@@ -766,9 +766,18 @@ export async function createHiveSidecarServer(options = {}) {
       job = (async () => {
         try {
           fs.mkdirSync(tierDir, { recursive: true });
-          await execFileAsync('python', ['-c', PY_RESIZE_APNG, absFile, cacheFile, q], {
-            timeout: 30_000,
-          });
+          const pyBins = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+          for (const pyBin of pyBins) {
+            try {
+              await execFileAsync(pyBin, ['-c', PY_RESIZE_APNG, absFile, cacheFile, q], {
+                timeout: 30_000,
+                windowsHide: true,
+              });
+              if (fs.existsSync(cacheFile)) break;
+            } catch {
+              /* 尝试下一个 Python 可执行名 */
+            }
+          }
           if (fs.existsSync(cacheFile)) {
             const entry = { buf: fs.readFileSync(cacheFile), quality: q, cache: 'miss' };
             if (memKey) setMemCachedSprite(memKey, entry);

@@ -1,5 +1,5 @@
 /**
- * @file 基米窝宿主猫娘表情包全链路集成引擎（CDP/Native ASAR 宿主侧注入，零修改 app.asar，不占主包体）
+ * @file 基米窝宿主猫娘表情包全链路集成引擎（支持 CDP 与可选极薄 app.asar 宿主侧注入，不占主包体）
  * 1. 复用本机 ~/.gemini/meme-packs/gemini-neko 贴纸库，原地将 [表情: ...] 渲染为高清透明贴纸；
  * 2. 兼容 Antigravity 2.36.0+ 流式逐词 fade-in <span> 拆分，采用 React 安全原地改写 TextNode.nodeValue；
  * 3. 长任务收工汇报时可选弹出 1 张庆祝/收工猫娘贴纸气泡（工作进行中绝不弹窗）；

@@ -74,8 +74,12 @@ function writeFileAtomicWithRetry(targetPath, content) {
   }
 }
 
+function readUtf8Lf(absPath) {
+  return fs.readFileSync(absPath, 'utf8').replace(/\r\n/g, '\n');
+}
+
 export function buildGeminekoBundle() {
-  let pkgVersion = '0.9.5';
+  let pkgVersion = '1.0.1';
   try {
     const pkgRaw = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     if (pkgRaw?.version) pkgVersion = String(pkgRaw.version).trim();
@@ -85,21 +89,21 @@ export function buildGeminekoBundle() {
     logo: fileToDataUri(path.join(REPO_ROOT, 'assets', 'logo.png')),
   };
 
-  const themeCss = fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'gemineko-theme.css'), 'utf8');
+  const themeCss = readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'gemineko-theme.css'));
   const nicknamesSrc = stripModuleSyntax(
-    fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'nicknames.js'), 'utf8'),
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'nicknames.js')),
   );
   const pixelSrc = stripModuleSyntax(
-    fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'pixel-sprites.js'), 'utf8'),
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'pixel-sprites.js')),
   );
   const demoSrc = stripModuleSyntax(
-    fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'demo-data.js'), 'utf8'),
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'demo-data.js')),
   );
   const workshopSrc = stripModuleSyntax(
-    fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'theme-workshop.js'), 'utf8'),
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'theme-workshop.js')),
   );
   const runtimeSrc = stripModuleSyntax(
-    fs.readFileSync(path.join(REPO_ROOT, 'src', 'theme', 'gemineko-runtime.js'), 'utf8'),
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'gemineko-runtime.js')),
   );
 
   const bundle = [
