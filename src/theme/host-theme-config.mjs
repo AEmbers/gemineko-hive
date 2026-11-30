@@ -788,6 +788,10 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     },
   },
   spriteQuality: '1024',
+  updater: {
+    autoCheck: true,
+    autoInstall: false,
+  },
   updatedAt: 0,
 };
 
@@ -1046,6 +1050,8 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const bVoice = b.voice || DEFAULT_HOST_THEME_CONFIG.voice;
   const srcAch = src.achievements && typeof src.achievements === 'object' ? src.achievements : {};
   const bAch = b.achievements || DEFAULT_HOST_THEME_CONFIG.achievements;
+  const srcUpdater = src.updater && typeof src.updater === 'object' ? src.updater : {};
+  const bUpdater = b.updater || DEFAULT_HOST_THEME_CONFIG.updater;
   const rawUnlocked = Array.isArray(srcEggs.unlocked)
     ? srcEggs.unlocked
     : (Array.isArray(bEggs.unlocked) ? bEggs.unlocked : []);
@@ -1395,6 +1401,10 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     spriteQuality: ALLOWED_SPRITE_QUALITIES.has(String(src.spriteQuality || ''))
       ? String(src.spriteQuality)
       : (ALLOWED_SPRITE_QUALITIES.has(String(b.spriteQuality || '')) ? String(b.spriteQuality) : '1024'),
+    updater: {
+      autoCheck: asBool(srcUpdater.autoCheck, asBool(bUpdater.autoCheck, true)),
+      autoInstall: asBool(srcUpdater.autoInstall, asBool(bUpdater.autoInstall, false)),
+    },
     updatedAt: Number.isFinite(Number(src.updatedAt)) ? Number(src.updatedAt) : Date.now(),
   };
 }

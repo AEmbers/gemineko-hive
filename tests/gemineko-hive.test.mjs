@@ -102,6 +102,13 @@ import {
 } from '../src/theme/quota-context-monitor.mjs';
 import { STARTUP_RELAY_VOICES, VOICE_KEYWORD_RULES, VOICE_LINES, getVoiceLineEntry } from '../src/theme/voice-catalog.mjs';
 import { compareSemver, createGithubPulseService } from '../src/sidecar/github-pulse.mjs';
+import {
+  buildReleaseArchiveCandidates,
+  createSelfUpdaterService,
+  normalizeReleaseVersion,
+  syncPluginFilesWithRollback,
+  verifyExtractedPluginTree,
+} from '../src/sidecar/self-updater.mjs';
 import { createThemeStudioHandler } from '../src/mcp/theme-studio-server.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
@@ -8193,6 +8200,165 @@ test('v1.0 终审收官回归：postMessage origin 白名单与精准 targetOrig
   assert.match(buildBundleSrc, /\$\{targetPath\}\.tmp\.\$\{process\.pid\}/);
   assert.match(buildBundleSrc, /'EBUSY',\s*'EPERM',\s*'UNKNOWN'/);
   assert.match(buildBundleSrc, /fs\.renameSync\(tmpPath,\s*targetPath\)/);
+});
+
+test('插件内一键自动更新引擎（Self-Updater）：白名单下载、解包安全校验、原子同步与保留用户数据、.git 保护及 Sidecar 路由闭环', async () => {
+  // 1. 版本号清洗与受信任多源候选地址校验
+  assert.equal(normalizeReleaseVersion('v1.0.1'), '1.0.1');
+  assert.equal(normalizeReleaseVersion('../etc/passwd'), '');
+  const urls = buildReleaseArchiveCandidates('AEmbers/gemineko-hive', 'v1.0.1');
+  assert.equal(urls.length, 4);
+  assert.equal(urls[0], 'https://codeload.github.com/AEmbers/gemineko-hive/tar.gz/refs/tags/v1.0.1');
+  assert.ok(urls.every((u) => u.startsWith('https://')));
+  assert.deepEqual(buildReleaseArchiveCandidates('evil/../../repo', '1.0.1'), []);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-self-update-test-'));
+  try {
+    // 2. 构造完整虚拟更新包目录，校验 verifyExtractedPluginTree
+    const fakeExtract = path.join(tmpRoot, 'extracted');
+    const pkgTop = path.join(fakeExtract, 'gemineko-hive-1.0.1');
+    const writeFake = (rel, content) => {
+      const full = path.join(pkgTop, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, 'utf8');
+    };
+    writeFake('package.json', JSON.stringify({ name: 'gemineko-hive', version: '1.0.1' }));
+    writeFake('plugin.json', JSON.stringify({ name: 'gemineko-hive', version: '1.0.1' }));
+    writeFake('dist/gemineko-hive.js', '// bundle\n' + 'x'.repeat(60 * 1024));
+    writeFake('sidecars/hive_board/main.mjs', 'export default {};');
+    writeFake('src/sidecar/server.mjs', 'export default {};');
+    writeFake('widgets/registry.json', '{"widgets":[]}');
+
+    const vOk = verifyExtractedPluginTree(fakeExtract);
+    assert.equal(vOk.ok, true);
+    assert.equal(vOk.version, '1.0.1');
+    assert.equal(vOk.rootDir, pkgTop);
+
+    // 缺少核心文件必须拦截
+    const badExtract = path.join(tmpRoot, 'bad-extracted');
+    fs.mkdirSync(badExtract, { recursive: true });
+    fs.writeFileSync(path.join(badExtract, 'package.json'), JSON.stringify({ name: 'gemineko-hive', version: '1.0.1' }));
+    const vBad = verifyExtractedPluginTree(badExtract);
+    assert.equal(vBad.ok, false);
+    assert.match(vBad.error || '', /缺少核心文件/);
+
+    // 3. 原子同步必须保留 local.config.json，同时清理受控目录陈旧文件
+    const targetPluginDir = path.join(tmpRoot, 'plugin-dir');
+    fs.mkdirSync(path.join(targetPluginDir, 'src', 'sidecar'), { recursive: true });
+    fs.writeFileSync(path.join(targetPluginDir, 'package.json'), JSON.stringify({ name: 'gemineko-hive', version: '1.0.0' }));
+    fs.writeFileSync(path.join(targetPluginDir, 'local.config.json'), '{"secret":"keep-me"}');
+    fs.writeFileSync(path.join(targetPluginDir, 'src', 'obsolete-old.mjs'), '// old');
+    const syncRes = syncPluginFilesWithRollback(pkgTop, targetPluginDir, path.join(tmpRoot, 'bak1'));
+    assert.ok(syncRes.updatedFiles >= 6);
+    assert.equal(syncRes.removedFiles, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(targetPluginDir, 'package.json'), 'utf8')).version, '1.0.1');
+    assert.equal(fs.readFileSync(path.join(targetPluginDir, 'local.config.json'), 'utf8'), '{"secret":"keep-me"}');
+    assert.equal(fs.existsSync(path.join(targetPluginDir, 'src', 'obsolete-old.mjs')), false);
+
+    // 4. .git 源码仓库保护门禁
+    const gitRepoDir = path.join(tmpRoot, 'git-dev-repo');
+    fs.mkdirSync(path.join(gitRepoDir, '.git'), { recursive: true });
+    const blockedUpdater = createSelfUpdaterService({
+      repoRoot: gitRepoDir,
+      currentVersion: '1.0.0',
+      githubPulse: { getStatus: async () => ({ ok: true, latestVersion: '1.0.1', hasUpdate: true }) },
+    });
+    assert.equal(blockedUpdater.getStatus().canSelfUpdate, false);
+    const blockedRes = await blockedUpdater.runUpdate();
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.blockedByGitRepo, true);
+
+    // 5. Sidecar 端到端 /api/system/update-status & /api/system/self-update 闭环
+    const e2eTarget = path.join(tmpRoot, 'e2e-plugin');
+    fs.mkdirSync(e2eTarget, { recursive: true });
+    fs.writeFileSync(path.join(e2eTarget, 'package.json'), JSON.stringify({ name: 'gemineko-hive', version: '1.0.0' }));
+    fs.writeFileSync(path.join(e2eTarget, 'local.config.json'), '{"user":true}');
+    const restartReasons = [];
+    const srv = await createHiveSidecarServer({
+      port: 0,
+      currentVersion: '1.0.0',
+      selfUpdateTargetDir: e2eTarget,
+      themeConfigPath: path.join(tmpRoot, 'theme-config.json'),
+      githubCachePath: path.join(tmpRoot, 'gh-cache.json'),
+      runtimeEndpointPath: path.join(tmpRoot, 'runtime-endpoint.json'),
+      autoHealNativePatch: false,
+      onRestartRequested: (reason) => restartReasons.push(reason),
+      fetchImpl: async (url) => {
+        const s = String(url);
+        if (s.includes('/releases/latest')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ tag_name: 'v1.0.1', body: '新增一键自动更新', html_url: 'https://github.com/AEmbers/gemineko-hive/releases/tag/v1.0.1' }),
+          };
+        }
+        if (s.includes('/repos/AEmbers/gemineko-hive')) {
+          return { ok: true, status: 200, json: async () => ({ stargazers_count: 88, forks_count: 12 }) };
+        }
+        if (s.includes('v1.0.1')) {
+          const fakeBuf = Buffer.alloc(2048, 0x41);
+          return { ok: true, status: 200, arrayBuffer: async () => fakeBuf.buffer.slice(fakeBuf.byteOffset, fakeBuf.byteOffset + fakeBuf.byteLength) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      },
+      selfUpdateExtractFn: async (_archivePath, outDir) => {
+        fs.cpSync(pkgTop, path.join(outDir, 'gemineko-hive-1.0.1'), { recursive: true });
+      },
+    });
+    try {
+      // 未鉴权必须拒绝
+      const unauth = await srv.inject({ method: 'POST', url: '/api/system/self-update', body: '{}' });
+      assert.equal(unauth.statusCode, 403);
+
+      // 查询状态包含 updater 配置与最新版信息
+      const stRes = await srv.inject({ method: 'GET', url: '/api/system/update-status?refresh=1' });
+      assert.equal(stRes.statusCode, 200);
+      const stJson = stRes.json();
+      assert.equal(stJson.ok, true);
+      assert.equal(stJson.github.hasUpdate, true);
+      assert.equal(stJson.github.latestVersion, '1.0.1');
+      assert.equal(stJson.config.autoCheck, true);
+      assert.equal(stJson.config.autoInstall, false);
+
+      // 切换 autoInstall 开关持久化校验
+      const cfgPatch = await srv.inject({
+        method: 'POST',
+        url: '/api/theme/config',
+        headers: { 'x-sidecar-token': srv.sideToken, 'content-type': 'application/json' },
+        body: JSON.stringify({ updater: { autoCheck: true, autoInstall: true } }),
+      });
+      assert.equal(cfgPatch.statusCode, 200);
+      assert.equal(cfgPatch.json().config.updater.autoInstall, true);
+
+      // 带鉴权触发一键更新
+      const updRes = await srv.inject({
+        method: 'POST',
+        url: '/api/system/self-update',
+        headers: { 'x-sidecar-token': srv.sideToken, 'content-type': 'application/json' },
+        body: JSON.stringify({ trigger: 'test-e2e' }),
+      });
+      assert.equal(updRes.statusCode, 200);
+      const updJson = updRes.json();
+      assert.equal(updJson.ok, true);
+      assert.equal(updJson.updated, true);
+      assert.equal(updJson.toVersion, '1.0.1');
+      assert.equal(updJson.restarting, true);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(e2eTarget, 'package.json'), 'utf8')).version, '1.0.1');
+      assert.equal(fs.readFileSync(path.join(e2eTarget, 'local.config.json'), 'utf8'), '{"user":true}');
+      await new Promise((r) => setTimeout(r, 260));
+      assert.ok(restartReasons.includes('self-update-v1.0.1'));
+    } finally {
+      await srv.close();
+    }
+
+    // 6. 校验编译后的前端运行时包含一键更新入口、SSE 进度监听与自动更新开关
+    const bundleContent = fs.readFileSync(path.join(REPO_ROOT, 'dist/gemineko-hive.js'), 'utf8');
+    assert.match(bundleContent, /\/api\/system\/self-update/);
+    assert.match(bundleContent, /self-update-progress/);
+    assert.match(bundleContent, /data-ws-updater-bool/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 
