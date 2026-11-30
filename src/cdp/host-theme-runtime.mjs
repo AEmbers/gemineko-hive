@@ -1,6 +1,6 @@
 /**
  * @file Antigravity 主窗口「5 角色二次元视觉母题 × 光学玻璃质感 × 哈基米星空猫窝」全量皮肤与联动彩蛋引擎
- * 参考真实宿主 CSS Token 与 data-testid 选择器深度适配全界面，零修改 app.asar。
+ * 参考真实宿主 CSS Token 与 data-testid 选择器深度适配全界面（支持 CDP 注入与可选极薄 app.asar 原生引导）。
  */
 
 import { BRAND_META } from '../meta/brand.mjs';

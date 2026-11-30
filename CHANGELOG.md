@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.1] - 2026-12-01
+
+### Fixed
+- **统一全仓版本号与元数据（[plugin.json](plugin.json)、[package.json](package.json)、[agy-market.json](agy-market.json)）**：修复 `plugin.json` 停留在 `0.9.5` 导致插件管理器版本识别滞后的问题，更新描述口径至 v1.0 控件商店与一键自动更新，并在测试中新增四方版本号强一致断言。
+- **修复自更新归档体积与超时限制（[self-updater.mjs](src/sidecar/self-updater.mjs)）**：将 Release 归档上限由 `64 MB` 提升至 `200 MB`、下载超时由 `35s` 提升至 `120s`，避免包含完整美术素材的官方 Release 归档包在自更新时被误拦截；移除未参与运行的冗余目录 `assets/sprites/heroic/gif/`（-6.4 MB）。
+
+### Changed
+- **开源工程规范化与文档精简（[.github/workflows/ci.yml](.github/workflows/ci.yml)、[README.md](README.md)、[AGENTS.md](AGENTS.md)）**：
+  - 新增 GitHub Actions CI 工作流，每次 push / PR 自动执行 `npm run build`、`npm test` 与 `dist/gemineko-hive.js` 一致性校验；
+  - 清理 `AGENTS.md` 硬编码本地盘符路径与 `host-theme-runtime.mjs` / `host-meme-runtime.mjs` 过时注释；
+  - 精简 [README.md](README.md) 措辞（移除「0ms」等夸大表达），收拢赞助与定制信息至文末折叠区，并补充「异常排查与一键无损还原」指南。
+
 ## [1.0.0] - 2026-12-01
 
 ### Added

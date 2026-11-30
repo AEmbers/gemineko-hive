@@ -38,8 +38,8 @@ export const SELF_UPDATE_SYNC_DIRS = [
   'widgets',
 ];
 
-const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 35_000;
+export const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
+export const DOWNLOAD_TIMEOUT_MS = 120_000;
 
 /**
  * 规范化版本号（去除前导 v，限制合法 semver 字符防止路径/URL 注入）。
@@ -354,7 +354,7 @@ export function createSelfUpdaterService(options) {
           continue;
         }
         if (buf.length > MAX_ARCHIVE_BYTES) {
-          errors.push(`${url} -> 超出 64MB 安全上限`);
+          errors.push(`${url} -> 超出 ${Math.round(MAX_ARCHIVE_BYTES / 1024 / 1024)}MB 安全上限`);
           continue;
         }
         fs.writeFileSync(destPath, buf);
