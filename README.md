@@ -4,11 +4,11 @@
   <img src="assets/logo.png" width="116" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v1.0.1</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.0.2</h1>
 
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/AEmbers/gemineko-hive/releases"><img src="https://img.shields.io/badge/Release-v1.0.1-8B5CF6?style=flat-square" alt="Release v1.0.1" /></a>
+  <a href="https://github.com/AEmbers/gemineko-hive/releases"><img src="https://img.shields.io/badge/Release-v1.0.2-8B5CF6?style=flat-square" alt="Release v1.0.2" /></a>
   <img src="https://img.shields.io/badge/Code-MIT-22c55e?style=flat-square" alt="Code MIT License" />
   <img src="https://img.shields.io/badge/Artwork-CC_BY--NC--SA_4.0-f59e0b?style=flat-square" alt="Artwork CC BY-NC-SA 4.0" />
   <a href="https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&amp;jump_from=webapi&amp;authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ"><img src="https://img.shields.io/badge/QQ_%E4%BA%A4%E6%B5%81%E7%BE%A4-973540084-12b7f5?style=flat-square" alt="QQ 交流群 973540084" /></a>
@@ -122,13 +122,16 @@
 
 ## 📦 安装方式
 
-### 方式一：通过 AGY Market（推荐，零命令行）
+### 方式一：Windows 一键可视化安装器（零命令行，新手推荐）
+前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.0.2-x64.exe`（约 `1.3 MB`，原生单文件免运行库），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
+
+### 方式二：通过 AGY Market（零命令行）
 打开 **AGY Market** 侧边栏 → 点击右上角 **「链接添加」** → 粘贴仓库地址安装：
 ```text
 https://github.com/AEmbers/gemineko-hive
 ```
 
-### 方式二：命令行部署
+### 方式三：命令行部署
 
 **Windows（PowerShell）：**
 ```powershell
