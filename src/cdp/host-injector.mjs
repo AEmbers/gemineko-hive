@@ -266,6 +266,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const tokenJson = JSON.stringify(String(options?.sideToken || ''));
   const themeCfgJson = JSON.stringify(options?.themeConfig || null);
   const transportJson = JSON.stringify(String(options?.transport || 'cdp'));
+  const managedJson = JSON.stringify(Boolean(options?.managedByAgyDock));
   const themeSnippet = buildHostThemeRuntimeSnippet();
   const i18nSnippet = buildHostI18nRuntimeSnippet();
   const memeSnippet = buildHostMemeRuntimeSnippet();
@@ -278,6 +279,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const SIDE_TOKEN = ${tokenJson};
   const INITIAL_THEME_CONFIG = ${themeCfgJson};
   const TRANSPORT = ${transportJson};
+  window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ = ${managedJson};
   const DOCK_ID = 'gemineko-cdp-composer-dock';
   const LEGACY_CAPSULE_ID = 'gemineko-cdp-live-capsule';
   const INLINE_CLASS = 'gk-live-inline-wrap';
@@ -1505,6 +1507,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (st) st.remove();
     window.__GEMINEKO_HOST_TRANSPORT__ = '';
     window.__GEMINEKO_HOST_SERVER__ = '';
+    window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V2__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V3__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V5__ = false;
@@ -1527,6 +1530,7 @@ export class CdpHostInjector {
     this.debugPort = Number(options.debugPort) || DEFAULT_DEBUG_PORT;
     this.sideToken = options.sideToken || '';
     this.getThemeConfig = typeof options.getThemeConfig === 'function' ? options.getThemeConfig : () => null;
+    this.managedByAgyDock = Boolean(options.managedByAgyDock);
     this.enabled = true;
     this.state = 'idle';
     this.hint = '';
@@ -1738,6 +1742,7 @@ export class CdpHostInjector {
         sideToken: this.sideToken,
         themeConfig: this.getThemeConfig(),
         transport: 'cdp',
+        managedByAgyDock: this.managedByAgyDock,
       });
       await this.evaluateOnTarget(script);
     }
@@ -1823,6 +1828,7 @@ export class CdpHostInjector {
           sideToken: this.sideToken,
           themeConfig: this.getThemeConfig(),
           transport: 'cdp',
+          managedByAgyDock: this.managedByAgyDock,
         });
         this.evaluateOnTarget(script).catch(() => {});
         finish();

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { buildGeminekoBundle } from '../scripts/build-bundle.mjs';
+import { buildAgyDockPackage } from '../scripts/package-agy-dock.mjs';
 import {
   AsarArchive,
   HOST_ASAR_MARK_END,
@@ -3494,4 +3495,56 @@ test('主窗口与彩蛋字幕气泡全场景精准定位回归（右停靠 Dock
   eggApi.unmount();
 });
 
+test('AGY Dock 托管模式与纯净打包产物校验（无 app.asar / taskkill 残留）', async () => {
+  const sb = createFakeSwarmSandbox();
+  const outDir = path.join(sb.root, 'agy-dock-out');
+  const pkgRes = buildAgyDockPackage({ outDir });
+  assert.equal(pkgRes.manifest.schemaVersion, 1);
+  assert.equal(pkgRes.manifest.id, 'aembers.gemineko-hive');
+  assert.equal(pkgRes.manifest.type, 'node-cdp');
+  assert.equal(pkgRes.manifest.command, 'node');
+  assert.equal(pkgRes.manifest.hasSettings, true);
+  assert.equal(pkgRes.manifest.settingsEntry, 'settings.html');
+  assert.ok(fs.existsSync(pkgRes.zipPath), '应生成 AGY Dock .zip 压缩包');
 
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    enableCdp: false,
+    managedByAgyDock: true,
+    swarmDir: sb.swarmDir,
+    appDataDirs: [sb.appDataDir],
+    sideToken: 'test-agydock-token',
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    runtimeEndpointPath: path.join(sb.root, 'runtime-endpoint.json'),
+    autoHealNativePatch: false,
+  });
+  try {
+    const asarSt = await srv.inject({ url: '/api/host-asar/status' });
+    assert.equal(asarSt.statusCode, 200);
+    assert.equal(asarSt.json().managedByAgyDock, true);
+    assert.equal(asarSt.json().patched, false);
+
+    const ghSt = await srv.inject({ url: '/api/github/status' });
+    assert.equal(ghSt.statusCode, 200);
+    assert.equal(ghSt.json().managedByAgyDock, true);
+
+    const htmlRes = await srv.inject({ url: '/' });
+    assert.equal(htmlRes.statusCode, 200);
+    assert.match(htmlRes.text, /__GEMINEKO_MANAGED_BY_AGY_DOCK__=true/);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('AGY Dock 调色板开关保持可用、隐藏原生侧边栏跳转，且 Windows 子进程隐藏控制台窗口', () => {
+  const serverSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'sidecar', 'server.mjs'), 'utf8');
+  assert.match(serverSrc, /execFileAsync\(\s*'python'[\s\S]{0,180}windowsHide:\s*true/);
+  const patcherSrc = fs.readFileSync(path.join(REPO_ROOT, 'src', 'native-patcher.mjs'), 'utf8');
+  const matches = patcherSrc.match(/execFileSync\(process\.execPath[\s\S]{0,140}windowsHide:\s*true/g) || [];
+  assert.equal(matches.length, 2);
+
+  const runtimeSrc = buildHostThemeRuntimeSnippet();
+  assert.match(runtimeSrc, /gemineko-host-core-ui-v1/);
+  assert.match(runtimeSrc, /window\.__GEMINEKO_MANAGED_BY_AGY_DOCK__/);
+  assert.match(runtimeSrc, /主题总开关：开/);
+});

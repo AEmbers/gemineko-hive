@@ -139,8 +139,7 @@ function detectNicknameBucket(member = {}) {
  * @param {any} member 成员对象，含 `agent`/`id`/`name`, `model`, `role`, `action`
  * @param {{ enabled?: boolean, usedNames?: Set<string> }} [options]
  * @returns {{ displayName: string, memeName: string, originalTag: string, tooltip: string, bucket: string }}
- */
-function resolveMemeNickname(member = {}, options = {}) {
+ */function resolveMemeNickname(member = {}, options = {}) {
   const rawId = String(member.agent || member.id || member.name || 'worker').replace(/^@/, '');
   const originalTag = `@${rawId}`;
   const bucket = detectNicknameBucket(member);
@@ -211,8 +210,7 @@ const HACHIMI_HUES = [245, 290, 200, 325, 34, 165, 270, 15, 218, 138];
  * @param {string} kind
  * @param {string} memberName
  * @param {string} roleMode
- */
-function resolvePixelPalette(kind, memberName, roleMode) {
+ */function resolvePixelPalette(kind, memberName, roleMode) {
   const k = String(kind || 'neon').toLowerCase();
   if (roleMode === 'all-hachimi' && k !== 'queen') {
     const baseHue =
@@ -366,8 +364,7 @@ function normalizePixelAction(action, state) {
  * 在 32×32 Canvas 上绘制像素风 AI 娘精灵与对应工具动作道具。
  * @param {HTMLCanvasElement} canvas
  * @param {{ kind: string, memberName: string, roleMode: string, state?: string, action?: string, frame?: number }} opts
- */
-function drawPixelSprite(canvas, opts) {
+ */function drawPixelSprite(canvas, opts) {
   const W = 32;
   const H = 32;
   canvas.width = W;
@@ -553,8 +550,7 @@ const pixelImgCache = new Map();
 
 /**
  * 生成（带缓存）像素精灵 PNG Data URI，用于静态头像与 GIF 导出。
- */
-function getPixelSpriteDataUri(opts) {
+ */function getPixelSpriteDataUri(opts) {
   const key = `${opts.kind}|${opts.memberName}|${opts.roleMode}|${opts.action || ''}|${opts.state || ''}|${opts.frame || 0}`;
   if (pixelImgCache.has(key)) return pixelImgCache.get(key);
   const cv = document.createElement('canvas');
@@ -569,8 +565,7 @@ function getPixelSpriteDataUri(opts) {
 /**
  * 空状态「一键体验模拟基米窝（Demo）」实时快照生成器。
  * 展示 5 大模型角色 × 5 大工作动作与编排/执行双阶段，兼容官方 /api/swarm 返回结构。
- */
-function buildDemoSwarmSnapshot(nowMs = Date.now()) {
+ */function buildDemoSwarmSnapshot(nowMs = Date.now()) {
   const iso = (offsetSec) => new Date(nowMs + offsetSec * 1000).toISOString();
   const baseId = 'demo-gemineko-hive-0000-0000-000000000001';
 
@@ -1967,9 +1962,12 @@ function escWorkshopHtml(str) {
     const st = c.startup || {};
     const legacyAsar = state.startupAsar;
     const hostAsar = state.hostAsar;
-    const modeHint = hostAsar?.nativeConnected || hostAsar?.patched
-      ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
-      : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验';
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || hostAsar?.managedByAgyDock);
+    const modeHint = isAgyDock
+      ? '🚀 当前由 AGY Dock 安全托管启动（自动注入 CDP 通道，无需修改 app.asar）'
+      : (hostAsar?.nativeConnected || hostAsar?.patched
+          ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
+          : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验');
 
     const curStyle = ['starlight-sketch', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
     const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
@@ -2008,6 +2006,16 @@ function escWorkshopHtml(str) {
 
   function renderHostAsarCardHtml() {
     const asar = state.hostAsar;
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || asar?.managedByAgyDock);
+    if (isAgyDock) {
+      return `
+        <div class="gn-ws-card">
+          <div class="gn-ws-card-title">⚡ 5. 连接模式与启动方式（AGY Dock 托管）</div>
+          <div class="gn-ws-sub">当前连接模式：<strong>🚀 已由 AGY Dock 安全托管（CDP 自动连接，免改 app.asar）</strong></div>
+          <div class="gn-ws-sub" style="margin-top:4px;">由 AGY Dock 自动注入调试端口并管理插件启停，不改动任何 Antigravity 安装包文件；热改色、词典、主题包与皮肤均零重启生效。</div>
+        </div>
+      `;
+    }
     let badgeText = '检测中…';
     if (asar) {
       if (!asar.found) {
@@ -4927,12 +4935,13 @@ function escWorkshopHtml(str) {
     const starCountText = Number.isFinite(Number(lastGithubPulse?.stars))
       ? `⭐ ${lastGithubPulse.stars}`
       : '⭐ Star';
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || lastGithubPulse?.managedByAgyDock);
     const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && lastGithubPulse?.hasUpdate && !updateBannerDismissed)
       ? `<div class="gn-update-banner">
           <span>🚀 发现新版本 <strong>v${lastGithubPulse.latestVersion}</strong>（当前 v${lastGithubPulse.currentVersion}）</span>
           <div class="gn-update-actions">
             <button type="button" class="gn-pill is-primary" data-gn-act="open-releases">查看更新</button>
-            <button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse.updateCommand || ''}">复制更新命令</button>
+            ${isAgyDock ? '' : `<button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse.updateCommand || ''}">复制更新命令</button>`}
             <button type="button" class="gn-pill" data-gn-act="dismiss-update">×</button>
           </div>
         </div>`

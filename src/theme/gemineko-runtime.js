@@ -2144,12 +2144,13 @@ export function bootGeminekoHive() {
     const starCountText = Number.isFinite(Number(lastGithubPulse?.stars))
       ? `⭐ ${lastGithubPulse.stars}`
       : '⭐ Star';
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || lastGithubPulse?.managedByAgyDock);
     const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && lastGithubPulse?.hasUpdate && !updateBannerDismissed)
       ? `<div class="gn-update-banner">
           <span>🚀 发现新版本 <strong>v${lastGithubPulse.latestVersion}</strong>（当前 v${lastGithubPulse.currentVersion}）</span>
           <div class="gn-update-actions">
             <button type="button" class="gn-pill is-primary" data-gn-act="open-releases">查看更新</button>
-            <button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse.updateCommand || ''}">复制更新命令</button>
+            ${isAgyDock ? '' : `<button type="button" class="gn-pill" data-gn-act="copy-update-cmd" title="${lastGithubPulse.updateCommand || ''}">复制更新命令</button>`}
             <button type="button" class="gn-pill" data-gn-act="dismiss-update">×</button>
           </div>
         </div>`

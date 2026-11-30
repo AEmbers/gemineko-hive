@@ -1169,9 +1169,12 @@ export function createThemeWorkshopController(deps) {
     const st = c.startup || {};
     const legacyAsar = state.startupAsar;
     const hostAsar = state.hostAsar;
-    const modeHint = hostAsar?.nativeConnected || hostAsar?.patched
-      ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
-      : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验';
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || hostAsar?.managedByAgyDock);
+    const modeHint = isAgyDock
+      ? '🚀 当前由 AGY Dock 安全托管启动（自动注入 CDP 通道，无需修改 app.asar）'
+      : (hostAsar?.nativeConnected || hostAsar?.patched
+          ? '✨ 当前已接入上方「原生 0ms 沉浸引导」：支持 0ms 防白屏 + 冷启免点击自动播音 + 重启稳定触发'
+          : '💡 推荐启用上方「5. 原生 0ms 沉浸引导」以解锁冷启免点击自动播音与零白屏体验');
 
     const curStyle = ['starlight-sketch', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
     const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
@@ -1210,6 +1213,16 @@ export function createThemeWorkshopController(deps) {
 
   function renderHostAsarCardHtml() {
     const asar = state.hostAsar;
+    const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__ || asar?.managedByAgyDock);
+    if (isAgyDock) {
+      return `
+        <div class="gn-ws-card">
+          <div class="gn-ws-card-title">⚡ 5. 连接模式与启动方式（AGY Dock 托管）</div>
+          <div class="gn-ws-sub">当前连接模式：<strong>🚀 已由 AGY Dock 安全托管（CDP 自动连接，免改 app.asar）</strong></div>
+          <div class="gn-ws-sub" style="margin-top:4px;">由 AGY Dock 自动注入调试端口并管理插件启停，不改动任何 Antigravity 安装包文件；热改色、词典、主题包与皮肤均零重启生效。</div>
+        </div>
+      `;
+    }
     let badgeText = '检测中…';
     if (asar) {
       if (!asar.found) {

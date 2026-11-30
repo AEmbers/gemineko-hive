@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Gemineko Hive Settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+      color: var(--text-primary, #1f2328);
+      font-family: var(--font-sans, "Microsoft YaHei UI", "Segoe UI", sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 2px;
+    }
+    .card {
+      background: var(--bg-surface, rgba(255, 255, 255, 0.72));
+      border: 1px solid var(--border-hairline, rgba(128, 128, 128, 0.22));
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary, #1f2328);
+    }
+    .sub {
+      font-size: 12px;
+      color: var(--text-muted, #656d76);
+      margin-top: 2px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg-subtle, rgba(128, 128, 128, 0.12));
+      color: var(--text-muted, #656d76);
+      border: 1px solid var(--border-hairline, rgba(128, 128, 128, 0.2));
+      white-space: nowrap;
+    }
+    .pill.ok {
+      background: var(--ok-bg, rgba(46, 160, 67, 0.14));
+      color: var(--ok, #1a7f37);
+      border-color: transparent;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    label.lbl {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted, #656d76);
+    }
+    select {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong, rgba(128, 128, 128, 0.35));
+      background: var(--bg-surface-soft, rgba(128, 128, 128, 0.08));
+      color: var(--text-primary, #1f2328);
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+    }
+    select:focus {
+      border-color: var(--accent, #7c6cf6);
+    }
+    .toggles {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--bg-surface-soft, rgba(128, 128, 128, 0.06));
+      border: 1px solid var(--border-hairline, rgba(128, 128, 128, 0.16));
+    }
+    .toggle-row span {
+      font-size: 12.5px;
+      color: var(--text-primary, #1f2328);
+    }
+    .toggle-row small {
+      display: block;
+      font-size: 11px;
+      color: var(--text-faint, #8c959f);
+    }
+    input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent, #7c6cf6);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      padding: 7px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong, rgba(128, 128, 128, 0.3));
+      background: var(--bg-surface-soft, rgba(128, 128, 128, 0.1));
+      color: var(--text-primary, #1f2328);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--primary-bg, #7c6cf6);
+      color: var(--primary-text, #ffffff);
+      border-color: transparent;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="title">Gemineko Hive · 基米窝设置</div>
+          <div class="sub">保存在插件目录下的设置会在版本升级时自动保留；运行期间也可直接在 Antigravity 内点击小猫 🎨 打开完整主题商店与精细工坊。</div>
+        </div>
+        <span id="status-pill" class="pill">未启动</span>
+      </div>
+
+      <div class="grid">
+        <div class="field">
+          <label class="lbl" for="preset">主题预设 (Theme Preset)</label>
+          <select id="preset">
+            <option value="auto">跟随宿主深浅 (Auto)</option>
+            <option value="nebula-day">星云冷白 (Nebula Day)</option>
+            <option value="cream-paper">奶杏暖纸 (Cream Paper)</option>
+            <option value="starry-nest">星空猫窝 (Starry Nest)</option>
+            <option value="carbon-obsidian">黑曜碳晶 (Carbon Obsidian)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="themeIntensity">视觉质感 (Visual Intensity)</label>
+          <select id="themeIntensity">
+            <option value="optical-neko">光学高定哈基米 (Optical Neko)</option>
+            <option value="vivid">浓郁二次元 (Vivid)</option>
+            <option value="minimal">极简专注 (Minimal)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="i18nMode">界面汉化 (Host Localization)</label>
+          <select id="i18nMode">
+            <option value="auto">自动跟随 (Auto)</option>
+            <option value="neko-zh">萌系中文 (Neko ZH)</option>
+            <option value="zh">标准中文 (Standard ZH)</option>
+            <option value="off">关闭汉化 (Off)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="toggles">
+        <label class="toggle-row">
+          <div>
+            <span>提问思考舞台 (Ask Stage)</span>
+            <small>交互提问卡片弹出时显示抱臂思考猫娘与选项轮盘气泡</small>
+          </div>
+          <input id="askStageEnabled" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <span>角色语音与彩蛋音效 (Role Voices &amp; SFX)</span>
+            <small>启用 5 角色情境语音与彩蛋音效（未下载语音包时保持静音）</small>
+          </div>
+          <input id="voiceEnabled" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <span>猫娘表情包与收工贴纸 (Inline Memes &amp; Stickers)</span>
+            <small>在对话流中自动渲染猫娘表情包与完成贴纸</small>
+          </div>
+          <input id="memesEnabled" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <span>反重力冷启动动画 (Startup Animation)</span>
+            <small>连接 Antigravity 时播放星钻与五哈基米入场动画</small>
+          </div>
+          <input id="startupEnabled" type="checkbox" />
+        </label>
+      </div>
+    </div>
+
+    <div class="actions">
+      <div class="btn-group">
+        <button id="btn-open-repo" type="button">GitHub 主页</button>
+        <button id="btn-reset" type="button">恢复默认</button>
+      </div>
+      <button id="btn-save" class="primary" type="button">保存设置</button>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULTS = {
+      preset: 'auto',
+      themeIntensity: 'optical-neko',
+      i18nMode: 'auto',
+      askStageEnabled: true,
+      voiceEnabled: true,
+      memesEnabled: true,
+      startupEnabled: true,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    let isRunning = false;
+
+    function applyToForm(raw) {
+      const s = { ...DEFAULTS, ...(raw || {}) };
+      $('preset').value = s.preset || 'auto';
+      $('themeIntensity').value = s.themeIntensity || 'optical-neko';
+      $('i18nMode').value = s.i18nMode || 'auto';
+      $('askStageEnabled').checked = s.askStageEnabled !== false;
+      $('voiceEnabled').checked = s.voiceEnabled !== false;
+      $('memesEnabled').checked = s.memesEnabled !== false;
+      $('startupEnabled').checked = s.startupEnabled !== false;
+    }
+
+    function readForm() {
+      return {
+        preset: $('preset').value,
+        themeIntensity: $('themeIntensity').value,
+        i18nMode: $('i18nMode').value,
+        askStageEnabled: $('askStageEnabled').checked,
+        voiceEnabled: $('voiceEnabled').checked,
+        memesEnabled: $('memesEnabled').checked,
+        startupEnabled: $('startupEnabled').checked,
+        _updatedAt: Date.now(),
+      };
+    }
+
+    function updateStatus(running) {
+      isRunning = Boolean(running);
+      const pill = $('status-pill');
+      pill.textContent = isRunning ? '运行中 (已托管)' : '未启动';
+      pill.classList.toggle('ok', isRunning);
+    }
+
+    window.AGYPluginSettings.onReady(({ settings, running }) => {
+      applyToForm(settings);
+      updateStatus(running);
+      window.AGYPluginSettings.resize();
+    });
+
+    $('btn-save').addEventListener('click', async () => {
+      const btn = $('btn-save');
+      btn.disabled = true;
+      try {
+        await window.AGYPluginSettings.save(readForm(), { restartIfRunning: true, silent: false });
+        window.AGYPluginSettings.toast('设置已保存', 'ok');
+      } catch (err) {
+        window.AGYPluginSettings.toast('保存失败: ' + (err && err.message ? err.message : String(err)), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('btn-reset').addEventListener('click', async () => {
+      applyToForm(DEFAULTS);
+      try {
+        await window.AGYPluginSettings.reset({ ...DEFAULTS, _updatedAt: Date.now() });
+        window.AGYPluginSettings.toast('已恢复默认设置', 'info');
+      } catch {}
+    });
+
+    $('btn-open-repo').addEventListener('click', () => {
+      window.AGYPluginSettings.openExternalUrl('https://github.com/AEmbers/gemineko-hive');
+    });
+  </script>
+</body>
+</html>

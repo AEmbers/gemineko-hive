@@ -288,6 +288,7 @@ export function buildHostThemeRuntimeSnippet() {
     const HOME_GEM_LIGHT_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-light.png?v=' + homeGemVer + '")';
     const HOME_GEM_DARK_URI = 'url("' + ctx.server + '/gemineko-sprites/home-star-gem-dark.png?v=' + homeGemVer + '")';
     const THEME_STYLE_ID = 'gemineko-host-theme-v5';
+    const CORE_UI_STYLE_ID = 'gemineko-host-core-ui-v1';
     const THEME_STYLE_VERSION = '0.9.9-halo-cadence';
     const COMMUNITY_PACK_STYLE_ID = 'gemineko-community-pack-style';
     const WP_LAYER_ID = 'gemineko-wallpaper-layer';
@@ -562,6 +563,118 @@ export function buildHostThemeRuntimeSnippet() {
         chunks.push(\`html[data-gk-theme="\${id}"] {\n  color-scheme: \${preset.scheme} !important;\n\${lines.join('\\n')}\n}\`);
       }
       return chunks.join('\\n');
+    }
+
+    function ensureCoreUiStyleTag() {
+      let st = document.getElementById(CORE_UI_STYLE_ID);
+      if (st) return st;
+      st = document.createElement('style');
+      st.id = CORE_UI_STYLE_ID;
+      st.textContent = \`
+.gk-speech-bubble {
+  position: fixed; z-index: 2147483642; box-sizing: border-box; width: max-content; max-width: min(calc(300px * max(var(--gk-host-font-scale, 1), var(--gk-dock-badge-scale, 1.15))), calc(100vw - 24px)); padding: calc(8px * var(--gk-dock-badge-scale, 1.15)) calc(12px * var(--gk-dock-badge-scale, 1.15)); border-radius: 14px;
+  font-size: calc(12px * max(var(--gk-host-font-scale, 1), var(--gk-dock-badge-scale, 1.15))) !important; line-height: 1.45; color: var(--foreground, #1e1b4b); font-weight: 500;
+  word-break: break-word; overflow-wrap: anywhere;
+  background: var(--gk-popover-bg, var(--glass, var(--card, rgba(255, 255, 255, 0.96)))); border: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
+  box-shadow: 0 12px 28px -8px var(--gk-role-glow, rgba(139, 92, 246, 0.24)), var(--glass-shadow, 0 8px 24px rgba(15, 23, 42, 0.14)); pointer-events: auto;
+  text-rendering: geometricPrecision;
+  animation: gkBubblePop 0.22s var(--gk-ease-spring, cubic-bezier(.34, 1.4, .64, 1));
+}
+.gk-speech-bubble::after {
+  content: ""; position: absolute; left: var(--gk-tail-x, 28px); bottom: -6px; width: 9px; height: 9px;
+  transform: translateX(-50%) rotate(45deg); background: var(--gk-popover-bg, var(--glass, var(--card, rgba(255, 255, 255, 0.96))));
+  border-right: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
+  border-bottom: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
+}
+.gk-speech-bubble.is-below::after {
+  bottom: auto; top: -6px; border-right: none; border-bottom: none;
+  border-left: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
+  border-top: 1.5px solid var(--gk-bubble-accent, var(--gk-role-primary, #8b5cf6));
+}
+@keyframes gkBubblePop { from { opacity: 0; transform: translateY(6px) scale(0.95); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.gk-dock-theme-btn {
+  border: none; background: rgba(139, 92, 246, 0.16); color: inherit; width: calc(21px * var(--gk-dock-badge-scale, 1.15)); height: calc(21px * var(--gk-dock-badge-scale, 1.15));
+  border-radius: 999px; cursor: pointer; font-size: calc(12px * var(--gk-dock-badge-scale, 1.15)) !important; line-height: 1; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.gk-dock-theme-btn:hover { background: rgba(139, 92, 246, 0.30); }
+#\${MINI_BAR_ID} {
+  position: fixed; z-index: 2147483644; display: none; flex-direction: column; gap: 7px; width: min(calc(308px * var(--gk-host-font-scale, 1)), calc(100vw - 24px)); padding: 11px 12px;
+  border-radius: 15px; background: var(--gk-popover-bg, var(--glass, var(--card, rgba(255, 255, 255, 0.96)))); color: var(--foreground, #1e1b4b);
+  border: 1.5px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 34%, var(--glass-border, rgba(148, 163, 184, 0.35)));
+  box-shadow: 0 16px 40px -12px var(--gk-role-glow, rgba(139, 92, 246, 0.24)), var(--glass-shadow, 0 10px 28px rgba(15, 23, 42, 0.16)); backdrop-filter: blur(16px); font-size: calc(11.5px * var(--gk-host-font-scale, 1)) !important;
+  max-height: calc(100vh - 36px); overflow-y: auto;
+}
+html[data-gk-core-dark="1"]:not([data-gk-theme]) #\${MINI_BAR_ID},
+html[data-gk-core-dark="1"]:not([data-gk-theme]) .gk-speech-bubble,
+html[data-gk-core-dark="1"]:not([data-gk-theme]) #\${FIRST_RUN_HINT_ID},
+html[data-gk-core-dark="1"]:not([data-gk-theme]) #\${HOME_WORKSHOP_ID} .gk-hw-shell {
+  --gk-popover-bg: rgba(24, 24, 42, 0.96);
+  --foreground: #f5f3ff;
+  --secondary: rgba(148, 163, 184, 0.16);
+  --border: rgba(148, 163, 184, 0.28);
+  --glass-border: rgba(167, 139, 250, 0.36);
+}
+#\${MINI_BAR_ID}.is-open { display: flex; }
+#\${MINI_BAR_ID} .gk-mini-label { font-size: calc(10.5px * var(--gk-host-font-scale, 1)) !important; opacity: 0.72; font-weight: 700; }
+#\${MINI_BAR_ID} .gk-mini-row { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+#\${MINI_BAR_ID} .gk-mini-range-row { display: flex; align-items: center; gap: 8px; font-size: calc(10.5px * var(--gk-host-font-scale, 1)) !important; }
+#\${MINI_BAR_ID} .gk-mini-range-row span { flex: 0 0 auto; min-width: 96px; opacity: 0.88; }
+#\${MINI_BAR_ID} .gk-mini-range-row input[type="range"] { flex: 1 1 auto; accent-color: var(--gk-role-primary, #8b5cf6); cursor: pointer; min-width: 80px; }
+#\${MINI_BAR_ID} button.gk-mini-chip {
+  padding: 3.5px 8px; border-radius: 999px; border: 1px solid var(--border, rgba(148, 163, 184, 0.32));
+  background: var(--secondary, rgba(148, 163, 184, 0.14)); color: var(--foreground, #1e1b4b); font-size: calc(10.5px * var(--gk-host-font-scale, 1)) !important; cursor: pointer;
+}
+#\${MINI_BAR_ID} button.gk-mini-chip.is-active { background: var(--gk-role-primary, #8b5cf6); color: #fff; border-color: transparent; }
+#\${SIDECAR_GUIDE_ID} {
+  position: fixed; top: 48px; right: 16px; z-index: 2147483644;
+  max-width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border-radius: 14px;
+  background: var(--gk-popover-bg, var(--glass, var(--card, rgba(255, 255, 255, 0.96)))); color: var(--foreground, #1e1b4b);
+  border: 1.5px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 42%, var(--glass-border, rgba(148, 163, 184, 0.35)));
+  box-shadow: 0 16px 38px -12px var(--gk-role-glow, rgba(139, 92, 246, 0.24)), var(--glass-shadow, 0 10px 28px rgba(15, 23, 42, 0.16));
+  backdrop-filter: blur(16px); font-size: calc(12px * var(--gk-host-font-scale, 1)) !important; line-height: 1.45;
+  display: flex; flex-direction: column; gap: 8px;
+}
+#\${HOME_WORKSHOP_ID} {
+  position: fixed; top: 48px; right: 14px; bottom: 14px;
+  width: min(460px, calc(100vw - 28px)); z-index: 2147483644; display: none;
+}
+#\${HOME_WORKSHOP_ID}.is-open {
+  display: block; animation: gkBubblePop 0.22s var(--gk-ease-spring, cubic-bezier(.34, 1.4, .64, 1));
+}
+#\${HOME_WORKSHOP_ID} .gk-hw-shell {
+  position: relative; width: 100%; height: 100%; border-radius: 18px; overflow: hidden;
+  background: var(--gk-popover-bg, var(--glass, var(--card, #ffffff)));
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 36%, var(--glass-border, var(--border, rgba(148, 163, 184, 0.35))));
+  box-shadow: -10px 0 36px -12px rgba(15, 23, 42, 0.24), 0 18px 46px -16px rgba(15, 23, 42, 0.22);
+}
+#\${HOME_WORKSHOP_ID} .gk-hw-shell::before {
+  content: ""; position: absolute; left: 20px; right: 20px; top: 0; height: 2px; z-index: 3; pointer-events: none; border-radius: 999px;
+  background: var(--gk-role-gradient, linear-gradient(90deg, #38bdf8, #8b5cf6, #ec4899));
+}
+#\${HOME_WORKSHOP_ID} iframe.gk-hw-frame {
+  width: 100%; height: 100%; border: 0; display: block; background: transparent;
+}
+#\${FIRST_RUN_HINT_ID} {
+  position: fixed; z-index: 2147483643; max-width: min(330px, calc(100vw - 24px));
+  padding: 10px 12px; border-radius: 15px;
+  background: var(--gk-popover-bg, var(--glass, var(--card, rgba(255, 255, 255, 0.96)))); color: var(--foreground, #1e1b4b);
+  border: 1.5px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 42%, var(--glass-border, rgba(148, 163, 184, 0.35)));
+  box-shadow: 0 16px 38px -12px var(--gk-role-glow, rgba(139, 92, 246, 0.24)), var(--glass-shadow, 0 10px 28px rgba(15, 23, 42, 0.16));
+  backdrop-filter: blur(16px); font-size: calc(12px * var(--gk-host-font-scale, 1)) !important; line-height: 1.45;
+  display: flex; flex-direction: column; gap: 8px;
+}
+#\${FIRST_RUN_HINT_ID} .gk-hint-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#\${FIRST_RUN_HINT_ID} button.gk-hint-btn {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 30%, var(--border, rgba(148, 163, 184, 0.35)));
+  background: var(--secondary, rgba(148, 163, 184, 0.14)); color: var(--foreground, #1e1b4b); font-size: calc(11px * var(--gk-host-font-scale, 1)) !important; font-weight: 700; cursor: pointer;
+}
+#\${FIRST_RUN_HINT_ID} button.gk-hint-btn.is-primary {
+  background: var(--gk-role-gradient, var(--gk-role-primary, #8b5cf6)); color: #fff; border-color: transparent;
+}
+      \`;
+      document.head?.appendChild(st);
+      return st;
     }
 
     function ensureThemeStyleTag() {
@@ -3094,14 +3207,16 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     function applyThemeDom(activity) {
       const root = document.documentElement;
       if (!root) return;
+      ensureCoreUiStyleTag();
+      root.setAttribute('data-gk-core-dark', getHostScheme() === 'dark' ? '1' : '0');
       if (!cfg.enabled) {
-        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
+        for (const attr of ['data-gk-core-dark','data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
           root.removeAttribute(attr);
         }
         root.style.removeProperty('--gk-host-font-scale');
         root.style.removeProperty('--gk-dock-cat-size');
         root.style.removeProperty('--gk-dock-badge-scale');
-        for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID]) {
+        for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID, SIDECAR_GUIDE_ID, FIRST_RUN_HINT_ID]) {
           const n = document.getElementById(id);
           if (n) n.remove();
         }
@@ -4585,14 +4700,19 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     }
 
     function ensureMiniBar() {
+      ensureCoreUiStyleTag();
       let bar = document.getElementById(MINI_BAR_ID);
       if (bar) return bar;
       bar = document.createElement('div');
       bar.id = MINI_BAR_ID;
+      const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__);
+      const workshopBtnHtml = isAgyDock
+        ? ''
+        : '<button class="gk-mini-chip is-active" data-act="open-workshop" title="在右侧原生《基米窝》侧边栏打开完整主题商店与全部设置">🏪 商店与设置 ↗</button>';
       bar.innerHTML = \`
         <div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;gap:6px;">
           <span data-egg-rave-title="1" style="cursor:pointer;" title="连点三次试试？🎧">🎨 基米窝主题与汉化快切</span>
-          <button class="gk-mini-chip is-active" data-act="open-workshop" title="在右侧原生《基米窝》侧边栏打开完整主题商店与全部设置">🏪 商店与设置 ↗</button>
+          \${workshopBtnHtml}
         </div>
         <div class="gk-mini-label">基底配色：</div>
         <div class="gk-mini-row" data-group="presets">
@@ -4820,7 +4940,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         soundBtn.classList.toggle('is-active', sOn);
       }
       const enBtn = bar.querySelector('[data-act="toggle-enabled"]');
-      if (enBtn) enBtn.classList.toggle('is-active', Boolean(cfg.enabled));
+      if (enBtn) {
+        enBtn.textContent = cfg.enabled ? '🟢 主题总开关：开' : '⚪ 主题总开关：关';
+        enBtn.classList.toggle('is-active', Boolean(cfg.enabled));
+      }
     }
 
     function dismissFirstRunHint(persist = true) {
@@ -4850,7 +4973,10 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         if (!document.querySelector('[data-testid="sidecar-iframe"]')) {
           const hint = document.createElement('div');
           hint.id = FIRST_RUN_HINT_ID;
-          hint.innerHTML = '<div>✨ 点击旁边 <strong>🎨</strong> 可快切主题；右侧原生 <strong>《基米窝》</strong> 侧边栏内有完整<strong>主题商店</strong>、<strong>成就皮肤</strong>与全部设置喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 展开商店与设置</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>';
+          const isAgyDock = Boolean(window.__GEMINEKO_MANAGED_BY_AGY_DOCK__);
+          hint.innerHTML = isAgyDock
+            ? '<div>✨ 点击旁边 <strong>🎨</strong> 可随时开关主题、切换配色字体、小猫停靠位置与汉化模式喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 打开主题商店</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>'
+            : '<div>✨ 点击旁边 <strong>🎨</strong> 可快切主题；右侧原生 <strong>《基米窝》</strong> 侧边栏内有完整<strong>主题商店</strong>、<strong>成就皮肤</strong>与全部设置喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 展开商店与设置</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>';
           hint.addEventListener('click', (ev) => {
             const btn = ev.target.closest('button');
             if (!btn) return;
@@ -5074,6 +5200,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
     }
 
     function openHomeRightWorkshop(tab = 'store') {
+      ensureCoreUiStyleTag();
       const allowedTabs = new Set(['store', 'workshop', 'achievements']);
       const cleanTab = allowedTabs.has(String(tab || '').toLowerCase()) ? String(tab).toLowerCase() : 'store';
       if (!ctx.server) {
@@ -5143,10 +5270,13 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         openHomeRightWorkshop(cleanTab);
         return;
       }
-      closeHomeRightWorkshop(true);
+      if (!window.__GEMINEKO_MANAGED_BY_AGY_DOCK__) {
+        closeHomeRightWorkshop(true);
+      }
 
       const activateFrame = (fr) => {
         if (!fr) return false;
+        closeHomeRightWorkshop(true);
         dismissSidecarGuide();
         try {
           fr.contentWindow?.postMessage({ type: 'gemineko:open-workshop', tab: cleanTab }, '*');
@@ -5208,11 +5338,17 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
         openingSidecarBusy = false;
       }
 
+      if (window.__GEMINEKO_MANAGED_BY_AGY_DOCK__) {
+        dismissSidecarGuide();
+        openHomeRightWorkshop(cleanTab);
+        return;
+      }
       showSidecarGuide(cleanTab);
     }
 
     function toggleMiniBar(anchorBtn) {
       dismissFirstRunHint(true);
+      document.documentElement?.setAttribute('data-gk-core-dark', getHostScheme() === 'dark' ? '1' : '0');
       const bar = ensureMiniBar();
       syncMiniBarState();
       const open = !bar.classList.contains('is-open');
@@ -5810,7 +5946,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       window.removeEventListener('keydown', onHomeWorkshopKeyDown, true);
       window.removeEventListener('message', onHostWindowMessage);
 
-      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, OUTLINE_FAB_ID, OUTLINE_POP_ID, CTX_MENU_ID, MINI_BAR_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID]) {
+      for (const id of [CORE_UI_STYLE_ID, THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, OUTLINE_FAB_ID, OUTLINE_POP_ID, CTX_MENU_ID, MINI_BAR_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID]) {
         const el = document.getElementById(id);
         if (el) el.remove();
       }
@@ -5827,7 +5963,7 @@ html[data-gk-theme][data-gk-intensity="optical-neko"]:is([data-gk-focus="1"], [d
       }
       const root = document.documentElement;
       if (root) {
-        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
+        for (const attr of ['data-gk-core-dark','data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled']) {
           root.removeAttribute(attr);
         }
         for (const prop of ['--gk-role-primary','--gk-role-accent2','--gk-role-accent3','--gk-role-glow','--gk-role-gradient','--gk-role-spark','--gk-role-tint','--gk-catnest-pattern','--gk-spinner-role-svg','--gk-spinner-paw-svg','--gk-aurora-1','--gk-aurora-2','--gk-aurora-3','--gk-ambient-alpha','--gk-watermark-opacity','--gk-host-font-scale','--gk-dock-cat-size','--gk-dock-badge-scale']) {

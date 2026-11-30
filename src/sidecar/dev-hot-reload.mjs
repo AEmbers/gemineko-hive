@@ -87,6 +87,7 @@ export async function compileFreshHostBootstrap(repoRoot, opts) {
     '  sideToken: p.sideToken || "",',
     '  themeConfig: p.themeConfig || null,',
     '  transport: p.transport || "native-asar",',
+    '  managedByAgyDock: Boolean(p.managedByAgyDock),',
     '});',
     'process.stdout.write(script);',
   ].join('\n');
