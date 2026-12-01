@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.4] - 2026-12-01
+
+### Performance
+- **长对话流式输出 `O(1)` 增量优化（[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-dom-sync.mjs](src/cdp/theme/theme-dom-sync.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[host-i18n-runtime.mjs](src/cdp/host-i18n-runtime.mjs)、[host-meme-runtime.mjs](src/cdp/host-meme-runtime.mjs)）**：
+  - **正文流式分流与末尾窗口扫描**：`domObserver` 自动识别纯对话正文区流式更新，生成期间防抖动态放宽至 `360ms` 并走 `convOnly` 增量路径——仅扫描末尾 3 条回复的微控件与末尾 6 个代码块，跳过侧栏全扫、隐私区全扫、历史用户气泡 `/swarm` 扫描与无关模块刷新；每轮生成结束时自动补跑一次完整收尾同步；
+  - **状态检测倒序早退**：`syncActiveStatusSprite()` 对 `liveSignals` 与历史折叠按钮改为倒序末尾窗口扫描，越过最新一轮顶部即终止，避免长对话反复遍历历史折叠条并触发几何回流；
+  - **三路观察器剪枝**：模型推理观察器直接忽略正文流式文本变动（无菜单弹窗时零唤醒）；汉化观察器增加单批次父节点 `Map` 跳过缓存减少重复 `closest()` 祖先遍历；表情引擎增加 `MARKER_QUICK_RE` 前置快筛与目标去重，不含表情前缀的常规正文直接跳过 `TreeWalker`。
+
 ## [1.0.3] - 2026-12-01
 
 ### Fixed
