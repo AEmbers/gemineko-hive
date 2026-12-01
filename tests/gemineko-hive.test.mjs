@@ -8389,6 +8389,15 @@ test('发布纪律与对外化门禁：四方版本号强一致、无硬编码�
   assert.equal(plugin.version, pkg.version, 'plugin.json 版本号必须与 package.json 一致');
   assert.equal(market.version, pkg.version, 'agy-market.json 版本号必须与 package.json 一致');
   assert.equal(BRAND_META.version, pkg.version, 'BRAND_META.version 必须与 package.json 一致');
+  const readmeMd = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.ok(
+    readmeMd.includes(`Gemineko Hive · 基米窝 v${pkg.version}`),
+    `README.md 标题版本号必须与 package.json (v${pkg.version}) 一致`,
+  );
+  assert.ok(
+    readmeMd.includes(`Gemineko-Hive-Setup-v${pkg.version}-x64.exe`),
+    `README.md Windows 安装器文件名必须与 package.json (v${pkg.version}) 一致`,
+  );
 
   // 2. AGENTS.md 不得泄露本地 Windows 盘符绝对路径
   const agentsMd = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
