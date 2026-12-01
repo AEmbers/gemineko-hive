@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.3] - 2026-12-01
+
+### Fixed
+- **修复浅色晶面模式下 Markdown 宽表格左右被裁切的问题（[card-liquid.mjs](src/cdp/light-crystal-labs/card-liquid.mjs)、[card-prism.mjs](src/cdp/light-crystal-labs/card-prism.mjs)、[card-depth.mjs](src/cdp/light-crystal-labs/card-depth.mjs)、[theme-css-base.mjs](src/cdp/theme/theme-css-base.mjs)）**：
+  - 移除 3 张浅色晶面卡对 `[data-testid="planner-response-text"]` 与 `[data-testid="agent-response"]` 套用的 `content-visibility: auto`，消除隐式 `contain: paint` 对宽表格向正文列两侧外溢区域的硬裁剪；
+  - 移除正文 `table` 样式上的 `overflow: hidden !important`。
+- **修复浅色模式下深色选中会话行悬停时右侧操作区发白的问题（[theme-css-controls.mjs](src/cdp/theme/theme-css-controls.mjs)）**：
+  - 在浅色选中会话行上局部重绑定表面 CSS 变量（`--onyx-selected`、`--sidebar`、`--sidebar-secondary`、`--card`、`--accent`、`--background` 等）至深色胶囊右端同色系 `--gk-sel-row-end`，并显式覆写右侧悬停渐隐遮罩、浅色实底子容器及按钮底色。
+
 ## [1.0.2] - 2026-12-01
 
 ### Added
