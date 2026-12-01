@@ -4539,8 +4539,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const text = info.planLabel ? \`\${baseText} · \${info.planLabel}\` : baseText;
     const hasQuotaPct = info.quotaRemainingPct !== null;
     const barPct = hasQuotaPct
-      ? Math.max(4, Math.min(100, 100 - info.quotaRemainingPct))
-      : (info.quotaState === 'low' ? Math.max(info.ctxPct, 88) : info.ctxPct);
+      ? (info.quotaRemainingPct <= 0 ? 0 : Math.max(4, Math.min(100, info.quotaRemainingPct)))
+      : (info.quotaState === 'low' ? 12 : info.ctxPct);
     const rightText = hasQuotaPct
       ? \`余 \${info.quotaRemainingPct}% · 详情 ›\`
       : \`上下文 \${info.ctxPct}% · 详情 ›\`;
@@ -5841,8 +5841,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const quotaState = info.quotaState;
     const hasQuotaPct = info.quotaRemainingPct !== null;
     const fillWidth = hasQuotaPct
-      ? Math.max(4, Math.min(100, 100 - info.quotaRemainingPct))
-      : (quotaState === 'low' ? Math.max(info.ctxPct, 88) : info.ctxPct);
+      ? (info.quotaRemainingPct <= 0 ? 0 : Math.max(4, Math.min(100, info.quotaRemainingPct)))
+      : (quotaState === 'low' ? 12 : info.ctxPct);
     const neko = isNekoZh();
     let stateText = neko ? '猫粮充足 · 点击查详情' : '配额状态良好 · 点击查看详情';
     let stateClass = '';

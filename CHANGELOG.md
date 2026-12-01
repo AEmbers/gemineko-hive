@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **修复模型配额面板将设置页静态说明误判为 `余 0%` 且缓存永久黏死的问题（#23，[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)）**：
+  - 过滤 `Models & Usage` 设置页「启用 AI 额度超额抵扣」的静态说明文案（`once you're out of model quota` / `当模型配额耗尽时`），避免污染默认分组为 `0%`；
+  - 采集面板文案改用 `el.innerText` 保留块级换行，修复 `0% used` 被耗尽正则覆写为 `0%` 及窗口名 `5 小时剩余` 被误判为倒计时的问题；
+  - 持久化键升级至 `v2` 自动清理旧版脏缓存，增加无倒计时面板快照 6 小时过期与正常回复自愈机制，并将底部配额进度条方向统一为剩余比例显示。
+
 ## [1.0.4] - 2026-12-01
 
 ### Performance
