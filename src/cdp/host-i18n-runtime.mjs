@@ -1283,24 +1283,39 @@ export function buildHostI18nRuntimeSnippet() {
         if (!records || records.length === 0) {
           enqueueNode(document.body || document.documentElement);
         } else {
+          // 同批次按父节点缓存跳过判定，避免流式刷字时成百条相邻记录反复爬祖先链执行 closest()
+          const childSkipCache = new Map();
+          const charSkipCache = new Map();
           for (let i = 0; i < records.length; i++) {
             const rec = records[i];
             if (rec.type === 'childList') {
               const parentEl = rec.target && rec.target.nodeType === 1 ? rec.target : rec.target?.parentElement;
-              const inAgentRespChrome = Boolean(
-                parentEl &&
-                parentEl.closest &&
-                parentEl.closest('[data-testid="agent-response"]') &&
-                !parentEl.closest(HARD_SKIP_CONTAINER_SEL)
-              );
-              if (parentEl && shouldSkipElement(parentEl) && shouldSkipAttrElement(parentEl) && !inAgentRespChrome) continue;
+              if (parentEl) {
+                let skipChild = childSkipCache.get(parentEl);
+                if (skipChild === undefined) {
+                  const inAgentRespChrome = Boolean(
+                    parentEl.closest &&
+                    parentEl.closest('[data-testid="agent-response"]') &&
+                    !parentEl.closest(HARD_SKIP_CONTAINER_SEL)
+                  );
+                  skipChild = Boolean(shouldSkipElement(parentEl) && shouldSkipAttrElement(parentEl) && !inAgentRespChrome);
+                  childSkipCache.set(parentEl, skipChild);
+                }
+                if (skipChild) continue;
+              }
               const added = rec.addedNodes;
               for (let j = 0; j < added.length; j++) {
                 enqueueNode(added[j]);
               }
             } else if (rec.type === 'characterData') {
               const p = rec.target?.parentElement;
-              if (!p || shouldSkipElement(p)) continue;
+              if (!p) continue;
+              let skipChar = charSkipCache.get(p);
+              if (skipChar === undefined) {
+                skipChar = Boolean(shouldSkipElement(p));
+                charSkipCache.set(p, skipChar);
+              }
+              if (skipChar) continue;
               enqueueNode(rec.target);
             } else if (rec.type === 'attributes') {
               enqueueNode(rec.target);

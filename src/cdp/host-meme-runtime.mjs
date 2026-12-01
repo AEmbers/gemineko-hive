@@ -74,6 +74,7 @@ export function buildHostMemeRuntimeSnippet() {
       'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
     ]);
     const MARKER_SCAN_RE = /\\[(?:表情|贴纸|meme)\\s*[:：]\\s*([^\\[\\]\\r\\n]{1,80})\\]/gi;
+    const MARKER_QUICK_RE = /\\[(?:表情|贴纸|meme)\\s*[:：]/i;
     const SCAN_DEBOUNCE_MS = 160;
     const SCAN_MAX_WAIT_MS = 320;
 
@@ -481,6 +482,11 @@ export function buildHostMemeRuntimeSnippet() {
     function scanBubble(box) {
       if (!box || !box.isConnected) return;
       if (box.closest('#gemineko-cdp-composer-dock, #gemineko-home-stage')) return;
+      // 极速快筛：常规流式正文/代码块不含表情前缀时直接跳过 TreeWalker 与行内分段构造
+      const rawTxt = box.textContent || '';
+      if (!rawTxt || rawTxt.indexOf('[') === -1 || rawTxt.indexOf(']') === -1 || !MARKER_QUICK_RE.test(rawTxt)) {
+        return;
+      }
       const runs = collectInlineRuns(box);
       for (const run of runs) {
         if (run.blockEl && run.blockEl.querySelector('[data-ag-meme-slot], img[data-ag-meme-img], img[data-agy-meme]')) {
@@ -694,20 +700,28 @@ export function buildHostMemeRuntimeSnippet() {
     function collectDirtyBubblesFromMutations(mutations) {
       let foundAny = false;
       if (!Array.isArray(mutations) || !mutations.length) return false;
+      const targetInfoCache = new Map();
+      const resolveElInfo = (el) => {
+        if (!el || typeof el.closest !== 'function') return { own: false, bubble: null };
+        let hit = targetInfoCache.get(el);
+        if (!hit) {
+          const own = Boolean(el.closest(OWN_MUTATION_SEL));
+          hit = { own, bubble: own ? null : el.closest(BUBBLE_SEL) };
+          targetInfoCache.set(el, hit);
+        }
+        return hit;
+      };
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
         if (!m) continue;
         const t = m.target;
         const el = t && t.nodeType === 1 ? t : t?.parentElement;
-        if (el && typeof el.closest === 'function' && el.closest(OWN_MUTATION_SEL)) {
+        const info = resolveElInfo(el);
+        if (info.own) continue;
+        if (info.bubble) {
+          dirtyBubbles.add(info.bubble);
+          foundAny = true;
           continue;
-        }
-        if (el && typeof el.closest === 'function') {
-          const directBubble = el.closest(BUBBLE_SEL);
-          if (directBubble) {
-            dirtyBubbles.add(directBubble);
-            foundAny = true;
-          }
         }
         if (m.type === 'childList' && m.addedNodes && m.addedNodes.length) {
           for (let j = 0; j < m.addedNodes.length; j++) {
@@ -732,9 +746,9 @@ export function buildHostMemeRuntimeSnippet() {
                 }
               }
             } else if (node.nodeType === 3) {
-              const anc = node.parentElement?.closest?.(BUBBLE_SEL);
-              if (anc && !node.parentElement?.closest?.(OWN_MUTATION_SEL)) {
-                dirtyBubbles.add(anc);
+              const pInfo = resolveElInfo(node.parentElement);
+              if (!pInfo.own && pInfo.bubble) {
+                dirtyBubbles.add(pInfo.bubble);
                 foundAny = true;
               }
             }
