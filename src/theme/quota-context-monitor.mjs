@@ -68,7 +68,10 @@ export function parseQuotaResetDurationMs(rawText = '') {
 
   // 先提取“in / after / 将在 ... 后”子句，避免误把“5-hour limit / 5 小时配额”当成倒计时
   const clauseMatch = text.match(/(?:reset(?:s)?\s+(?:after|in)|refresh(?:es)?\s+in|将在|將於)\s*([^.,;。\n!?]{1,48})/i);
-  const target = clauseMatch ? clauseMatch[1] : text;
+  // 若无倒计时引导词，先剥离“5-hour limit / 5 小时剩余猫粮 / Weekly Limit”等窗口名称，避免误判为倒计时
+  const target = clauseMatch
+    ? clauseMatch[1]
+    : text.replace(/(?:five[\s-]?hour|5[\s-]?hour|5\s*小时(?:剩余|配额|猫粮)?|weekly|每周(?:剩余|配额|猫粮)?|本周(?:剩余|配额|猫粮)?)\s*(?:limit|quota|remaining|配额|猫粮)?/gi, ' ');
 
   for (let i = 0; i < patterns.length; i += 1) {
     const p = patterns[i];
@@ -230,19 +233,32 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
     return Math.round(isUsed ? 100 - val : val);
   };
 
+  const hasExplicitExhaustedWord = (str) =>
+    /(?:exhausted|limit\s+reached|reached\s+your.*limit|no\s+remaining|已耗尽|已达上限|已达到.*上限|已用完)/i.test(str);
+
+  let sawExplicitGroupHeader = false;
+
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const nextLine = lines[i + 1] || '';
 
+    // 跳过 Antigravity 原生设置页中的静态帮助说明文案（例如超额抵扣开关说明包含 "once you're out of model quota" / "当模型配额耗尽时"）
+    const isStaticHelpCopy =
+      /(?:when\s+toggled\s+on|enable\s+ai\s+credit\s+overages|use\s+your\s+ai\s+credits\s+to\s+fulfill|always\s+use\s+your\s+model\s+quota\s+first|manage\s+your\s+model\s+quota|for\s+antigravity\s+business\s+consumption|show\s+how\s+full\s+the\s+context|启用\s*ai\s*额度超额抵扣|开启后.*当模型配额耗尽时|始终优先消耗模型配额|管理你的模型配额|关于\s*antigravity\s*business\s*用量选项|在发送按钮旁显示上下文)/i.test(line);
+    if (isStaticHelpCopy) continue;
+
     // 切换当前模型分组标题（避免对中文使用 \b 导致无法匹配“Gemini 模型 / Claude 与 GPT 模型”）
     if (/^(?:Gemini\s+Models|Gemini\s*模型)(?=$|[\s:：·—-])/i.test(line)) {
       currentGroup = 'gemini';
+      sawExplicitGroupHeader = true;
       ensurePool(currentGroup);
     } else if (/^(?:Claude\s+and\s+GPT\s+models|Claude\s*(?:与|和|&)\s*GPT\s*模型|Third[\s-]?party\s+models)(?=$|[\s:：·—-])/i.test(line)) {
       currentGroup = 'claude_gpt';
+      sawExplicitGroupHeader = true;
       ensurePool(currentGroup);
     } else if (/^(?:Orchestrator(?:\s+Quota|\s+Models)?|编排器(?:配额|模型)?)(?=$|[\s:：·—-])/i.test(line) && !/settings|设置/i.test(line)) {
       currentGroup = 'orchestrator';
+      sawExplicitGroupHeader = true;
       ensurePool(currentGroup);
     }
 
@@ -255,13 +271,15 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
       if (pct === null && /^\d{1,3}(?:\.\d+)?\s*%$/.test(nextLine)) {
         pct = extractPct(nextLine, false);
       }
-      if (pct !== null) pool.fiveHourRemainingPct = pct;
-      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
-      if (dur > 0) pool.fiveHourResetAtMs = nowMs + dur;
-      if (/(?:exhausted|limit\s+reached|reached\s+your.*limit|no\s+remaining|(?:^|[^\d.])0(?:\.0+)?\s*%|已耗尽|已达上限|已达到.*上限|已用完)/i.test(line)) {
+      if (pct !== null) {
+        pool.fiveHourRemainingPct = pct;
+        if (pct === 0) pool.exhausted = true;
+      } else if (hasExplicitExhaustedWord(line)) {
         pool.fiveHourRemainingPct = 0;
         pool.exhausted = true;
       }
+      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
+      if (dur > 0) pool.fiveHourResetAtMs = nowMs + dur;
       continue;
     }
 
@@ -270,13 +288,15 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
       if (pct === null && /^\d{1,3}(?:\.\d+)?\s*%$/.test(nextLine)) {
         pct = extractPct(nextLine, false);
       }
-      if (pct !== null) pool.weeklyRemainingPct = pct;
-      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
-      if (dur > 0) pool.weeklyResetAtMs = nowMs + dur;
-      if (/(?:exhausted|limit\s+reached|reached\s+your.*limit|no\s+remaining|(?:^|[^\d.])0(?:\.0+)?\s*%|已耗尽|已达上限|已达到.*上限|已用完)/i.test(line)) {
+      if (pct !== null) {
+        pool.weeklyRemainingPct = pct;
+        if (pct === 0) pool.exhausted = true;
+      } else if (hasExplicitExhaustedWord(line)) {
         pool.weeklyRemainingPct = 0;
         pool.exhausted = true;
       }
+      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
+      if (dur > 0) pool.weeklyResetAtMs = nowMs + dur;
       continue;
     }
 
@@ -285,8 +305,11 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
       const pct = extractPct(line);
       if (pct !== null) {
         pool.singleRemainingPct = pct;
-      }
-      if (/(?:out\s+of\s+model\s+quota|quota\s+exhausted|limit\s+reached|reached\s+your.*limit|配额耗尽|配额已耗尽|已用完)/i.test(line)) {
+        if (pct === 0) pool.exhausted = true;
+      } else if (
+        !/(?:when|once|if\s+you|当.*时|开启后)/i.test(line) &&
+        /(?:out\s+of\s+model\s+quota|quota\s+exhausted|limit\s+reached|reached\s+your.*limit|配额耗尽|配额已耗尽|已用完)/i.test(line)
+      ) {
         pool.singleRemainingPct = 0;
         pool.exhausted = true;
       }
@@ -299,6 +322,8 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
   const groupKeys = Object.keys(rawPools);
   for (let i = 0; i < groupKeys.length; i += 1) {
     const key = groupKeys[i];
+    // 若面板中已明确出现模型分组标题，忽略分组标题前页眉残留的 default 噪音，避免回退误伤真实分组
+    if (key === 'default' && sawExplicitGroupHeader) continue;
     const p = rawPools[key];
     const candidates = [];
     if (p.fiveHourRemainingPct !== null) candidates.push({ kind: '5h', pct: p.fiveHourRemainingPct, resetAtMs: p.fiveHourResetAtMs });
@@ -568,6 +593,32 @@ export function createContextQuotaEvaluator(opts = {}) {
       gState.resetAtMs = 0;
       gState.lastResetAtMs = nowMs;
       effectiveRemainingPct = null;
+    } else if (
+      gState.source === 'dom-panel' &&
+      !panelFresh &&
+      gState.resetAtMs <= 0 &&
+      gState.updatedAtMs > 0 &&
+      nowMs - gState.updatedAtMs >= 6 * 3_600_000
+    ) {
+      // 信号 F：无倒计时锚点的旧版面板缓存超过 6 小时自动过期，防止历史快照或误判永久锁死 UI
+      nextQuotaState = 'ok';
+      effectiveRemainingPct = null;
+      quotaSource = 'none';
+    } else if (
+      prevQuotaState === 'low' &&
+      gState.source === 'dom-panel' &&
+      effectiveRemainingPct === 0 &&
+      gState.resetAtMs <= 0 &&
+      !panelFresh &&
+      actGroupMatches &&
+      actQuotaState === 'ok' &&
+      activity.active &&
+      activity.turnCompleted
+    ) {
+      // 信号 G：若旧面板快照曾判为 0% 且无重置倒计时，但当前模型组仍在无 429 的状态下正常完成回复，则解除 0% 黏死
+      nextQuotaState = 'ok';
+      effectiveRemainingPct = null;
+      quotaSource = 'none';
     }
 
     // 3. 冷启动基线或首页静默同步（绝不冷启乱弹窗）

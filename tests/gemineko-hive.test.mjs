@@ -8515,9 +8515,109 @@ test('长对话流式输出 O(1) 增量优化回归：正文分流、末尾窗�
   assert.match(memeSrc, /const targetInfoCache = new Map\(\);/);
 });
 
+test('配额面板防误报余 0% 回归：静态超额说明过滤、0% used 反算、窗口名不误判倒计时、缓存过期自愈与进度条方向', () => {
+  const baseTime = 1_796_000_000_000;
 
+  // 1. 中英文 Models & Usage 静态「超额抵扣」说明包含 "out of model quota" / "当模型配额耗尽时"，绝不能污染 groups.default=0%
+  const zhPanelNoPctYet = parseQuotaPanelSnapshot(
+    [
+      '模型与猫粮配额',
+      '管理你的模型配额与 AI 额度。',
+      '订阅方案',
+      '当前猫窝方案：Google AI Ultra',
+      '启用 AI 额度超额抵扣',
+      '开启后，当模型配额耗尽时，Antigravity 将使用你的 AI 额度继续响应请求（始终优先消耗模型配额）。',
+      '可用 AI 额度：25,000',
+      '模型配额',
+      'Gemini 模型',
+      '5 小时剩余猫粮',
+      '本周剩余猫粮',
+    ].join('\n'),
+    baseTime,
+  );
+  assert.equal(zhPanelNoPctYet.planTier, 'ultra');
+  assert.equal(zhPanelNoPctYet.aiCredits, 25_000);
+  assert.equal(zhPanelNoPctYet.groups.default, undefined, '静态说明绝不得生成 default=0% 脏池');
+  assert.equal(zhPanelNoPctYet.groups.gemini, undefined, '无百分比数字时不应伪造 gemini=0%');
 
+  const enPanelWithPct = parseQuotaPanelSnapshot(
+    [
+      'Models & Usage',
+      'Your plan: Google AI Ultra',
+      'Enable AI credit overages',
+      "When toggled on, Antigravity will use your AI credits to fulfill model requests once you're out of model quota. Antigravity will always use your model quota first before using AI credits.",
+      'Available AI credits: 25,000',
+      'Model Quota',
+      'Gemini Models',
+      'Five Hour Limit Remaining',
+      '100%',
+      'Weekly Limit Remaining',
+      '96%',
+    ].join('\n'),
+    baseTime,
+  );
+  assert.equal(enPanelWithPct.planTier, 'ultra');
+  assert.equal(enPanelWithPct.groups.default, undefined, '存在显式分组时应忽略页眉 default');
+  assert.equal(enPanelWithPct.groups.gemini.effectiveRemainingPct, 96);
+  assert.equal(enPanelWithPct.groups.gemini.resetAtMs, 0, '标题“Five Hour Limit”绝不得被误判为 5 小时倒计时');
 
+  // 2. "0% used" / "已用 0%" 必须解析为剩余 100%，绝不得被 0% 耗尽正则覆写为 0%
+  const zeroUsedSnap = parseQuotaPanelSnapshot(
+    [
+      'Models & Usage',
+      'Your plan: Google AI Ultra 20x',
+      'Gemini Models',
+      'Five Hour Limit: 0% used',
+      'Weekly Limit: 0% used',
+    ].join('\n'),
+    baseTime,
+  );
+  assert.equal(zeroUsedSnap.groups.gemini.effectiveRemainingPct, 100);
+  assert.equal(zeroUsedSnap.groups.gemini.fiveHourRemainingPct, 100);
+  assert.equal(zeroUsedSnap.groups.gemini.weeklyRemainingPct, 100);
 
+  // 3. 历史无倒计时的 dom-panel 0% 脏缓存，在超过 6 小时或正常完成回复后必须自动自愈，不再永久黏死
+  const stalePersisted = {
+    planTier: 'ultra',
+    aiCredits: 25_000,
+    groupStates: {
+      gemini: {
+        state: 'low',
+        remainingPct: 0,
+        limitWindow: 'single',
+        resetAtMs: 0,
+        lastResetAtMs: 0,
+        updatedAtMs: baseTime,
+        source: 'dom-panel',
+      },
+    },
+  };
+  const evHealTurn = createContextQuotaEvaluator({ initialPersisted: stalePersisted });
+  // 冷启动同步
+  evHealTurn.evaluate({ activity: { conversationId: 'c-heal', model: 'gemini-4-neon-high', active: true }, nowMs: baseTime + 1000 });
+  // 活跃且正常完成回复（无 429），且无近期新面板覆盖 -> 自动解除 0% 黏死
+  const healed = evHealTurn.evaluate({
+    activity: { conversationId: 'c-heal', model: 'gemini-4-neon-high', active: true, turnCompleted: true, quotaState: 'ok' },
+    nowMs: baseTime + 40 * 60_000,
+  });
+  assert.equal(healed.quotaState, 'ok');
+  assert.equal(healed.quotaRemainingPct, null);
 
+  const evExpire = createContextQuotaEvaluator({ initialPersisted: stalePersisted });
+  const expired = evExpire.evaluate({
+    activity: { conversationId: 'c-exp', model: 'gemini-4-neon-high', active: false, quotaState: 'ok' },
+    nowMs: baseTime + 7 * 3_600_000,
+  });
+  assert.equal(expired.quotaState, 'ok');
+  assert.equal(expired.quotaRemainingPct, null);
+
+  // 4. 运行时注入脚本校验：innerText 优先、v2 存储键清理 v1 旧键、进度条按剩余比例展示
+  const fullOverlay = buildCdpOverlayScript('http://127.0.0.1:20934', { authToken: 'test-tok' });
+  assert.doesNotThrow(() => new vm.Script(fullOverlay));
+  assert.match(fullOverlay, /QUOTA_STORAGE_KEY\s*=\s*'gemineko_quota_context_state_v2'/);
+  assert.match(fullOverlay, /localStorage\.removeItem\(LEGACY_QUOTA_STORAGE_KEY\)/);
+  assert.match(fullOverlay, /typeof el\.innerText === 'string' && el\.innerText\.trim\(\)/);
+  const mrSrc = buildHostModelReasoningRuntimeSnippet();
+  assert.match(mrSrc, /info\.quotaRemainingPct <= 0 \? 0 : Math\.max\(4, Math\.min\(100, info\.quotaRemainingPct\)\)/);
+});
 

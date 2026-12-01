@@ -304,7 +304,8 @@ export function buildHostVoiceRuntimeSnippet() {
     const HYDRATE_MS = ${HYDRATE_INTERVAL_MS};
     const LONG_THINK_MS = ${LONG_THINKING_MS};
     const STORAGE_KEY = 'gemineko_voice_runtime_v1';
-    const QUOTA_STORAGE_KEY = 'gemineko_quota_context_state_v1';
+    const QUOTA_STORAGE_KEY = 'gemineko_quota_context_state_v2';
+    const LEGACY_QUOTA_STORAGE_KEY = 'gemineko_quota_context_state_v1';
     const DOWNLOAD_BAR_ID = 'gemineko-voice-download-alert';
 
     ${quotaContextHelpers}
@@ -340,6 +341,8 @@ export function buildHostVoiceRuntimeSnippet() {
     let persistedQuotaInit = null;
     let lastPersistedQuotaJson = '';
     try {
+      // 清理 v1 旧键（历史版本曾因设置页静态说明文案误将剩余配额持久化为 0%）
+      try { localStorage.removeItem(LEGACY_QUOTA_STORAGE_KEY); } catch {}
       const rawInit = localStorage.getItem(QUOTA_STORAGE_KEY) || '';
       if (rawInit) {
         lastPersistedQuotaJson = rawInit;
@@ -476,7 +479,8 @@ export function buildHostVoiceRuntimeSnippet() {
           if (!el || !el.isConnected || isOwnInjectedNode(el)) continue;
           if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') continue;
           if (el.matches?.('[data-testid="conversation-view"]') || el.querySelector?.('[data-testid="conversation-view"]')) continue;
-          const raw = String(el.textContent || '');
+          // 优先 innerText 保留块级换行，防止整页粘成单行导致分组标题失效与文案误判
+          const raw = String((typeof el.innerText === 'string' && el.innerText.trim()) ? el.innerText : (el.textContent || ''));
           if (raw.length < 24 || raw.length > 14000) continue;
           if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|模型与配额|模型与猫粮配额|每周剩余|本周剩余|5\\s*小时剩余|当前方案：|当前猫窝方案：|可用\\s*AI\\s*额度)/i.test(raw)) {
             continue;
