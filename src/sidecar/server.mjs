@@ -533,8 +533,24 @@ export async function createHiveSidecarServer(options = {}) {
     return { scheduled: true, hasRestartHandler: Boolean(handler) };
   }
 
+  // 限制同源 SSE 并发槽位（远低于 Chromium HTTP/1.1 每源 6 连接上限），杜绝图片/API 饿死裂图
+  const MAX_HOST_SSE_CLIENTS = 2;
+  const MAX_SIDECAR_SSE_CLIENTS = 1;
   const sseClients = new Set();
   const sidecarVoiceSseClients = new Set();
+  function evictExcessSseClients(clientSet, maxAllowed) {
+    while (clientSet.size >= maxAllowed) {
+      const oldest = clientSet.values().next().value;
+      if (!oldest) break;
+      clientSet.delete(oldest);
+      try {
+        if (!oldest.destroyed && !oldest.writableEnded) {
+          oldest.write('event: superseded\ndata: {"reason":"max-clients"}\n\n');
+          oldest.end();
+        }
+      } catch {}
+    }
+  }
   function writeSseFrame(clientSet, frame) {
     for (const client of Array.from(clientSet)) {
       if (client.destroyed || client.writableEnded) {
@@ -2421,6 +2437,8 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const sseRole = String(urlObj.searchParams.get('role') || 'host').trim();
       const targetSet = sseRole === 'sidecar' ? sidecarVoiceSseClients : sseClients;
+      const maxClients = sseRole === 'sidecar' ? MAX_SIDECAR_SSE_CLIENTS : MAX_HOST_SSE_CLIENTS;
+      evictExcessSseClients(targetSet, maxClients);
       res.writeHead(200, {
         ...CORS_HEADERS,
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -2441,6 +2459,7 @@ export async function createHiveSidecarServer(options = {}) {
       sendJson(res, 200, {
         ...getHostAsarStatus(options.hostAsarOpts),
         nativeClientCount: sseClients.size,
+        sidecarClientCount: sidecarVoiceSseClients.size,
         nativeConnected: sseClients.size > 0,
         nativePatchAutoHealed,
       });
