@@ -6227,6 +6227,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         return n.getAttribute?.('data-gk-mr-injected') === '1';
       };
       const MENU_NODE_SEL = '[role="menu"], [role="listbox"], .agy-overlay, [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-base-ui-portal]';
+      const STREAM_TEXT_SCOPE_SEL = '[data-testid="planner-response-text"], [data-testid="agent-response"]';
       const isMenuRelatedNode = (n) => {
         if (!n || n.nodeType !== 1) return false;
         if (typeof n.matches === 'function' && n.matches(MENU_NODE_SEL)) return true;
@@ -6238,20 +6239,37 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         let hasAttrChange = false;
         let hasMenuMutation = false;
         let allOwn = true;
+        const targetScopeCache = new Map();
+        const getTargetFlags = (node) => {
+          if (!node) return { isOwn: false, inStreamText: false };
+          let hit = targetScopeCache.get(node);
+          if (!hit) {
+            const hasClosest = typeof node.closest === 'function';
+            hit = {
+              isOwn: Boolean(hasClosest && node.closest(OWN_MR_SEL)),
+              inStreamText: Boolean(hasClosest && node.closest(STREAM_TEXT_SCOPE_SEL)),
+            };
+            targetScopeCache.set(node, hit);
+          }
+          return hit;
+        };
         for (let i = 0; i < mutations.length; i += 1) {
           const m = mutations[i];
           if (!m) continue;
           const node = m.target?.nodeType === 1 ? m.target : m.target?.parentElement;
-          const isOwnTarget = Boolean(node && typeof node.closest === 'function' && node.closest(OWN_MR_SEL));
-          if (isOwnTarget) continue;
+          const flags = getTargetFlags(node);
+          if (flags.isOwn) continue;
           if (m.type === 'childList') {
             const changed = [...(m.addedNodes || []), ...(m.removedNodes || [])].filter((n) => n && n.nodeType === 1);
             if (changed.length > 0 && changed.every(isOwnMrNode)) continue;
+            const hasMenu = changed.some(isMenuRelatedNode);
+            if (flags.inStreamText && !hasMenu) continue;
             allOwn = false;
-            if (!hasMenuMutation && changed.some(isMenuRelatedNode)) {
+            if (!hasMenuMutation && hasMenu) {
               hasMenuMutation = true;
             }
           } else {
+            if (flags.inStreamText && m.type !== 'attributes') continue;
             allOwn = false;
             if (m.type === 'attributes') {
               hasAttrChange = true;

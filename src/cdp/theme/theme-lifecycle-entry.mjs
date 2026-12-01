@@ -15,10 +15,12 @@ export function getThemeLifecycleSnippet() {
       }
     }
 
-    function decorateLongCodeBlocks() {
+    function decorateLongCodeBlocks(opts = null) {
       if (!cfg.enabled || cfg.workbench?.codeBlockFold === false) return;
       const pres = document.querySelectorAll('pre');
-      for (const pre of pres) {
+      const startIdx = opts && opts.convOnly === true ? Math.max(0, pres.length - 6) : 0;
+      for (let i = startIdx; i < pres.length; i += 1) {
+        const pre = pres[i];
         if (pre.getAttribute('data-gk-folded-ready') === '1') continue;
         if (pre.closest('.monaco-editor')) continue;
         const rawText = pre.textContent || '';
@@ -321,9 +323,16 @@ export function getThemeLifecycleSnippet() {
       }
     }
 
-    function runWorkbenchSync() {
+    let pendingFullWorkbenchSync = false;
+
+    function runWorkbenchSync(convOnly = false) {
       if (stopped) return;
       lastWorkbenchSyncAt = Date.now();
+      if (convOnly) {
+        syncHostMarkerClasses({ convOnly: true });
+        decorateLongCodeBlocks({ convOnly: true });
+        return;
+      }
       syncBrowserHoleFlag();
       syncHostMarkerClasses();
       decorateLongCodeBlocks();
@@ -338,16 +347,20 @@ export function getThemeLifecycleSnippet() {
       }
     }
 
-    function scheduleWorkbenchSync(delayMs = 240) {
-      if (stopped || workbenchSyncTimer) return;
+    function scheduleWorkbenchSync(delayMs = 240, opts = null) {
+      if (stopped) return;
+      if (!opts || opts.convOnly !== true) pendingFullWorkbenchSync = true;
+      if (workbenchSyncTimer) return;
       const elapsed = Date.now() - lastWorkbenchSyncAt;
       const wait = Math.max(delayMs, elapsed < 360 ? 360 - elapsed : 0);
       workbenchSyncTimer = setTimeout(() => {
         workbenchSyncTimer = null;
         if (stopped || workbenchSyncRaf) return;
+        const runConvOnly = !pendingFullWorkbenchSync;
+        pendingFullWorkbenchSync = false;
         workbenchSyncRaf = requestAnimationFrame(() => {
           workbenchSyncRaf = 0;
-          runWorkbenchSync();
+          runWorkbenchSync(runConvOnly);
         });
       }, wait);
     }
@@ -429,7 +442,7 @@ export function getThemeLifecycleSnippet() {
       openNativeSidecarWorkshop,
       syncAskQuestionStage,
       onRouteChange: () => scheduleWorkbenchSync(120),
-      onDomChanged: () => scheduleWorkbenchSync(420),
+      onDomChanged: (opts = null) => scheduleWorkbenchSync(opts && opts.convOnly === true ? 520 : 420, opts),
       getConfig: () => cfg,
       getHostScheme,
       getSpriteQuality,

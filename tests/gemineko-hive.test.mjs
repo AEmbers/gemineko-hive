@@ -8479,6 +8479,43 @@ test('Windows 可视化安装器构建器：动态密钥流加密可逆、复合
   assert.doesNotMatch(headerSrc, /gemineko-hive/);
 });
 
+test('长对话流式输出 O(1) 增量优化回归：正文分流、末尾窗口扫描、倒序早退、模型观察器直滤与汉化表情去重快筛', () => {
+  // 1. 组装完整主窗口运行时并做 vm.Script 严格语法校验
+  const fullOverlay = buildCdpOverlayScript('http://127.0.0.1:20934', { authToken: 'test-tok' });
+  assert.doesNotThrow(() => new vm.Script(fullOverlay), '完整注入脚本必须通过严格语法校验');
+
+  // 2. host-injector：纯正文流式分流 + 生成结束收尾全量同步 + 状态信号/折叠条倒序 O(1) 早退
+  assert.match(fullOverlay, /const CONV_STREAM_SCOPE_SEL\s*=\s*'\[data-testid="planner-response-text"\],\s*\[data-testid="agent-response"\]'/);
+  assert.match(fullOverlay, /function isConvStreamMutationRecord\(m,\s*parentCache\)/);
+  assert.match(fullOverlay, /if\s*\(wasActive\s*&&\s*!latestState\.active\)\s*\{[\s\S]*themeSuite\?\.onDomChanged\?\.\(\{\s*convOnly:\s*false\s*\}\)/);
+  assert.match(fullOverlay, /const colStart = Math\.max\(0,\s*collapsibles\.length - 32\);[\s\S]*for\s*\(let i = collapsibles\.length - 1;\s*i >= colStart;\s*i -= 1\)/);
+  assert.match(fullOverlay, /if\s*\(aboveLatestCount >= 2\)\s*break;/);
+
+  // 3. theme-dom-sync + theme-lifecycle-entry：convOnly 增量路径仅扫末尾 3 条回复与 6 个代码块，不扫侧栏/隐私区
+  const themeSrc = buildHostThemeRuntimeSnippet();
+  assert.match(themeSrc, /function collectConversationMicroControls\(convView,\s*maxTailCount = 0\)/);
+  assert.match(themeSrc, /if\s*\(opts && opts\.convOnly === true\)\s*\{[\s\S]*collectConversationMicroControls\(convView,\s*3\)/);
+  assert.match(themeSrc, /function decorateLongCodeBlocks\(opts = null\)\s*\{[\s\S]*Math\.max\(0,\s*pres\.length - 6\)/);
+  assert.match(themeSrc, /let pendingFullWorkbenchSync = false;/);
+
+  // 4. host-model-reasoning-runtime：正文流式变更且不含弹窗菜单时直接忽略，零无效唤醒
+  const mrSrc = buildHostModelReasoningRuntimeSnippet();
+  assert.match(mrSrc, /const STREAM_TEXT_SCOPE_SEL\s*=\s*'\[data-testid="planner-response-text"\],\s*\[data-testid="agent-response"\]'/);
+  assert.match(mrSrc, /if\s*\(flags\.inStreamText && !hasMenu\)\s*continue;/);
+
+  // 5. host-i18n-runtime：单次回调按父节点 Map 缓存跳过判定
+  const i18nSrc = buildHostI18nRuntimeSnippet();
+  assert.match(i18nSrc, /const childSkipCache = new Map\(\);/);
+  assert.match(i18nSrc, /const charSkipCache = new Map\(\);/);
+
+  // 6. host-meme-runtime：scanBubble 前置正则快筛 + collectDirtyBubblesFromMutations 按目标去重
+  const memeSrc = buildHostMemeRuntimeSnippet();
+  assert.match(memeSrc, /const MARKER_QUICK_RE = \/\\\[\(\?:表情\|贴纸\|meme\)\\s\*\[:：\]\/i;/);
+  assert.match(memeSrc, /!MARKER_QUICK_RE\.test\(rawTxt\)/);
+  assert.match(memeSrc, /const targetInfoCache = new Map\(\);/);
+});
+
+
 
 
 

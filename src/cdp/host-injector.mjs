@@ -308,7 +308,9 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   let pollAbortCtrl = null;
   let routeI18nTimer = null;
   let domSyncTimer = null;
+  let domSyncNeedsFull = false;
   let syncRaf = null;
+  let syncNeedsFull = false;
   let scrollDockRaf = null;
   let mutatingOwnDom = false;
   let swarmPillEl = null;
@@ -1159,6 +1161,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       hasDomCancelButton: hasHostCancelButton(),
       hostModelSwitchedAt: lastHostModelSwitchAt,
     });
+    const wasActive = Boolean(latestState.active);
     const nextSig = buildEffectiveSig(nextState);
     const sigChanged = nextSig !== lastEffectiveSig;
     if (forceNotify || sigChanged) {
@@ -1167,6 +1170,10 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       renderDockState();
       syncActiveStatusSprite();
       themeSuite?.onActivityUpdate?.(latestState);
+      if (wasActive && !latestState.active) {
+        // 本轮生成结束时补一次完整工作台同步，确保历史微控件/收尾状态 100% 对齐
+        themeSuite?.onDomChanged?.({ convOnly: false });
+      }
       if (sigChanged) {
         voiceEngine?.onActivity?.(latestState);
       }
@@ -1304,9 +1311,11 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     let bestTop = -Infinity;
 
     if (scope) {
-      // 1. 强信号层：识别宿主原生加载指示器 / 流光文本（含收起态内嵌 shimmer 按钮，排除步骤清单与历史折叠条）
+      // 1. 强信号层：倒序扫描末尾最多 24 个原生加载指示器 / 流光文本（含收起态内嵌 shimmer 按钮，排除步骤清单与历史折叠条）
       const liveSignals = scope.querySelectorAll('[data-testid="status-loading-spinner"], [class*="animate-shimmer"]');
-      for (const sig of liveSignals) {
+      const sigStart = Math.max(0, liveSignals.length - 24);
+      for (let i = liveSignals.length - 1; i >= sigStart; i -= 1) {
+        const sig = liveSignals[i];
         if (!sig || !sig.isConnected) continue;
         if (sig.closest('#' + DOCK_ID) || sig.closest('.' + INLINE_CLASS)) continue;
         if (sig.closest('code, pre, textarea, [contenteditable="true"], .monaco-editor')) continue;
@@ -1333,12 +1342,15 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         }
       }
 
-      // 2. 专治收起态层：生成期间直查最新一轮可见区内的活跃折叠按钮（按钮常无 shimmer 且距底栏可能超过 220px）
+      // 2. 专治收起态层：生成期间倒序直查最新一轮可见区内的活跃折叠按钮，越过最新一轮顶部立即早退（O(1)）
       if (!bestCandidate && generating) {
         const activeIngPattern = /^(?:Thinking|Working|Running|Planning|Editing|Reading|Searching|Writing|Analyzing|Checking|Building|Testing|Installing|Fetching|Calling|Executing|Updating|Creating|Deleting|Inspecting|Listing|Viewing|思考中|猫脑|处理中|认真干活|运行中|飞速狂奔|规划中|军师规划|分析中|阅读中|修改中|改文件中|查代码中|执行中|构建中|测试中)\\b/i;
         const completedPastPattern = /^(?:Thought|Worked|Edited|Read|Searched|Ran|Checked|Listed|Viewed|Created|Updated|Deleted|Finished|Completed|猫猫打工|已工作|已思考|已修改|已读取)\\b/i;
         const collapsibles = scope.querySelectorAll('[data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"]');
-        for (const btn of collapsibles) {
+        let aboveLatestCount = 0;
+        const colStart = Math.max(0, collapsibles.length - 32);
+        for (let i = collapsibles.length - 1; i >= colStart; i -= 1) {
+          const btn = collapsibles[i];
           if (!btn || !btn.isConnected) continue;
           if (btn.closest('#' + DOCK_ID) || btn.closest('.' + INLINE_CLASS)) continue;
           if (btn.closest('[data-testid="worked-for-collapsible"]')) continue;
@@ -1347,7 +1359,12 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
           const r = btn.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0 || r.height > 64) continue;
-          if (r.bottom < 45 || r.top < minActiveY - 12 || r.top > maxY) continue;
+          if (r.bottom < Math.max(45, minActiveY - 12)) {
+            aboveLatestCount += 1;
+            if (aboveLatestCount >= 2) break;
+            continue;
+          }
+          if (r.top < minActiveY - 12 || r.top > maxY) continue;
 
           const txt = (btn.textContent || '').trim();
           if (!txt || txt.length > 180) continue;
@@ -1359,6 +1376,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
           if (r.top > bestTop) {
             bestTop = r.top;
             bestCandidate = btn;
+            break;
           }
         }
       }
@@ -1567,27 +1585,38 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     startSmoothDockFollow(520);
   }
 
-  function scheduleSync() {
-    if (stopped || syncRaf) return;
+  function scheduleSync(convOnly = false) {
+    if (stopped) return;
+    if (!convOnly) syncNeedsFull = true;
+    if (syncRaf) return;
     syncRaf = requestAnimationFrame(() => {
       syncRaf = null;
       if (stopped) return;
+      const runFull = syncNeedsFull;
+      syncNeedsFull = false;
       reconcileDockActivity(false);
       syncDockPosition();
       syncActiveStatusSprite();
-      replaceOpenSwarmPillLogo(false);
-      modelReasoningEngine?.refresh?.();
+      if (runFull) {
+        replaceOpenSwarmPillLogo(false);
+        modelReasoningEngine?.refresh?.();
+      }
     });
   }
 
-  function scheduleDomSync() {
-    if (stopped || domSyncTimer) return;
+  function scheduleDomSync(convOnly = false) {
+    if (stopped) return;
+    if (!convOnly) domSyncNeedsFull = true;
+    if (domSyncTimer) return;
+    const delayMs = (convOnly && !domSyncNeedsFull && (latestState.active || isHostCurrentlyGenerating())) ? 360 : 180;
     domSyncTimer = setTimeout(() => {
       domSyncTimer = null;
       if (stopped) return;
-      scheduleSync();
-      themeSuite?.onDomChanged?.();
-    }, 180);
+      const isConvOnly = !domSyncNeedsFull;
+      domSyncNeedsFull = false;
+      scheduleSync(isConvOnly);
+      themeSuite?.onDomChanged?.({ convOnly: isConvOnly });
+    }, delayMs);
   }
 
   function onScrollViewportChange(ev) {
@@ -2001,15 +2030,42 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     return false;
   }
 
+  const CONV_STREAM_SCOPE_SEL = '[data-testid="planner-response-text"], [data-testid="agent-response"]';
+
+  function isConvStreamMutationRecord(m, parentCache) {
+    if (!m) return true;
+    const t = m.target;
+    const el = t && t.nodeType === 1 ? t : t?.parentElement;
+    if (!el || typeof el.closest !== 'function') return false;
+    let cached = parentCache.get(el);
+    if (cached === undefined) {
+      cached = Boolean(el.closest(CONV_STREAM_SCOPE_SEL));
+      parentCache.set(el, cached);
+    }
+    return cached;
+  }
+
   domObserver = new MutationObserver((mutations) => {
     if (stopped || mutatingOwnDom) return;
+    let convStreamOnly = true;
     if (Array.isArray(mutations) && mutations.length > 0) {
       if (mutations.every(isOwnMutationRecord)) return;
+      const parentCache = new Map();
+      for (let i = 0; i < mutations.length; i += 1) {
+        const m = mutations[i];
+        if (isOwnMutationRecord(m)) continue;
+        if (!isConvStreamMutationRecord(m, parentCache)) {
+          convStreamOnly = false;
+          break;
+        }
+      }
+    } else {
+      convStreamOnly = false;
     }
     if (location.pathname !== lastPathname) {
       onUrlCheck();
     } else {
-      scheduleDomSync();
+      scheduleDomSync(convStreamOnly);
     }
   });
   syncDocumentHiddenFlag();

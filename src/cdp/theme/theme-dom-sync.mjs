@@ -258,7 +258,77 @@ export function getThemeDomSyncSnippet() {
       document.documentElement?.removeAttribute?.('data-gk-overview-open');
     }
 
-    function syncHostMarkerClasses() {
+    function collectConversationMicroControls(convView, maxTailCount = 0) {
+      const msgActionBtns = new Set();
+      const msgTimestamps = new Set();
+      const filePills = new Set();
+      if (!convView || typeof convView.querySelectorAll !== 'function') {
+        return { msgActionBtns, msgTimestamps, filePills };
+      }
+      const TIMESTAMP_RE = /^(?:刚刚|刚才喵?|\\d+\\s*(?:秒|分钟|小时|天)前喵?|just now|\\d+\\s*(?:s|m|h|d|sec|min|hr|day)s?\\s*ago)$/i;
+      const ACTION_META_RE = /(?:copy|复制|good|bad|thumb|feedback|upvote|downvote|赞|踩|好评|差评)/i;
+      const composerEl = document.getElementById('antigravity.agentSidePanelInputBox');
+      const resps = convView.querySelectorAll('[data-testid="planner-response-text"], [data-testid="agent-response"]');
+      const startIdx = maxTailCount > 0 ? Math.max(0, resps.length - maxTailCount) : 0;
+      for (let i = startIdx; i < resps.length; i += 1) {
+        const resp = resps[i];
+        (resp.querySelectorAll?.('a[href^="file:"], a[data-testid*="file" i], button[data-testid*="file" i]') || []).forEach((fp) => {
+          if (!fp.closest?.('.monaco-editor')) filePills.add(fp);
+        });
+        const footerCands = [];
+        if (resp.nextElementSibling && (!composerEl || !resp.nextElementSibling.contains?.(composerEl))) {
+          footerCands.push(resp.nextElementSibling);
+        }
+        const respParentNext = resp.parentElement?.nextElementSibling;
+        if (respParentNext && (!composerEl || !respParentNext.contains?.(composerEl))) {
+          footerCands.push(respParentNext);
+        }
+        if (resp.getAttribute?.('data-testid') === 'agent-response') {
+          footerCands.push(resp);
+        }
+        for (const foot of footerCands) {
+          const btns = [...(foot.querySelectorAll?.('button') || [])].filter((b) => {
+            if (b.classList?.contains('gk-code-fold-btn') || b.closest?.('.monaco-editor, [id="antigravity.agentSidePanelInputBox"]')) return false;
+            const meta = (b.getAttribute?.('aria-label') || '') + ' ' + (b.getAttribute?.('title') || '') + ' ' + (b.getAttribute?.('data-testid') || '');
+            if (ACTION_META_RE.test(meta)) return true;
+            if (foot === resp) return false;
+            const r = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 0, height: 0 };
+            const compact = r.width === 0 ? Boolean(b.querySelector?.('svg') && !(b.textContent || '').trim()) : (r.width <= 38 && r.height <= 36 && Boolean(b.querySelector?.('svg')));
+            return compact;
+          });
+          if (btns.length === 0) continue;
+          btns.forEach((b) => msgActionBtns.add(b));
+          const barScope = btns[0].parentElement?.parentElement || btns[0].parentElement || foot;
+          if (barScope && barScope !== convView) {
+            (barScope.querySelectorAll?.('span, time, div') || []).forEach((t) => {
+              if (t.children && t.children.length > 0) return;
+              const txt = String(t.textContent || '').trim();
+              if (txt.length >= 2 && txt.length <= 24 && TIMESTAMP_RE.test(txt)) {
+                msgTimestamps.add(t);
+              }
+            });
+          }
+        }
+      }
+      return { msgActionBtns, msgTimestamps, filePills };
+    }
+
+    function syncHostMarkerClasses(opts = null) {
+      // 流式纯正文更新增量路径：仅扫描末尾 3 条回复的微控件，完全跳过侧栏、隐私区、全量用户气泡与全页差量清扫
+      if (opts && opts.convOnly === true) {
+        const convView = document.querySelector('[data-testid="conversation-view"]');
+        if (!convView) return;
+        const { msgActionBtns, msgTimestamps, filePills } = collectConversationMicroControls(convView, 3);
+        const addAttrOnly = (attr, activeSet, val = '1') => {
+          activeSet.forEach((el) => {
+            if (el && el.getAttribute?.(attr) !== val) el.setAttribute?.(attr, val);
+          });
+        };
+        addAttrOnly('data-gk-msg-action-btn', msgActionBtns);
+        addAttrOnly('data-gk-msg-timestamp', msgTimestamps);
+        addAttrOnly('data-gk-file-pill', filePills);
+        return;
+      }
       // ==================== Phase 1: READ-ONLY（批量读取 DOM 与几何，禁止任何样式/属性/节点写入以消除布局抖动） ====================
       // 1. 猫窝总览宿主与展开状态
       const overviewHosts = new Set();
@@ -638,53 +708,8 @@ export function getThemeDomSyncSnippet() {
       });
 
       // 7. 方案 B 主对话区微控件标记
-      const msgActionBtns = new Set();
-      const msgTimestamps = new Set();
-      const filePills = new Set();
-      const TIMESTAMP_RE = /^(?:刚刚|刚才喵?|\\d+\\s*(?:秒|分钟|小时|天)前喵?|just now|\\d+\\s*(?:s|m|h|d|sec|min|hr|day)s?\\s*ago)$/i;
-      const ACTION_META_RE = /(?:copy|复制|good|bad|thumb|feedback|upvote|downvote|赞|踩|好评|差评)/i;
       const convView = document.querySelector('[data-testid="conversation-view"]');
-      if (convView && typeof convView.querySelectorAll === 'function') {
-        const composerEl = document.getElementById('antigravity.agentSidePanelInputBox');
-        convView.querySelectorAll('[data-testid="planner-response-text"], [data-testid="agent-response"]').forEach((resp) => {
-          (resp.querySelectorAll?.('a[href^="file:"], a[data-testid*="file" i], button[data-testid*="file" i]') || []).forEach((fp) => {
-            if (!fp.closest?.('.monaco-editor')) filePills.add(fp);
-          });
-          const footerCands = [];
-          if (resp.nextElementSibling && (!composerEl || !resp.nextElementSibling.contains?.(composerEl))) {
-            footerCands.push(resp.nextElementSibling);
-          }
-          const respParentNext = resp.parentElement?.nextElementSibling;
-          if (respParentNext && (!composerEl || !respParentNext.contains?.(composerEl))) {
-            footerCands.push(respParentNext);
-          }
-          if (resp.getAttribute?.('data-testid') === 'agent-response') {
-            footerCands.push(resp);
-          }
-          for (const foot of footerCands) {
-            const btns = [...(foot.querySelectorAll?.('button') || [])].filter((b) => {
-              if (b.classList?.contains('gk-code-fold-btn') || b.closest?.('.monaco-editor, [id="antigravity.agentSidePanelInputBox"]')) return false;
-              const meta = (b.getAttribute?.('aria-label') || '') + ' ' + (b.getAttribute?.('title') || '') + ' ' + (b.getAttribute?.('data-testid') || '');
-              if (ACTION_META_RE.test(meta)) return true;
-              const r = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 0, height: 0 };
-              const compact = r.width === 0 ? Boolean(b.querySelector?.('svg') && !(b.textContent || '').trim()) : (r.width <= 38 && r.height <= 36 && Boolean(b.querySelector?.('svg')));
-              return compact && foot !== resp;
-            });
-            if (btns.length === 0) continue;
-            btns.forEach((b) => msgActionBtns.add(b));
-            const barScope = btns[0].parentElement?.parentElement || btns[0].parentElement || foot;
-            if (barScope && barScope !== convView) {
-              (barScope.querySelectorAll?.('span, time, div') || []).forEach((t) => {
-                if (t.children && t.children.length > 0) return;
-                const txt = String(t.textContent || '').trim();
-                if (txt.length >= 2 && txt.length <= 24 && TIMESTAMP_RE.test(txt)) {
-                  msgTimestamps.add(t);
-                }
-              });
-            }
-          }
-        });
-      }
+      const { msgActionBtns, msgTimestamps, filePills } = collectConversationMicroControls(convView, 0);
 
       // 7.5 采集 /swarm 芯片与斜杠补全菜单行（延后到 Phase 2 统一替换图标与写属性）
       const swarmChips = new Set();
