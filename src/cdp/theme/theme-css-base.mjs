@@ -970,7 +970,6 @@ html[data-gk-theme] :is([data-testid="planner-response-text"], [data-testid="age
 }
 html[data-gk-theme] :is([data-testid="planner-response-text"], [data-testid="agent-response"]) table {
   border-radius: 10px !important;
-  overflow: hidden !important;
   border: 1px solid color-mix(in srgb, var(--gk-role-primary) 24%, var(--border)) !important;
 }
 html[data-gk-theme] :is([data-testid="planner-response-text"], [data-testid="agent-response"]) th {

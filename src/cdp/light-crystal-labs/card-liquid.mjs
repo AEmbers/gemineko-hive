@@ -52,7 +52,7 @@ ${P} :is(${C5},${C6},${C7},${PL}){color:${K}${I};${v('rgba(255,255,255,.78)','rg
 ${P} :is(${C5}){border-radius:999px${I};padding:4px 12px${I}}
 ${P} :is(${C5},${C6},${C7}):hover,${P} :is(${sr},.agy-sidebar-row):hover:not(${M}):not(.gk-row-spinning){${v('rgba(255,255,255,.92)','rgba(240,249,255,.72)')};${b(16,195)}border:1px solid rgba(14,165,233,.42)${I};${X}inset 0 1px 0 #FFF,0 2px 6px rgba(15,23,42,.06),0 8px 18px -8px rgba(14,165,233,.32)${I}}
 ${P} :is(${C10},${d('artifact-view')}) :is(pre,table){color:${K}${I};${U}${G}166deg,rgba(252,254,255,.82),rgba(244,248,255,.70))${I};${b(18,155)}border:1px solid rgba(15,23,42,.10)${I};${X}inset 0 1.5px 0 #FFF,inset 0 2px 0 rgba(14,165,233,.28),0 6px 18px -10px rgba(15,23,42,.10)${I}}
-${P} [data-testid="conversation-view"] :is(${C10},${cf}){content-visibility:auto;contain-intrinsic-size:auto 280px}
+/* 禁止对 planner-response-text / agent-response 启用 content-visibility:auto，避免隐式 contain:paint 裁切宽表格外溢区 */
 ${P} :is(${C10}) :not(pre)>code{${U}rgba(255,255,255,.84)${I};border:1px solid rgba(14,165,233,.28)${I};${X}var(--t)${I}}
 ${P} :is(${C10}) th{${v('rgba(240,249,255,.82)','rgba(245,243,255,.68)')}}
 ${P} #gemineko-conv-aurora::before,${P} #gemineko-conv-aurora::after{opacity:0${I}}

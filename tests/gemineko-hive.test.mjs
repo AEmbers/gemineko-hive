@@ -70,6 +70,10 @@ import {
 } from '../src/cdp/host-model-reasoning-runtime.mjs';
 import { buildHostStartupRuntimeSnippet } from '../src/cdp/host-startup-runtime.mjs';
 import { LIGHT_CRYSTAL_CARD_LIQUID } from '../src/cdp/light-crystal-labs/card-liquid.mjs';
+import { LIGHT_CRYSTAL_CARD_PRISM } from '../src/cdp/light-crystal-labs/card-prism.mjs';
+import { LIGHT_CRYSTAL_CARD_DEPTH } from '../src/cdp/light-crystal-labs/card-depth.mjs';
+import { buildThemeCssBaseSnippet } from '../src/cdp/theme/theme-css-base.mjs';
+import { buildThemeCssControlsSnippet } from '../src/cdp/theme/theme-css-controls.mjs';
 import { buildConstellationSvgMarkup } from '../src/cdp/twin-constellation.mjs';
 import {
   STARTUP_ASAR_MARK_END,
@@ -8186,12 +8190,20 @@ test('v1.0 终审收官回归：postMessage origin 白名单与精准 targetOrig
   assert.match(asarPatcherSrc, /rawFs\.renameSync\(tmpAsar,\s*targetAsar\)/);
   assert.match(asarPatcherSrc, /if\s*\(movedPrev\s*&&\s*rawFs\.existsSync\(prevAsar\)\)\s*\{[\s\S]*rawFs\.renameSync\(prevAsar,\s*targetAsar\)/);
 
-  // 4. card-liquid.mjs：content-visibility: auto 仅作用于外层消息块（不套 pre）且使用 auto 280px
-  const cvLines = LIGHT_CRYSTAL_CARD_LIQUID.css.split('\n').filter((l) => l.includes('content-visibility:auto'));
-  assert.equal(cvLines.length, 1);
-  assert.match(cvLines[0], /contain-intrinsic-size:auto 280px/);
-  assert.match(cvLines[0], /\[data-testid="planner-response-text"\]/);
-  assert.doesNotMatch(cvLines[0], /:is\([^)]*\bpre\b/);
+  // 4. 浅色晶面卡严禁对正文容器启用 content-visibility:auto（避免隐式 contain:paint 裁切宽表格），table 禁强加 overflow:hidden，且浅色选中会话行须覆写局部表面变量与悬停渐隐遮罩
+  for (const card of [LIGHT_CRYSTAL_CARD_LIQUID, LIGHT_CRYSTAL_CARD_PRISM, LIGHT_CRYSTAL_CARD_DEPTH]) {
+    const cvLines = card.css.split('\n').filter((l) => !l.trim().startsWith('/*') && l.includes('content-visibility:auto'));
+    assert.equal(cvLines.length, 0, `${card.id} 不应对正文容器套用 content-visibility:auto 导致宽表格左右裁剪`);
+  }
+  const baseCss = buildThemeCssBaseSnippet();
+  const tableRuleMatch = baseCss.match(/table\s*\{[^}]*\}/);
+  assert.ok(tableRuleMatch, '应包含正文 table 样式规则');
+  assert.doesNotMatch(tableRuleMatch[0], /overflow\s*:\s*hidden/, 'table 规则不得强制 overflow:hidden');
+  const controlsCss = buildThemeCssControlsSnippet();
+  assert.match(controlsCss, /--gk-sel-row-end:/);
+  assert.match(controlsCss, /--onyx-selected:\s*var\(--gk-sel-row-end\)\s*!important;/);
+  assert.match(controlsCss, /\[class\*="bg-gradient-to-l"\],\s*\[class\*="bg-linear-to-l"\]/);
+  assert.match(controlsCss, /\[data-selected="true"\]\s+button\s*\{\s*background-color:\s*transparent\s*!important;/);
 
   // 5. twin-constellation.mjs：.gk-ac-halo-static 承载静态 blur，旋转环无 filter
   const svgMarkup = buildConstellationSvgMarkup('gk-test');
