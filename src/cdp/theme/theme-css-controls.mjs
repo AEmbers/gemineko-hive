@@ -84,9 +84,27 @@ html[data-gk-theme][data-gk-scheme="light"] [data-testid="project-header"]:hover
 
 /* 浅色当前选中会话：全栏唯一「深彩釉主题实心宝石胶囊」（高对比纯白字 + 冰白星芒 + 亮彩左光条） */
 html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] {
+  --gk-sel-row-end: color-mix(in srgb, var(--gk-role-accent2, #38BDF8) 32%, #1D264A 68%);
+  --onyx-selected: var(--gk-sel-row-end) !important;
+  --onyx-raised: var(--gk-sel-row-end) !important;
+  --onyx-key: var(--gk-sel-row-end) !important;
+  --onyx-well: var(--gk-sel-row-end) !important;
+  --sidebar: var(--gk-sel-row-end) !important;
+  --sidebar-secondary: var(--gk-sel-row-end) !important;
+  --sidebar-muted: var(--gk-sel-row-end) !important;
+  --sidebar-accent: var(--gk-sel-row-end) !important;
+  --card: var(--gk-sel-row-end) !important;
+  --secondary: var(--gk-sel-row-end) !important;
+  --muted: var(--gk-sel-row-end) !important;
+  --background: var(--gk-sel-row-end) !important;
+  --body-background: var(--gk-sel-row-end) !important;
+  --content: var(--gk-sel-row-end) !important;
+  --shell: var(--gk-sel-row-end) !important;
+  --accent: var(--gk-sel-row-end) !important;
+  --popover: var(--gk-sel-row-end) !important;
   background-color: #161D38 !important;
   background-image:
-    linear-gradient(108deg, color-mix(in srgb, var(--gk-role-primary, #6366F1) 46%, #131932 54%) 0%, color-mix(in srgb, var(--gk-role-accent2, #38BDF8) 32%, #1D264A 68%) 100%) !important;
+    linear-gradient(108deg, color-mix(in srgb, var(--gk-role-primary, #6366F1) 46%, #131932 54%) 0%, var(--gk-sel-row-end) 100%) !important;
   background-origin: border-box !important;
   background-clip: border-box !important;
   backdrop-filter: none !important;
@@ -101,6 +119,21 @@ html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-s
 }
 html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] :is(span, div, time, button, svg):not(.truncate):not([data-testid="status-loading-spinner"]):not([data-agent-state-dot]) {
   color: rgba(255, 255, 255, 0.80) !important;
+}
+/* 覆写浅色选中行右侧悬停操作区及渐隐遮罩，避免原生浅色/白色底盖在深色胶囊上发白 */
+html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] :is([class*="bg-gradient-to-l"], [class*="bg-linear-to-l"], [class*="from-"], [style*="linear-gradient"]):not(button):not([role="button"]):not([data-testid="status-loading-spinner"]):not([data-agent-state-dot]) {
+  --tw-gradient-from: var(--gk-sel-row-end, #1D264A) !important;
+  --tw-gradient-via: var(--gk-sel-row-end, #1D264A) !important;
+  background-color: transparent !important;
+  background-image: linear-gradient(90deg, transparent 0%, var(--gk-sel-row-end, #1D264A) 38%, var(--gk-sel-row-end, #1D264A) 100%) !important;
+  box-shadow: none !important;
+}
+html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] :is(div, span):is([class*="bg-sidebar"], [class*="bg-onyx"], [class*="bg-card"], [class*="bg-background"], [class*="bg-muted"], [class*="bg-secondary"], [class*="bg-accent"], [class*="bg-popover"], [class*="bg-white"], [class*="bg-slate-"], [class*="bg-zinc-"], [class*="bg-gray-"], [class*="bg-neutral-"]):not(button):not([data-testid="new-conversation-button"]):not(.rounded-full):not([class*="gradient"]):not([class*="linear"]):not([class*="from-"]):not([data-testid="status-loading-spinner"]):not([data-agent-state-dot]) {
+  background-color: var(--gk-sel-row-end, #1D264A) !important;
+  box-shadow: none !important;
+}
+html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] button {
+  background-color: transparent !important;
 }
 html[data-gk-theme][data-gk-scheme="light"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row)[data-selected="true"] button:hover {
   background-color: rgba(255, 255, 255, 0.16) !important;

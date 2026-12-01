@@ -23,7 +23,7 @@ ${P} ${t('pane-titlebar-toolbar')}{background:linear-gradient(color-mix(in srgb,
 ${P} [data-testid="title-menu-bar"]::before,${P} .surface-composer-card::before,${P} .gk-overview-host::before{height:1px!important;background:${BLADE}!important;opacity:.85!important;animation:none!important}
 ${P} ${BIG},${P} ${SM}{border:1.5px solid #FFFFFFD9!important;background:var(--pr-d),var(--pr-b),var(--pr-f)!important;backdrop-filter:blur(18px) saturate(155%)!important;box-shadow:var(--pr-e),var(--pr-i),var(--pr-s)!important;color:var(--foreground,#0B1220)!important;transition:transform .2s,box-shadow .2s!important}
 ${P} :is(.surface-composer-card,.gk-overview-host,.agy-overlay,.surface-glass,div[role="dialog"]:not(.agy-overlay),[role="menu"]){backdrop-filter:blur(20px) saturate(185%)!important}
-${P} [data-testid="conversation-view"] :is(${t('planner-response-text,agent-response,changed-files-card')}){content-visibility:auto;contain-intrinsic-size:auto 280px}
+/* 禁止对正文回复容器启用 content-visibility:auto，避免隐式 contain:paint 裁切宽表格 */
 ${P} ${SM}{--pr-s:var(--pr-ss)}
 ${P} ${R} pre{--pr-f:${WH('.7')}}
 ${P} ${SM}:hover,${P} :is(${CARD}):hover{transform:translateY(-1px)!important;--pr-e:var(--pr-e2);--pr-s:var(--pr-sh)}
