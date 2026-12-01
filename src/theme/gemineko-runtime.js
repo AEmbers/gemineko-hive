@@ -513,16 +513,55 @@ export function bootGeminekoHive() {
     } catch {}
   }
 
-  function ensureSidecarVoiceSync(forceReconnect = false) {
-    if (!window.__GEMINEKO_SIDECAR_MODE__ || typeof window.EventSource !== 'function') return;
+  function closeSidecarVoiceSync() {
+    if (sidecarSseReconnectTimer) {
+      clearTimeout(sidecarSseReconnectTimer);
+      sidecarSseReconnectTimer = null;
+    }
     if (sidecarVoiceSse) {
-      if (!forceReconnect) return;
       try { sidecarVoiceSse.close(); } catch {}
       sidecarVoiceSse = null;
+    }
+  }
+
+  function ensureSidecarVoiceSync(forceReconnect = false) {
+    if (!window.__GEMINEKO_SIDECAR_MODE__ || typeof window.EventSource !== 'function') return;
+    if (!window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__) {
+      window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__ = true;
+      const releaseOnUnload = () => {
+        closeSidecarVoiceSync();
+        stopSidecarVoice({ clearPending: true });
+      };
+      window.addEventListener('beforeunload', releaseOnUnload, { once: true });
+      window.addEventListener('pagehide', releaseOnUnload);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          // 后台隐藏面板立即释放 SSE 槽位，避免多会话/抽屉堆积打满 Chromium 同源 6 连接池
+          closeSidecarVoiceSync();
+        } else {
+          if (sidecarSseReconnectTimer) clearTimeout(sidecarSseReconnectTimer);
+          sidecarSseReconnectTimer = setTimeout(() => {
+            sidecarSseReconnectTimer = null;
+            if (!document.hidden) ensureSidecarVoiceSync(false);
+          }, 120);
+        }
+      });
+    }
+    if (document.hidden) {
+      closeSidecarVoiceSync();
+      return;
+    }
+    if (sidecarVoiceSse) {
+      if (!forceReconnect) return;
+      closeSidecarVoiceSync();
     }
     try {
       const tok = encodeURIComponent(window.__SIDECAR_TOKEN__ || '');
       sidecarVoiceSse = new window.EventSource(resolveApiUrl(`/api/host-events?role=sidecar&token=${tok}`));
+      sidecarVoiceSse.addEventListener('superseded', () => {
+        // 已被更新的活跃面板取代，主动关闭停止浏览器原生 EventSource 自动重连互踢
+        closeSidecarVoiceSync();
+      });
       sidecarVoiceSse.addEventListener('voice-claim', (ev) => {
         try {
           const data = JSON.parse(String(ev.data || 'null'));
@@ -555,21 +594,17 @@ export function bootGeminekoHive() {
         } catch {}
       });
       sidecarVoiceSse.onerror = () => {
+        if (document.hidden) {
+          closeSidecarVoiceSync();
+          return;
+        }
         if (!window.__GEMINEKO_UNIFIED_SWARM__ || typeof refreshUnifiedBridgeEndpoint !== 'function') return;
         if (sidecarSseReconnectTimer) return;
         sidecarSseReconnectTimer = setTimeout(() => {
           sidecarSseReconnectTimer = null;
-          void refreshUnifiedBridgeEndpoint(true);
+          if (!document.hidden) void refreshUnifiedBridgeEndpoint(true);
         }, 380);
       };
-      if (!window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__) {
-        window.__GEMINEKO_SIDECAR_SSE_UNLOAD_BOUND__ = true;
-        window.addEventListener('beforeunload', () => {
-          try { sidecarVoiceSse?.close(); } catch {}
-          sidecarVoiceSse = null;
-          stopSidecarVoice({ clearPending: true });
-        }, { once: true });
-      }
     } catch {
       sidecarVoiceSse = null;
     }

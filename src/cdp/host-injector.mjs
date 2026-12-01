@@ -1703,6 +1703,10 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       smoothFollowDeadline = 0;
       smoothStableFrames = 0;
     } else {
+      if (!hostEventSource && typeof connectHostEventSource === 'function') {
+        connectHostEventSource();
+      }
+      recoverBrokenSprites();
       pollActivity();
       scheduleSync();
     }
@@ -1915,10 +1919,46 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     .then((d) => { if (!stopped && d?.config) themeSuite.applyConfig(d.config); })
     .catch(() => {});
 
-  if (typeof window.EventSource === 'function') {
+  let lastBrokenSpriteRecoverAt = 0;
+  function recoverBrokenSprites() {
+    const now = Date.now();
+    if (now - lastBrokenSpriteRecoverAt < 1800) return;
+    lastBrokenSpriteRecoverAt = now;
+    try {
+      const imgs = document.querySelectorAll('#gemineko-cdp-composer-dock img.gk-dock-sprite, #gemineko-corner-watermark img.gk-wm-sprite, .' + INLINE_CLASS + ' img');
+      const bust = String(now);
+      for (let i = 0; i < imgs.length; i += 1) {
+        const im = imgs[i];
+        if (!im || !im.src) continue;
+        if (im.complete && im.naturalWidth === 0) {
+          const base = String(im.getAttribute('data-src') || im.src).replace(/([?&])_retry=\d+/g, '').replace(/[?&]$/, '');
+          const sep = base.indexOf('?') >= 0 ? '&' : '?';
+          im.src = base + sep + '_retry=' + bust;
+        }
+      }
+    } catch {}
+  }
+
+  function closeHostEventSource() {
+    if (hostEventSource) {
+      try { hostEventSource.close(); } catch {}
+      hostEventSource = null;
+    }
+  }
+
+  function connectHostEventSource() {
+    if (stopped || typeof window.EventSource !== 'function') return;
+    closeHostEventSource();
     try {
       const sseUrl = \`\${SERVER}/api/host-events?token=\${encodeURIComponent(SIDE_TOKEN || '')}\`;
       hostEventSource = new window.EventSource(sseUrl);
+      hostEventSource.addEventListener('hello', () => {
+        recoverBrokenSprites();
+      });
+      hostEventSource.addEventListener('superseded', () => {
+        // 已被更新的主窗口连接取代，主动关闭停止自动重连互踢
+        closeHostEventSource();
+      });
       hostEventSource.addEventListener('theme-config', (ev) => {
         try {
           const cfg = JSON.parse(String(ev.data || 'null'));
@@ -2003,6 +2043,9 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       hostEventSource = null;
     }
   }
+  connectHostEventSource();
+  const onHostPageHide = () => closeHostEventSource();
+  window.addEventListener('pagehide', onHostPageHide);
 
   const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"]';
 
@@ -2116,10 +2159,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (smoothFollowRaf) { cancelAnimationFrame(smoothFollowRaf); smoothFollowRaf = 0; }
     smoothFollowDeadline = 0;
     smoothStableFrames = 0;
-    if (hostEventSource) {
-      try { hostEventSource.close(); } catch {}
-      hostEventSource = null;
-    }
+    closeHostEventSource();
     if (domObserver) { domObserver.disconnect(); domObserver = null; }
     if (anchorResizeObserver) { anchorResizeObserver.disconnect(); anchorResizeObserver = null; }
     if (layoutResizeObserver) { layoutResizeObserver.disconnect(); layoutResizeObserver = null; }
@@ -2129,6 +2169,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('scroll', onScrollViewportChange, true);
     window.removeEventListener('popstate', onUrlCheck);
+    window.removeEventListener('pagehide', onHostPageHide);
     document.removeEventListener('click', onOverlayTrigger, true);
     document.removeEventListener('keydown', onOverlayTrigger, true);
     document.removeEventListener('transitionrun', onLayoutTransition, true);

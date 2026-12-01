@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- **修复 SSE 长连接堆积打满 Chromium 同源 6 连接池导致全屏立绘/图标裂图与状态卡死的问题（#24，[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-visual-stages.mjs](src/cdp/theme/theme-visual-stages.mjs)）**：
+  - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 永久预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；
+  - 侧栏与主窗口客户端在收到 `superseded` 后停止重连，并在页面隐藏（`document.hidden`）或卸载（`pagehide`）时立即释放 SSE 连接；
+  - 主窗口恢复连接或切回前台时自动重试已裂图的立绘元素（`recoverBrokenSprites`）。
 - **修复模型配额面板将设置页静态说明误判为 `余 0%` 且缓存永久黏死的问题（#23，[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)）**：
   - 过滤 `Models & Usage` 设置页「启用 AI 额度超额抵扣」的静态说明文案（`once you're out of model quota` / `当模型配额耗尽时`），避免污染默认分组为 `0%`；
   - 采集面板文案改用 `el.innerText` 保留块级换行，修复 `0% used` 被耗尽正则覆写为 `0%` 及窗口名 `5 小时剩余` 被误判为倒计时的问题；

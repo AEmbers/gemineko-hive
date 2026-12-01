@@ -8630,3 +8630,129 @@ test('配额面板防误报余 0% 回归：静态超额说明过滤、0% used �
   assert.match(mrSrc, /info\.quotaRemainingPct <= 0 \? 0 : Math\.max\(4, Math\.min\(100, info\.quotaRemainingPct\)\)/);
 });
 
+test('SSE 连接池防饿死回归：role=sidecar(<=1) 与 role=host(<=2) 硬上限淘汰、superseded 停重连与裂图自愈', async () => {
+  const sb = createFakeSwarmSandbox();
+  const tok = 'test-sse-pool-cap-tok';
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    enableCdp: false,
+    disableNetwork: true,
+    autoHealNativePatch: false,
+    sideToken: tok,
+    swarmDir: sb.swarmDir,
+    appDataDirs: [sb.appDataDir],
+    themeConfigPath: path.join(sb.root, 'theme-config.json'),
+    themePacksDir: path.join(sb.root, 'installed-themes'),
+    widgetPacksDir: path.join(sb.root, 'installed-widgets'),
+    githubCachePath: path.join(sb.root, 'gh-cache.json'),
+    runtimeEndpointPath: path.join(sb.root, 'runtime-endpoint.json'),
+  });
+
+  const openSse = (role) =>
+    new Promise((resolve, reject) => {
+      const qs = role === 'sidecar' ? `role=sidecar&token=${tok}` : `token=${tok}`;
+      let chunks = '';
+      let ended = false;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(`SSE ${role} hello timeout`));
+        }
+      }, 3000);
+      const req = http.get(`${srv.origin}/api/host-events?${qs}`, { agent: false }, (res) => {
+        if (res.statusCode !== 200) {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            reject(new Error(`SSE ${role} HTTP ${res.statusCode}`));
+          }
+          res.resume();
+          return;
+        }
+        res.setEncoding('utf8');
+        res.on('data', (d) => {
+          chunks += d;
+          if (!settled && chunks.includes('event: hello')) {
+            settled = true;
+            clearTimeout(timer);
+            resolve({
+              req,
+              res,
+              getChunks: () => chunks,
+              isEnded: () => ended,
+              close: () => {
+                try { req.destroy(); } catch {}
+              },
+            });
+          }
+        });
+        res.on('end', () => { ended = true; });
+        res.on('close', () => { ended = true; });
+      });
+      req.on('error', (err) => {
+        clearTimeout(timer);
+        if (!settled && !ended) {
+          settled = true;
+          reject(err);
+        }
+      });
+    });
+
+  const clients = [];
+  try {
+    // 1. 连续开 3 条 role=sidecar 连接，旧 2 条必须收到 superseded 并结束，仅保留 1 条
+    const sc1 = await openSse('sidecar');
+    clients.push(sc1);
+    const sc2 = await openSse('sidecar');
+    clients.push(sc2);
+    const sc3 = await openSse('sidecar');
+    clients.push(sc3);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.match(sc1.getChunks(), /event:\s*superseded/, '超限的旧 sidecar SSE 必须收到 superseded 通知');
+    assert.match(sc2.getChunks(), /event:\s*superseded/, '超限的旧 sidecar SSE 必须收到 superseded 通知');
+    assert.equal(sc1.isEnded(), true, '被淘汰的 sidecar SSE 必须由服务端主动断开释放 TCP 槽位');
+    assert.equal(sc2.isEnded(), true, '被淘汰的 sidecar SSE 必须由服务端主动断开释放 TCP 槽位');
+    assert.equal(sc3.isEnded(), false, '最新活跃的 sidecar SSE 应保持在线');
+
+    // 2. 连续开 3 条 role=host 连接，仅保留最新 2 条，最老第 1 条被淘汰
+    const h1 = await openSse('host');
+    clients.push(h1);
+    const h2 = await openSse('host');
+    clients.push(h2);
+    const h3 = await openSse('host');
+    clients.push(h3);
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.match(h1.getChunks(), /event:\s*superseded/, '超限的旧 host SSE 必须收到 superseded 通知');
+    assert.equal(h1.isEnded(), true);
+    assert.equal(h2.isEnded(), false);
+    assert.equal(h3.isEnded(), false);
+
+    // 3. 验证服务端状态接口：host<=2 且 sidecar<=1，总连接 <=3（远低于 Chromium 6 连接池上限）
+    const st = await srv.inject({ method: 'GET', url: '/api/host-asar/status' });
+    assert.equal(st.statusCode, 200);
+    assert.equal(st.json().nativeClientCount, 2);
+    assert.equal(st.json().sidecarClientCount, 1);
+    assert.ok(st.json().nativeClientCount + st.json().sidecarClientCount <= 3);
+
+    // 4. 客户端语法与防护断言（可见性断连、superseded 停重连、裂图自愈）
+    const fullOverlay = buildCdpOverlayScript('http://127.0.0.1:20934', { authToken: 'test-tok' });
+    assert.doesNotThrow(() => new vm.Script(fullOverlay));
+    assert.match(fullOverlay, /addEventListener\('superseded'/);
+    assert.match(fullOverlay, /function recoverBrokenSprites\(\)/);
+    assert.match(fullOverlay, /window\.addEventListener\('pagehide',\s*onHostPageHide\)/);
+
+    const runtimeJs = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-runtime.js'), 'utf8');
+    assert.match(runtimeJs, /function closeSidecarVoiceSync\(\)/);
+    assert.match(runtimeJs, /addEventListener\('superseded'/);
+    assert.match(runtimeJs, /document\.addEventListener\('visibilitychange'/);
+  } finally {
+    for (const c of clients) c.close();
+    await srv.close();
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
+});
+
+

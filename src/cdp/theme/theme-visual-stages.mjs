@@ -120,10 +120,18 @@ export function getThemeVisualStagesSnippet() {
           });
         }
         img.dataset.gkFallbackSrc = fallbackUrl;
-        if (!maodieActive && img.getAttribute('data-src') !== spriteUrl) {
+        const isBrokenNow = Boolean(img.complete && img.naturalWidth === 0 && img.src);
+        const retryDue = isBrokenNow && (Date.now() - (Number(img.dataset.gkRetryAt) || 0) >= 5000);
+        if (!maodieActive && (img.getAttribute('data-src') !== spriteUrl || retryDue)) {
           img.dataset.gkFb = '0';
           img.setAttribute('data-src', spriteUrl);
-          img.src = spriteUrl;
+          if (retryDue) {
+            img.dataset.gkRetryAt = String(Date.now());
+            const sep = spriteUrl.indexOf('?') >= 0 ? '&' : '?';
+            img.src = spriteUrl + sep + '_retry=' + img.dataset.gkRetryAt;
+          } else {
+            img.src = spriteUrl;
+          }
         }
       }
       const tag = wm.querySelector('.gk-wm-tag');
