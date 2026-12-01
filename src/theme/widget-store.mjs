@@ -1,7 +1,7 @@
 /**
  * @file Gemineko Hive 开放控件商店（Widget Store）与单控件安全消毒引擎（零外部依赖）。
  * 核心设计：将「全局主题包（氛围/配色）」与「单控件（单个交互槽位的独立形态与样式替换）」彻底解耦，
- * 支持全量 13 大槽位独立装卸、跨主题自由混搭、深/浅色双态自适配、GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
+ * 支持全量 14 大槽位独立装卸、跨主题自由混搭、深/浅色双态自适配、GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -131,6 +131,14 @@ export const WIDGET_SLOT_CATALOG = Object.freeze([
     defaultPackId: 'official-vp-full-cast',
     allowedRenderers: Object.freeze(['full-cast', 'interactive-only', 'subtitle-only', 'custom-audio', 'custom-css', 'native']),
   },
+  {
+    id: 'telemetry-deck',
+    label: '数据观测台',
+    icon: '📊',
+    desc: '输入框旁的配额与上下文常驻微仪及可展开观测看板（含 5h/周配额、上下文占用、缓存命中、18 周星海与 5 角色出勤榜）',
+    defaultPackId: 'official-td-astral-orrery',
+    allowedRenderers: Object.freeze(['astral-orrery', 'neko-bridge', 'chronograph-hud', 'archive-console', 'custom-css', 'native']),
+  },
 ]);
 
 export const WIDGET_SLOT_MAP = new Map(WIDGET_SLOT_CATALOG.map((item) => [item.id, item]));
@@ -175,6 +183,10 @@ export const OFFICIAL_BUILTIN_WIDGET_IDS = new Set([
   'official-vp-full-cast',
   'official-vp-interactive-only',
   'official-vp-subtitle-only',
+  'official-td-astral-orrery',
+  'official-td-neko-bridge',
+  'official-td-chronograph-hud',
+  'official-td-archive-console',
 ]);
 
 /** 槽位默认官方包与历史单一枚举配置字段的双向映射 */

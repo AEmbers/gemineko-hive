@@ -14,6 +14,7 @@ import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
 import { buildHostMemeRuntimeSnippet } from './host-meme-runtime.mjs';
 import { buildHostModelReasoningRuntimeSnippet } from './host-model-reasoning-runtime.mjs';
 import { buildHostStartupRuntimeSnippet } from './host-startup-runtime.mjs';
+import { buildHostTelemetryDeckRuntimeSnippet } from './host-telemetry-deck-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from './host-theme-runtime.mjs';
 import { buildHostVoiceRuntimeSnippet } from './host-voice-runtime.mjs';
 
@@ -274,6 +275,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const startupSnippet = buildHostStartupRuntimeSnippet();
   const voiceSnippet = buildHostVoiceRuntimeSnippet();
   const modelReasoningSnippet = buildHostModelReasoningRuntimeSnippet();
+  const telemetryDeckSnippet = buildHostTelemetryDeckRuntimeSnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -843,7 +845,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   }
 
   const NATIVE_OVERLAY_SEL = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-state="open"][role]';
-  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark, #gemineko-reasoning-slider-pop';
+  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark, #gemineko-reasoning-slider-pop, #gemineko-telemetry-deck-trigger, #gemineko-telemetry-deck-panel, #gemineko-telemetry-home-bridge, #gemineko-telemetry-chrono-hud, #gemineko-telemetry-archive-drawer, #gemineko-telemetry-tooltip, [data-gk-td-injected="1"]';
 
   function hasBlockingNativeOverlay(dockBox) {
     const els = document.querySelectorAll(NATIVE_OVERLAY_SEL);
@@ -879,6 +881,12 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (slotKey === 'inline-cat') {
       if (rawId === 'official-ic-minimal-avatar') return 'minimal-avatar';
       if (rawId === 'official-ic-sprite-badge') return 'sprite-badge';
+    }
+    if (slotKey === 'telemetry-deck') {
+      if (rawId === 'official-td-astral-orrery') return 'astral-orrery';
+      if (rawId === 'official-td-neko-bridge') return 'neko-bridge';
+      if (rawId === 'official-td-chronograph-hud') return 'chronograph-hud';
+      if (rawId === 'official-td-archive-console') return 'archive-console';
     }
     if (pack && typeof pack.renderer === 'string' && pack.renderer) return pack.renderer;
     return fallbackRenderer;
@@ -1176,6 +1184,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       if (sigChanged) {
         voiceEngine?.onActivity?.(latestState);
+        telemetryDeckEngine?.onActivity?.(latestState);
       }
     }
   }
@@ -1600,6 +1609,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (runFull) {
         replaceOpenSwarmPillLogo(false);
         modelReasoningEngine?.refresh?.();
+        telemetryDeckEngine?.refresh?.();
       }
     });
   }
@@ -1726,6 +1736,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       pollActivity();
       i18nEngine?.rescan?.();
       themeSuite?.onRouteChange?.();
+      telemetryDeckEngine?.onRouteChange?.();
       if (routeI18nTimer) clearTimeout(routeI18nTimer);
       routeI18nTimer = setTimeout(() => {
         routeI18nTimer = null;
@@ -1742,6 +1753,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   ${startupSnippet}
   ${voiceSnippet}
   ${modelReasoningSnippet}
+  ${telemetryDeckSnippet}
 
   let latestThemeConfig = INITIAL_THEME_CONFIG || {};
   let i18nEngine = null;
@@ -1750,6 +1762,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   let startupEngine = null;
   let voiceEngine = null;
   let modelReasoningEngine = null;
+  let telemetryDeckEngine = null;
   let deferredBootTimer = null;
   let deferredMounted = false;
   const coldStartupRunning = Boolean(window.__GEMINEKO_COLD_STARTUP_ACTIVE__ && window.__GEMINEKO_STARTUP_PLAYING__);
@@ -1770,6 +1783,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       startupEngine?.applyConfig?.(nextCfg);
       voiceEngine?.updateConfig?.(nextCfg);
       modelReasoningEngine?.applyConfig?.(nextCfg);
+      telemetryDeckEngine?.applyConfig?.(nextCfg);
       if (deferredMounted) {
         renderDockState();
         syncActiveStatusSprite();
@@ -1838,6 +1852,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         getActivity: () => latestState,
         showSpeechBubble: themeSuite?.showSpeechBubble,
         spawnStardust: themeSuite?.spawnStardust,
+      });
+      telemetryDeckEngine = initHostTelemetryDeckEngine({
+        server: SERVER,
+        token: SIDE_TOKEN,
+        initialConfig: cfgNow,
+        getActivity: () => latestState,
+        getConversationId: getCurrentConversationId,
+        showSpeechBubble: themeSuite?.showSpeechBubble,
       });
     };
     const markReady = () => {
@@ -2047,7 +2069,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const onHostPageHide = () => closeHostEventSource();
   window.addEventListener('pagehide', onHostPageHide);
 
-  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"]';
+  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-telemetry-deck-trigger, #gemineko-telemetry-deck-panel, #gemineko-telemetry-home-bridge, #gemineko-telemetry-chrono-hud, #gemineko-telemetry-archive-drawer, #gemineko-telemetry-tooltip, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"], [data-gk-td-injected="1"]';
 
   function isOwnMutationNode(node) {
     if (!node || node.nodeType !== 1) return false;
@@ -2182,6 +2204,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     startupEngine?.unmount?.();
     voiceEngine?.unmount?.();
     modelReasoningEngine?.unmount?.();
+    telemetryDeckEngine?.unmount?.();
     themeSuite?.unmount?.();
     cleanupLegacyNodes();
     const dock = document.getElementById(DOCK_ID);

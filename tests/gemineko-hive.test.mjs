@@ -279,7 +279,7 @@ test('35 张角色×动作 512x512 PNG 立绘全部就绪且具备 RGBA 透明�
 test('buildGeminekoBundle 生成轻量化自包含脚本并包含透明猫窝/花名与全量汉化能力', () => {
   const res = buildGeminekoBundle();
   assert.ok(fs.existsSync(res.outPath));
-  assert.ok(res.bytes > 20_000 && res.bytes < 560_000, `意外的主包字节数: ${res.bytes}`);
+  assert.ok(res.bytes > 20_000 && res.bytes < 680_000, `意外的主包字节数: ${res.bytes}`);
   const content = fs.readFileSync(res.outPath, 'utf8');
   assert.match(content, /GEMINEKO_ASSETS/);
   assert.match(content, /resolveMemeNickname/);
@@ -982,7 +982,7 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
     assert.equal(getSchemeRes.json().hostScheme, 'light');
 
     const bundleRes = buildGeminekoBundle();
-    assert.ok(bundleRes.bytes < 560_000, `主包体过大: ${bundleRes.bytes}`);
+    assert.ok(bundleRes.bytes < 680_000, `主包体过大: ${bundleRes.bytes}`);
     const bundleContent = fs.readFileSync(bundleRes.outPath, 'utf8');
     assert.match(bundleContent, /createThemeWorkshopController/);
     assert.match(bundleContent, /主题商店|主题工坊/);
@@ -1323,7 +1323,7 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
   }
 
   const bundleRes = buildGeminekoBundle();
-  assert.ok(bundleRes.bytes < 560_000, `主包体超出上限: ${bundleRes.bytes}`);
+  assert.ok(bundleRes.bytes < 680_000, `主包体超出上限: ${bundleRes.bytes}`);
   const bundleContent = fs.readFileSync(bundleRes.outPath, 'utf8');
   assert.match(bundleContent, /sidecar-zoomies/);
   assert.match(bundleContent, /sidecar-dried-fish/);
@@ -2530,7 +2530,7 @@ test('v0.9 5 角色语音调度、90s 节流、10 分钟关键词冷却与四态
 
 test('v0.9 Sidecar 语音包 Neon 兜底、路径安全、17 成就持久化与 12 彩蛋独立性回归', async () => {
   const { outPath: bundlePath, bytes: bundleBytes } = buildGeminekoBundle();
-  assert.ok(bundleBytes < 560_000, `dist/gemineko-hive.js 体积超限: ${bundleBytes}`);
+  assert.ok(bundleBytes < 680_000, `dist/gemineko-hive.js 体积超限: ${bundleBytes}`);
 
   const sb = createFakeSwarmSandbox();
   const fakeAudioDir = path.join(sb.root, 'repo-audio');
@@ -4563,7 +4563,7 @@ test('原生 Swarm 新版 UI（.o2-* 总览 / 进度环 / Threads / 团队成员
   assert.match(runtimeSrc, /展开全文/);
 
   const built = buildGeminekoBundle();
-  assert.ok(built.bytes < 560_000, `dist/gemineko-hive.js 体积超限: ${built.bytes}`);
+  assert.ok(built.bytes < 680_000, `dist/gemineko-hive.js 体积超限: ${built.bytes}`);
   const bundle = fs.readFileSync(built.outPath, 'utf8');
   assert.match(bundle, /syncSwarmHiveViewCopy/);
   assert.match(bundle, /localizeOverviewAndNewUi/);
@@ -4794,8 +4794,8 @@ test('推理星穹深色高定样式与深/浅色实时动态切换全链路回�
 });
 
 test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器控件包 × GWIDGET1 口令与 Sidecar 全链路回归', async () => {
-  // 1. 校验 13 大核心槽位（含默认 native 的可选 chrome-controls、6 大哈基米立绘槽位与 voice-pack 语音包槽位）与官方注册表完整性
-  assert.equal(WIDGET_SLOT_CATALOG.length, 13);
+  // 1. 校验 14 大核心槽位（含默认 native 的可选 chrome-controls、6 大哈基米立绘槽位、voice-pack 语音包槽位与 telemetry-deck 数据观测台槽位）与官方注册表完整性
+  assert.equal(WIDGET_SLOT_CATALOG.length, 14);
   assert.deepEqual(
     WIDGET_SLOT_CATALOG.map((s) => s.id),
     [
@@ -4812,6 +4812,7 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
       'ask-stage',
       'startup-stage',
       'voice-pack',
+      'telemetry-deck',
     ],
   );
   assert.equal(WIDGET_SLOT_CATALOG.find((s) => s.id === 'chrome-controls')?.defaultPackId, 'native', '外框微控件槽位必须默认 native，不主动纳入主题');
@@ -4891,8 +4892,8 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
     assert.equal(regResp.statusCode, 200);
     const regJson = regResp.json();
     assert.equal(regJson.ok, true);
-    assert.equal(regJson.slots.length, 13);
-    assert.ok(regJson.registry.length >= 33, '官方注册表应覆盖 13 大槽位共 33 个内置单控件包');
+    assert.equal(regJson.slots.length, 14);
+    assert.ok(regJson.registry.length >= 37, '官方注册表应覆盖 14 大槽位共 37 个内置单控件包');
     assert.equal(regJson.config?.widgetSlots?.['chrome-controls'] || 'native', 'native');
 
     // 验证可选外框微控件包可按需激活并可随时切回 native
@@ -7304,7 +7305,7 @@ test('猫娘点将编队台双 Bug 回归：实时立绘加载与多级容错 + 
   }
 });
 
-test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具（防幽灵 ID）、get_spec 13 槽位与 patch_theme 防呆', async () => {
+test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具（防幽灵 ID）、get_spec 14 槽位与 patch_theme 防呆', async () => {
   const sb = createFakeSwarmSandbox();
   const themeConfigPath = path.join(sb.root, 'theme-config.json');
   const themePacksDir = path.join(sb.root, 'installed-themes');
@@ -7343,17 +7344,17 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
     assert.equal(spec.studioVersion, BRAND_META.version);
     assert.equal(spec.mcpServerVersion, BRAND_META.version);
     assert.equal(spec.controlCount, 14);
-    assert.equal(spec.widgetSlotCount, 13);
-    assert.equal(spec.widgetSlots.length, 13);
+    assert.equal(spec.widgetSlotCount, 14);
+    assert.equal(spec.widgetSlots.length, 14);
     assert.equal(spec.themeSharePrefix, 'GHIVE1:');
     assert.equal(spec.widgetSharePrefix, 'GWIDGET1:');
 
-    // list_widgets：全量 13 槽位 + 单槽位过滤 + 非法槽位拦截
+    // list_widgets：全量 14 槽位 + 单槽位过滤 + 非法槽位拦截
     const listAll = await offlineHandler.callTool('theme_studio_list_widgets', {});
     assert.equal(listAll.ok, true);
-    assert.equal(listAll.totalSlots, 13);
-    assert.equal(listAll.slotCount, 13);
-    assert.ok(listAll.widgets.length >= 13);
+    assert.equal(listAll.totalSlots, 14);
+    assert.equal(listAll.slotCount, 14);
+    assert.ok(listAll.widgets.length >= 14);
     const listFiltered = await offlineHandler.callTool('theme_studio_list_widgets', { slot: 'model-selector', installedOnly: true });
     assert.equal(listFiltered.ok, true);
     assert.equal(listFiltered.slotCount, 1);
@@ -7506,7 +7507,7 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
       assert.equal(inspected.liveHotReload, true);
       assert.equal(inspected.widgetSlots['model-selector'], 'official-ms-character-roster');
       assert.equal(inspected.widgetSlots['composer-dock'], 'official-dock-classic');
-      assert.equal(inspected.mountedWidgetSlots.length, 13);
+      assert.equal(inspected.mountedWidgetSlots.length, 14);
     } finally {
       await srv.close();
     }

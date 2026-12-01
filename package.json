@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "node scripts/build-bundle.mjs",
-    "test": "node --test tests/gemineko-hive.test.mjs",
+    "test": "node --test tests/gemineko-hive.test.mjs tests/telemetry-aggregator.test.mjs",
     "status": "node bin/gemineko-hive.mjs status",
     "apply": "node bin/gemineko-hive.mjs apply",
     "restore": "node bin/gemineko-hive.mjs restore"

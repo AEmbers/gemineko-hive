@@ -692,6 +692,7 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     'ask-stage': 'official-as-ponder-stage',
     'startup-stage': 'official-ss-starlight-sketch',
     'voice-pack': 'official-vp-full-cast',
+    'telemetry-deck': 'official-td-astral-orrery',
   },
   lightCrystalStyle: 'liquid',
   askStageEnabled: true,
@@ -1175,6 +1176,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     'ask-stage': pickSlotPack('ask-stage'),
     'startup-stage': pickSlotPack('startup-stage'),
     'voice-pack': pickSlotPack('voice-pack'),
+    'telemetry-deck': pickSlotPack('telemetry-deck'),
   };
   // 历史字段与单控件包槽位双向平滑联动（仅当显式传旧字段且未显式传对应槽位时反推）
   const rcLegacyToPack = {

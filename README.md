@@ -16,7 +16,7 @@
 
 <p align="center">
   面向 <strong>Google Antigravity</strong> 的开源主题引擎与交互控件插件。<br />
-  将配色主题与 <strong>13 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供 5 角色动态立绘、情境语音、插件内一键自动更新与随时可逆的无损还原。
+  将配色主题与 <strong>14 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供 5 角色动态立绘、本地配额与上下文观测台、情境语音、插件内一键自动更新与随时可逆的无损还原。
 </p>
 
 <p align="center">
@@ -92,18 +92,19 @@
 
 ## ✨ 它能做什么
 
-1. **主题包与 13 槽位控件解耦（`GHIVE1` / `GWIDGET1`）**
+1. **主题包与 14 槽位控件解耦（`GHIVE1` / `GWIDGET1`）**
    - 主题包负责配色与视觉氛围（内置星云冷白、奶油暖纸、星空猫窝深色、碳晶黑曜与社区示例包）；
-   - **控件商店（Widget Store）** 将界面拆为 **13 个独立槽位、34 款内置控件**，可跨主题自由混搭或单槽位一键还原原生：
+   - **控件商店（Widget Store）** 将界面拆为 **14 个独立槽位、38 款内置控件**，可跨主题自由混搭或单槽位一键还原原生：
      - `model-selector`（4 套面板：猫娘点将编队台 / 元素晶格舱 / 星系跃迁图 / 棱镜光卡扇）
      - `reasoning-control`（北斗星穹 / 星盘弧 / 引力共振环 / 算力晶簇阵，支持悬停滚轮切档）
+     - `telemetry-deck`（4 套本地数据观测台：星穹天体观测台 / 哈基米舰桥战报 / 星象天文钟 HUD / 猫窝星穹档案馆，支持 5h/周配额与 ETA、上下文与缓存命中率、18 周活跃星海、5 角色出勤榜及本地战报图导出）
      - `turn-navigator`（轮次导航栏）、`thinking-card`（思考折叠卡）、`home-emblem`（首页星钻）、`chrome-controls`（外框微控件，默认原生）
      - `composer-dock`（输入栏小猫）、`inline-cat`（行内活跃小猫）、`home-stage`（首页舞台）、`ask-stage`（提问舞台）、`corner-watermark`（角落立绘含 `heroic-live` 全身动态立绘）、`startup-stage`（开屏动画 / 自定义本地 MP4/WebM 视频）、`voice-pack`（语音包总控）
    - 支持 `GHIVE1:...` / `GWIDGET1:...` 口令码与本地 JSON 拖入安装，详见 [主题创作与上架指南](docs/THEME_AUTHORING.md)。
 
 2. **对话式定制：Theme Studio MCP（11 工具）**
    - 内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
-   - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 13 个交互槽位，并自动生成分享口令或投稿内容。
+   - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 14 个交互槽位，并自动生成分享口令或投稿内容。
 
 3. **5 角色动态立绘、摸头语音、17 成就与 12 彩蛋**
    - 覆盖 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位角色（含 25 态 4 帧透明 APNG 与星穹飒影全身动态立绘），实时跟随 `transcript.jsonl` 与底栏模型切换动作与强调色；
@@ -148,7 +149,7 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 
 ## 🚀 日常使用与 CLI 命令
 
-- **侧边栏主入口**：打开右侧原生 **Swarm** 面板（已合体升级为《基米窝 × Swarm》）或 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，可切换 **蜂巢实况 / 主题商店 / 控件商店 / 精细工坊 / 成就皮肤**；
+- **侧边栏主入口**：打开右侧原生 **Swarm** 面板（已合体升级为《基米窝 × Swarm》）或 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，可切换 **蜂巢实况 / 📊 观测台 / 主题商店 / 控件商店 / 精细工坊 / 成就皮肤**；
 - **主窗口快捷入口**：空白首页右上角「主题商店 / 控件商店」按钮，或对话页输入栏小猫旁的 `🎨` / 空白处右键菜单；
 - **可选 CLI 控制**：
   ```bash
@@ -167,7 +168,7 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 
 ## 🔧 遇到异常或想彻底还原怎么办？
 
-- **界面不想显示美化 / 临时排查问题**：在右侧面板顶部点击 **「已启用」** 切换关闭，或开启 **「专注」**，主窗口会立即还原原生外观。
+- **界面不想显示美化 / 临时排查问题**：在右侧面板顶部点击 **「已启用」** 切换关闭，或开启 **「专注」**，主窗口会立即还原原生外观；若仅需关闭数据观测台并恢复宿主原生配额/上下文指示器，可在观测台右上角点击 **`↺ 原生`**，或在「控件商店 → 数据观测台 (`telemetry-deck`)」切回 `native`。
 - **Antigravity 客户端更新后皮肤失效**：重启后 Sidecar 会自动检测并尝试自愈 Swarm 补丁；若使用了 `app.asar` 引导，关闭客户端后重新执行 `node bin/gemineko-hive.mjs host-asar apply` 即可。
 - **彻底卸载并无损恢复官方原版**：
   1. 关闭 Antigravity，执行：

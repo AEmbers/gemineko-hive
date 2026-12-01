@@ -2872,6 +2872,10 @@ export function bootGeminekoHive() {
             <span class="gn-nav-card-title">🏆 成就皮肤</span>
             <span class="gn-nav-card-sub">已解锁 ${achUnlocked}/17</span>
           </button>
+          <button type="button" class="gn-nav-card gn-telemetry-nav ${wsOpen && wsTab === 'telemetry' ? 'is-active' : ''}" data-gn-act="nav-telemetry" title="打开星穹观测台：双轨配额、30天趋势、18周星海图与5哈基米算力战报">
+            <span class="gn-nav-card-title">📊 观测台</span>
+            <span class="gn-nav-card-sub">配额 · 星海 · 战报</span>
+          </button>
         </div>`
       : '';
 
@@ -2933,6 +2937,10 @@ export function bootGeminekoHive() {
           return;
         } else if (act === 'nav-achievements') {
           workshop?.setTab?.('achievements');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-telemetry') {
+          workshop?.setTab?.('telemetry');
           renderToolbar();
           return;
         } else if (act === 'toggle-workshop') {
@@ -3413,7 +3421,11 @@ export function bootGeminekoHive() {
       sidecarFeaturesActivated = true;
       ensureWorkshopController();
       try {
-        if (new URLSearchParams(window.location.search || '').get('embed') === 'workshop') {
+        const sp = new URLSearchParams(window.location.search || '');
+        const initTab = String(sp.get('tab') || '').trim().toLowerCase();
+        if (initTab && ['store', 'widgets', 'workshop', 'achievements', 'telemetry'].includes(initTab)) {
+          workshop?.setTab?.(initTab);
+        } else if (sp.get('embed') === 'workshop') {
           workshop?.setOpen?.(true);
         }
       } catch {}
@@ -3627,6 +3639,17 @@ export function bootGeminekoHive() {
       const msg = ev?.data;
       if (msg && msg.type === 'gemineko:bridge-endpoint') {
         applyUnifiedBridgeEndpoint(msg.origin, msg.token);
+      } else if (msg && (msg.type === 'gemineko:open-telemetry' || msg.type === 'gemineko:open-telemetry-archive')) {
+        ensureWorkshopController()?.setTab?.('telemetry');
+        renderToolbar();
+      } else if (msg && (msg.type === 'gemineko:open-workshop' || msg.type === 'gemineko:switch-tab')) {
+        const ws = ensureWorkshopController();
+        if (msg.tab === 'hive') {
+          ws?.setOpen?.(false);
+        } else {
+          ws?.setTab?.(msg.tab || 'store');
+        }
+        renderToolbar();
       }
     });
 

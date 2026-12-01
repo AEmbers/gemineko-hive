@@ -11,6 +11,540 @@ function escWorkshopHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const TELEMETRY_CACHE_KEY = 'gemineko_telemetry_cache_v1';
+
+const TELEMETRY_ROLE_META = {
+  neon: { id: 'neon', name: 'Neon', title: '霓虹喵', color: '#38BDF8', icon: '✦' },
+  hydrogen: { id: 'hydrogen', name: 'Hydrogen', title: '氢氢喵', color: '#A78BFA', icon: '⚛' },
+  carbon: { id: 'carbon', name: 'Carbon', title: '碳碳喵', color: '#F59E0B', icon: '◈' },
+  claude: { id: 'claude', name: 'Claude', title: '克劳德喵', color: '#F472B6', icon: '✿' },
+  gpt: { id: 'gpt', name: 'GPT', title: '索尔喵', color: '#10B981', icon: '◎' },
+};
+const TELEMETRY_ROLE_ORDER = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+
+function formatCompactTokens(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+function formatDurationShort(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  const totalMin = Math.max(1, Math.round(n / 60_000));
+  const days = Math.floor(totalMin / 1440);
+  const hrs = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}d ${hrs}h`;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function formatPctOrPending(pct, synced) {
+  if (!synced || pct === null || pct === undefined || !Number.isFinite(Number(pct))) return '待同步';
+  return `${Math.max(0, Math.min(100, Math.round(Number(pct))))}%`;
+}
+
+function toFiniteOrNull(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizePctValue(raw) {
+  const n = toFiniteOrNull(raw);
+  if (n === null) return null;
+  return Math.max(0, Math.min(100, Math.round(n > 0 && n <= 1 ? n * 100 : n)));
+}
+
+function normalizeTelemetryOverview(overview, dailyRes) {
+  const ov = overview && typeof overview === 'object' ? overview : {};
+  const cur = ov.current && typeof ov.current === 'object' ? ov.current : {};
+  const q = ov.quota && typeof ov.quota === 'object' ? ov.quota : {};
+  const td = ov.today && typeof ov.today === 'object' ? ov.today : {};
+
+  const usedTok = Math.max(0, Number(cur.contextTokens ?? cur.usedTokens ?? 0) || 0);
+  const limitTok = Math.max(1, Number(cur.contextLimit ?? cur.limitTokens ?? 500_000) || 500_000);
+  const rawRatio = toFiniteOrNull(cur.contextRatio ?? cur.tokenRatio);
+  const ctxPct = cur.contextPct !== undefined && cur.contextPct !== null
+    ? Math.max(0, Math.min(100, Math.round(Number(cur.contextPct) || 0)))
+    : Math.max(0, Math.min(100, Math.round((rawRatio !== null ? rawRatio : usedTok / limitTok) * 100)));
+  const curInput = Math.max(0, Number(cur.inputTokens ?? 0) || 0);
+  const curCache = Math.max(0, Number(cur.cacheReadTokens ?? 0) || 0);
+  const curHitPct = normalizePctValue(cur.cacheHitPct ?? cur.cacheHitRate ?? cur.cacheRatio)
+    ?? (curInput + curCache > 0 ? Math.round((curCache / (curInput + curCache)) * 100) : 0);
+  const curSavedPct = normalizePctValue(cur.savedPct ?? cur.savedRatio) ?? curHitPct;
+
+  const activeGroup = String(q.activeGroup || cur.quotaGroup || 'gemini');
+  const groups = q.groups && typeof q.groups === 'object' ? q.groups : {};
+  const activePool = (groups[activeGroup] && typeof groups[activeGroup] === 'object')
+    ? groups[activeGroup]
+    : (Object.values(groups)[0] || {});
+  const fiveHourRaw = toFiniteOrNull(q.fiveHourRemainingPct ?? activePool.fiveHourRemainingPct);
+  const weeklyRaw = toFiniteOrNull(q.weeklyRemainingPct ?? activePool.weeklyRemainingPct);
+  const effRaw = toFiniteOrNull(q.effectiveRemainingPct ?? activePool.effectiveRemainingPct);
+  const hasAnyPct = fiveHourRaw !== null || weeklyRaw !== null || effRaw !== null;
+  const synced = q.synced === true && hasAnyPct;
+  const fiveHourPct = synced && fiveHourRaw !== null ? Math.max(0, Math.min(100, Math.round(fiveHourRaw))) : null;
+  const weeklyPct = synced && weeklyRaw !== null ? Math.max(0, Math.min(100, Math.round(weeklyRaw))) : null;
+  const effectivePct = synced && effRaw !== null
+    ? Math.max(0, Math.min(100, Math.round(effRaw)))
+    : (synced ? Math.min(...[fiveHourPct, weeklyPct].filter((v) => v !== null)) : null);
+  const nowMs = Date.now();
+  const fiveHourResetAtMs = Number(q.fiveHourResetAtMs ?? activePool.fiveHourResetAtMs ?? 0) || 0;
+  const weeklyResetAtMs = Number(q.weeklyResetAtMs ?? activePool.weeklyResetAtMs ?? 0) || 0;
+  const resetAtMs = Number(q.resetAtMs ?? activePool.resetAtMs ?? (fiveHourResetAtMs || weeklyResetAtMs)) || 0;
+  const etaMs = toFiniteOrNull(q.etaMs ?? activePool.etaMs);
+  const fiveHourEtaMs = toFiniteOrNull(q.fiveHourEtaMs ?? activePool.fiveHourEtaMs);
+  const weeklyEtaMs = toFiniteOrNull(q.weeklyEtaMs ?? activePool.weeklyEtaMs);
+  const quotaLow = synced && (q.state === 'low' || (effectivePct !== null && effectivePct <= 20));
+
+  const tdInput = Math.max(0, Number(td.inputTokens ?? 0) || 0);
+  const tdOutput = Math.max(0, Number(td.outputTokens ?? 0) || 0);
+  const tdCache = Math.max(0, Number(td.cacheReadTokens ?? 0) || 0);
+  const tdTotal = Math.max(0, Number(td.totalTokens ?? (tdInput + tdOutput + tdCache)) || 0);
+  const tdHitPct = normalizePctValue(td.cacheHitPct ?? td.cacheHitRate ?? td.cacheRatio)
+    ?? (tdInput + tdCache > 0 ? Math.round((tdCache / (tdInput + tdCache)) * 100) : 0);
+
+  const rawRoles = Array.isArray(ov.roles)
+    ? ov.roles
+    : TELEMETRY_ROLE_ORDER.map((id) => ({ role: id, ...(ov.roles && typeof ov.roles === 'object' ? ov.roles[id] : {}) }));
+  const roleMap = new Map();
+  for (const id of TELEMETRY_ROLE_ORDER) {
+    roleMap.set(id, { ...TELEMETRY_ROLE_META[id], turns: 0, tokens: 0, cacheReadTokens: 0, favoriteTool: '', isMvp: false });
+  }
+  for (const item of rawRoles) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.role || item.id || '').toLowerCase();
+    const meta = TELEMETRY_ROLE_META[id] || { id, name: item.name || id, title: item.title || id, color: '#8B5CF6', icon: '✦' };
+    roleMap.set(id, {
+      ...meta,
+      turns: Math.max(0, Number(item.turns ?? item.rounds ?? 0) || 0),
+      tokens: Math.max(0, Number(item.tokens ?? item.totalTokens ?? 0) || 0),
+      cacheReadTokens: Math.max(0, Number(item.cacheReadTokens ?? 0) || 0),
+      favoriteTool: String(item.favoriteTool || item.topTool || ''),
+      sharePct: toFiniteOrNull(item.sharePct),
+      isMvp: Boolean(item.isMvp),
+    });
+  }
+  const roles = [...roleMap.values()].sort((a, b) => (b.tokens - a.tokens) || (b.turns - a.turns));
+  const totalRoleTokens = roles.reduce((s, r) => s + r.tokens, 0);
+  const totalRoleTurns = roles.reduce((s, r) => s + r.turns, 0);
+  for (const r of roles) {
+    if (r.sharePct === null) {
+      r.sharePct = totalRoleTokens > 0
+        ? Math.round((r.tokens / totalRoleTokens) * 100)
+        : (totalRoleTurns > 0 ? Math.round((r.turns / totalRoleTurns) * 100) : 0);
+    }
+  }
+  const hasExplicitMvp = roles.some((r) => r.isMvp);
+  if (!hasExplicitMvp && roles[0] && (roles[0].tokens > 0 || roles[0].turns > 0)) {
+    roles[0].isMvp = true;
+  }
+  const mvpRole = roles.find((r) => r.isMvp) || (roles[0] && (roles[0].tokens > 0 || roles[0].turns > 0) ? roles[0] : null);
+
+  const dailyRaw = Array.isArray(dailyRes?.days)
+    ? dailyRes.days
+    : (Array.isArray(dailyRes?.daily)
+      ? dailyRes.daily
+      : (Array.isArray(dailyRes?.daily30d)
+        ? dailyRes.daily30d
+        : (Array.isArray(dailyRes) ? dailyRes : (Array.isArray(ov.daily30d) ? ov.daily30d : []))));
+  const daily30d = dailyRaw.slice(-30).map((d) => {
+    const inp = Math.max(0, Number(d?.inputTokens ?? 0) || 0);
+    const outp = Math.max(0, Number(d?.outputTokens ?? 0) || 0);
+    const cr = Math.max(0, Number(d?.cacheReadTokens ?? 0) || 0);
+    const tot = Math.max(0, Number(d?.totalTokens ?? (inp + outp + cr)) || 0);
+    const hit = normalizePctValue(d?.cacheHitPct ?? d?.cacheHitRate)
+      ?? (inp + cr > 0 ? Math.round((cr / (inp + cr)) * 100) : 0);
+    return {
+      date: String(d?.date || ''),
+      totalTokens: tot,
+      cacheReadTokens: cr,
+      turns: Math.max(0, Number(d?.turns ?? d?.rounds ?? 0) || 0),
+      cacheHitPct: hit,
+    };
+  });
+
+  const rawHeat = ov.heatmap18w;
+  const flatHeat = Array.isArray(rawHeat?.weeks)
+    ? rawHeat.weeks.flat()
+    : (Array.isArray(rawHeat?.days)
+      ? rawHeat.days
+      : (Array.isArray(rawHeat) ? (Array.isArray(rawHeat[0]) ? rawHeat.flat() : rawHeat) : []));
+  const heatDays = flatHeat.slice(-126).map((cell) => ({
+    date: String(cell?.date || ''),
+    totalTokens: Math.max(0, Number(cell?.totalTokens ?? cell?.tokens ?? 0) || 0),
+    turns: Math.max(0, Number(cell?.turns ?? cell?.count ?? 0) || 0),
+    cacheHitPct: normalizePctValue(cell?.cacheHitPct ?? cell?.cacheHitRate) ?? 0,
+    level: Math.max(0, Math.min(4, Math.round(Number(cell?.level ?? 0) || 0))),
+  }));
+  while (heatDays.length < 126) {
+    heatDays.unshift({ date: '', totalTokens: 0, turns: 0, cacheHitPct: 0, level: 0 });
+  }
+  const maxHeatTok = Math.max(1, ...heatDays.map((d) => d.totalTokens));
+  for (const d of heatDays) {
+    if (d.level === 0 && d.totalTokens > 0) {
+      const ratio = d.totalTokens / maxHeatTok;
+      d.level = ratio >= 0.72 ? 4 : (ratio >= 0.44 ? 3 : (ratio >= 0.18 ? 2 : 1));
+    }
+  }
+
+  const topSessions = (Array.isArray(ov.topSessions) ? ov.topSessions : []).slice(0, 8).map((s) => {
+    const sUsed = Math.max(0, Number(s?.contextTokens ?? s?.usedTokens ?? 0) || 0);
+    const sLim = Math.max(1, Number(s?.contextLimit ?? s?.limitTokens ?? 500_000) || 500_000);
+    const sPct = s?.contextPct !== undefined && s?.contextPct !== null
+      ? Math.max(0, Math.min(100, Math.round(Number(s.contextPct) || 0)))
+      : Math.max(0, Math.min(100, Math.round((sUsed / sLim) * 100)));
+    const sRole = String(s?.role || 'neon').toLowerCase();
+    return {
+      conversationId: String(s?.conversationId || s?.id || ''),
+      title: String(s?.title || s?.label || s?.conversationId || '未命名星轨会话'),
+      model: String(s?.model || 'gemini-4-neon'),
+      role: TELEMETRY_ROLE_META[sRole] ? sRole : 'neon',
+      contextTokens: sUsed,
+      contextLimit: sLim,
+      contextPct: sPct,
+      totalTokens: Math.max(0, Number(s?.totalTokens ?? sUsed) || 0),
+      turns: Math.max(0, Number(s?.turns ?? 0) || 0),
+      checkpointStep: Math.max(0, Number(s?.checkpointStep ?? 0) || 0),
+    };
+  });
+
+  return {
+    generatedAt: ov.generatedAt || new Date().toISOString(),
+    current: {
+      conversationId: String(cur.conversationId || ''),
+      model: String(cur.model || 'gemini-4-neon'),
+      role: TELEMETRY_ROLE_META[String(cur.role || '').toLowerCase()] ? String(cur.role).toLowerCase() : 'neon',
+      contextTokens: usedTok,
+      contextLimit: limitTok,
+      contextPct: ctxPct,
+      checkpointStep: Math.max(0, Number(cur.checkpointStep ?? 0) || 0),
+      lastTurnTokens: Math.max(0, Number(cur.lastTurnTokens ?? cur.turnDeltaTokens ?? 0) || 0),
+      cacheReadTokens: curCache,
+      cacheHitPct: curHitPct,
+      savedPct: curSavedPct,
+      active: Boolean(cur.active),
+    },
+    quota: {
+      synced,
+      planTier: String(q.planTier || 'unknown'),
+      aiCredits: toFiniteOrNull(q.aiCredits),
+      activeGroup,
+      fiveHourPct,
+      weeklyPct,
+      effectivePct,
+      fiveHourResetInMs: fiveHourResetAtMs > nowMs ? fiveHourResetAtMs - nowMs : 0,
+      weeklyResetInMs: weeklyResetAtMs > nowMs ? weeklyResetAtMs - nowMs : 0,
+      resetInMs: resetAtMs > nowMs ? resetAtMs - nowMs : 0,
+      etaMs,
+      fiveHourEtaMs,
+      weeklyEtaMs,
+      low: quotaLow,
+      groups,
+      observedAtMs: Number(q.observedAtMs || 0) || 0,
+    },
+    today: {
+      turns: Math.max(0, Number(td.turns ?? td.rounds ?? 0) || 0),
+      totalTokens: tdTotal,
+      cacheReadTokens: tdCache,
+      cacheHitPct: tdHitPct,
+      sessionsCount: Math.max(0, Number(td.sessionsCount ?? td.activeSessions ?? 0) || 0),
+    },
+    roles,
+    mvpRole,
+    daily30d,
+    heatDays,
+    topSessions,
+    highPressure: ctxPct >= 85 || quotaLow,
+  };
+}
+
+function pickCatgirlCommentary(norm) {
+  const roleMeta = TELEMETRY_ROLE_META[norm.current.role] || TELEMETRY_ROLE_META.neon;
+  if (norm.current.contextPct >= 85) {
+    return `${roleMeta.title}：上下文已达 ${norm.current.contextPct}% 临界区，建议准备压缩或开新对话防失忆喵~`;
+  }
+  if (norm.quota.low) {
+    return `${roleMeta.title}：当前配额余量仅 ${formatPctOrPending(norm.quota.effectivePct, norm.quota.synced)}，省着点投喂猫粮喵！`;
+  }
+  if (!norm.quota.synced) {
+    return `${roleMeta.title}：本地战报已就绪，点击「同步官方配额」即可把 5h 与周猫粮余量接进来~`;
+  }
+  if (norm.today.cacheHitPct >= 65) {
+    return `${roleMeta.title}：今日缓存折射率 ${norm.today.cacheHitPct}%，复用了大量记忆块，相当会过日子喵！`;
+  }
+  if (norm.today.turns === 0) {
+    return `${roleMeta.title}：星穹观测台校准完成，随时待命陪你开写第一行代码喵~`;
+  }
+  return `${roleMeta.title}：今日已推进 ${norm.today.turns} 轮协作，星轨稳健运行中~`;
+}
+
+function buildTrend30dSvg(daily30d) {
+  if (!daily30d.length) {
+    return '<div class="gn-tm-empty">暂无近 30 天本地对话消耗记录</div>';
+  }
+  const w = 640;
+  const h = 160;
+  const padL = 12;
+  const padR = 12;
+  const padT = 14;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const maxTok = Math.max(1, ...daily30d.map((d) => d.totalTokens));
+  const stepX = daily30d.length > 1 ? plotW / (daily30d.length - 1) : plotW;
+
+  const tokPts = daily30d.map((d, idx) => {
+    const x = daily30d.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
+    const y = padT + plotH - (d.totalTokens / maxTok) * plotH;
+    return { x, y, d };
+  });
+  const hitPts = daily30d.map((d, idx) => {
+    const x = daily30d.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
+    const y = padT + plotH - (Math.max(0, Math.min(100, d.cacheHitPct)) / 100) * plotH;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+
+  const linePath = tokPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath = `${linePath} L${tokPts[tokPts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${tokPts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+  const dotsHtml = tokPts.map((p) => {
+    const tip = `${p.d.date || '未知日期'} · ${formatCompactTokens(p.d.totalTokens)} tokens · 缓存 ${p.d.cacheHitPct}% · ${p.d.turns} 轮`;
+    return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" class="gn-tm-svg-dot"><title>${escWorkshopHtml(tip)}</title></circle>`;
+  }).join('');
+
+  const firstDate = escWorkshopHtml(daily30d[0]?.date?.slice(5) || '');
+  const midDate = escWorkshopHtml(daily30d[Math.floor(daily30d.length / 2)]?.date?.slice(5) || '');
+  const lastDate = escWorkshopHtml(daily30d[daily30d.length - 1]?.date?.slice(5) || '');
+
+  return `
+    <svg class="gn-tm-trend-svg" viewBox="0 0 ${w} ${h}" width="100%" height="160" preserveAspectRatio="none" role="img" aria-label="30天Token与缓存趋势图">
+      <defs>
+        <linearGradient id="gnTmAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.42" />
+          <stop offset="58%" stop-color="#8B5CF6" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0.01" />
+        </linearGradient>
+        <linearGradient id="gnTmLineGrad" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color="#38BDF8" />
+          <stop offset="55%" stop-color="#8B5CF6" />
+          <stop offset="100%" stop-color="#EC4899" />
+        </linearGradient>
+      </defs>
+      <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" class="gn-tm-grid-line" />
+      <line x1="${padL}" y1="${(padT + plotH / 2).toFixed(1)}" x2="${w - padR}" y2="${(padT + plotH / 2).toFixed(1)}" class="gn-tm-grid-line" />
+      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" class="gn-tm-grid-line" />
+      <path d="${areaPath}" fill="url(#gnTmAreaGrad)" />
+      <path d="${linePath}" fill="none" stroke="url(#gnTmLineGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="${hitPts.join(' ')}" fill="none" stroke="#F472B6" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.86" />
+      ${dotsHtml}
+      <text x="${padL}" y="${h - 5}" class="gn-tm-axis-lbl">${firstDate}</text>
+      <text x="${w / 2}" y="${h - 5}" text-anchor="middle" class="gn-tm-axis-lbl">${midDate}</text>
+      <text x="${w - padR}" y="${h - 5}" text-anchor="end" class="gn-tm-axis-lbl">${lastDate}</text>
+    </svg>
+  `;
+}
+
+function buildHeatmap18wSvg(heatDays) {
+  const cols = 18;
+  const rows = 7;
+  const cell = 18;
+  const padX = 12;
+  const padY = 12;
+  const w = padX * 2 + cols * cell;
+  const h = padY * 2 + rows * cell;
+  const colors = ['rgba(148,163,184,0.28)', '#38BDF8', '#818CF8', '#C084FC', '#FBBF24'];
+  const radii = [1.7, 3.1, 4.3, 5.4, 6.4];
+  const nodes = [];
+
+  for (let i = 0; i < Math.min(126, heatDays.length); i++) {
+    const col = Math.floor(i / rows);
+    const row = i % rows;
+    const cx = padX + col * cell + cell / 2;
+    const cy = padY + row * cell + cell / 2;
+    const cellData = heatDays[i];
+    const lv = cellData.level;
+    const fill = colors[lv] || colors[0];
+    const r = radii[lv] || radii[0];
+    const tip = cellData.date
+      ? `${cellData.date} · ${formatCompactTokens(cellData.totalTokens)} tokens · ${cellData.turns} 轮 · 缓存 ${cellData.cacheHitPct}%`
+      : '无活动记录';
+
+    if (lv >= 3) {
+      const flare = r + 2.2;
+      nodes.push(
+        `<g class="gn-tm-star-cell"><title>${escWorkshopHtml(tip)}</title><circle cx="${cx}" cy="${cy}" r="${(r + 1.8).toFixed(1)}" fill="${fill}" opacity="0.24" /><polygon points="${cx},${cy - flare} ${cx + 1.4},${cy - 1.4} ${cx + flare},${cy} ${cx + 1.4},${cy + 1.4} ${cx},${cy + flare} ${cx - 1.4},${cy + 1.4} ${cx - flare},${cy} ${cx - 1.4},${cy - 1.4}" fill="${fill}" /><circle cx="${cx}" cy="${cy}" r="${(r * 0.45).toFixed(1)}" fill="#FFFFFF" opacity="0.9" /></g>`,
+      );
+    } else {
+      nodes.push(
+        `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${fill}" opacity="${lv === 0 ? '0.45' : '0.9'}"><title>${escWorkshopHtml(tip)}</title></circle>`,
+      );
+    }
+  }
+
+  return `
+    <svg class="gn-tm-heat-svg" viewBox="0 0 ${w} ${h}" width="100%" height="146" preserveAspectRatio="xMidYMid meet" role="img" aria-label="18周星海活跃图">
+      ${nodes.join('')}
+    </svg>
+  `;
+}
+
+async function renderTelemetryCardCanvas(norm, logoSrc) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 960;
+  canvas.height = 540;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+
+  const bg = ctx.createLinearGradient(0, 0, 960, 540);
+  bg.addColorStop(0, '#090D1F');
+  bg.addColorStop(0.52, '#131836');
+  bg.addColorStop(1, '#1A1130');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 960, 540);
+
+  const glow1 = ctx.createRadialGradient(180, 120, 10, 180, 120, 320);
+  glow1.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+  glow1.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, 960, 540);
+
+  const glow2 = ctx.createRadialGradient(800, 420, 10, 800, 420, 340);
+  glow2.addColorStop(0, 'rgba(236, 72, 153, 0.20)');
+  glow2.addColorStop(1, 'rgba(236, 72, 153, 0)');
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, 960, 540);
+
+  // Subtle starfield
+  for (let i = 0; i < 42; i++) {
+    const sx = (i * 197 + 43) % 940 + 10;
+    const sy = (i * 131 + 29) % 520 + 10;
+    ctx.fillStyle = i % 5 === 0 ? 'rgba(251,191,36,0.55)' : 'rgba(226,232,240,0.35)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, i % 4 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const drawRoundedCard = (x, y, w, h, r, strokeCol) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = strokeCol || 'rgba(148, 163, 184, 0.24)';
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Header
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 28px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText('✦ Gemineko Hive · 星穹算力战报', 42, 62);
+  const dateStr = new Date().toISOString().slice(0, 10);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 15px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`${dateStr} · Plan: ${norm.quota.planTier.toUpperCase()}`, 44, 90);
+
+  // 3 main metric cards
+  drawRoundedCard(40, 114, 280, 178, 16, 'rgba(56, 189, 248, 0.36)');
+  drawRoundedCard(340, 114, 280, 178, 16, 'rgba(167, 139, 250, 0.36)');
+  drawRoundedCard(640, 114, 280, 178, 16, 'rgba(244, 114, 182, 0.36)');
+
+  // Card 1: Quota 5h & Weekly
+  ctx.fillStyle = '#7DD3FC';
+  ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('双轨猫粮配额', 62, 146);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 26px ui-monospace, monospace';
+  ctx.fillText(`5h: ${formatPctOrPending(norm.quota.fiveHourPct, norm.quota.synced)}`, 62, 188);
+  ctx.fillText(`周: ${formatPctOrPending(norm.quota.weeklyPct, norm.quota.synced)}`, 62, 226);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 13px system-ui, sans-serif';
+  ctx.fillText(norm.quota.synced ? `预估续航 ETA: ${formatDurationShort(norm.quota.etaMs)}` : '待从 Models & Usage 同步', 62, 266);
+
+  // Card 2: Today & Cache
+  ctx.fillStyle = '#C4B5FD';
+  ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('今日算力与缓存折射', 362, 146);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 28px ui-monospace, monospace';
+  ctx.fillText(formatCompactTokens(norm.today.totalTokens), 362, 188);
+  ctx.fillStyle = '#34D399';
+  ctx.font = '700 20px ui-monospace, monospace';
+  ctx.fillText(`缓存命中 ${norm.today.cacheHitPct}%`, 362, 226);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 13px system-ui, sans-serif';
+  ctx.fillText(`今日 ${norm.today.turns} 轮 · 上下文 ${norm.current.contextPct}%`, 362, 266);
+
+  // Card 3: MVP Hakimi
+  const mvp = norm.mvpRole || norm.roles[0];
+  ctx.fillStyle = '#F9A8D4';
+  ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('本周劳模 MVP 哈基米', 662, 146);
+  ctx.fillStyle = mvp?.color || '#38BDF8';
+  ctx.font = '700 26px system-ui, sans-serif';
+  ctx.fillText(`${mvp?.icon || '✦'} ${mvp?.title || '霓虹喵'}`, 662, 190);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '600 16px ui-monospace, monospace';
+  ctx.fillText(`${mvp?.turns || 0} 轮 · ${formatCompactTokens(mvp?.tokens || 0)}`, 662, 226);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 13px system-ui, sans-serif';
+  ctx.fillText(`占比 ${mvp?.sharePct || 0}%${mvp?.favoriteTool ? ` · 常用 ${mvp.favoriteTool}` : ''}`, 662, 266);
+
+  // Role distribution strip
+  drawRoundedCard(40, 310, 880, 108, 16, 'rgba(148, 163, 184, 0.24)');
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('5 哈基米出勤星阵', 62, 340);
+  norm.roles.slice(0, 5).forEach((r, idx) => {
+    const rx = 62 + idx * 170;
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.arc(rx + 6, 368, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillText(r.title, rx + 18, 373);
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '500 12px ui-monospace, monospace';
+    ctx.fillText(`${r.turns}轮 · ${r.sharePct}%`, rx + 18, 395);
+  });
+
+  // Catgirl commentary banner
+  drawRoundedCard(40, 434, 880, 62, 14, 'rgba(167, 139, 250, 0.34)');
+  ctx.fillStyle = '#F1F5F9';
+  ctx.font = '600 15px system-ui, sans-serif';
+  ctx.fillText(`💬 ${pickCatgirlCommentary(norm).slice(0, 56)}`, 62, 470);
+
+  if (logoSrc && /^data:image\//i.test(logoSrc)) {
+    try {
+      const img = new Image();
+      await new Promise((resolve) => {
+        img.onload = resolve;
+        img.onerror = resolve;
+        img.src = logoSrc;
+      });
+      if (img.naturalWidth > 0) {
+        ctx.drawImage(img, 868, 42, 48, 48);
+      }
+    } catch {}
+  }
+
+  const blob = await new Promise((resolve) => {
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    } else {
+      resolve(null);
+    }
+  });
+  const dataUrl = canvas.toDataURL('image/png');
+  return { blob, dataUrl };
+}
+
 /**
  * 初始化侧边栏双 Tab 主题商店/工坊控制器。
  * @param {{ hostApi: Function, sidecarBanner: (text: string) => void, onThemeConfigChange?: (cfg: any) => void }} deps
@@ -18,7 +552,7 @@ function escWorkshopHtml(str) {
 export function createThemeWorkshopController(deps) {
   const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : new URLSearchParams();
   const isEmbedWorkshop = urlParams.get('embed') === 'workshop';
-  const ALLOWED_TABS = new Set(['store', 'widgets', 'workshop', 'achievements']);
+  const ALLOWED_TABS = new Set(['store', 'widgets', 'workshop', 'achievements', 'telemetry']);
   const initTabParam = String(urlParams.get('tab') || '').trim().toLowerCase();
   let userClosedManually = false;
 
@@ -60,10 +594,21 @@ export function createThemeWorkshopController(deps) {
     sidecarRestarting: false,
     selfUpdate: null,
     selfUpdatePending: false,
+    telemetryData: null,
+    telemetryDaily: null,
+    telemetryLoading: false,
+    telemetryError: '',
+    telemetryOffline: false,
+    telemetryUpdatedAt: 0,
+    telemetryCardUrl: '',
+    telemetryCardGenerating: false,
   };
 
   let confirmResetTimer = null;
   let widgetSearchDebounceTimer = null;
+  let telemetryCardBlob = null;
+  let telemetryPollTimer = null;
+  let telemetrySyncBound = false;
 
   function clearPendingConfirm(shouldRender = false) {
     if (confirmResetTimer) {
@@ -135,6 +680,10 @@ export function createThemeWorkshopController(deps) {
     'official-vp-full-cast': 'full-cast',
     'official-vp-interactive-only': 'interactive-only',
     'official-vp-subtitle-only': 'subtitle-only',
+    'official-td-astral-orrery': 'astral-orrery',
+    'official-td-neko-bridge': 'neko-bridge',
+    'official-td-chronograph-hud': 'chronograph-hud',
+    'official-td-archive-console': 'archive-console',
   };
 
   const TYPO_STORAGE_KEY = 'gemineko_typography_v1';
@@ -1188,6 +1737,14 @@ export function createThemeWorkshopController(deps) {
       scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c1}" stroke-opacity="0.5"/><circle cx="52" cy="43" r="16" fill="${c1}" fill-opacity="0.18" stroke="${c1}"/><text x="52" y="47" text-anchor="middle" font-size="14">🔔</text><path d="M84 43 Q96 30 108 43 T132 43" fill="none" stroke="url(#${gid}g)" stroke-width="2.2" stroke-linecap="round"/><rect x="144" y="26" width="68" height="15" rx="7.5" fill="${c2}" fill-opacity="0.20" stroke="${c2}"/><text x="178" y="36" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">仅主动互动</text><rect x="144" y="46" width="68" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="178" y="56" text-anchor="middle" font-size="7" fill="${inkSub}">零被动打扰</text>`;
     } else if (renderer === 'subtitle-only' || slot === 'voice-pack') {
       scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c2}" stroke-opacity="0.45"/><circle cx="48" cy="43" r="14" fill="${surfSoft}" stroke="${c2}" stroke-opacity="0.55"/><line x1="39" y1="34" x2="57" y2="52" stroke="#EF4444" stroke-width="2" stroke-linecap="round"/><rect x="74" y="24" width="136" height="18" rx="9" fill="${c2}" fill-opacity="0.14" stroke="${c2}" stroke-opacity="0.65"/><text x="142" y="36" text-anchor="middle" font-size="8" font-weight="700" fill="${ink}">“主人，任务顺利搞定喵~”</text><rect x="90" y="47" width="104" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="142" y="57" text-anchor="middle" font-size="7" fill="${inkSub}">0 声音 · 仅双语字幕</text>`;
+    } else if (renderer === 'astral-orrery') {
+      scene = `<circle cx="56" cy="45" r="25" fill="none" stroke="${c1}" stroke-opacity="0.30" stroke-width="1.5" stroke-dasharray="4 3"/><path d="M56 20 A25 25 0 1 1 34 57" fill="none" stroke="url(#${gid}g)" stroke-width="3.2" stroke-linecap="round"/><circle cx="56" cy="45" r="15" fill="${c2}" fill-opacity="0.18" stroke="${c2}" stroke-width="1.4"/><path d="M52 36 A10 10 0 1 0 65 51 A8 8 0 1 1 52 36 Z" fill="${c3}" opacity="0.92"/><circle cx="76" cy="28" r="2.2" fill="#FFFFFF"/><rect x="98" y="14" width="128" height="58" rx="9" fill="${surf}" stroke="${c1}" stroke-opacity="0.55"/><text x="108" y="27" font-size="7.5" font-weight="800" fill="${ink}">✦ 星穹全息观测台</text><rect x="108" y="34" width="106" height="6" rx="3" fill="${strokeSub}"/><rect x="108" y="34" width="76" height="6" rx="3" fill="url(#${gid}g)"/><rect x="108" y="45" width="106" height="6" rx="3" fill="${strokeSub}"/><rect x="108" y="45" width="54" height="6" rx="3" fill="${c2}"/><text x="108" y="63" font-family="ui-monospace,monospace" font-size="7" fill="${inkSub}">5h · WK · CTX · 5猫榜</text>`;
+    } else if (renderer === 'neko-bridge') {
+      scene = `<polygon points="54,20 76,44 54,70 32,44" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c1}" stroke-width="1.4"/><path d="M40 31 L44 17 L51 26 M68 31 L64 17 L57 26" fill="${c3}" stroke="#FFFFFF" stroke-width="0.9"/><rect x="44" y="41" width="20" height="8" rx="4" fill="${c2}"/><rect x="92" y="14" width="134" height="58" rx="9" fill="${surf}" stroke="${c3}" stroke-opacity="0.52"/><rect x="102" y="22" width="114" height="16" rx="8" fill="${c3}" fill-opacity="0.16" stroke="${c3}" stroke-opacity="0.55"/><text x="159" y="33" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">“指挥官，算力充沛喵~”</text><circle cx="110" cy="52" r="5" fill="#38BDF8"/><circle cx="128" cy="52" r="5" fill="#A78BFA"/><circle cx="146" cy="52" r="5" fill="#F59E0B"/><circle cx="164" cy="52" r="5" fill="#F472B6"/><circle cx="182" cy="52" r="5" fill="#10B981"/><text x="104" y="66" font-size="6.8" fill="${inkSub}">首页大舰桥 × 对话微徽章</text>`;
+    } else if (renderer === 'chronograph-hud') {
+      scene = `<rect x="16" y="13" width="208" height="18" rx="9" fill="${surf}" stroke="url(#${gid}g)" stroke-opacity="0.72"/><rect x="26" y="19" width="44" height="6" rx="3" fill="${c1}"/><rect x="76" y="19" width="52" height="6" rx="3" fill="${c2}" opacity="0.85"/><rect x="134" y="19" width="38" height="6" rx="3" fill="${c3}" opacity="0.85"/><circle cx="212" cy="22" r="4" fill="${c2}"/><circle cx="64" cy="57" r="21" fill="${surf}" stroke="${c1}" stroke-width="1.5"/><circle cx="64" cy="57" r="15" fill="none" stroke="${c2}" stroke-opacity="0.45" stroke-dasharray="2 2"/><line x1="64" y1="57" x2="64" y2="43" stroke="${c2}" stroke-width="1.8" stroke-linecap="round"/><line x1="64" y1="57" x2="75" y2="59" stroke="${c3}" stroke-width="2.2" stroke-linecap="round"/><circle cx="64" cy="57" r="2.6" fill="#FFFFFF" stroke="${c1}" stroke-width="1"/><rect x="100" y="38" width="122" height="36" rx="8" fill="${surfSoft}" stroke="${strokeSub}"/><text x="110" y="52" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700" fill="${ink}">◎ 天文陀飞轮 HUD</text><text x="110" y="65" font-family="ui-monospace,monospace" font-size="7" fill="${inkSub}">贴顶 / 贴侧光学遥测带</text>`;
+    } else if (renderer === 'archive-console' || slot === 'telemetry-deck') {
+      scene = `<rect x="16" y="28" width="66" height="28" rx="14" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.78"/><polygon points="32,35 34,40 39,42 34,44 32,49 30,44 25,42 30,40" fill="#FFFFFF" stroke="${c2}" stroke-width="0.9"/><text x="44" y="45" font-size="7.5" font-weight="800" fill="${ink}">档案馆↗</text><rect x="92" y="12" width="134" height="62" rx="9" fill="${surf}" stroke="${c2}" stroke-opacity="0.58"/><polyline points="102,42 122,34 142,38 164,24 186,28 214,18" fill="none" stroke="url(#${gid}g)" stroke-width="1.8" stroke-linecap="round"/><g opacity="0.9"><circle cx="106" cy="54" r="2.2" fill="${c1}"/><circle cx="118" cy="54" r="2.6" fill="${c2}"/><circle cx="130" cy="54" r="2" fill="${inkFade}"/><circle cx="142" cy="54" r="3" fill="${c3}"/><circle cx="154" cy="54" r="2.4" fill="${c1}"/><circle cx="106" cy="64" r="2.4" fill="${c2}"/><circle cx="118" cy="64" r="3" fill="#FBBF24"/><circle cx="130" cy="64" r="2.2" fill="${c1}"/><circle cx="142" cy="64" r="2" fill="${inkFade}"/><circle cx="154" cy="64" r="2.6" fill="${c3}"/></g><rect x="168" y="48" width="48" height="19" rx="5" fill="${c1}" fill-opacity="0.16" stroke="${c1}" stroke-opacity="0.45"/><text x="192" y="60" text-anchor="middle" font-size="6.8" font-weight="700" fill="${ink}">30d+星海</text>`;
     } else {
       scene = `<rect x="34" y="18" width="172" height="50" rx="12" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.65"/><circle cx="62" cy="43" r="12" fill="${c2}" fill-opacity="0.82"/><rect x="84" y="34" width="96" height="6" rx="3" fill="${ink}" opacity="0.88"/><rect x="84" y="46" width="66" height="4.5" rx="2.25" fill="${c3}" opacity="0.78"/>`;
     }
@@ -1233,6 +1790,7 @@ export function createThemeWorkshopController(deps) {
     { id: 'ask-stage', label: '提问沉思舞台', icon: '❓', desc: '多选提问左侧抱臂沉思立绘与轮盘气泡' },
     { id: 'startup-stage', label: '开屏启动立绘', icon: '🌌', desc: '星穹双子星座觉醒与双子立绘开屏动画' },
     { id: 'voice-pack', label: '哈基米语音包', icon: '🎙️', desc: '5 角色语音、防打扰轻声、纯字幕与社区音频源' },
+    { id: 'telemetry-deck', label: '数据观测台', icon: '📊', desc: '星穹双轨配额、上下文压缩预警、18周星海图与5哈基米算力战报' },
   ];
 
   function resolveWidgetStoreCatalogData() {
@@ -1444,7 +2002,7 @@ export function createThemeWorkshopController(deps) {
       <div class="gn-ws-card" style="margin-bottom:10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div>
-            <div style="font-size:13.5px;font-weight:800;">🧩 控件商店 / Widget Store（跨主题自由混搭 · ${slots.length || 13} 大交互槽位）</div>
+            <div style="font-size:13.5px;font-weight:800;">🧩 控件商店 / Widget Store（跨主题自由混搭 · ${slots.length || 14} 大交互槽位）</div>
             <div style="font-size:11.5px;opacity:0.74;margin-top:2px;">主题包管氛围与配色，控件商店按槽位独立装卸形态与交互；创作者可只写单个控件并分享 <code>GWIDGET1:</code> 口令。</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -2213,6 +2771,394 @@ export function createThemeWorkshopController(deps) {
     `;
   }
 
+  function readTelemetryLocalCache() {
+    try {
+      const raw = localStorage.getItem(TELEMETRY_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeTelemetryLocalCache(overview, daily) {
+    try {
+      localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify({ overview, daily, cachedAt: Date.now() }));
+    } catch {}
+  }
+
+  async function loadTelemetry(force = false) {
+    if (state.telemetryLoading) return;
+    if (!force && state.telemetryData && (Date.now() - state.telemetryUpdatedAt) < 4000) return;
+    state.telemetryLoading = true;
+    state.telemetryError = '';
+    if (state.open && state.tab === 'telemetry') render();
+    try {
+      const [ovRes, dailyRes] = await Promise.all([
+        deps.hostApi('/api/telemetry/overview'),
+        deps.hostApi('/api/telemetry/daily?days=30').catch(() => null),
+      ]);
+      if (ovRes && (ovRes.ok || ovRes.current || ovRes.today || ovRes.quota)) {
+        state.telemetryData = ovRes;
+        if (dailyRes) state.telemetryDaily = dailyRes;
+        state.telemetryOffline = false;
+        state.telemetryUpdatedAt = Date.now();
+        writeTelemetryLocalCache(ovRes, dailyRes || state.telemetryDaily);
+      } else {
+        throw new Error(ovRes?.error || '遥测接口暂未就绪');
+      }
+    } catch (err) {
+      const cached = readTelemetryLocalCache();
+      if (cached?.overview) {
+        state.telemetryData = cached.overview;
+        state.telemetryDaily = cached.daily || state.telemetryDaily;
+        state.telemetryOffline = true;
+        state.telemetryError = String(err?.message || 'Sidecar 离线，展示本地缓存快照');
+      } else {
+        state.telemetryOffline = true;
+        state.telemetryError = String(err?.message || '无法读取遥测数据');
+      }
+    } finally {
+      state.telemetryLoading = false;
+      if (state.open && state.tab === 'telemetry') render();
+    }
+  }
+
+  function stopTelemetryPolling() {
+    if (telemetryPollTimer) {
+      clearInterval(telemetryPollTimer);
+      telemetryPollTimer = null;
+    }
+  }
+
+  function syncTelemetryPolling() {
+    const shouldPoll = Boolean(state.open && state.tab === 'telemetry' && (typeof document === 'undefined' || !document.hidden));
+    if (!shouldPoll) {
+      stopTelemetryPolling();
+      return;
+    }
+    if (!telemetrySyncBound && typeof document !== 'undefined') {
+      telemetrySyncBound = true;
+      document.addEventListener('visibilitychange', () => {
+        syncTelemetryPolling();
+        if (!document.hidden && state.open && state.tab === 'telemetry') {
+          void loadTelemetry(false);
+        }
+      });
+    }
+    if (!telemetryPollTimer) {
+      telemetryPollTimer = setInterval(() => {
+        if (state.open && state.tab === 'telemetry' && (typeof document === 'undefined' || !document.hidden)) {
+          void loadTelemetry(false);
+        }
+      }, 15000);
+    }
+  }
+
+  async function triggerTelemetryQuotaSync() {
+    showWorkshopToast('正在向主窗口请求捕获官方配额快照（Models & Usage）...');
+    try {
+      await deps.hostApi('/api/theme/event', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'telemetry-sync-quota', source: 'sidecar', role: 'neon' }),
+      });
+      setTimeout(() => void loadTelemetry(true), 1200);
+    } catch {
+      showWorkshopToast('发送同步信号失败：请检查 Sidecar 连接', true);
+    }
+  }
+
+  function triggerBlobDownload(url, filename) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function generateTelemetryCard(mode = 'download') {
+    if (state.telemetryCardGenerating) return;
+    state.telemetryCardGenerating = true;
+    render();
+    try {
+      const norm = normalizeTelemetryOverview(state.telemetryData, state.telemetryDaily);
+      const logoSrc = typeof GEMINEKO_ASSETS === 'object' && GEMINEKO_ASSETS?.logo ? GEMINEKO_ASSETS.logo : '';
+      const { blob, dataUrl } = await renderTelemetryCardCanvas(norm, logoSrc);
+      telemetryCardBlob = blob;
+      state.telemetryCardUrl = dataUrl;
+      const filename = `gemineko-telemetry-${new Date().toISOString().slice(0, 10)}.png`;
+      if (mode === 'download') {
+        if (blob) {
+          const objUrl = URL.createObjectURL(blob);
+          triggerBlobDownload(objUrl, filename);
+          setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+        } else {
+          triggerBlobDownload(dataUrl, filename);
+        }
+        showWorkshopToast(`📸 已生成并下载算力战报 PNG：${filename}`);
+      } else if (mode === 'copy') {
+        await copyTelemetryCardImage();
+      }
+    } catch (err) {
+      showWorkshopToast(`生成战报图片失败：${err?.message || err}`, true);
+    } finally {
+      state.telemetryCardGenerating = false;
+      if (state.open && state.tab === 'telemetry') render();
+    }
+  }
+
+  async function copyTelemetryCardImage() {
+    if (!telemetryCardBlob && !state.telemetryCardUrl) {
+      await generateTelemetryCard('copy');
+      return;
+    }
+    try {
+      if (telemetryCardBlob && typeof ClipboardItem === 'function' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': telemetryCardBlob })]);
+        showWorkshopToast('📋 算力战报 PNG 已复制到剪贴板，可直接粘贴晒图！');
+        return;
+      }
+    } catch {}
+    showWorkshopToast('当前浏览器环境不支持直接写入图片剪贴板，请点击「下载 PNG」保存', true);
+  }
+
+  function renderTelemetryTabHtml(c) {
+    if (state.telemetryLoading && !state.telemetryData) {
+      return `
+        <div class="gn-tm-shell">
+          <div class="gn-tm-head gn-ws-card">
+            <div>
+              <div class="gn-tm-title">📊 星穹观测台 · 算力档案馆</div>
+              <div class="gn-ws-sub">正在扫描本地对话星轨与配额快照...</div>
+            </div>
+          </div>
+          <div class="gn-tm-bento">
+            <div class="gn-ws-card gn-tm-skeleton"></div>
+            <div class="gn-ws-card gn-tm-skeleton"></div>
+            <div class="gn-ws-card gn-tm-skeleton"></div>
+          </div>
+        </div>
+      `;
+    }
+
+    const norm = normalizeTelemetryOverview(state.telemetryData, state.telemetryDaily);
+    const q = norm.quota;
+    const cur = norm.current;
+    const td = norm.today;
+    const curRole = TELEMETRY_ROLE_META[cur.role] || TELEMETRY_ROLE_META.neon;
+    const comment = pickCatgirlCommentary(norm);
+    const total30dTok = norm.daily30d.reduce((s, d) => s + d.totalTokens, 0);
+    const total30dCache = norm.daily30d.reduce((s, d) => s + d.cacheReadTokens, 0);
+    const activeDays30d = norm.daily30d.filter((d) => d.turns > 0 || d.totalTokens > 0).length;
+
+    const statusBadge = state.telemetryOffline
+      ? '<span class="gn-tm-pill is-warn">⚠️ 离线缓存快照</span>'
+      : (norm.highPressure
+        ? '<span class="gn-tm-pill is-alert">⚡ 高压脉冲预警</span>'
+        : '<span class="gn-tm-pill is-ok">✦ 本地只读实时态</span>');
+
+    const unsyncedBanner = !q.synced
+      ? `<div class="gn-tm-banner is-unsynced">
+          <div>
+            <strong>🛰️ 官方配额待同步</strong>：本地上下文、星海与 5 哈基米排行已就绪；为避免误导，未捕获官方快照前绝不假报 0%。
+          </div>
+          <button type="button" class="gn-pill is-primary" data-ws-act="tm-sync-quota">📡 同步官方配额</button>
+        </div>`
+      : '';
+
+    const offlineBanner = state.telemetryOffline
+      ? `<div class="gn-tm-banner is-offline">
+          <span>⚠️ 无法连接遥测聚合接口（${escWorkshopHtml(state.telemetryError || '离线')}），当前显示最近一次本地缓存快照。</span>
+          <button type="button" class="gn-pill" data-ws-act="tm-refresh">↻ 重试连接</button>
+        </div>`
+      : '';
+
+    const poolRows = [
+      { label: '5h 滚动池', pct: q.fiveHourPct, resetMs: q.fiveHourResetInMs, etaMs: q.fiveHourEtaMs },
+      { label: 'Weekly 周池', pct: q.weeklyPct, resetMs: q.weeklyResetInMs, etaMs: q.etaMs ?? q.weeklyEtaMs },
+    ];
+
+    const quotaCardsHtml = poolRows.map((row) => {
+      const pctTxt = formatPctOrPending(row.pct, q.synced);
+      const fillW = q.synced && row.pct !== null ? row.pct : 0;
+      const isLow = q.synced && row.pct !== null && row.pct <= 20;
+      return `
+        <div class="gn-tm-quota-row ${!q.synced ? 'is-pending' : (isLow ? 'is-low' : '')}">
+          <div class="gn-tm-quota-top">
+            <span>${row.label}</span>
+            <strong>${pctTxt}</strong>
+          </div>
+          <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${isLow ? 'is-low' : ''}" style="width:${fillW}%"></div></div>
+          <div class="gn-tm-quota-meta">
+            <span>重置: ${formatDurationShort(row.resetMs)}</span>
+            <span>ETA: ${q.synced ? formatDurationShort(row.etaMs) : '待同步'}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const rolesHtml = norm.roles.map((r) => `
+      <div class="gn-tm-role-row ${r.isMvp ? 'is-mvp' : ''}">
+        <div class="gn-tm-role-head">
+          <span class="gn-tm-role-name">
+            <span class="gn-tm-role-dot" style="background:${r.color};"></span>
+            <span>${r.icon} ${escWorkshopHtml(r.title)}</span>
+            ${r.isMvp ? '<span class="gn-tm-mvp-tag">👑 MVP</span>' : ''}
+          </span>
+          <span class="gn-tm-mono">${r.turns} 轮 · ${formatCompactTokens(r.tokens)} (${r.sharePct}%)</span>
+        </div>
+        <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill" style="width:${r.sharePct}%;background:${r.color};"></div></div>
+        ${r.favoriteTool ? `<div class="gn-tm-role-sub">偏好工具：<code>${escWorkshopHtml(r.favoriteTool)}</code></div>` : ''}
+      </div>
+    `).join('');
+
+    const sessionsHtml = norm.topSessions.length
+      ? norm.topSessions.map((s, idx) => {
+          const rm = TELEMETRY_ROLE_META[s.role] || TELEMETRY_ROLE_META.neon;
+          const warnCls = s.contextPct >= 85 ? 'is-low' : '';
+          return `
+            <div class="gn-tm-sess-row">
+              <div class="gn-tm-sess-top">
+                <span class="gn-tm-sess-title">#${idx + 1} ${rm.icon} ${escWorkshopHtml(s.title.slice(0, 32))}</span>
+                <span class="gn-tm-mono ${s.contextPct >= 85 ? 'is-alert-text' : ''}">${s.contextPct}% · ${formatCompactTokens(s.contextTokens)}/${formatCompactTokens(s.contextLimit)}</span>
+              </div>
+              <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${warnCls}" style="width:${s.contextPct}%;${s.contextPct < 85 ? `background:${rm.color};` : ''}"></div></div>
+              <div class="gn-tm-sess-sub">${escWorkshopHtml(s.model)} · ${s.turns} 轮 · 压缩 ${s.checkpointStep} 次</div>
+            </div>
+          `;
+        }).join('')
+      : '<div class="gn-tm-empty">暂无历史对话上下文记录</div>';
+
+    return `
+      <div class="gn-tm-shell">
+        <div class="gn-ws-card gn-tm-head">
+          <div class="gn-tm-head-info">
+            <div class="gn-tm-title">📊 星穹观测台 · 算力档案馆 ${statusBadge}</div>
+            <div class="gn-ws-sub">纯本地只读扫描 transcript.jsonl + 持久化配额快照 · 当前激活控件：<code>${escWorkshopHtml(c.widgetSlots?.['telemetry-deck'] || 'official-td-astral-orrery')}</code></div>
+          </div>
+          <div class="gn-tm-head-actions">
+            <button type="button" class="gn-pill" data-ws-act="tm-open-slot" title="在控件商店切换主窗口观测台 4 套形态">🧩 切换控件形态</button>
+            <button type="button" class="gn-pill" data-ws-act="tm-refresh" ${state.telemetryLoading ? 'disabled' : ''}>${state.telemetryLoading ? '⏳ 刷新中...' : '🔄 手动刷新'}</button>
+            <button type="button" class="gn-pill is-primary" data-ws-act="tm-gen-card" ${state.telemetryCardGenerating ? 'disabled' : ''}>${state.telemetryCardGenerating ? '⏳ 绘制中...' : '📸 下载战报 PNG'}</button>
+          </div>
+        </div>
+
+        ${unsyncedBanner}
+        ${offlineBanner}
+
+        <div class="gn-tm-bento">
+          <section class="gn-ws-card gn-tm-card ${q.low ? 'is-pulse-warn' : ''}">
+            <div class="gn-tm-card-head">
+              <span>🛰️ 双轨配额 & 耗尽 ETA</span>
+              <span class="gn-tm-tag">${escWorkshopHtml(q.planTier.toUpperCase())} · ${escWorkshopHtml(q.activeGroup)}</span>
+            </div>
+            ${quotaCardsHtml}
+            <div class="gn-tm-kv-row">
+              <span>AI Credits</span>
+              <strong>${q.aiCredits !== null ? escWorkshopHtml(String(q.aiCredits)) : '—'}</strong>
+            </div>
+          </section>
+
+          <section class="gn-ws-card gn-tm-card ${cur.contextPct >= 85 ? 'is-pulse-warn' : ''}">
+            <div class="gn-tm-card-head">
+              <span>🌌 上下文奇点 & 缓存折射率</span>
+              <span class="gn-tm-tag">${curRole.icon} ${escWorkshopHtml(cur.model)}</span>
+            </div>
+            <div class="gn-tm-big-row">
+              <strong class="gn-tm-big-val ${cur.contextPct >= 85 ? 'is-alert-text' : ''}">${cur.contextPct}%</strong>
+              <span class="gn-tm-mono">${formatCompactTokens(cur.contextTokens)} / ${formatCompactTokens(cur.contextLimit)}</span>
+            </div>
+            <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${cur.contextPct >= 85 ? 'is-low' : ''}" style="width:${cur.contextPct}%"></div></div>
+            <div class="gn-tm-metrics-grid">
+              <div class="gn-tm-mini-stat"><span>自动压缩</span><strong>${cur.checkpointStep} 次</strong></div>
+              <div class="gn-tm-mini-stat"><span>本轮新增</span><strong>${formatCompactTokens(cur.lastTurnTokens)}</strong></div>
+              <div class="gn-tm-mini-stat"><span>缓存命中率</span><strong>${cur.cacheHitPct}%</strong></div>
+              <div class="gn-tm-mini-stat"><span>估算省流</span><strong>${cur.savedPct}%</strong></div>
+            </div>
+          </section>
+
+          <section class="gn-ws-card gn-tm-card">
+            <div class="gn-tm-card-head">
+              <span>⚡ 今日算力脉冲 & 猫娘点评</span>
+              <span class="gn-tm-tag">${td.turns} 轮 · ${td.sessionsCount} 会话</span>
+            </div>
+            <div class="gn-tm-big-row">
+              <strong class="gn-tm-big-val">${formatCompactTokens(td.totalTokens)}</strong>
+              <span class="gn-tm-mono">缓存命中 ${td.cacheHitPct}%</span>
+            </div>
+            <div class="gn-tm-comment-bubble">💬 ${escWorkshopHtml(comment)}</div>
+            <div class="gn-tm-card-foot">
+              <button type="button" class="gn-pill" data-ws-act="tm-copy-card" ${state.telemetryCardGenerating ? 'disabled' : ''}>📋 复制战报图</button>
+              <button type="button" class="gn-pill" data-ws-act="tm-gen-card" ${state.telemetryCardGenerating ? 'disabled' : ''}>💾 导出 PNG</button>
+            </div>
+          </section>
+        </div>
+
+        ${state.telemetryCardUrl ? `
+          <div class="gn-ws-card gn-tm-card-preview">
+            <div class="gn-tm-card-head">
+              <span>🎴 最新生成的「哈基米算力战报 PNG 卡片」</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="gn-pill" data-ws-act="tm-copy-card">📋 复制图片</button>
+                <button type="button" class="gn-pill is-primary" data-ws-act="tm-gen-card">💾 重新下载</button>
+              </div>
+            </div>
+            <img src="${state.telemetryCardUrl}" alt="哈基米算力战报预览" class="gn-tm-preview-img" />
+          </div>
+        ` : ''}
+
+        <div class="gn-tm-charts-grid">
+          <section class="gn-ws-card gn-tm-card">
+            <div class="gn-tm-card-head">
+              <span>📈 近 30 天 Token 消耗 & 缓存折射趋势</span>
+              <span class="gn-tm-mono">累计 ${formatCompactTokens(total30dTok)} · 缓存 ${formatCompactTokens(total30dCache)} · 活跃 ${activeDays30d} 天</span>
+            </div>
+            ${buildTrend30dSvg(norm.daily30d)}
+            <div class="gn-tm-legend">
+              <span><i style="background:#38BDF8;"></i>总消耗 Token</span>
+              <span><i style="background:#F472B6;"></i>缓存命中率 (%)</span>
+            </div>
+          </section>
+
+          <section class="gn-ws-card gn-tm-card">
+            <div class="gn-tm-card-head">
+              <span>✨ 18 周星海活跃阵（星等发光图）</span>
+              <span class="gn-tm-mono">悬浮星点查看当日明细</span>
+            </div>
+            ${buildHeatmap18wSvg(norm.heatDays)}
+            <div class="gn-tm-legend">
+              <span>暗星</span>
+              <span><i style="background:#38BDF8;"></i>微光</span>
+              <span><i style="background:#818CF8;"></i>一等</span>
+              <span><i style="background:#C084FC;"></i>亮星</span>
+              <span><i style="background:#FBBF24;"></i>超新星</span>
+            </div>
+          </section>
+        </div>
+
+        <div class="gn-tm-charts-grid">
+          <section class="gn-ws-card gn-tm-card">
+            <div class="gn-tm-card-head">
+              <span>🐱 5 哈基米出勤深度榜</span>
+              <span class="gn-tm-tag">${norm.mvpRole ? `MVP: ${norm.mvpRole.title}` : '待统计'}</span>
+            </div>
+            <div class="gn-tm-list">${rolesHtml}</div>
+          </section>
+
+          <section class="gn-ws-card gn-tm-card">
+            <div class="gn-tm-card-head">
+              <span>🧭 Top 会话上下文排行</span>
+              <span class="gn-tm-tag">按上下文深度</span>
+            </div>
+            <div class="gn-tm-list">${sessionsHtml}</div>
+          </section>
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
     const root = getRoot();
     root.classList.toggle('hidden', !state.open);
@@ -2250,6 +3196,7 @@ export function createThemeWorkshopController(deps) {
             <button type="button" class="gn-tab-btn ${state.tab === 'widgets' ? 'is-active' : ''}" data-ws-tab="widgets">🧩 控件商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'workshop' ? 'is-active' : ''}" data-ws-tab="workshop">🎨 精细工坊</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'achievements' ? 'is-active' : ''}" data-ws-tab="achievements">🏆 成就 (${achDoneCount}/17)</button>
+            <button type="button" class="gn-tab-btn ${state.tab === 'telemetry' ? 'is-active' : ''}" data-ws-tab="telemetry">📊 观测台</button>
           </div>
           <button type="button" class="gn-pill" data-ws-act="toggle-enabled" ${pendingAttr}>${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
           <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus" ${pendingAttr}>🧘 专注</button>
@@ -2270,7 +3217,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       ` : ''}
 
-      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'widgets' ? renderWidgetsTabHtml(c) : (state.tab === 'achievements' ? renderAchievementsTabHtml(c) : renderWorkshopTabHtml(c)))}
+      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'widgets' ? renderWidgetsTabHtml(c) : (state.tab === 'achievements' ? renderAchievementsTabHtml(c) : (state.tab === 'telemetry' ? renderTelemetryTabHtml(c) : renderWorkshopTabHtml(c))))}
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
@@ -2297,9 +3244,8 @@ export function createThemeWorkshopController(deps) {
     root.onclick = (e) => {
       const tabBtn = e.target.closest('[data-ws-tab]');
       if (tabBtn) {
-        state.tab = tabBtn.getAttribute('data-ws-tab') || 'store';
-        render();
-        deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
+        const nextTab = tabBtn.getAttribute('data-ws-tab') || 'store';
+        setTab(nextTab);
         return;
       }
       const widgetFilterBtn = e.target.closest('[data-ws-widget-filter]');
@@ -2591,6 +3537,22 @@ export function createThemeWorkshopController(deps) {
           void savePatch({ modelReasoningStyle: pick.id }).then(() => {
             showWorkshopToast(`🎲 推理新形态抽卡：已切换「${pick.label}」`);
           });
+        }
+        else if (act === 'tm-refresh') {
+          void loadTelemetry(true);
+        }
+        else if (act === 'tm-sync-quota') {
+          void triggerTelemetryQuotaSync();
+        }
+        else if (act === 'tm-gen-card') {
+          void generateTelemetryCard('download');
+        }
+        else if (act === 'tm-copy-card') {
+          void generateTelemetryCard('copy');
+        }
+        else if (act === 'tm-open-slot') {
+          state.widgetFilterSlot = 'telemetry-deck';
+          setTab('widgets');
         }
         return;
       }
@@ -2917,6 +3879,10 @@ export function createThemeWorkshopController(deps) {
     if (!state.open) {
       setOpen(true);
     } else {
+      if (state.tab === 'telemetry') {
+        void loadTelemetry(false);
+      }
+      syncTelemetryPolling();
       render();
       deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
     }
@@ -2940,6 +3906,10 @@ export function createThemeWorkshopController(deps) {
     if (state.open && (!state.config || !state.registry.length)) {
       void loadConfig();
     }
+    if (state.open && state.tab === 'telemetry') {
+      void loadTelemetry(false);
+    }
+    syncTelemetryPolling();
     render();
     deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
   }
@@ -2947,12 +3917,15 @@ export function createThemeWorkshopController(deps) {
   if (typeof window !== 'undefined') {
     window.addEventListener('message', (ev) => {
       const msg = ev?.data;
-      if (msg && msg.type === 'gemineko:open-workshop') {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'gemineko:open-workshop' || msg.type === 'gemineko:switch-tab') {
         if (msg.tab === 'hive') {
           setOpen(false);
         } else {
           setTab(msg.tab || 'store');
         }
+      } else if (msg.type === 'gemineko:open-telemetry' || msg.type === 'gemineko:open-telemetry-archive') {
+        setTab('telemetry');
       }
     });
     if (isEmbedWorkshop) {
@@ -2964,6 +3937,20 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
+  function applyHostNavigationEvent(ev) {
+    if (ev.type === 'open-telemetry-archive') {
+      setTab('telemetry');
+      return;
+    }
+    if (ev.tab === 'hive') {
+      setOpen(false);
+    } else if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
+      setTab(ev.tab);
+    } else {
+      setOpen(true);
+    }
+  }
+
   async function pollEvents() {
     try {
       const data = await deps.hostApi('/api/theme/event');
@@ -2971,31 +3958,16 @@ export function createThemeWorkshopController(deps) {
         const prev = state.lastEventSeq;
         state.lastEventSeq = data.seq;
         const ev = data.latest;
+        const isNavEvt = (ev.type === 'open-workshop' || ev.type === 'open-telemetry-archive') && ev.source === 'host';
         if (prev > 0) {
           if (ev.type === 'hive-poke-burst' && ev.source === 'host') {
             deps.sidecarBanner('💥 主对话区捅了基米窝！5 位哈基米全员集结欢呼喵~');
-          } else if (ev.type === 'open-workshop' && ev.source === 'host') {
-            if (ev.tab === 'hive') {
-              setOpen(false);
-            } else if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
-              setTab(ev.tab);
-            } else {
-              setOpen(true);
-            }
+          } else if (isNavEvt) {
+            applyHostNavigationEvent(ev);
           }
-        } else if (
-          ev.type === 'open-workshop' &&
-          ev.source === 'host' &&
-          (!ev.ts || (Date.now() - Number(ev.ts)) <= 10000)
-        ) {
+        } else if (isNavEvt && (!ev.ts || (Date.now() - Number(ev.ts)) <= 10000)) {
           // 首次挂载 iframe 时，自动消费主窗口 10 秒内发出的跳转指令，防止新开侧栏被忽略
-          if (ev.tab === 'hive') {
-            setOpen(false);
-          } else if (ev.tab && ALLOWED_TABS.has(ev.tab)) {
-            setTab(ev.tab);
-          } else {
-            setOpen(true);
-          }
+          applyHostNavigationEvent(ev);
         }
       }
     } catch {}

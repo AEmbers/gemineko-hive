@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **第 14 号开放控件槽位「📊 数据观测台 (`telemetry-deck`)」与 4 套内置控件包（[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[widgets/registry.json](widgets/registry.json)、[server.mjs](src/sidecar/server.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - **4 套独立空间形态内置控件包**：默认激活 `official-td-astral-orrery`（星穹天体观测台：双轨星核微仪 + 居中数据看板），可选热切 `official-td-neko-bridge`（哈基米舰桥战报：首页战报 + 对话底栏棱镜微仪）、`official-td-chronograph-hud`（星象天文钟 HUD：双指针微仪 + 贴顶/贴侧常驻条）、`official-td-archive-console`（猫窝星穹档案馆：极简入口直达侧栏「📊 观测台」），并支持切回 `native` 无损恢复宿主原生指示器；
+  - **本地只读遥测聚合引擎与鉴权 API**：新增 `GET /api/telemetry/overview`、`GET /api/telemetry/daily?days=30` 与 `POST /api/telemetry/quota-snapshot`（均校验 `X-Sidecar-Token`），只读扫描本地会话 `transcript.jsonl`（带 `mtime+size` 增量缓存、后台分批预热与 3s 聚合缓存），输出 5h/周双池配额与线性耗尽 ETA、上下文占用与缓存命中率、18 周星海热力图、30 天明细及 5 角色出勤 MVP 榜；官方配额未同步时保持 `synced: false` 与 `null` 百分比，不伪报 `0%` 且拦截空快照覆写；
+  - **Sidecar「📊 观测台」独立页签与纯前端战报卡导出**：Sidecar 顶栏接入观测台档案馆视图，支持 30 天趋势图、18 周星海、Top 会话排行与本地 Canvas 导出算力战报 PNG；Theme Studio MCP 规范同步扩展至 14 大控件商店槽位。
+
 ### Fixed
 - **修复 SSE 长连接堆积打满 Chromium 同源 6 连接池导致全屏立绘/图标裂图与状态卡死的问题（#24，[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-visual-stages.mjs](src/cdp/theme/theme-visual-stages.mjs)）**：
   - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 永久预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；

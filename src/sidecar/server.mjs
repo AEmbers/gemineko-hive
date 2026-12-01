@@ -72,6 +72,7 @@ import {
 } from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 import { createSelfUpdaterService } from './self-updater.mjs';
+import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
 
 const execFileAsync = promisify(execFile);
 const PY_RESIZE_APNG = String.raw`
@@ -500,6 +501,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'theme', 'quota-context-monitor.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'achievement-catalog.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'voice-catalog.mjs'),
+    path.join(REPO_ROOT, 'src', 'telemetry', 'telemetry-aggregator.mjs'),
   ];
   function computeBackendFingerprint() {
     return BACKEND_CORE_FILES.map((fp) => {
@@ -629,6 +631,35 @@ export async function createHiveSidecarServer(options = {}) {
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork,
   });
+  const telemetryAggregator = createTelemetryAggregator({
+    resolveBrainDirs: () => {
+      if (typeof options.brainDir === 'string' && options.brainDir.trim()) {
+        return [path.resolve(options.brainDir)];
+      }
+      if (Array.isArray(options.brainDirs) && options.brainDirs.length) {
+        return options.brainDirs.map((d) => path.resolve(d));
+      }
+      return findAppDataDirs(options.appDataDirs).map((d) => path.join(d, 'brain'));
+    },
+    quotaSnapshotPath: options.quotaSnapshotPath,
+    cacheTtlMs: options.telemetryCacheTtlMs,
+  });
+  let telemetryWarmTimer = null;
+  let telemetryWarmJob = null;
+  const autoWarmTelemetryAllowed =
+    options.autoWarmTelemetry === true ||
+    (options.autoWarmTelemetry !== false && options.port === undefined && !process.env.NODE_TEST_CONTEXT);
+  if (autoWarmTelemetryAllowed) {
+    telemetryWarmTimer = setTimeout(() => {
+      telemetryWarmTimer = null;
+      try {
+        telemetryWarmJob = telemetryAggregator.warmUpAsync({ batchSize: 6 });
+      } catch {
+        /* 后台预热异常不阻断主循环 */
+      }
+    }, 1500);
+    telemetryWarmTimer.unref?.();
+  }
   const githubPulse = createGithubPulseService({
     cachePath: options.githubCachePath,
     currentVersion: options.currentVersion || BRAND_META.version,
@@ -1458,6 +1489,45 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/telemetry/overview') {
+      if (!verifyAuth(req, urlObj)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const preferredConvId = String(urlObj.searchParams.get('conversationId') || '').trim();
+      const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      const overview = telemetryAggregator.getOverview({
+        conversationId: preferredConvId,
+        forceRefresh,
+      });
+      sendJson(res, 200, overview);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/telemetry/daily') {
+      if (!verifyAuth(req, urlObj)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const rawDays = Number(urlObj.searchParams.get('days') || '30');
+      const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.min(180, Math.max(1, Math.round(rawDays))) : 30;
+      const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      const daily = telemetryAggregator.getDaily({ days, forceRefresh });
+      sendJson(res, 200, daily);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/telemetry/quota-snapshot') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const saveRes = telemetryAggregator.saveQuotaSnapshot(body);
+      sendJson(res, saveRes.ok ? 200 : 400, saveRes);
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/theme/config') {
       const cfg = getEnrichedThemeConfig();
       const unlockedSet = new Set(Array.isArray(cfg?.easterEggs?.unlocked) ? cfg.easterEggs.unlocked : []);
@@ -2216,6 +2286,9 @@ export async function createHiveSidecarServer(options = {}) {
       if (evtType === 'open-workshop' && body?.source === 'host') {
         themeEvents.latest.openWorkshop = true;
       }
+      if (evtType === 'open-telemetry-archive' && body?.source === 'host') {
+        themeEvents.latest.tab = themeEvents.latest.tab || 'telemetry';
+      }
       if (body?.source === 'sidecar') {
         broadcastThemeEvent(themeEvents.latest);
       }
@@ -2820,6 +2893,14 @@ export async function createHiveSidecarServer(options = {}) {
       if (autoUpdateTimer) {
         clearTimeout(autoUpdateTimer);
         autoUpdateTimer = null;
+      }
+      if (telemetryWarmTimer) {
+        clearTimeout(telemetryWarmTimer);
+        telemetryWarmTimer = null;
+      }
+      if (telemetryWarmJob) {
+        telemetryWarmJob.cancel();
+        telemetryWarmJob = null;
       }
       clearInterval(ssePingTimer);
       for (const client of Array.from(sseClients)) {

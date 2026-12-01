@@ -2,7 +2,7 @@
 /**
  * @file Gemineko Theme Studio MCP Server v1.0（零外部依赖 Node ESM Stdio JSON-RPC）
  * 让 Antigravity Agent 可根据用户自然语言或参考图，对《基米窝》14 个 UI 视觉控件与
- * 13 大「控件商店（Widget Store）」交互槽位执行 0ms 实时热预览定制、安全校验、
+ * 14 大「控件商店（Widget Store）」交互槽位执行实时热预览定制、安全校验、
  * GHIVE1/GWIDGET1 口令导出与官方社区墙一键投稿。
  */
 
@@ -63,7 +63,7 @@ const STUDIO_VERSION = resolveStudioVersion();
 const THEME_STUDIO_TOOLS = [
   {
     name: 'theme_studio_get_spec',
-    description: '获取《基米窝》v1.0 主题与控件商店完整规范：14 个 CSS 视觉控件槽位、13 大控件商店交互槽位（含可用渲染器与默认包）、CSS 属性白名单、基底预设/视觉模式枚举、安全红线及 Sidecar 实时热预览连接状态。创作皮肤或调整控件前应先调用此工具。',
+    description: '获取《基米窝》v1.0 主题与控件商店完整规范：14 个 CSS 视觉控件槽位、14 大控件商店交互槽位（含数据观测台 telemetry-deck、可用渲染器与默认包）、CSS 属性白名单、基底预设/视觉模式枚举、安全红线及 Sidecar 实时热预览连接状态。创作皮肤或调整控件前应先调用此工具。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -71,7 +71,7 @@ const THEME_STUDIO_TOOLS = [
   },
   {
     name: 'theme_studio_inspect_current',
-    description: '读取当前生效的《基米窝》主题配置、当前皮肤包详细参数（含已定制控件、强调色、极光与 CSS）、13 大控件商店槽位当前激活映射与挂载摘要，以及本地已安装主题列表。',
+    description: '读取当前生效的《基米窝》主题配置、当前皮肤包详细参数（含已定制控件、强调色、极光与 CSS）、14 大控件商店槽位当前激活映射与挂载摘要，以及本地已安装主题列表。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -79,7 +79,7 @@ const THEME_STUDIO_TOOLS = [
   },
   {
     name: 'theme_studio_patch_theme',
-    description: '创建或增量更新全控件主题草稿并实时热预览到 Antigravity 主窗口。支持定制 14 个 UI 视觉控件样式（传 null 可清除某控件覆写）及同步调整 widgetSlots（13 大控件商店槽位），自动执行防呆校验、安全消毒并持久化。',
+    description: '创建或增量更新全控件主题草稿并实时热预览到 Antigravity 主窗口。支持定制 14 个 UI 视觉控件样式（传 null 可清除某控件覆写）及同步调整 widgetSlots（14 大控件商店槽位），自动执行防呆校验、安全消毒并持久化。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -130,7 +130,7 @@ const THEME_STUDIO_TOOLS = [
         widgetSlots: {
           type: 'object',
           additionalProperties: { type: ['string', 'null'] },
-          description: '可选，同步切换控件商店 13 大交互槽位（如 { "model-selector": "official-ms-galaxy-map", "composer-dock": "native" }；传 null 可重置为该槽位官方默认）',
+          description: '可选，同步切换控件商店 14 大交互槽位（如 { "model-selector": "official-ms-galaxy-map", "telemetry-deck": "official-td-neko-bridge", "composer-dock": "native" }；传 null 可重置为该槽位官方默认）',
         },
         activate: { type: 'boolean', default: true, description: '保存后是否立即激活并热预览（默认 true）' },
       },
@@ -189,11 +189,11 @@ const THEME_STUDIO_TOOLS = [
   },
   {
     name: 'theme_studio_list_widgets',
-    description: '查询《基米窝》控件商店（Widget Store）13 大交互控件槽位（WIDGET_SLOT_CATALOG）、内置与已安装控件包列表及各槽位当前激活状态。',
+    description: '查询《基米窝》控件商店（Widget Store）14 大交互控件槽位（WIDGET_SLOT_CATALOG，含数据观测台 telemetry-deck）、内置与已安装控件包列表及各槽位当前激活状态。',
     inputSchema: {
       type: 'object',
       properties: {
-        slot: { type: 'string', description: '可选，按槽位 ID 过滤（如 model-selector / composer-dock / startup-stage）' },
+        slot: { type: 'string', description: '可选，按槽位 ID 过滤（如 model-selector / telemetry-deck / composer-dock / startup-stage）' },
         installedOnly: { type: 'boolean', default: false, description: '可选，仅返回官方内置与本地已安装控件包' },
         refresh: { type: 'boolean', default: false, description: '可选，Sidecar 在线时是否强制刷新远端控件商店目录' },
       },
@@ -201,14 +201,14 @@ const THEME_STUDIO_TOOLS = [
   },
   {
     name: 'theme_studio_set_widget_slot',
-    description: '将《基米窝》控件商店指定槽位（13 大槽位之一）切换为目标控件包 ID 或 "native"（还原原生/隐藏）。严格校验槽位与目标控件存在性，Sidecar 在线时 0ms 热生效，离线时安全回退落盘配置。',
+    description: '将《基米窝》控件商店指定槽位（14 大槽位之一）切换为目标控件包 ID 或 "native"（还原原生/隐藏）。严格校验槽位与目标控件存在性，Sidecar 在线时即时热生效，离线时安全回退落盘配置。',
     inputSchema: {
       type: 'object',
       required: ['slot'],
       properties: {
         slot: {
           type: 'string',
-          description: '目标控件槽位 ID（model-selector / reasoning-control / turn-navigator / thinking-card / home-emblem / chrome-controls / composer-dock / inline-cat / home-stage / corner-watermark / ask-stage / startup-stage / voice-pack）',
+          description: '目标控件槽位 ID（model-selector / reasoning-control / turn-navigator / thinking-card / home-emblem / chrome-controls / composer-dock / inline-cat / home-stage / corner-watermark / ask-stage / startup-stage / voice-pack / telemetry-deck）',
         },
         widgetId: {
           type: 'string',
@@ -532,7 +532,7 @@ export function createThemeStudioHandler(options = {}) {
         '禁止覆盖或隐藏 [data-has-browser-hole="true"] 透明挖孔节点，编译器已自动为危险区域添加 :not([data-has-browser-hole="true"]) 保护。',
         '所有 CSS 属性名自动转为短横线并须属于 allowedCssProps 白名单；禁止 ;、{、}、javascript:、@import 与非 https:// 的 url()。',
         'customCss 限制 12KB 以内且经服务端与宿主双端消毒；优先使用 controls 字典修改 14 个标准视觉控件槽位。',
-        '控件商店 13 大交互槽位（widgetSlots）与全局主题解耦，切换前须校验槽位 ID 与目标控件 ID（或 native），防止写入幽灵 ID。',
+        '控件商店 14 大交互槽位（widgetSlots，含 telemetry-deck 数据观测台）与全局主题解耦，切换前须校验槽位 ID 与目标控件 ID（或 native），防止写入幽灵 ID。',
       ],
     };
   }

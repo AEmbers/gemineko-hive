@@ -1,6 +1,6 @@
 /**
- * @file 宿主主题运行时社区主题包与 13 控件槽位渲染分发片段
- * 负责社区主题包样式注入（syncCommunityPackLayer）及 13 个单控件槽位（Widget Slots）渲染分发。
+ * @file 宿主主题运行时社区主题包与 14 控件槽位渲染分发片段
+ * 负责社区主题包样式注入（syncCommunityPackLayer）及 14 个单控件槽位（Widget Slots）渲染分发。
  */
 
 export function getThemeWidgetSlotsSnippet() {
@@ -108,6 +108,11 @@ export function getThemeWidgetSlotsSnippet() {
         if (rawId === 'official-vp-interactive-only') return 'interactive-only';
         if (rawId === 'official-vp-subtitle-only') return 'subtitle-only';
         if (rawId === 'official-vp-full-cast') return 'full-cast';
+      } else if (slotKey === 'telemetry-deck') {
+        if (rawId === 'official-td-astral-orrery') return 'astral-orrery';
+        if (rawId === 'official-td-neko-bridge') return 'neko-bridge';
+        if (rawId === 'official-td-chronograph-hud') return 'chronograph-hud';
+        if (rawId === 'official-td-archive-console') return 'archive-console';
       }
       if (pack && typeof pack.renderer === 'string' && pack.renderer) return pack.renderer;
       return fallbackRenderer;
@@ -147,6 +152,7 @@ export function getThemeWidgetSlotsSnippet() {
         'ask-stage',
         'startup-stage',
         'voice-pack',
+        'telemetry-deck',
       ];
       const cssChunks = [];
 
@@ -161,6 +167,7 @@ export function getThemeWidgetSlotsSnippet() {
       const askStageRenderer = resolveWidgetSlotRenderer('ask-stage', 'ponder-stage');
       const startupStageRenderer = resolveWidgetSlotRenderer('startup-stage', 'starlight-sketch');
       const voicePackRenderer = resolveWidgetSlotRenderer('voice-pack', 'full-cast');
+      const telemetryDeckRenderer = resolveWidgetSlotRenderer('telemetry-deck', 'astral-orrery');
       if (root) {
         setAttrIfChanged(root, 'data-gk-model-selector', msRenderer);
         setAttrIfChanged(root, 'data-gk-thinking-card', tcRenderer);
@@ -173,6 +180,7 @@ export function getThemeWidgetSlotsSnippet() {
         setAttrIfChanged(root, 'data-gk-ask-stage-pack', askStageRenderer);
         setAttrIfChanged(root, 'data-gk-startup-stage', startupStageRenderer);
         setAttrIfChanged(root, 'data-gk-voice-pack', voicePackRenderer);
+        setAttrIfChanged(root, 'data-gk-telemetry-deck', telemetryDeckRenderer);
       }
 
       // 内置全槽位变体样式（思考折叠卡 3 形态 + 首页星钻图腾 3 形态，支持跨主题与深浅双态）

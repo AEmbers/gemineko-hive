@@ -337,7 +337,18 @@ export function buildHostVoiceRuntimeSnippet() {
       quotaLimitWindow: 'unknown',
       quotaResetAtMs: 0,
       quotaSource: 'none',
+      fiveHourRemainingPct: null,
+      weeklyRemainingPct: null,
+      fiveHourResetAtMs: 0,
+      weeklyResetAtMs: 0,
+      bottleneck: 'unknown',
+      groups: null,
+      observedAtMs: 0,
+      synced: false,
     };
+    let lastDomQuotaSnapshot = null;
+    let lastReportedQuotaSig = '';
+    let lastReportedQuotaAt = 0;
     let persistedQuotaInit = null;
     let lastPersistedQuotaJson = '';
     try {
@@ -417,7 +428,7 @@ export function buildHostVoiceRuntimeSnippet() {
 
     function isOwnInjectedNode(el) {
       if (!el || !el.closest) return false;
-      return Boolean(el.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #gemineko-reasoning-pill-trigger, #gemineko-model-selector-pop, #gemineko-reasoning-slider-pop, [data-gk-mr-injected="1"]'));
+      return Boolean(el.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #gemineko-reasoning-pill-trigger, #gemineko-model-selector-pop, #gemineko-reasoning-slider-pop, #gemineko-telemetry-deck-trigger, #gemineko-telemetry-deck-panel, #gemineko-telemetry-home-bridge, #gemineko-telemetry-chrono-hud, #gemineko-telemetry-archive-drawer, [data-gk-mr-injected="1"], [data-gk-td-injected="1"]'));
     }
 
     function scanHostContextIndicator() {
@@ -492,9 +503,72 @@ export function buildHostVoiceRuntimeSnippet() {
       return null;
     }
 
+    function isValidFinitePct(v) {
+      return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+    }
+
+    function reportQuotaSnapshotToSidecar(snap, activeGroup) {
+      if (stopped || !ctx?.server || !snap || typeof snap !== 'object') return;
+      const groups = snap.groups && typeof snap.groups === 'object' ? snap.groups : {};
+      const groupKeys = Object.keys(groups);
+      const hasValidGroup = groupKeys.some((k) => {
+        const g = groups[k];
+        return Boolean(
+          g && (
+            isValidFinitePct(g.effectiveRemainingPct) ||
+            isValidFinitePct(g.fiveHourRemainingPct) ||
+            isValidFinitePct(g.weeklyRemainingPct)
+          )
+        );
+      });
+      const hasMeta = (snap.planTier && snap.planTier !== 'unknown') || (snap.aiCredits !== null && snap.aiCredits !== undefined && snap.aiCredits !== '');
+      if (!hasValidGroup && !hasMeta) return;
+      const now = Date.now();
+      const sig = JSON.stringify({
+        planTier: snap.planTier || 'unknown',
+        aiCredits: snap.aiCredits ?? null,
+        groups,
+      });
+      if (sig === lastReportedQuotaSig && now - lastReportedQuotaAt < 60_000) return;
+      lastReportedQuotaSig = sig;
+      lastReportedQuotaAt = now;
+      const primaryPool = groups[activeGroup] || groups.gemini || groups.default || (groupKeys[0] ? groups[groupKeys[0]] : null);
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (ctx.sideToken) headers['X-Sidecar-Token'] = ctx.sideToken;
+        fetch(ctx.server + '/api/telemetry/quota-snapshot', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            observedAtMs: Number(snap.observedAtMs) || now,
+            planTier: snap.planTier || 'unknown',
+            aiCredits: snap.aiCredits ?? null,
+            activeGroup: activeGroup || 'gemini',
+            groups,
+            effectiveRemainingPct: isValidFinitePct(primaryPool?.effectiveRemainingPct) ? Number(primaryPool.effectiveRemainingPct) : null,
+            fiveHourRemainingPct: isValidFinitePct(primaryPool?.fiveHourRemainingPct) ? Number(primaryPool.fiveHourRemainingPct) : null,
+            weeklyRemainingPct: isValidFinitePct(primaryPool?.weeklyRemainingPct) ? Number(primaryPool.weeklyRemainingPct) : null,
+            resetAtMs: Number(primaryPool?.resetAtMs) || 0,
+            source: snap.source || 'dom-panel',
+          }),
+        }).catch(() => {});
+      } catch {}
+    }
+
     function evaluateAndDispatchQuotaContext(activity, { allowSpeak = true } = {}) {
       const domContext = scanHostContextIndicator();
       const domQuota = scanHostQuotaPanel();
+      if (domQuota && typeof domQuota === 'object') {
+        const prevGroups = lastDomQuotaSnapshot?.groups && typeof lastDomQuotaSnapshot.groups === 'object' ? lastDomQuotaSnapshot.groups : {};
+        const mergedGroups = { ...prevGroups, ...(domQuota.groups || {}) };
+        lastDomQuotaSnapshot = {
+          observedAtMs: Number(domQuota.observedAtMs) || Date.now(),
+          planTier: (domQuota.planTier && domQuota.planTier !== 'unknown') ? domQuota.planTier : (lastDomQuotaSnapshot?.planTier || 'unknown'),
+          aiCredits: domQuota.aiCredits !== undefined && domQuota.aiCredits !== null ? domQuota.aiCredits : (lastDomQuotaSnapshot?.aiCredits ?? null),
+          groups: mergedGroups,
+          source: domQuota.source || 'dom-panel',
+        };
+      }
       const res = quotaContextEval.evaluate({
         activity: activity || lastActivitySnapshot || {},
         domContext,
@@ -502,7 +576,31 @@ export function buildHostVoiceRuntimeSnippet() {
         isHomePage: isHomePageView(),
         nowMs: Date.now(),
       });
-      latestQuotaContext = res;
+      if (domQuota && lastDomQuotaSnapshot) {
+        reportQuotaSnapshotToSidecar(lastDomQuotaSnapshot, res.quotaGroup);
+      }
+      const snapGroups = lastDomQuotaSnapshot?.groups && typeof lastDomQuotaSnapshot.groups === 'object' ? lastDomQuotaSnapshot.groups : null;
+      const activePool = snapGroups ? (snapGroups[res.quotaGroup] || snapGroups.default || null) : null;
+      const fiveHourPct = isValidFinitePct(activePool?.fiveHourRemainingPct) ? Number(activePool.fiveHourRemainingPct) : null;
+      const weeklyPct = isValidFinitePct(activePool?.weeklyRemainingPct) ? Number(activePool.weeklyRemainingPct) : null;
+      const bottleneck = activePool?.bottleneck || 'unknown';
+      const poolResetAtMs = Number(activePool?.resetAtMs) || Number(res.quotaResetAtMs) || 0;
+      const synced = Boolean(
+        fiveHourPct !== null ||
+        weeklyPct !== null ||
+        isValidFinitePct(res.quotaRemainingPct)
+      );
+      latestQuotaContext = {
+        ...res,
+        fiveHourRemainingPct: fiveHourPct,
+        weeklyRemainingPct: weeklyPct,
+        fiveHourResetAtMs: bottleneck === '5h' ? poolResetAtMs : 0,
+        weeklyResetAtMs: bottleneck === 'weekly' ? poolResetAtMs : 0,
+        bottleneck,
+        groups: snapGroups ? { ...snapGroups } : null,
+        observedAtMs: Number(lastDomQuotaSnapshot?.observedAtMs) || 0,
+        synced,
+      };
       persistQuotaContextState();
 
       if (allowSpeak) {
@@ -515,7 +613,7 @@ export function buildHostVoiceRuntimeSnippet() {
           playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('quota-reset'), mode: 'drop-if-busy' });
         }
       }
-      return res;
+      return latestQuotaContext;
     }
 
     function isHostEnglish() {
@@ -1043,6 +1141,10 @@ export function buildHostVoiceRuntimeSnippet() {
       },
       getQuotaContextState() {
         return latestQuotaContext;
+      },
+      scanQuotaNow() {
+        if (stopped) return latestQuotaContext;
+        return evaluateAndDispatchQuotaContext(lastActivitySnapshot, { allowSpeak: false });
       },
     };
 
