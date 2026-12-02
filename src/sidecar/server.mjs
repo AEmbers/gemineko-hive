@@ -1297,7 +1297,13 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       if (req.method === 'GET') {
-        sendJson(res, 200, { ok: true, plugin: 'gemineko-hive', version: BRAND_META.version, sidecar: 'hive_board' });
+        sendJson(res, 200, {
+          ok: true,
+          plugin: 'gemineko-hive',
+          version: BRAND_META.version,
+          sidecar: 'hive_board',
+          acpTunnelSupported: true,
+        });
         return;
       }
     }
@@ -2911,6 +2917,32 @@ export async function createHiveSidecarServer(options = {}) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
     });
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      socket.on('error', () => {});
+      const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+      if (urlObj.pathname !== '/api/mobile/acp/tunnel') {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nForbidden', () => {
+          try { socket.destroy(); } catch {}
+        });
+        const t = setTimeout(() => {
+          try { if (!socket.destroyed) socket.destroy(); } catch {}
+        }, 200);
+        t.unref?.();
+        return;
+      }
+      mobileBridge.handleUpgrade(req, socket, head, urlObj);
+    } catch {
+      try {
+        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\nBad Request', () => {
+          try { socket.destroy(); } catch {}
+        });
+      } catch {
+        try { socket.destroy(); } catch {}
+      }
+    }
   });
 
   await new Promise((resolveListen, rejectListen) => {

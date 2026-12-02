@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
+import { spawn as spawnChild } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  MAX_ACP_TUNNELS,
   PAIR_EXCHANGE_MAX_BODY_BYTES,
   discoverLanIpv4Addresses,
   isAllowedLoopbackOriginHeader,
   isLoopbackAddress,
   isLoopbackHostHeader,
+  isValidAcpAppDataDir,
   parseByteRangeHeader,
+  resolveAgyBinary,
+  spawnAgyProcess,
 } from '../src/sidecar/mobile-bridge.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { encodeThemeShareCode } from '../src/theme/theme-store.mjs';
@@ -1087,6 +1093,498 @@ test('安全回归 3 (Minor)：readJsonBody 请求体硬上限拦截（pair/exch
     assert.equal(desktop413.json().ok, false);
   } finally {
     await srv.close();
+    sb.cleanup();
+  }
+});
+
+function openRawUpgradeSocket({ host = '127.0.0.1', port, reqPath = '/api/mobile/acp/tunnel', headers = {}, headBytes = '' }) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    let buf = Buffer.alloc(0);
+    let settled = false;
+    let eofReached = false;
+    const waiters = [];
+
+    const checkWaiters = () => {
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const w = waiters[i];
+        if (w.predicate(buf, eofReached)) {
+          clearTimeout(w.timer);
+          waiters.splice(i, 1);
+          w.resolve(buf);
+        }
+      }
+    };
+
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      checkWaiters();
+    });
+
+    socket.on('end', () => {
+      eofReached = true;
+      checkWaiters();
+    });
+
+    socket.on('close', () => {
+      eofReached = true;
+      checkWaiters();
+    });
+
+    socket.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    const waitUntil = (predicate, timeoutMs = 4000) => {
+      if (predicate(buf, eofReached)) return Promise.resolve(buf);
+      return new Promise((resWait, rejWait) => {
+        const timer = setTimeout(() => {
+          rejWait(new Error(`Timed out waiting on upgrade socket. Buffered: ${buf.toString('utf8')}`));
+        }, timeoutMs);
+        waiters.push({ predicate, resolve: resWait, timer });
+      });
+    };
+
+    socket.once('connect', async () => {
+      const headerLines = [
+        `GET ${reqPath} HTTP/1.1`,
+        `Host: ${host}:${port}`,
+        ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`),
+        '',
+        '',
+      ].join('\r\n');
+      const payload = headBytes ? Buffer.concat([Buffer.from(headerLines, 'utf8'), Buffer.from(headBytes, 'utf8')]) : Buffer.from(headerLines, 'utf8');
+      socket.write(payload);
+
+      try {
+        await waitUntil((b, ended) => b.indexOf('\r\n\r\n') !== -1 || ended);
+        const sepIdx = buf.indexOf('\r\n\r\n');
+        const headText = sepIdx >= 0 ? buf.subarray(0, sepIdx).toString('utf8') : buf.toString('utf8');
+        const bodyStart = sepIdx >= 0 ? sepIdx + 4 : buf.length;
+        const firstLine = headText.split('\r\n')[0] || '';
+        const statusCode = Number((/^HTTP\/1\.1\s+(\d{3})/.exec(firstLine) || [])[1] || 0);
+        settled = true;
+        resolve({
+          socket,
+          statusCode,
+          headText,
+          getBodyBuffer: () => buf.subarray(bodyStart),
+          waitForText: async (substr, timeoutMs = 4000) => {
+            await waitUntil((b) => b.subarray(bodyStart).toString('utf8').includes(substr), timeoutMs);
+            return buf.subarray(bodyStart).toString('utf8');
+          },
+          waitForClose: (timeoutMs = 4000) => waitUntil((_b, ended) => ended, timeoutMs),
+          close: () => {
+            try { socket.destroy(); } catch {}
+          },
+        });
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          try { socket.destroy(); } catch {}
+          reject(err);
+        }
+      }
+    });
+  });
+}
+
+test('ACP 隧道纯函数：app_data_dir 白名单校验、resolveAgyBinary 查找顺序与 spawnAgyProcess 参数校验', () => {
+  assert.equal(MAX_ACP_TUNNELS, 4);
+
+  assert.equal(isValidAcpAppDataDir('antigravity'), true);
+  assert.equal(isValidAcpAppDataDir('antigravity-beta_1.0'), true);
+  assert.equal(isValidAcpAppDataDir('a'.repeat(64)), true);
+
+  for (const bad of ['', '.', '..', '../evil', 'a..b', 'a;calc', 'a b', 'a/b', 'a\\b', 'a&calc', 'a'.repeat(65)]) {
+    assert.equal(isValidAcpAppDataDir(bad), false, `app_data_dir=${bad} must be rejected`);
+  }
+
+  // 1. AGY_BIN 优先
+  assert.equal(
+    resolveAgyBinary({ AGY_BIN: 'C:\\custom\\agy.exe', LOCALAPPDATA: 'C:\\Users\\Demo\\AppData\\Local' }, () => true, 'win32'),
+    'C:\\custom\\agy.exe',
+  );
+  // 2. Windows %LOCALAPPDATA%\agy\bin\agy.exe 存在则用
+  const expectedWin = path.win32.join('C:\\Users\\Demo\\AppData\\Local', 'agy', 'bin', 'agy.exe');
+  assert.equal(
+    resolveAgyBinary(
+      { LOCALAPPDATA: 'C:\\Users\\Demo\\AppData\\Local' },
+      (p) => p === expectedWin,
+      'win32',
+    ),
+    expectedWin,
+  );
+  // 3. 均不存在退回 'agy'
+  assert.equal(
+    resolveAgyBinary({ LOCALAPPDATA: 'C:\\Users\\Demo\\AppData\\Local' }, () => false, 'win32'),
+    'agy',
+  );
+
+  // spawnAgyProcess 严格 shell:false / windowsHide:true / stdio pipe
+  let capturedCall = null;
+  spawnAgyProcess('antigravity', {
+    env: { AGY_BIN: 'D:\\tools\\agy.exe' },
+    spawnFn: (bin, args, opts) => {
+      capturedCall = { bin, args, opts };
+      return { pid: 1 };
+    },
+  });
+  assert.deepEqual(capturedCall, {
+    bin: 'D:\\tools\\agy.exe',
+    args: ['acp', '--stdio', '--app-data-dir', 'antigravity'],
+    opts: {
+      shell: false,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  });
+});
+
+test('ACP 隧道安全契约与全双工通信：401/403/400/429/503、101 + head 粘包 + NDJSON 双向收发 + 零僵尸清理', async () => {
+  const sb = makeTempSandbox();
+  const mockAcpScript = path.join(sb.root, 'mock-acp.mjs');
+  fs.writeFileSync(
+    mockAcpScript,
+    [
+      "import readline from 'node:readline';",
+      "const args = process.argv.slice(2);",
+      "process.stderr.write('MOCK_ACP_STDERR_MUST_NOT_LEAK\\n');",
+      "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+      "rl.on('line', (line) => {",
+      "  if (!line.trim()) return;",
+      "  try {",
+      "    const msg = JSON.parse(line);",
+      "    if (msg.method === 'shutdown_now') { process.exit(0); }",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id ?? null, result: { echoMethod: msg.method, argv: args } }) + '\\n');",
+      "  } catch (e) {",
+      "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', error: { message: e.message } }) + '\\n');",
+      "  }",
+      "});",
+      "setInterval(() => {}, 60000);",
+    ].join('\n'),
+    'utf8',
+  );
+
+  const spawnedChildren = [];
+  let simulatedMissingAgy = false;
+
+  const srv = await startIsolatedServer(sb, {
+    enableMobileLan: true,
+    mobileBridgeOptions: {
+      maxAcpTunnels: 2,
+      resolveAgyBinary: () => 'definitely-nonexistent-agy-binary-xyz-999',
+      spawnAgyProcess: (appDataDir) => {
+        if (simulatedMissingAgy) {
+          return spawnChild('definitely-nonexistent-agy-binary-xyz-999', ['acp', '--stdio', '--app-data-dir', appDataDir], {
+            shell: false,
+            windowsHide: true,
+            stdio: ['pipe', 'pipe', 'pipe'],
+          });
+        }
+        const child = spawnChild(process.execPath, [mockAcpScript, 'acp', '--stdio', '--app-data-dir', appDataDir], {
+          shell: false,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        spawnedChildren.push(child);
+        return child;
+      },
+    },
+  });
+
+  try {
+    // 0. /healthz、/api/mobile/pair/exchange 与 /api/mobile/status 携带 acpTunnelSupported: true
+    const healthRes = await srv.inject({ method: 'GET', url: '/healthz' });
+    assert.equal(healthRes.statusCode, 200);
+    assert.equal(healthRes.json().acpTunnelSupported, true);
+
+    const paired = await pairMobileClient(srv, { deviceId: 'acp-phone-1', deviceName: 'ACP Phone' });
+    assert.equal(paired.exchange.acpTunnelSupported, true);
+
+    const stRes = await srv.inject({ method: 'GET', url: '/api/mobile/status', headers: paired.authHeader });
+    assert.equal(stRes.statusCode, 200);
+    assert.equal(stRes.json().acpTunnelSupported, true);
+
+    // 1. 未鉴权 / 错误鉴权 / query token 均返回 401
+    for (const badAuth of [
+      {},
+      { Authorization: `Bearer ${'f'.repeat(64)}` },
+    ]) {
+      const r401 = await openRawUpgradeSocket({
+        port: srv.port,
+        reqPath: `/api/mobile/acp/tunnel?token=${encodeURIComponent(paired.exchange.token)}`,
+        headers: {
+          Connection: 'Upgrade',
+          Upgrade: 'gemineko-acp',
+          ...badAuth,
+        },
+      });
+      assert.equal(r401.statusCode, 401);
+      await r401.waitForClose();
+      assert.equal(r401.getBodyBuffer().toString('utf8'), 'Unauthorized');
+      r401.close();
+    }
+
+    // 2. 非 /api/mobile/acp/tunnel 路径的 Upgrade 一律 403 Forbidden（即使带合法 Token）
+    for (const forbiddenPath of ['/', '/ws', '/api/host-events', '/api/mobile/events', '/api/mobile/acp/tunnel/extra']) {
+      const r403 = await openRawUpgradeSocket({
+        port: srv.port,
+        reqPath: forbiddenPath,
+        headers: {
+          ...paired.authHeader,
+          Connection: 'Upgrade',
+          Upgrade: 'gemineko-acp',
+        },
+      });
+      assert.equal(r403.statusCode, 403, `Upgrade ${forbiddenPath} must return 403`);
+      await r403.waitForClose();
+      assert.equal(r403.getBodyBuffer().toString('utf8'), 'Forbidden');
+      r403.close();
+    }
+
+    // 3. Upgrade 头不匹配 -> 400 Bad Upgrade
+    const badUpgrade = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+      },
+    });
+    assert.equal(badUpgrade.statusCode, 400);
+    await badUpgrade.waitForClose();
+    assert.equal(badUpgrade.getBodyBuffer().toString('utf8'), 'Bad Upgrade');
+    badUpgrade.close();
+
+    // 4. 非法 app_data_dir（如 ../evil、a;calc、..）-> 400 Invalid app_data_dir
+    for (const badDir of ['../evil', 'a;calc', '..', '.', 'foo..bar', 'dir with space']) {
+      const badDirRes = await openRawUpgradeSocket({
+        port: srv.port,
+        reqPath: `/api/mobile/acp/tunnel?app_data_dir=${encodeURIComponent(badDir)}`,
+        headers: {
+          ...paired.authHeader,
+          Connection: 'Upgrade',
+          Upgrade: 'gemineko-acp',
+        },
+      });
+      assert.equal(badDirRes.statusCode, 400, `app_data_dir=${badDir} must return 400`);
+      await badDirRes.waitForClose();
+      assert.equal(badDirRes.getBodyBuffer().toString('utf8'), 'Invalid app_data_dir');
+      badDirRes.close();
+    }
+
+    // 5. 缺少 agy 二进制（ENOENT）-> 尚未写 101 时返回 503 Service Unavailable
+    simulatedMissingAgy = true;
+    const r503 = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+    });
+    assert.equal(r503.statusCode, 503);
+    await r503.waitForClose();
+    assert.equal(r503.getBodyBuffer().toString('utf8'), 'agy binary unavailable');
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 0);
+    r503.close();
+    simulatedMissingAgy = false;
+
+    // 6. 合法鉴权 + 大小写不敏感 Upgrade + head 粘包透传 + 双向 NDJSON JSON-RPC + stderr 不混入
+    const initHeadFrame = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })}\n`;
+    const tunnel1 = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel?app_data_dir=custom-profile_1',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'GeMiNeKo-ACP',
+      },
+      headBytes: initHeadFrame,
+    });
+    assert.equal(tunnel1.statusCode, 101);
+    assert.match(tunnel1.headText, /^HTTP\/1\.1 101 Switching Protocols/i);
+    assert.match(tunnel1.headText, /Upgrade: gemineko-acp/i);
+    assert.match(tunnel1.headText, /Connection: Upgrade/i);
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 1);
+
+    const bodyAfterHead = await tunnel1.waitForText('"id":1');
+    const firstResp = JSON.parse(bodyAfterHead.trim().split('\n')[0]);
+    assert.equal(firstResp.id, 1);
+    assert.equal(firstResp.result.echoMethod, 'initialize');
+    assert.deepEqual(firstResp.result.argv, ['acp', '--stdio', '--app-data-dir', 'custom-profile_1']);
+    assert.equal(bodyAfterHead.includes('MOCK_ACP_STDERR_MUST_NOT_LEAK'), false);
+
+    // 继续双向收发第 2 条 NDJSON 消息
+    tunnel1.socket.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'session/list' })}\n`);
+    const bodyAfterSecond = await tunnel1.waitForText('"id":2');
+    const lines2 = bodyAfterSecond.trim().split('\n');
+    const secondResp = JSON.parse(lines2[lines2.length - 1]);
+    assert.equal(secondResp.id, 2);
+    assert.equal(secondResp.result.echoMethod, 'session/list');
+    assert.equal(bodyAfterSecond.includes('MOCK_ACP_STDERR_MUST_NOT_LEAK'), false);
+
+    // 7. 并发上限控制（maxAcpTunnels = 2）：第 2 条成功 101，第 3 条返回 429
+    const tunnel2 = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+      headBytes: `${JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'ping' })}\n`,
+    });
+    assert.equal(tunnel2.statusCode, 101);
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 2);
+    const t2Body = await tunnel2.waitForText('"id":10');
+    assert.deepEqual(JSON.parse(t2Body.trim()).result.argv, ['acp', '--stdio', '--app-data-dir', 'antigravity']);
+
+    const r429 = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+    });
+    assert.equal(r429.statusCode, 429);
+    await r429.waitForClose();
+    assert.equal(r429.getBodyBuffer().toString('utf8'), 'Too many active ACP tunnels');
+    r429.close();
+
+    // 8. 客户端断连自动杀子进程（零僵尸）并释放并发槽位
+    const child1 = spawnedChildren[0];
+    const child1Exited = new Promise((resExit) => {
+      if (child1.exitCode !== null || child1.signalCode !== null) return resExit(true);
+      child1.once('exit', () => resExit(true));
+    });
+    tunnel1.close();
+    await child1Exited;
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 1);
+
+    // 释放槽位后可再次建立第 3 条隧道，且 server.close() 自动关闭全部活跃隧道并杀子进程
+    const tunnel3 = await openRawUpgradeSocket({
+      port: srv.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+    });
+    assert.equal(tunnel3.statusCode, 101);
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 2);
+
+    const remainingChildren = spawnedChildren.slice(1);
+    const remainingExited = Promise.all(
+      remainingChildren.map(
+        (ch) =>
+          new Promise((resExit) => {
+            if (ch.exitCode !== null || ch.signalCode !== null) return resExit(true);
+            ch.once('exit', () => resExit(true));
+          }),
+      ),
+    );
+    await srv.close();
+    await remainingExited;
+    assert.equal(srv.mobileBridge.getActiveAcpTunnelCount(), 0);
+    tunnel2.close();
+    tunnel3.close();
+  } finally {
+    for (const ch of spawnedChildren) {
+      try { ch.kill(); } catch {}
+    }
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('ACP 隧道：默认 spawn 路径 ENOENT 503 与设备吊销联动断连', async () => {
+  const sb = makeTempSandbox();
+  // 1. 仅注入 resolveAgyBinary（走默认 spawnChild 路径），验证找不到二进制时返回 503
+  const srvNoSpawnOverride = await startIsolatedServer(sb, {
+    mobileBridgeOptions: {
+      resolveAgyBinary: () => 'definitely-missing-agy-default-path-999',
+    },
+  });
+  try {
+    const paired = await pairMobileClient(srvNoSpawnOverride, { deviceId: 'revoke-acp-phone', deviceName: 'Revoke Phone' });
+    const r503 = await openRawUpgradeSocket({
+      port: srvNoSpawnOverride.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+    });
+    assert.equal(r503.statusCode, 503);
+    await r503.waitForClose();
+    assert.equal(r503.getBodyBuffer().toString('utf8'), 'agy binary unavailable');
+    assert.equal(srvNoSpawnOverride.mobileBridge.getActiveAcpTunnelCount(), 0);
+    r503.close();
+  } finally {
+    await srvNoSpawnOverride.close();
+  }
+
+  // 2. 吊销已配对设备令牌时，活跃 ACP 隧道立即被断开且子进程被杀
+  const mockAcpScript = path.join(sb.root, 'mock-acp-revoke.mjs');
+  fs.writeFileSync(mockAcpScript, 'setInterval(() => {}, 60000);\n', 'utf8');
+  let spawned = null;
+  const srvRevoke = await startIsolatedServer(sb, {
+    mobileBridgeOptions: {
+      spawnAgyProcess: (appDataDir) => {
+        spawned = spawnChild(process.execPath, [mockAcpScript, appDataDir], {
+          shell: false,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        return spawned;
+      },
+    },
+  });
+  try {
+    const paired = await pairMobileClient(srvRevoke, { deviceId: 'revoke-acp-phone-2', deviceName: 'Revoke Phone 2' });
+    const tunnel = await openRawUpgradeSocket({
+      port: srvRevoke.port,
+      reqPath: '/api/mobile/acp/tunnel',
+      headers: {
+        ...paired.authHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'gemineko-acp',
+      },
+    });
+    assert.equal(tunnel.statusCode, 101);
+    assert.equal(srvRevoke.mobileBridge.getActiveAcpTunnelCount(), 1);
+
+    const exitedPromise = new Promise((resExit) => {
+      if (spawned.exitCode !== null || spawned.signalCode !== null) return resExit(true);
+      spawned.once('exit', () => resExit(true));
+    });
+
+    const revokeRes = await srvRevoke.inject({
+      method: 'POST',
+      url: '/api/mobile/pair/revoke',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'revoke-acp-phone-2' }),
+    });
+    assert.equal(revokeRes.statusCode, 200);
+    await exitedPromise;
+    await tunnel.waitForClose();
+    assert.equal(srvRevoke.mobileBridge.getActiveAcpTunnelCount(), 0);
+    tunnel.close();
+  } finally {
+    try { spawned?.kill(); } catch {}
+    await srvRevoke.close();
     sb.cleanup();
   }
 });

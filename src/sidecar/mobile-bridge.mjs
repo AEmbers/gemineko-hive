@@ -8,6 +8,7 @@
  * 5. 支持 mtime+size 缓存的资产清单扫描与 HTTP 206 Partial Content (Range) / 416 / ETag 高速局域网分发。
  */
 
+import { spawn as spawnChild } from 'node:child_process';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,6 +34,8 @@ import {
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
+export const MAX_ACP_TUNNELS = 4;
+export const DEFAULT_ACP_APP_DATA_DIR = 'antigravity';
 export const DEFAULT_PAIR_CODE_TTL_MS = 5 * 60 * 1000;
 export const DEFAULT_MAX_ACTIVE_PAIR_CODES = 3;
 export const DEFAULT_MAX_PAIR_FAILURES = 5;
@@ -67,6 +70,67 @@ const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
 const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|carbon|claude|gpt)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i;
 const DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,80}$/;
 const PAIR_CODE_RE = /^\d{6}$/;
+const ACP_APP_DATA_DIR_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
+/**
+ * 校验 ACP 隧道的 app_data_dir 参数是否合法（防命令/路径注入）。
+ * @param {string} val
+ * @returns {boolean}
+ */
+export function isValidAcpAppDataDir(val) {
+  if (typeof val !== 'string') return false;
+  if (val === '.' || val === '..' || val.includes('..')) return false;
+  return ACP_APP_DATA_DIR_RE.test(val);
+}
+
+/**
+ * 解析本机官方 agy 可执行文件位置：
+ * 1. process.env.AGY_BIN（如存在且非空）
+ * 2. Windows %LOCALAPPDATA%\agy\bin\agy.exe（存在则用）
+ * 3. 回退 'agy'
+ * @param {Record<string, string | undefined>} [env]
+ * @param {(p: string) => boolean} [fsExists]
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function resolveAgyBinary(env = process.env, fsExists = fs.existsSync, platform = process.platform) {
+  const fromEnv = typeof env?.AGY_BIN === 'string' ? env.AGY_BIN.trim() : '';
+  if (fromEnv) {
+    return fromEnv;
+  }
+  if (platform === 'win32') {
+    const localAppData = typeof env?.LOCALAPPDATA === 'string' ? env.LOCALAPPDATA.trim() : '';
+    if (localAppData) {
+      const winCandidate = path.win32.join(localAppData, 'agy', 'bin', 'agy.exe');
+      try {
+        if (fsExists(winCandidate)) {
+          return winCandidate;
+        }
+      } catch {
+        /* 忽略探测异常并回退默认命令 */
+      }
+    }
+  }
+  return 'agy';
+}
+
+/**
+ * 以零 shell 注入方式拉起官方 agy ACP 子进程。
+ * @param {string} appDataDir
+ * @param {{ env?: Record<string, string | undefined>, fsExists?: (p: string) => boolean, platform?: string, spawnFn?: typeof spawnChild }} [opts]
+ */
+export function spawnAgyProcess(appDataDir, opts = {}) {
+  const env = opts.env || process.env;
+  const fsExists = typeof opts.fsExists === 'function' ? opts.fsExists : fs.existsSync;
+  const platform = opts.platform || process.platform;
+  const spawnFn = typeof opts.spawnFn === 'function' ? opts.spawnFn : spawnChild;
+  const agyBin = resolveAgyBinary(env, fsExists, platform);
+  return spawnFn(agyBin, ['acp', '--stdio', '--app-data-dir', appDataDir], {
+    shell: false,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
 
 function sha256Hex(input) {
   return createHash('sha256').update(input).digest('hex');
@@ -430,6 +494,9 @@ export function createMobileBridge(deps = {}) {
     getNetworkInterfaces = os.networkInterfaces,
     readJsonBody = defaultReadJsonBodyWithLimit,
     nowFn = () => Date.now(),
+    maxAcpTunnels = MAX_ACP_TUNNELS,
+    resolveAgyBinary: resolveAgyBinaryFn = resolveAgyBinary,
+    spawnAgyProcess: customSpawnAgyProcess = null,
   } = deps;
 
   const resolvedAssetsDir = assetsDir ? path.resolve(assetsDir) : '';
@@ -600,6 +667,29 @@ export function createMobileBridge(deps = {}) {
     writeMobileSseRaw(': ping\n\n');
   }, Math.max(1000, Number(heartbeatMs) || DEFAULT_MOBILE_HEARTBEAT_MS));
   mobileHeartbeatTimer.unref?.();
+
+  // ==================== ACP 全双工隧道池（上限 4、零僵尸进程） ====================
+  /** @type {Set<{ deviceId: string, appDataDir: string, createdAt: number, close: () => void }>} */
+  const activeAcpTunnels = new Set();
+
+  function spawnAgyForTunnel(appDataDir) {
+    if (typeof customSpawnAgyProcess === 'function') {
+      return customSpawnAgyProcess(appDataDir);
+    }
+    const agyBin = resolveAgyBinaryFn(process.env, fs.existsSync, process.platform);
+    return spawnChild(agyBin, ['acp', '--stdio', '--app-data-dir', appDataDir], {
+      shell: false,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  }
+
+  function disconnectAcpTunnelsByDeviceIds(deviceIdSet) {
+    for (const tunnel of Array.from(activeAcpTunnels)) {
+      if (!deviceIdSet.has(tunnel.deviceId)) continue;
+      try { tunnel.close(); } catch {}
+    }
+  }
 
   // ==================== 资产扫描与 mtime+size 缓存 ====================
   /** @type {Map<string, { size: number, mtimeMs: number, sha256: string }>} */
@@ -990,6 +1080,7 @@ export function createMobileBridge(deps = {}) {
       hostName: String(hostName),
       lanBound: Boolean(isLanBound()),
       bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
+      acpTunnelSupported: true,
       activeCharacter,
       activeMood,
       activeThemeId: String(cfg?.activeThemePackId || 'official-gemineko'),
@@ -1208,6 +1299,7 @@ export function createMobileBridge(deps = {}) {
       if (existingIdx >= 0) {
         persisted.devices[existingIdx] = record;
         disconnectMobileSseByDeviceIds(new Set([deviceId]));
+        disconnectAcpTunnelsByDeviceIds(new Set([deviceId]));
       } else {
         persisted.devices.push(record);
       }
@@ -1221,6 +1313,7 @@ export function createMobileBridge(deps = {}) {
         serverName: String(hostName),
         serverVersion: String(serverVersion),
         bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
+        acpTunnelSupported: true,
       });
       return true;
     }
@@ -1280,6 +1373,7 @@ export function createMobileBridge(deps = {}) {
         persisted.devices = persisted.devices.filter((d) => d.deviceId !== targetId);
         const revokedCount = before - persisted.devices.length;
         disconnectMobileSseByDeviceIds(new Set([targetId]));
+        disconnectAcpTunnelsByDeviceIds(new Set([targetId]));
         savePersistedState();
         sendJson(res, 200, {
           ok: true,
@@ -1304,6 +1398,7 @@ export function createMobileBridge(deps = {}) {
       }
       if (revokedIds.length > 0) {
         disconnectMobileSseByDeviceIds(new Set(revokedIds));
+        disconnectAcpTunnelsByDeviceIds(new Set(revokedIds));
         savePersistedState();
       }
       sendLocalJson(res, 200, {
@@ -1734,8 +1829,286 @@ export function createMobileBridge(deps = {}) {
       return true;
     }
 
+    // 15. GET /api/mobile/acp/tunnel（未带 Upgrade 头时的明确提示）
+    if (req.method === 'GET' && pathname === '/api/mobile/acp/tunnel') {
+      sendJson(res, 400, { ok: false, error: 'Upgrade: gemineko-acp header required' });
+      return true;
+    }
+
     sendJson(res, 404, { ok: false, error: `Unknown mobile bridge endpoint: ${req.method} ${pathname}` });
     return true;
+  }
+
+  function writeUpgradeErrorAndDestroy(socket, statusLine, bodyText, contentType = '') {
+    if (!socket || socket.destroyed) return;
+    const lines = [`HTTP/1.1 ${statusLine}`];
+    if (contentType) lines.push(`Content-Type: ${contentType}`);
+    lines.push('Connection: close', '', bodyText);
+    const payload = lines.join('\r\n');
+    try {
+      socket.end(payload, () => {
+        try { socket.destroy(); } catch {}
+      });
+      const t = setTimeout(() => {
+        try {
+          if (!socket.destroyed) socket.destroy();
+        } catch {}
+      }, 200);
+      t.unref?.();
+    } catch {
+      try { socket.destroy(); } catch {}
+    }
+  }
+
+  /**
+   * 处理 HTTP/1.1 Upgrade: gemineko-acp 全双工 ACP 隧道握手与生命周期托管。
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:net').Socket} socket
+   * @param {Buffer} [head]
+   * @param {URL | null} [parsedUrl]
+   */
+  function handleUpgrade(req, socket, head = Buffer.alloc(0), parsedUrl = null) {
+    if (!socket) return;
+    try {
+      socket.on('error', () => {});
+    } catch {}
+
+    let urlObj = parsedUrl;
+    if (!urlObj) {
+      try {
+        urlObj = new URL(req?.url || '/', 'http://127.0.0.1');
+      } catch {
+        writeUpgradeErrorAndDestroy(socket, '400 Bad Request', 'Bad Request');
+        return;
+      }
+    }
+
+    if (urlObj.pathname !== '/api/mobile/acp/tunnel') {
+      writeUpgradeErrorAndDestroy(socket, '403 Forbidden', 'Forbidden');
+      return;
+    }
+
+    if (String(req?.method || 'GET').toUpperCase() !== 'GET') {
+      writeUpgradeErrorAndDestroy(socket, '405 Method Not Allowed', 'Method Not Allowed');
+      return;
+    }
+
+    // 1. Bearer Token 恒定时间鉴权（严禁 query token）
+    const authedDevice = authenticateRequest(req, urlObj, false);
+    if (!authedDevice) {
+      writeUpgradeErrorAndDestroy(socket, '401 Unauthorized', 'Unauthorized', 'text/plain');
+      return;
+    }
+
+    // 2. Upgrade 头大小写不敏感校验
+    const upgradeHeader = String(req?.headers?.upgrade || '').trim().toLowerCase();
+    if (upgradeHeader !== 'gemineko-acp') {
+      writeUpgradeErrorAndDestroy(socket, '400 Bad Request', 'Bad Upgrade');
+      return;
+    }
+
+    // 3. app_data_dir 参数白名单防注入
+    const rawAppDataDir = urlObj.searchParams.get('app_data_dir');
+    const appDataDir = rawAppDataDir === null || rawAppDataDir === '' ? DEFAULT_ACP_APP_DATA_DIR : rawAppDataDir;
+    if (!isValidAcpAppDataDir(appDataDir)) {
+      writeUpgradeErrorAndDestroy(socket, '400 Bad Request', 'Invalid app_data_dir');
+      return;
+    }
+
+    // 4. 并发隧道数量上限保护
+    const tunnelLimit = Math.max(1, Number(maxAcpTunnels) || MAX_ACP_TUNNELS);
+    if (activeAcpTunnels.size >= tunnelLimit) {
+      writeUpgradeErrorAndDestroy(socket, '429 Too Many Requests', 'Too many active ACP tunnels');
+      return;
+    }
+
+    // 暂停底层 socket，防止 spawn 等待期间收到后续字节丢失
+    try {
+      socket.pause?.();
+    } catch {}
+
+    let child = null;
+    let settledStart = false;
+    let upgradeWritten = false;
+    let cleanedUp = false;
+    let childExited = false;
+    let spawnFallbackTimer = null;
+    let closeGraceTimer = null;
+
+    const tunnelEntry = {
+      deviceId: authedDevice.deviceId,
+      appDataDir,
+      createdAt: nowFn(),
+      close: () => cleanup(true),
+    };
+    activeAcpTunnels.add(tunnelEntry);
+
+    const killChildSafely = () => {
+      if (!child || childExited) return;
+      try {
+        if (child.exitCode === null && child.signalCode === null && !child.killed) {
+          child.kill();
+        }
+      } catch {
+        /* Windows 上忽略进程刚退出或权限导致的 kill 异常 */
+      }
+    };
+
+    const cleanup = (forceKill = true) => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      activeAcpTunnels.delete(tunnelEntry);
+      if (spawnFallbackTimer) {
+        clearTimeout(spawnFallbackTimer);
+        spawnFallbackTimer = null;
+      }
+      if (closeGraceTimer) {
+        clearTimeout(closeGraceTimer);
+        closeGraceTimer = null;
+      }
+      try { socket.off?.('close', onSocketTerminate); } catch {}
+      try { socket.off?.('end', onSocketTerminate); } catch {}
+      try { socket.off?.('error', onSocketTerminate); } catch {}
+      if (child) {
+        try { socket.unpipe?.(child.stdin); } catch {}
+        try { child.stdout?.unpipe?.(socket); } catch {}
+        try { child.stdin?.end?.(); } catch {}
+        try { child.stdin?.destroy?.(); } catch {}
+        try { child.stdout?.destroy?.(); } catch {}
+        try { child.stderr?.destroy?.(); } catch {}
+        if (forceKill) {
+          killChildSafely();
+        }
+      }
+      if (!socket.destroyed) {
+        if (upgradeWritten) {
+          try { socket.end(); } catch {}
+          const t = setTimeout(() => {
+            try { if (!socket.destroyed) socket.destroy(); } catch {}
+          }, 50);
+          t.unref?.();
+        } else {
+          try { socket.destroy(); } catch {}
+        }
+      }
+    };
+
+    const onSocketTerminate = () => {
+      cleanup(true);
+    };
+    socket.on('close', onSocketTerminate);
+    socket.on('end', onSocketTerminate);
+    socket.on('error', onSocketTerminate);
+
+    try {
+      child = spawnAgyForTunnel(appDataDir);
+    } catch {
+      settledStart = true;
+      activeAcpTunnels.delete(tunnelEntry);
+      try { socket.off?.('close', onSocketTerminate); } catch {}
+      try { socket.off?.('end', onSocketTerminate); } catch {}
+      try { socket.off?.('error', onSocketTerminate); } catch {}
+      writeUpgradeErrorAndDestroy(socket, '503 Service Unavailable', 'agy binary unavailable', 'text/plain');
+      return;
+    }
+
+    if (!child || !child.stdin || !child.stdout) {
+      settledStart = true;
+      cleanup(true);
+      writeUpgradeErrorAndDestroy(socket, '503 Service Unavailable', 'agy binary unavailable', 'text/plain');
+      return;
+    }
+
+    // 排空 stderr，防缓冲区写满死锁，且绝不混入 socket
+    child.stderr?.on('data', () => {});
+    child.stderr?.on('error', () => {});
+    child.stdin.on('error', () => cleanup(true));
+    child.stdout.on('error', () => cleanup(true));
+
+    const completeUpgrade = () => {
+      if (settledStart || cleanedUp || socket.destroyed) return;
+      settledStart = true;
+      if (spawnFallbackTimer) {
+        clearTimeout(spawnFallbackTimer);
+        spawnFallbackTimer = null;
+      }
+
+      try {
+        socket.setTimeout?.(0);
+        socket.setNoDelay?.(true);
+        upgradeWritten = true;
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: gemineko-acp\r\nConnection: Upgrade\r\n\r\n',
+        );
+        if (head && head.length > 0 && !child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.write(head);
+        }
+        child.stdout.pipe(socket);
+        socket.pipe(child.stdin);
+      } catch {
+        cleanup(true);
+      }
+    };
+
+    const failBeforeUpgrade = () => {
+      if (settledStart || cleanedUp) return;
+      settledStart = true;
+      cleanedUp = true;
+      if (spawnFallbackTimer) {
+        clearTimeout(spawnFallbackTimer);
+        spawnFallbackTimer = null;
+      }
+      activeAcpTunnels.delete(tunnelEntry);
+      try { socket.off?.('close', onSocketTerminate); } catch {}
+      try { socket.off?.('end', onSocketTerminate); } catch {}
+      try { socket.off?.('error', onSocketTerminate); } catch {}
+      killChildSafely();
+      writeUpgradeErrorAndDestroy(socket, '503 Service Unavailable', 'agy binary unavailable', 'text/plain');
+    };
+
+    child.once('error', () => {
+      if (!upgradeWritten) {
+        failBeforeUpgrade();
+      } else {
+        cleanup(true);
+      }
+    });
+
+    child.once('exit', () => {
+      childExited = true;
+      if (!upgradeWritten) {
+        failBeforeUpgrade();
+        return;
+      }
+      // 等待 stdout 剩余字节刷入 socket 后再收尾（200ms 兜底）
+      if (!cleanedUp && !closeGraceTimer) {
+        closeGraceTimer = setTimeout(() => {
+          cleanup(false);
+        }, 200);
+        closeGraceTimer.unref?.();
+      }
+    });
+
+    child.once('close', () => {
+      childExited = true;
+      if (!upgradeWritten) {
+        failBeforeUpgrade();
+        return;
+      }
+      cleanup(false);
+    });
+
+    child.once('spawn', () => {
+      completeUpgrade();
+    });
+
+    const isRealChildProcess = Array.isArray(child.spawnargs) || typeof child.pid === 'number';
+    if (!isRealChildProcess) {
+      spawnFallbackTimer = setTimeout(() => {
+        completeUpgrade();
+      }, 10);
+      spawnFallbackTimer.unref?.();
+    }
   }
 
   /**
@@ -1811,14 +2184,20 @@ export function createMobileBridge(deps = {}) {
       try { client.end(); } catch {}
     }
     mobileSseClients.clear();
+    for (const tunnel of Array.from(activeAcpTunnels)) {
+      try { tunnel.close(); } catch {}
+    }
+    activeAcpTunnels.clear();
   }
 
   return {
     handleRequest,
+    handleUpgrade,
     broadcast,
     notifyDesktopConfigChange,
     notifyDesktopEvent,
     getSseClientCount: () => mobileSseClients.size,
+    getActiveAcpTunnelCount: () => activeAcpTunnels.size,
     getPairedDeviceCount: () => persisted.devices.length,
     close,
   };
