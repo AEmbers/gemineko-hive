@@ -226,7 +226,8 @@ export function buildHoloRenderersSnippet() {
   function buildQuotaBlockHtml(m, scheme, zh, ringSize) {
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
-    const qGroups = ['gemini', 'claude_gpt', 'orchestrator'];
+    const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
+    const qGroups = hasOrchPool ? ['gemini', 'claude_gpt', 'orchestrator'] : ['gemini', 'claude_gpt'];
     const groupTabsHtml = qGroups.map((g) => (
       \`<button type="button" class="gk-holo-gtab\${q.activeGroup === g ? ' is-on' : ''}" data-td-qgroup="\${g}">\${escapeHtml(getGroupLabel(g, zh))}</button>\`
     )).join('');
@@ -922,7 +923,8 @@ export function buildHoloRenderersSnippet() {
   function buildNebulaCenterHtml(m, scheme, zh) {
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
-    const qGroups = ['gemini', 'claude_gpt', 'orchestrator'];
+    const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
+    const qGroups = hasOrchPool ? ['gemini', 'claude_gpt', 'orchestrator'] : ['gemini', 'claude_gpt'];
     const groupTabsHtml = qGroups.map((g) => (
       \`<button type="button" class="gk-holo-gtab\${q.activeGroup === g ? ' is-on' : ''}" data-td-qgroup="\${g}">\${escapeHtml(getGroupLabel(g, zh))}</button>\`
     )).join('');

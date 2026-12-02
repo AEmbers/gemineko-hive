@@ -550,8 +550,11 @@ ${canvasPerfSnippet}
       };
     }
 
-    const isDefaultGroupSelected = activeGroup === defaultActiveGroup;
-    const selPool = groupsMap[activeGroup] || (isDefaultGroupSelected ? groupsMap.default : null) || null;
+    const resolvedActiveGroup = (activeGroup === 'orchestrator' && (!groupsMap.orchestrator || !groupsMap.orchestrator.synced) && groupsMap.gemini && groupsMap.gemini.synced)
+      ? 'gemini'
+      : activeGroup;
+    const isDefaultGroupSelected = resolvedActiveGroup === defaultActiveGroup;
+    const selPool = groupsMap[resolvedActiveGroup] || (isDefaultGroupSelected ? groupsMap.default : null) || null;
 
     let fiveHourPct = selPool ? selPool.fiveHourRemainingPct : null;
     let weeklyPct = selPool ? selPool.weeklyRemainingPct : null;
@@ -715,7 +718,7 @@ ${canvasPerfSnippet}
       planTier,
       planLabel: getPlanLabel(planTier),
       aiCredits: Number.isFinite(aiCredits) ? aiCredits : null,
-      activeGroup,
+      activeGroup: resolvedActiveGroup,
       defaultActiveGroup,
       fiveHourRemainingPct: synced ? fiveHourPct : null,
       weeklyRemainingPct: synced ? weeklyPct : null,
