@@ -71,6 +71,7 @@ import {
   compileFreshStartupPreviewData,
 } from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
+import { createMobileBridge, isLoopbackAddress } from './mobile-bridge.mjs';
 import { createSelfUpdaterService } from './self-updater.mjs';
 import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
 
@@ -158,8 +159,8 @@ const NATIVE_STATIC_TYPES = {
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Sidecar-Token',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Sidecar-Token, Authorization, Range',
 };
 
 const ALLOWED_SPRITE_PACKS = new Set(['heroic']);
@@ -326,18 +327,93 @@ function readReadOnlySwarmSnapshot(requestedConv, overrideAppDataDirs) {
   return enriched;
 }
 
+const DEFAULT_MAX_JSON_BODY_BYTES = 1024 * 1024;
+
+function createPayloadTooLargeError(maxBytes) {
+  const err = new Error(`Request body exceeds limit of ${maxBytes} bytes`);
+  err.code = 'PAYLOAD_TOO_LARGE';
+  err.statusCode = 413;
+  err.limit = maxBytes;
+  return err;
+}
+
 /**
- * 读取 POST 请求体 JSON。
+ * 读取 POST/PUT 请求体 JSON，带严格字节大小上限保护（防免鉴权大包 OOM）。
+ * 超限时立即暂停流并抛出 statusCode=413 错误。
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} [maxBytes=1048576]
  */
-async function readJsonBody(req) {
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch {
-    return {};
+export function readJsonBody(req, maxBytes = DEFAULT_MAX_JSON_BODY_BYTES) {
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_MAX_JSON_BODY_BYTES;
+  const contentLength = Number(req?.headers?.['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > limit) {
+    req?.pause?.();
+    return Promise.reject(createPayloadTooLargeError(limit));
   }
+
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      req.off?.('data', onData);
+      req.off?.('end', onEnd);
+      req.off?.('error', onError);
+      req.off?.('aborted', onAborted);
+    };
+
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > limit) {
+        settled = true;
+        chunks.length = 0;
+        cleanup();
+        req.pause?.();
+        reject(createPayloadTooLargeError(limit));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!chunks.length) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve({});
+      }
+    };
+
+    const onError = (err) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      reject(err);
+    };
+
+    const onAborted = () => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      resolve({});
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  });
 }
 
 /**
@@ -432,6 +508,13 @@ export async function createHiveSidecarServer(options = {}) {
     10,
   );
   const listenPort = options.port !== undefined ? Number(options.port) : Number.isFinite(envPort) ? envPort : 0;
+  const envMobileLan = String(process.env.GEMINEKO_MOBILE_LAN || '').trim().toLowerCase();
+  const lanRequested = options.enableMobileLan === true || envMobileLan === '1' || envMobileLan === 'true';
+  const bindHost = typeof options.bindHost === 'string' && options.bindHost.trim()
+    ? options.bindHost.trim()
+    : (lanRequested ? '0.0.0.0' : '127.0.0.1');
+  const lanBound = bindHost === '0.0.0.0' || bindHost === '::' || (bindHost !== '127.0.0.1' && bindHost !== '::1' && bindHost !== 'localhost');
+  let actualPort = listenPort;
 
   let logoDataUri = '';
   if (fs.existsSync(logoPngPath)) {
@@ -487,6 +570,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'sidecar', 'asset-pack-manager.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'dev-hot-reload.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-bridge.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'self-updater.mjs'),
     path.join(REPO_ROOT, 'src', 'activity-tracker.mjs'),
     path.join(REPO_ROOT, 'src', 'host-asar-patcher.mjs'),
@@ -580,9 +664,11 @@ export async function createHiveSidecarServer(options = {}) {
     broadcastSse('voice-claim', { clientId, at: Date.now() });
     sendJson(res, 200, { ok: true, clientId });
   }
+  let mobileBridge = null;
   let writeColdStartupCache = () => {};
   function broadcastThemeConfig(cfg) {
     broadcastSse('theme-config', cfg);
+    try { mobileBridge?.notifyDesktopConfigChange(cfg); } catch {}
     try { writeColdStartupCache(cfg); } catch {}
     if (cdpInjector) {
       cdpInjector.pushThemeConfig(cfg).catch(() => {});
@@ -590,6 +676,7 @@ export async function createHiveSidecarServer(options = {}) {
   }
   function broadcastThemeEvent(evt) {
     broadcastSse('theme-event', evt);
+    try { mobileBridge?.notifyDesktopEvent(evt); } catch {}
     if (cdpInjector) {
       cdpInjector.pushThemeEvent(evt).catch(() => {});
     }
@@ -746,6 +833,32 @@ export async function createHiveSidecarServer(options = {}) {
   ) {
     void assetPackManager.ensureVoicePackDownloaded().catch(() => {});
   }
+  const resolveServerClientIp = typeof options.resolveClientIp === 'function'
+    ? options.resolveClientIp
+    : (req) => req?.socket?.remoteAddress || '';
+  const mobileAssetsDir = options.mobileAssetsDir
+    ? path.resolve(options.mobileAssetsDir)
+    : path.join(REPO_ROOT, 'assets');
+  mobileBridge = createMobileBridge({
+    themeStore,
+    packManager,
+    widgetPackManager,
+    getEnrichedThemeConfig,
+    broadcastThemeConfig,
+    getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
+    getSwarmSnapshot: () => readReadOnlySwarmSnapshot('', options.appDataDirs),
+    getPort: () => actualPort,
+    isLanBound: () => lanBound,
+    serverVersion: options.currentVersion || BRAND_META.version,
+    assetsDir: mobileAssetsDir,
+    voicePackDir: options.voicePackDir !== undefined ? options.voicePackDir : assetPackManager.voicePackDir,
+    storePath: options.mobileStorePath,
+    resolveClientIp: resolveServerClientIp,
+    readJsonBody,
+    ...(options.mobileBridgeOptions && typeof options.mobileBridgeOptions === 'object'
+      ? options.mobileBridgeOptions
+      : {}),
+  });
   const themeEvents = { seq: 0, latest: null };
   let reportedHostScheme = '';
   const spriteCacheDir = options.spriteCacheDir
@@ -1172,14 +1285,37 @@ export async function createHiveSidecarServer(options = {}) {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = urlObj.pathname;
 
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, CORS_HEADERS);
-      res.end();
+    if (pathname.startsWith('/api/mobile/')) {
+      await mobileBridge.handleRequest(req, res, urlObj);
       return;
     }
 
-    if (req.method === 'GET' && pathname === '/healthz') {
-      sendJson(res, 200, { ok: true, plugin: 'gemineko-hive', version: BRAND_META.version, sidecar: 'hive_board' });
+    if (pathname === '/healthz') {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, CORS_HEADERS);
+        res.end();
+        return;
+      }
+      if (req.method === 'GET') {
+        sendJson(res, 200, { ok: true, plugin: 'gemineko-hive', version: BRAND_META.version, sidecar: 'hive_board' });
+        return;
+      }
+    }
+
+    // LAN 模式下严防非回环设备访问任何桌面 Sidecar 路由（含 /、/index.html、/api/host-bootstrap.js 等）泄露桌面全权限 token
+    const remoteAddr = resolveServerClientIp(req);
+    if (!isLoopbackAddress(remoteAddr)) {
+      res.writeHead(403, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(JSON.stringify({ ok: false, error: 'Desktop Sidecar routes require loopback access' }));
+      return;
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, CORS_HEADERS);
+      res.end();
       return;
     }
 
@@ -2759,6 +2895,19 @@ export async function createHiveSidecarServer(options = {}) {
   const server = createServer((req, res) => {
     void dispatch(req, res).catch((err) => {
       if (!res.headersSent) {
+        if (err?.statusCode === 413 || err?.code === 'PAYLOAD_TOO_LARGE') {
+          res.writeHead(413, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Connection: 'close',
+          });
+          res.end(JSON.stringify({ ok: false, error: 'Payload Too Large' }));
+          const t = setTimeout(() => {
+            try { req.destroy(); } catch {}
+          }, 500);
+          t.unref?.();
+          return;
+        }
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
     });
@@ -2768,7 +2917,7 @@ export async function createHiveSidecarServer(options = {}) {
     const onInitialError = (err) => {
       if (err?.code === 'EADDRINUSE' && listenPort !== 0) {
         server.once('error', rejectListen);
-        server.listen(0, '127.0.0.1', () => {
+        server.listen(0, bindHost, () => {
           server.off('error', rejectListen);
           resolveListen();
         });
@@ -2777,14 +2926,14 @@ export async function createHiveSidecarServer(options = {}) {
       rejectListen(err);
     };
     server.once('error', onInitialError);
-    server.listen(listenPort, '127.0.0.1', () => {
+    server.listen(listenPort, bindHost, () => {
       server.off('error', onInitialError);
       resolveListen();
     });
   });
 
   const addr = server.address();
-  const actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
+  actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
   const origin = `http://127.0.0.1:${actualPort}`;
   const runtimeEndpointPath = options.runtimeEndpointPath
     ? path.resolve(options.runtimeEndpointPath)
@@ -2865,10 +3014,11 @@ export async function createHiveSidecarServer(options = {}) {
   }
 
   const inject = async ({ method = 'GET', url = '/', headers = {}, body = '' } = {}) => {
+    const upperMethod = String(method || 'GET').toUpperCase();
     const res = await fetch(`${origin}${url}`, {
-      method,
+      method: upperMethod,
       headers,
-      ...(method === 'POST' ? { body } : {}),
+      ...(['POST', 'PUT', 'PATCH', 'DELETE'].includes(upperMethod) ? { body } : {}),
     });
     const text = await res.text();
     return {
@@ -2885,11 +3035,15 @@ export async function createHiveSidecarServer(options = {}) {
     server,
     port: actualPort,
     origin,
+    bindHost,
+    lanBound,
     sideToken: generatedToken,
     runtimeEndpointPath,
     cdpInjector,
+    mobileBridge,
     inject,
     close: () => {
+      try { mobileBridge?.close(); } catch {}
       if (autoUpdateTimer) {
         clearTimeout(autoUpdateTimer);
         autoUpdateTimer = null;

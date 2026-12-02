@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **电脑端移动桥 `/api/mobile/*`（#26，适配 Gemineko App M2，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
+  - **安全配对与严格局域网隔离**：默认仍严格绑定 `127.0.0.1`；开启 `GEMINEKO_MOBILE_LAN=1` 监听局域网时，除 `/api/mobile/*` 与 `/healthz` 外所有桌面管理路由强制校验回环来源（非回环返回 `403`，零 `__SIDECAR_TOKEN__` 泄露）；本机配对接口（`/api/mobile/pair/start|devices|revoke`）强制校验回环 `Host` + `Origin` 且无 `CORS *`；一次性 6 位配对码（5 分钟有效、5 次失败自动作废）交换 256-bit Bearer Token（磁盘仅存 SHA-256 哈希、恒定时间比对）；请求体硬上限防 OOM（配对接口 `16 KiB` / 常规 `1 MiB`，超限 `413`）；
+  - **独立移动 SSE 池与双向同步**：新增 `/api/mobile/events`（上限 16 连接、与桌面 SSE 池隔离、吊销即断）、`/api/mobile/status`（只读脱敏快照）及 `/api/mobile/sync/{theme,widgets,achievements}`（严禁暴露任何 OAuth Token / Keyring）；
+  - **局域网高清资产按需分发**：新增 `/api/mobile/assets/manifest` 与 `/api/mobile/assets/file`（白名单扩展名 + 路径穿越拦截 + RFC 9110 `206 Partial Content` / `416` / `ETag 304` 断点续传）；全套测试 `76/76 PASS`。
 - **第 14 号开放控件槽位「📊 数据观测台 (`telemetry-deck`)」与 4 套内置控件包（[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[widgets/registry.json](widgets/registry.json)、[server.mjs](src/sidecar/server.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
   - **4 套独立空间形态内置控件包**：默认激活 `official-td-astral-orrery`（星穹天体观测台：双轨星核微仪 + 居中数据看板），可选热切 `official-td-neko-bridge`（哈基米舰桥战报：首页战报 + 对话底栏棱镜微仪）、`official-td-chronograph-hud`（星象天文钟 HUD：双指针微仪 + 贴顶/贴侧常驻条）、`official-td-archive-console`（猫窝星穹档案馆：极简入口直达侧栏「📊 观测台」），并支持切回 `native` 无损恢复宿主原生指示器；
   - **本地只读遥测聚合引擎与鉴权 API**：新增 `GET /api/telemetry/overview`、`GET /api/telemetry/daily?days=30` 与 `POST /api/telemetry/quota-snapshot`（均校验 `X-Sidecar-Token`），只读扫描本地会话 `transcript.jsonl`（带 `mtime+size` 增量缓存、后台分批预热与 3s 聚合缓存），输出 5h/周双池配额与线性耗尽 ETA、上下文占用与缓存命中率、18 周星海热力图、30 天明细及 5 角色出勤 MVP 榜；官方配额未同步时保持 `synced: false` 与 `null` 百分比，不伪报 `0%` 且拦截空快照覆写；

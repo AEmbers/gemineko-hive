@@ -1,0 +1,1825 @@
+/**
+ * @file Gemineko Hive · 桌面端移动桥（/api/mobile/*）高内聚模块（零外部依赖）。
+ * 负责：
+ * 1. 本机受限一次性 6 位配对码签发、防爆破令牌交换、256-bit Bearer Token 恒定时间鉴权与设备吊销；
+ * 2. 独立移动 SSE 连接池（上限 16、20s 心跳、与桌面 sseClients 彻底隔离）；
+ * 3. 只读脱敏状态摘要（绝不触碰任何 OAuth / Keyring / Cookie / 上游凭据）；
+ * 4. 主题（GHIVE1:）、14 槽位控件（GWIDGET1:）、17 项成就/亲密度/彩蛋幂等双向同步；
+ * 5. 支持 mtime+size 缓存的资产清单扫描与 HTTP 206 Partial Content (Range) / 416 / ETag 高速局域网分发。
+ */
+
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  ACHIEVEMENT_CATALOG,
+  ALLOWED_ACHIEVEMENT_IDS,
+  collectUnlockedRewards,
+  evaluateAchievements,
+} from '../theme/achievement-catalog.mjs';
+import {
+  ALLOWED_EASTER_EGG_IDS,
+  ALLOWED_VOICE_ROLES,
+  PUBLIC_EASTER_EGG_IDS,
+} from '../theme/host-theme-config.mjs';
+import { decodeThemeShareCode, encodeThemeShareCode } from '../theme/theme-store.mjs';
+import {
+  WIDGET_SLOT_CATALOG,
+  WIDGET_SLOT_MAP,
+  decodeWidgetShareCode,
+  encodeWidgetShareCode,
+} from '../theme/widget-store.mjs';
+
+export const MOBILE_BRIDGE_PROTOCOL = 1;
+export const MAX_MOBILE_SSE_CLIENTS = 16;
+export const DEFAULT_PAIR_CODE_TTL_MS = 5 * 60 * 1000;
+export const DEFAULT_MAX_ACTIVE_PAIR_CODES = 3;
+export const DEFAULT_MAX_PAIR_FAILURES = 5;
+export const DEFAULT_MOBILE_HEARTBEAT_MS = 20_000;
+export const DEFAULT_MOBILE_MAX_BODY_BYTES = 1024 * 1024;
+export const PAIR_EXCHANGE_MAX_BODY_BYTES = 16 * 1024;
+
+const LOCAL_PAIR_ADMIN_PATHS = new Set([
+  '/api/mobile/pair/start',
+  '/api/mobile/pair/devices',
+  '/api/mobile/pair/revoke',
+]);
+
+export const MOBILE_ASSET_MIME_MAP = Object.freeze({
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.ttf': 'font/ttf',
+  '.json': 'application/json; charset=utf-8',
+});
+
+const MOBILE_CORS_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sidecar-Token, Range, If-None-Match',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length',
+});
+
+const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
+const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|carbon|claude|gpt)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i;
+const DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,80}$/;
+const PAIR_CODE_RE = /^\d{6}$/;
+
+function sha256Hex(input) {
+  return createHash('sha256').update(input).digest('hex');
+}
+
+function safeEqualStrings(a, b) {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  if (ba.length === 0 || ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
+}
+
+function safeEqualHexDigests(hexA, hexB) {
+  if (typeof hexA !== 'string' || typeof hexB !== 'string') return false;
+  if (hexA.length !== 64 || hexB.length !== 64) return false;
+  try {
+    const ba = Buffer.from(hexA, 'hex');
+    const bb = Buffer.from(hexB, 'hex');
+    if (ba.length !== 32 || bb.length !== 32) return false;
+    return timingSafeEqual(ba, bb);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 判断客户端 IP 是否属于本机回环地址（127.0.0.1 / ::1 / ::ffff:127.0.0.1）。
+ * @param {string} rawAddr
+ * @returns {boolean}
+ */
+export function isLoopbackAddress(rawAddr) {
+  const cleaned = String(rawAddr || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.+$/, '');
+  if (!cleaned) return false;
+  if (cleaned === '127.0.0.1' || cleaned === '::1' || cleaned === '::ffff:127.0.0.1') {
+    return true;
+  }
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleaned)) {
+    return true;
+  }
+  if (/^::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleaned)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 校验 HTTP Host 头是否为严格回环主机名（127.0.0.1 / localhost / [::1]，带可选合法端口）。
+ * @param {string} rawHost
+ * @returns {boolean}
+ */
+export function isLoopbackHostHeader(rawHost) {
+  const val = String(rawHost || '').trim().toLowerCase();
+  if (!val) return false;
+  const m = /^(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/.exec(val);
+  if (!m) return false;
+  if (m[2] !== undefined) {
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  return true;
+}
+
+/**
+ * 校验 HTTP Origin 头：若缺失则放行（非浏览器或无 Origin 同源请求）；
+ * 若存在则必须严格匹配回环源 http://127.0.0.1(:port) / http://localhost(:port) / http://[::1](:port)。
+ * @param {string | undefined} rawOrigin
+ * @returns {boolean}
+ */
+export function isAllowedLoopbackOriginHeader(rawOrigin) {
+  if (rawOrigin === undefined) return true;
+  const val = String(rawOrigin).trim().toLowerCase();
+  if (!val) return false;
+  const m = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/.exec(val);
+  if (!m) return false;
+  if (m[2] !== undefined) {
+    const port = Number(m[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  return true;
+}
+
+function defaultReadJsonBodyWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES) {
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_MOBILE_MAX_BODY_BYTES;
+  const makeErr = () => {
+    const err = new Error(`Request body exceeds limit of ${limit} bytes`);
+    err.code = 'PAYLOAD_TOO_LARGE';
+    err.statusCode = 413;
+    err.limit = limit;
+    return err;
+  };
+  const contentLength = Number(req?.headers?.['content-length']);
+  if (Number.isFinite(contentLength) && contentLength > limit) {
+    req?.pause?.();
+    return Promise.reject(makeErr());
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    const cleanup = () => {
+      req.off?.('data', onData);
+      req.off?.('end', onEnd);
+      req.off?.('error', onError);
+      req.off?.('aborted', onAborted);
+    };
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > limit) {
+        settled = true;
+        chunks.length = 0;
+        cleanup();
+        req.pause?.();
+        reject(makeErr());
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!chunks.length) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        resolve({});
+      }
+    };
+    const onError = (err) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      reject(err);
+    };
+    const onAborted = () => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanup();
+      resolve({});
+    };
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  });
+}
+
+function isPrivateLanIpv4(ip) {
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(ip)) return 3;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return 2;
+  const m172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(ip);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return 1;
+  return 0;
+}
+
+/**
+ * 发现本机可用的局域网 IPv4 地址，优先返回私有局域网段（192.168 / 10 / 172.16-31）。
+ * @param {() => Record<string, any[]>} [getInterfaces]
+ * @returns {string[]}
+ */
+export function discoverLanIpv4Addresses(getInterfaces = os.networkInterfaces) {
+  let ifaces = {};
+  try {
+    ifaces = getInterfaces() || {};
+  } catch {
+    ifaces = {};
+  }
+  const candidates = [];
+  const seen = new Set();
+  for (const [ifaceName, entries] of Object.entries(ifaces)) {
+    if (!Array.isArray(entries)) continue;
+    const lowName = String(ifaceName || '').toLowerCase();
+    const looksVirtual = /(vethernet|wsl|docker|virtualbox|vmware|hyper-v|tailscale|zerotier|loopback)/.test(lowName);
+    for (const ent of entries) {
+      if (!ent || ent.internal) continue;
+      const fam = typeof ent.family === 'string' ? ent.family : String(ent.family);
+      if (fam !== 'IPv4' && fam !== '4') continue;
+      const addr = String(ent.address || '').trim();
+      if (!addr || addr.startsWith('169.254.') || addr.startsWith('127.') || seen.has(addr)) continue;
+      seen.add(addr);
+      const prio = isPrivateLanIpv4(addr) * 10 + (looksVirtual ? 0 : 5);
+      candidates.push({ addr, prio });
+    }
+  }
+  candidates.sort((a, b) => b.prio - a.prio || a.addr.localeCompare(b.addr));
+  return candidates.map((c) => c.addr);
+}
+
+/**
+ * 解析 HTTP Range 头（RFC 9110 单字节范围）。
+ * @param {string} rangeHeader
+ * @param {number} totalSize
+ * @returns {{ ok: boolean, start?: number, end?: number }}
+ */
+export function parseByteRangeHeader(rangeHeader, totalSize) {
+  if (!Number.isInteger(totalSize) || totalSize <= 0) {
+    return { ok: false };
+  }
+  const raw = String(rangeHeader || '').trim();
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(raw);
+  if (!m) return { ok: false };
+  const rawStart = m[1];
+  const rawEnd = m[2];
+  if (!rawStart && !rawEnd) return { ok: false };
+
+  if (!rawStart && rawEnd) {
+    // Suffix byte range: bytes=-500
+    const suffixLen = Number(rawEnd);
+    if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) return { ok: false };
+    const start = Math.max(0, totalSize - suffixLen);
+    return { ok: true, start, end: totalSize - 1 };
+  }
+
+  const start = Number(rawStart);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= totalSize) {
+    return { ok: false };
+  }
+
+  if (!rawEnd) {
+    return { ok: true, start, end: totalSize - 1 };
+  }
+
+  const requestedEnd = Number(rawEnd);
+  if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) {
+    return { ok: false };
+  }
+  return { ok: true, start, end: Math.min(requestedEnd, totalSize - 1) };
+}
+
+function writeFileAtomicSafe(filePath, content) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  try {
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    // Windows 杀软扫描瞬间可能出现短暂 EPERM/EBUSY，安全回退直接覆盖并清理 tmp
+    if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+      fs.writeFileSync(filePath, content, 'utf8');
+      try { fs.unlinkSync(tmpPath); } catch {}
+      return;
+    }
+    try { fs.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+}
+
+function stripUnsafeDesktopPathsFromPatch(rawPatch) {
+  if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return {};
+  const out = { ...rawPatch };
+  if (out.wallpaper && typeof out.wallpaper === 'object') {
+    const wp = { ...out.wallpaper };
+    delete wp.filePath;
+    if (wp.mode === 'custom') delete wp.mode;
+    out.wallpaper = wp;
+  }
+  if (out.watermark && typeof out.watermark === 'object') {
+    const wm = { ...out.watermark };
+    delete wm.customFilePath;
+    if (wm.role === 'custom') delete wm.role;
+    out.watermark = wm;
+  }
+  if (out.startup && typeof out.startup === 'object') {
+    const st = { ...out.startup };
+    delete st.customVideoPath;
+    if (st.style === 'custom-video') delete st.style;
+    out.startup = st;
+  }
+  // 禁止通过主题同步接口覆盖外部凭据类或未白名单敏感键
+  delete out.__proto__;
+  delete out.constructor;
+  delete out.prototype;
+  return out;
+}
+
+function normalizeTimestampMap(rawMap, allowedIds) {
+  const out = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    const id = String(k || '').trim();
+    if (!id || (allowedIds && !allowedIds.has(id))) continue;
+    const ts = Number(v);
+    if (Number.isFinite(ts) && ts > 0) {
+      out[id] = Math.trunc(ts);
+    }
+  }
+  return out;
+}
+
+function mergeEarlierTimestamps(baseMap, incomingMap, activeIds, fallbackNow) {
+  const merged = {};
+  for (const id of activeIds) {
+    const a = Number(baseMap?.[id]);
+    const b = Number(incomingMap?.[id]);
+    const hasA = Number.isFinite(a) && a > 0;
+    const hasB = Number.isFinite(b) && b > 0;
+    if (hasA && hasB) merged[id] = Math.min(Math.trunc(a), Math.trunc(b));
+    else if (hasA) merged[id] = Math.trunc(a);
+    else if (hasB) merged[id] = Math.trunc(b);
+    else merged[id] = fallbackNow;
+  }
+  return merged;
+}
+
+function pickLaterIsoDate(a, b) {
+  const sa = typeof a === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.trim()) ? a.trim() : '';
+  const sb = typeof b === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.trim()) ? b.trim() : '';
+  if (!sa) return sb;
+  if (!sb) return sa;
+  return sa >= sb ? sa : sb;
+}
+
+function classifyAssetCategory(relPosixPath) {
+  if (relPosixPath.startsWith('sprites/heroic/')) return 'sprites/heroic';
+  if (relPosixPath.startsWith('sprites/')) return 'sprites';
+  if (relPosixPath.startsWith('triviews/')) return 'triviews';
+  if (relPosixPath.startsWith('audio/voices/')) return 'audio/voices';
+  if (relPosixPath.startsWith('audio/headpat/')) return 'audio/headpat';
+  if (relPosixPath.startsWith('audio/startup-relay/')) return 'audio/startup-relay';
+  if (relPosixPath.startsWith('audio/')) return 'audio';
+  return 'misc';
+}
+
+/**
+ * 创建桌面端移动桥实例。
+ * @param {object} deps
+ */
+export function createMobileBridge(deps = {}) {
+  const {
+    themeStore,
+    packManager,
+    widgetPackManager,
+    getEnrichedThemeConfig,
+    broadcastThemeConfig,
+    getLiveActivity = () => null,
+    getSwarmSnapshot = () => null,
+    getPort = () => 0,
+    isLanBound = () => false,
+    serverVersion = '1.0.4',
+    hostName = os.hostname(),
+    assetsDir,
+    voicePackDir = '',
+    storePath,
+    pairCodeTtlMs = DEFAULT_PAIR_CODE_TTL_MS,
+    maxActivePairCodes = DEFAULT_MAX_ACTIVE_PAIR_CODES,
+    maxPairFailures = DEFAULT_MAX_PAIR_FAILURES,
+    heartbeatMs = DEFAULT_MOBILE_HEARTBEAT_MS,
+    resolveClientIp = (req) => req?.socket?.remoteAddress || '',
+    getNetworkInterfaces = os.networkInterfaces,
+    readJsonBody = defaultReadJsonBodyWithLimit,
+    nowFn = () => Date.now(),
+  } = deps;
+
+  const resolvedAssetsDir = assetsDir ? path.resolve(assetsDir) : '';
+  const resolvedVoicePackDir = voicePackDir ? path.resolve(voicePackDir) : '';
+  const resolvedStorePath = storePath
+    ? path.resolve(storePath)
+    : (themeStore?.filePath
+        ? path.join(path.dirname(themeStore.filePath), 'mobile-bridge-state.json')
+        : '');
+
+  // ==================== 持久化状态（设备令牌哈希 + 较早解锁时间） ====================
+  let persisted = {
+    version: MOBILE_BRIDGE_PROTOCOL,
+    devices: [],
+    achievementUnlockedAt: {},
+    easterEggUnlockedAt: {},
+  };
+
+  function loadPersistedState() {
+    if (!resolvedStorePath || !fs.existsSync(resolvedStorePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(resolvedStorePath, 'utf8'));
+      const rawDevices = Array.isArray(raw?.devices) ? raw.devices : [];
+      persisted = {
+        version: MOBILE_BRIDGE_PROTOCOL,
+        devices: rawDevices
+          .filter((d) => d && typeof d.deviceId === 'string' && typeof d.tokenHash === 'string' && d.tokenHash.length === 64)
+          .map((d) => ({
+            deviceId: String(d.deviceId).slice(0, 80),
+            deviceName: String(d.deviceName || 'Gemineko Mobile').slice(0, 64),
+            tokenHash: String(d.tokenHash).toLowerCase(),
+            pairedAt: Number(d.pairedAt) || 0,
+            lastSeenAt: Number(d.lastSeenAt) || 0,
+            remoteAddress: String(d.remoteAddress || '').slice(0, 64),
+          })),
+        achievementUnlockedAt: normalizeTimestampMap(raw?.achievementUnlockedAt, ALLOWED_ACHIEVEMENT_IDS),
+        easterEggUnlockedAt: normalizeTimestampMap(raw?.easterEggUnlockedAt, ALLOWED_EASTER_EGG_IDS),
+      };
+    } catch {
+      /* 损坏时静默回退空状态，不阻断 Sidecar 启动 */
+    }
+  }
+
+  function savePersistedState() {
+    if (!resolvedStorePath) return;
+    try {
+      writeFileAtomicSafe(resolvedStorePath, `${JSON.stringify(persisted, null, 2)}\n`);
+    } catch {
+      /* 忽略磁盘瞬时异常 */
+    }
+  }
+
+  loadPersistedState();
+
+  // ==================== 一次性配对码与防爆破 ====================
+  /** @type {Map<string, { pairId: string, code: string, createdAt: number, expiresAt: number, failedAttempts: number }>} */
+  const activePairCodes = new Map();
+
+  function purgeExpiredPairCodes(now = nowFn()) {
+    for (const [pairId, entry] of activePairCodes.entries()) {
+      if (entry.expiresAt <= now) {
+        activePairCodes.delete(pairId);
+      }
+    }
+  }
+
+  function extractBearerToken(req, urlObj = null, allowQueryToken = false) {
+    const authHeader = typeof req.headers?.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const bearerMatch = /^Bearer\s+([^\s]+)$/i.exec(authHeader);
+    if (bearerMatch && bearerMatch[1]) {
+      return bearerMatch[1].trim();
+    }
+    if (allowQueryToken && urlObj) {
+      const qTok = String(urlObj.searchParams.get('token') || '').trim();
+      if (qTok) return qTok;
+    }
+    return '';
+  }
+
+  function verifyMobileBearerToken(rawToken) {
+    const tok = String(rawToken || '').trim();
+    if (!tok || tok.length < 16 || tok.length > 256) return null;
+    const candidateHash = sha256Hex(tok);
+    let matchedDevice = null;
+    // 遍历全部已配对设备进行恒定时间哈希比对，避免短路泄露设备数量与顺序
+    for (const dev of persisted.devices) {
+      if (safeEqualHexDigests(candidateHash, dev.tokenHash)) {
+        matchedDevice = dev;
+      }
+    }
+    if (matchedDevice) {
+      matchedDevice.lastSeenAt = nowFn();
+    }
+    return matchedDevice;
+  }
+
+  function authenticateRequest(req, urlObj = null, allowQueryToken = false) {
+    const token = extractBearerToken(req, urlObj, allowQueryToken);
+    if (!token) return null;
+    return verifyMobileBearerToken(token);
+  }
+
+  function isRequestLoopback(req) {
+    const ip = resolveClientIp(req);
+    return isLoopbackAddress(ip);
+  }
+
+  // ==================== 独立移动 SSE 池（上限 16、20s 心跳） ====================
+  /** @type {Map<import('node:http').ServerResponse, { deviceId: string, connectedAt: number }>} */
+  const mobileSseClients = new Map();
+  let mobileEventSeq = 0;
+
+  function writeMobileSseRaw(frame, filterFn = null) {
+    for (const [client, meta] of Array.from(mobileSseClients.entries())) {
+      if (filterFn && !filterFn(meta)) continue;
+      if (client.destroyed || client.writableEnded) {
+        mobileSseClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(frame);
+      } catch {
+        mobileSseClients.delete(client);
+      }
+    }
+  }
+
+  function broadcast(eventName, payload) {
+    if (mobileSseClients.size === 0) return;
+    mobileEventSeq += 1;
+    const envelope = {
+      seq: mobileEventSeq,
+      ts: nowFn(),
+      ...(payload && typeof payload === 'object' ? payload : { value: payload }),
+    };
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(envelope)}\n\n`;
+    writeMobileSseRaw(frame);
+  }
+
+  function disconnectMobileSseByDeviceIds(deviceIdSet) {
+    for (const [client, meta] of Array.from(mobileSseClients.entries())) {
+      if (!deviceIdSet.has(meta.deviceId)) continue;
+      mobileSseClients.delete(client);
+      try {
+        if (!client.destroyed && !client.writableEnded) {
+          client.write('event: revoked\ndata: {"reason":"token-revoked"}\n\n');
+          client.end();
+        }
+      } catch {}
+    }
+  }
+
+  function evictExcessMobileSseClients() {
+    while (mobileSseClients.size >= MAX_MOBILE_SSE_CLIENTS) {
+      const oldest = mobileSseClients.keys().next().value;
+      if (!oldest) break;
+      mobileSseClients.delete(oldest);
+      try {
+        if (!oldest.destroyed && !oldest.writableEnded) {
+          oldest.write('event: superseded\ndata: {"reason":"max-mobile-clients"}\n\n');
+          oldest.end();
+        }
+      } catch {}
+    }
+  }
+
+  const mobileHeartbeatTimer = setInterval(() => {
+    writeMobileSseRaw(': ping\n\n');
+  }, Math.max(1000, Number(heartbeatMs) || DEFAULT_MOBILE_HEARTBEAT_MS));
+  mobileHeartbeatTimer.unref?.();
+
+  // ==================== 资产扫描与 mtime+size 缓存 ====================
+  /** @type {Map<string, { size: number, mtimeMs: number, sha256: string }>} */
+  const fileHashCache = new Map();
+  let cachedManifestSignature = '';
+  let cachedManifestPayload = null;
+
+  function computeCachedSha256(absPath, statObj) {
+    const mtimeKey = Math.trunc(statObj.mtimeMs);
+    const hit = fileHashCache.get(absPath);
+    if (hit && hit.size === statObj.size && hit.mtimeMs === mtimeKey) {
+      return hit.sha256;
+    }
+    const sha256 = sha256Hex(fs.readFileSync(absPath));
+    fileHashCache.set(absPath, { size: statObj.size, mtimeMs: mtimeKey, sha256 });
+    return sha256;
+  }
+
+  function scanAssetManifest(categoryFilter = '') {
+    const entries = [];
+    const seenRelPaths = new Set();
+    const seenAbsPaths = new Set();
+
+    const walkDir = (absRoot, dirAbs, relPrefix, allowedExts = MOBILE_ASSET_MIME_MAP) => {
+      if (!dirAbs || !fs.existsSync(dirAbs)) return;
+      let dirEntries;
+      try {
+        dirEntries = fs.readdirSync(dirAbs, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const ent of dirEntries) {
+        if (!ent || ent.name.startsWith('.')) continue;
+        const fullAbs = path.join(dirAbs, ent.name);
+        const relPosix = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+        if (ent.isDirectory()) {
+          walkDir(absRoot, fullAbs, relPosix, allowedExts);
+          continue;
+        }
+        if (!ent.isFile()) continue;
+        const ext = path.extname(ent.name).toLowerCase();
+        const mime = allowedExts[ext];
+        if (!mime) continue;
+        if (seenRelPaths.has(relPosix)) continue;
+        let realAbs;
+        let st;
+        try {
+          realAbs = fs.realpathSync(fullAbs);
+          if (!realAbs.startsWith(absRoot + path.sep)) continue;
+          st = fs.statSync(realAbs);
+          if (!st.isFile()) continue;
+        } catch {
+          continue;
+        }
+        seenRelPaths.add(relPosix);
+        seenAbsPaths.add(realAbs);
+        entries.push({
+          relPosix,
+          absPath: realAbs,
+          category: classifyAssetCategory(relPosix),
+          size: st.size,
+          mtimeMs: Math.trunc(st.mtimeMs),
+          mime,
+        });
+      }
+    };
+
+    if (resolvedAssetsDir && fs.existsSync(resolvedAssetsDir)) {
+      let realAssetsRoot = '';
+      try {
+        realAssetsRoot = fs.realpathSync(resolvedAssetsDir);
+      } catch {
+        realAssetsRoot = '';
+      }
+      if (realAssetsRoot) {
+        // 按约定顺序扫描核心目录：sprites/heroic、sprites、triviews、audio/voices、audio/headpat、audio
+        const scanTargets = [
+          'sprites/heroic',
+          'sprites',
+          'triviews',
+          'audio/voices',
+          'audio/headpat',
+          'audio/startup-relay',
+          'audio',
+        ];
+        for (const sub of scanTargets) {
+          walkDir(realAssetsRoot, path.join(realAssetsRoot, ...sub.split('/')), sub);
+        }
+      }
+    }
+
+    // 补充扫描已下载的 4 角色完整语音包（hydrogen / carbon / claude / gpt）
+    if (resolvedVoicePackDir && fs.existsSync(resolvedVoicePackDir)) {
+      let realVpRoot = '';
+      try {
+        realVpRoot = fs.realpathSync(resolvedVoicePackDir);
+      } catch {
+        realVpRoot = '';
+      }
+      if (realVpRoot) {
+        for (const role of EXTRA_VOICE_ROLES) {
+          walkDir(
+            realVpRoot,
+            path.join(realVpRoot, role),
+            `audio/voices/${role}`,
+            { '.mp3': 'audio/mpeg' },
+          );
+        }
+      }
+    }
+
+    entries.sort((a, b) => a.relPosix.localeCompare(b.relPosix));
+
+    // 清理已消失文件的哈希缓存
+    for (const cachedAbs of Array.from(fileHashCache.keys())) {
+      if (!seenAbsPaths.has(cachedAbs)) {
+        fileHashCache.delete(cachedAbs);
+      }
+    }
+
+    const signature = entries.map((e) => `${e.relPosix}|${e.size}|${e.mtimeMs}`).join('\n');
+    if (signature !== cachedManifestSignature || !cachedManifestPayload) {
+      let totalBytes = 0;
+      const categories = {};
+      const items = entries.map((e) => {
+        const sha256 = computeCachedSha256(e.absPath, { size: e.size, mtimeMs: e.mtimeMs });
+        totalBytes += e.size;
+        if (!categories[e.category]) categories[e.category] = { count: 0, bytes: 0 };
+        categories[e.category].count += 1;
+        categories[e.category].bytes += e.size;
+        return {
+          path: e.relPosix,
+          category: e.category,
+          size: e.size,
+          sha256,
+          mime: e.mime,
+        };
+      });
+      cachedManifestSignature = signature;
+      cachedManifestPayload = {
+        ok: true,
+        totalBytes,
+        itemCount: items.length,
+        categories,
+        items,
+      };
+    }
+
+    const filter = String(categoryFilter || '').trim();
+    if (!filter) return cachedManifestPayload;
+    const filteredItems = cachedManifestPayload.items.filter((it) => it.category === filter);
+    const filteredBytes = filteredItems.reduce((sum, it) => sum + it.size, 0);
+    return {
+      ok: true,
+      category: filter,
+      totalBytes: filteredBytes,
+      itemCount: filteredItems.length,
+      items: filteredItems,
+    };
+  }
+
+  /**
+   * 严格安全解析待分发的静态资产文件（防目录穿越、符号链接逃逸与非白名单扩展名）。
+   * @param {string} rawRelPath
+   */
+  function resolveSafeAssetFile(rawRelPath) {
+    const raw = String(rawRelPath || '').trim();
+    if (!raw) {
+      return { ok: false, status: 400, error: 'Missing path parameter' };
+    }
+    // 禁止空字节、反斜杠、驱动器前缀、首尾斜杠、.. 或编码穿越
+    if (
+      raw.includes('\0') ||
+      raw.includes('\\') ||
+      raw.includes('..') ||
+      raw.startsWith('/') ||
+      /^[a-z]:/i.test(raw) ||
+      /%2e/i.test(raw) ||
+      /%2f/i.test(raw) ||
+      /%5c/i.test(raw)
+    ) {
+      return { ok: false, status: 403, error: 'Forbidden asset path' };
+    }
+
+    const ext = path.extname(raw).toLowerCase();
+    const mime = MOBILE_ASSET_MIME_MAP[ext];
+    if (!mime) {
+      return { ok: false, status: 403, error: `Disallowed asset extension: ${ext || '(none)'}` };
+    }
+
+    // 1. 主查找：repo/assets 根目录内严格包含校验
+    if (resolvedAssetsDir && fs.existsSync(resolvedAssetsDir)) {
+      const realAssetsRoot = fs.realpathSync(resolvedAssetsDir);
+      const candidate = path.resolve(realAssetsRoot, raw);
+      if (!candidate.startsWith(realAssetsRoot + path.sep)) {
+        return { ok: false, status: 403, error: 'Forbidden asset path escape' };
+      }
+      if (fs.existsSync(candidate)) {
+        let realTarget;
+        try {
+          realTarget = fs.realpathSync(candidate);
+        } catch {
+          return { ok: false, status: 404, error: 'Asset not accessible' };
+        }
+        if (!realTarget.startsWith(realAssetsRoot + path.sep)) {
+          return { ok: false, status: 403, error: 'Forbidden symlink escape' };
+        }
+        const st = fs.statSync(realTarget);
+        if (!st.isFile()) {
+          return { ok: false, status: 403, error: 'Asset path is not a file' };
+        }
+        return { ok: true, absPath: realTarget, stat: st, mime };
+      }
+    }
+
+    // 2. 兜底查找：已安装语音包中的 4 角色语音（audio/voices/<role>/<id>.mp3）
+    const vm = VOICE_PACK_FILE_RE.exec(raw);
+    if (vm && resolvedVoicePackDir && fs.existsSync(resolvedVoicePackDir)) {
+      const realVpRoot = fs.realpathSync(resolvedVoicePackDir);
+      const role = vm[1].toLowerCase();
+      const fileStem = vm[2];
+      const candidate = path.resolve(realVpRoot, role, `${fileStem}.mp3`);
+      if (!candidate.startsWith(realVpRoot + path.sep)) {
+        return { ok: false, status: 403, error: 'Forbidden voice pack path escape' };
+      }
+      if (fs.existsSync(candidate)) {
+        let realTarget;
+        try {
+          realTarget = fs.realpathSync(candidate);
+        } catch {
+          return { ok: false, status: 404, error: 'Voice asset not accessible' };
+        }
+        if (!realTarget.startsWith(realVpRoot + path.sep)) {
+          return { ok: false, status: 403, error: 'Forbidden voice symlink escape' };
+        }
+        const st = fs.statSync(realTarget);
+        if (!st.isFile()) {
+          return { ok: false, status: 403, error: 'Voice asset path is not a file' };
+        }
+        return { ok: true, absPath: realTarget, stat: st, mime: 'audio/mpeg' };
+      }
+    }
+
+    return { ok: false, status: 404, error: 'Asset not found' };
+  }
+
+  // ==================== 快照构建辅助 ====================
+  function buildThemeSyncPayload(cfg = getEnrichedThemeConfig()) {
+    let shareCode = '';
+    if (cfg?.activeThemePack && cfg.activeThemePack.id && !['official-gemineko', 'official-carbon-obsidian'].includes(cfg.activeThemePack.id)) {
+      const enc = encodeThemeShareCode(cfg.activeThemePack);
+      if (enc.ok) shareCode = enc.shareCode;
+    }
+    if (!shareCode && packManager?.exportThemePack) {
+      const safeExportId = `sync-${String(cfg?.preset || 'auto').replace(/[^a-z0-9-]+/gi, '-').toLowerCase()}`;
+      const exp = packManager.exportThemePack(cfg, { id: safeExportId });
+      if (exp?.ok && exp.shareCode) shareCode = exp.shareCode;
+    }
+    return {
+      ok: true,
+      activeThemeId: String(cfg?.activeThemePackId || 'official-gemineko'),
+      preset: String(cfg?.preset || 'auto'),
+      accentMode: String(cfg?.accentMode || 'follow-role'),
+      themeIntensity: String(cfg?.themeIntensity || 'optical-neko'),
+      cornerRadius: String(cfg?.cornerRadius || 'soft'),
+      motionLevel: String(cfg?.motionLevel || 'standard'),
+      ambientIntensity: Number(cfg?.ambientIntensity ?? 85),
+      shareCode,
+      updatedAt: Number(cfg?.updatedAt || nowFn()),
+    };
+  }
+
+  function buildWidgetSyncPayload(cfg = getEnrichedThemeConfig(), preferredSlot = '') {
+    const slots = { ...(cfg?.widgetSlots || {}) };
+    const activePacks = cfg?.activeWidgetPacks || widgetPackManager?.resolveActiveWidgetPacks?.(slots) || {};
+    let shareCode = '';
+    const candidateSlots = preferredSlot && WIDGET_SLOT_MAP.has(preferredSlot)
+      ? [preferredSlot]
+      : ['model-selector', ...WIDGET_SLOT_CATALOG.map((s) => s.id)];
+    for (const slotId of candidateSlots) {
+      const pack = activePacks[slotId];
+      if (pack && pack.id && pack.id !== 'native') {
+        const enc = encodeWidgetShareCode(pack);
+        if (enc.ok && enc.shareCode) {
+          shareCode = enc.shareCode;
+          break;
+        }
+      }
+    }
+    return {
+      ok: true,
+      slots,
+      slotCount: Object.keys(slots).length || WIDGET_SLOT_CATALOG.length,
+      shareCode,
+      updatedAt: Number(cfg?.updatedAt || nowFn()),
+    };
+  }
+
+  function buildAchievementsSnapshot(cfg = getEnrichedThemeConfig()) {
+    const unlocked = Array.isArray(cfg?.achievements?.unlocked) ? cfg.achievements.unlocked : [];
+    const stats = cfg?.achievements?.stats || {};
+    const eggUnlocked = Array.isArray(cfg?.easterEggs?.unlocked) ? cfg.easterEggs.unlocked : [];
+    const achUnlockedAt = {};
+    for (const id of unlocked) {
+      if (persisted.achievementUnlockedAt[id]) {
+        achUnlockedAt[id] = persisted.achievementUnlockedAt[id];
+      }
+    }
+    const eggUnlockedAt = {};
+    for (const id of eggUnlocked) {
+      if (persisted.easterEggUnlockedAt[id]) {
+        eggUnlockedAt[id] = persisted.easterEggUnlockedAt[id];
+      }
+    }
+    return {
+      unlocked,
+      total: ACHIEVEMENT_CATALOG.length,
+      unlockedAt: achUnlockedAt,
+      stats,
+      rewards: collectUnlockedRewards(unlocked),
+      easterEggs: {
+        unlocked: eggUnlocked,
+        unlockedAt: eggUnlockedAt,
+        publicTotal: PUBLIC_EASTER_EGG_IDS.size,
+      },
+      updatedAt: Number(cfg?.updatedAt || nowFn()),
+    };
+  }
+
+  function buildSanitizedStatus() {
+    const cfg = getEnrichedThemeConfig();
+    let live = null;
+    try {
+      live = getLiveActivity();
+    } catch {
+      live = null;
+    }
+    let swarmSnap = null;
+    try {
+      swarmSnap = getSwarmSnapshot();
+    } catch {
+      swarmSnap = null;
+    }
+
+    const activeCharacter = String(live?.role || cfg?.voice?.lastRole || 'neon');
+    const activeMood = String(live?.action || 'idle');
+    const activeSessions = [];
+
+    if (live && live.conversationId) {
+      activeSessions.push({
+        id: String(live.conversationId).slice(0, 64),
+        kind: 'conversation',
+        title: String(live.phaseLabel || '活跃对话').slice(0, 64),
+        active: Boolean(live.active),
+        phase: String(live.phase || 'idle').slice(0, 32),
+        character: String(live.role || activeCharacter).slice(0, 24),
+        mood: String(live.action || 'idle').slice(0, 24),
+        model: String(live.model || '').slice(0, 64),
+        updatedAt: Number(live.updatedAt || nowFn()),
+      });
+    }
+
+    if (swarmSnap && swarmSnap.swarm) {
+      const members = Array.isArray(swarmSnap.members) ? swarmSnap.members : [];
+      activeSessions.push({
+        id: String(swarmSnap.swarm).slice(0, 64),
+        kind: 'swarm',
+        title: String(swarmSnap.title || 'Gemineko Hive').slice(0, 64),
+        active: !swarmSnap.finished && members.some((m) => m.status === 'working' || m.status === 'running'),
+        finished: Boolean(swarmSnap.finished),
+        memberCount: members.filter((m) => !m.killed).length,
+        members: members
+          .filter((m) => !m.killed)
+          .slice(0, 16)
+          .map((m) => ({
+            name: String(m.name || '').slice(0, 32),
+            role: String(m.role || 'worker').slice(0, 24),
+            status: String(m.status || 'idle').slice(0, 24),
+            mood: String(m.action || 'idle').slice(0, 24),
+          })),
+        updatedAt: nowFn(),
+      });
+    }
+
+    return {
+      ok: true,
+      version: String(serverVersion),
+      hostName: String(hostName),
+      lanBound: Boolean(isLanBound()),
+      bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
+      activeCharacter,
+      activeMood,
+      activeThemeId: String(cfg?.activeThemePackId || 'official-gemineko'),
+      activePreset: String(cfg?.preset || 'auto'),
+      widgetSlotCount: Object.keys(cfg?.widgetSlots || {}).length || WIDGET_SLOT_CATALOG.length,
+      activeSessions,
+    };
+  }
+
+  function sendJson(res, status, data) {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      ...MOBILE_CORS_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(body);
+  }
+
+  // 本机管理型配对路由严禁下发跨源 CORS 头（尤其是 Access-Control-Allow-Origin: *）
+  function sendLocalJson(res, status, data) {
+    const body = JSON.stringify(data);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(body);
+  }
+
+  function validateLocalAdminHeaders(req) {
+    if (!isLoopbackHostHeader(req?.headers?.host)) {
+      return { ok: false, error: 'Forbidden: Host header must be loopback' };
+    }
+    if (!isAllowedLoopbackOriginHeader(req?.headers?.origin)) {
+      return { ok: false, error: 'Forbidden: cross-origin request rejected' };
+    }
+    return { ok: true };
+  }
+
+  async function readBodyCapped(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES) {
+    return readJsonBody(req, maxBytes);
+  }
+
+  // ==================== 路由总分发（/api/mobile/*） ====================
+  async function handleRequest(req, res, urlObj) {
+    const pathname = urlObj.pathname;
+    if (!pathname.startsWith('/api/mobile/')) {
+      return false;
+    }
+
+    try {
+      return await dispatchMobileRequest(req, res, urlObj, pathname);
+    } catch (err) {
+      if (err?.statusCode === 413 || err?.code === 'PAYLOAD_TOO_LARGE') {
+        if (!res.headersSent) {
+          const headers = LOCAL_PAIR_ADMIN_PATHS.has(pathname)
+            ? { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' }
+            : { ...MOBILE_CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' };
+          res.writeHead(413, headers);
+          res.end(JSON.stringify({ ok: false, error: 'Payload Too Large' }));
+          const t = setTimeout(() => {
+            try { req.destroy(); } catch {}
+          }, 500);
+          t.unref?.();
+        }
+        return true;
+      }
+      throw err;
+    }
+  }
+
+  async function dispatchMobileRequest(req, res, urlObj, pathname) {
+    if (req.method === 'OPTIONS') {
+      if (LOCAL_PAIR_ADMIN_PATHS.has(pathname)) {
+        if (!isRequestLoopback(req)) {
+          sendLocalJson(res, 403, { ok: false, error: `Forbidden: ${pathname} is restricted to localhost` });
+          return true;
+        }
+        const hdrCheck = validateLocalAdminHeaders(req);
+        if (!hdrCheck.ok) {
+          sendLocalJson(res, 403, { ok: false, error: hdrCheck.error });
+          return true;
+        }
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        res.end();
+        return true;
+      }
+      res.writeHead(204, MOBILE_CORS_HEADERS);
+      res.end();
+      return true;
+    }
+
+    // 1. POST /api/mobile/pair/start（严格仅允许本机 127.0.0.1 / ::1 + 回环 Host/Origin，禁 CORS *）
+    if (req.method === 'POST' && pathname === '/api/mobile/pair/start') {
+      if (!isRequestLoopback(req)) {
+        sendLocalJson(res, 403, { ok: false, error: 'Forbidden: /api/mobile/pair/start is restricted to localhost' });
+        return true;
+      }
+      const hdrCheck = validateLocalAdminHeaders(req);
+      if (!hdrCheck.ok) {
+        sendLocalJson(res, 403, { ok: false, error: hdrCheck.error });
+        return true;
+      }
+      const now = nowFn();
+      purgeExpiredPairCodes(now);
+      while (activePairCodes.size >= Math.max(1, Number(maxActivePairCodes) || DEFAULT_MAX_ACTIVE_PAIR_CODES)) {
+        const oldestKey = activePairCodes.keys().next().value;
+        if (!oldestKey) break;
+        activePairCodes.delete(oldestKey);
+      }
+
+      const pairId = randomBytes(8).toString('hex');
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const ttl = Math.max(5_000, Number(pairCodeTtlMs) || DEFAULT_PAIR_CODE_TTL_MS);
+      const expiresAt = now + ttl;
+      activePairCodes.set(pairId, {
+        pairId,
+        code,
+        createdAt: now,
+        expiresAt,
+        failedAttempts: 0,
+      });
+
+      const port = Number(getPort() || 0);
+      const lanIps = discoverLanIpv4Addresses(getNetworkInterfaces);
+      const effectiveHosts = lanIps.length > 0 ? lanIps : ['127.0.0.1'];
+      const lanUrls = effectiveHosts.map((ip) => `http://${ip}:${port}`);
+      const primaryHost = effectiveHosts[0];
+      const pairUri = `gemineko-bridge://pair?host=${encodeURIComponent(primaryHost)}&port=${port}&code=${code}`;
+
+      sendLocalJson(res, 200, {
+        ok: true,
+        pairId,
+        code,
+        expiresAt,
+        ttlMs: ttl,
+        lanBound: Boolean(isLanBound()),
+        lanUrls,
+        pairUri,
+      });
+      return true;
+    }
+
+    // 2. POST /api/mobile/pair/exchange（允许局域网调用，一次性配对码 + 连续失败 5 次自动作废 + 16 KiB 体上限）
+    if (req.method === 'POST' && pathname === '/api/mobile/pair/exchange') {
+      const body = await readBodyCapped(req, PAIR_EXCHANGE_MAX_BODY_BYTES);
+      const rawCode = String(body?.code || '').trim();
+      const now = nowFn();
+      purgeExpiredPairCodes(now);
+
+      if (activePairCodes.size === 0) {
+        sendJson(res, 401, { ok: false, error: 'Invalid or expired pairing code' });
+        return true;
+      }
+
+      let matchedEntry = null;
+      if (PAIR_CODE_RE.test(rawCode)) {
+        for (const entry of activePairCodes.values()) {
+          if (safeEqualStrings(rawCode, entry.code)) {
+            matchedEntry = entry;
+          }
+        }
+      }
+
+      if (!matchedEntry) {
+        const limit = Math.max(1, Number(maxPairFailures) || DEFAULT_MAX_PAIR_FAILURES);
+        let invalidatedAny = false;
+        let minRemaining = limit;
+        for (const [pairId, entry] of Array.from(activePairCodes.entries())) {
+          entry.failedAttempts += 1;
+          const remaining = Math.max(0, limit - entry.failedAttempts);
+          if (remaining < minRemaining) minRemaining = remaining;
+          if (entry.failedAttempts >= limit) {
+            activePairCodes.delete(pairId);
+            invalidatedAny = true;
+          }
+        }
+        if (invalidatedAny) {
+          sendJson(res, 429, {
+            ok: false,
+            error: 'Too many failed pairing attempts; active pairing code invalidated',
+            invalidated: true,
+            remainingAttempts: 0,
+          });
+          return true;
+        }
+        sendJson(res, 401, {
+          ok: false,
+          error: 'Invalid or expired pairing code',
+          remainingAttempts: minRemaining,
+        });
+        return true;
+      }
+
+      // 一次性配对码：匹配成功后立即作废
+      activePairCodes.delete(matchedEntry.pairId);
+
+      const rawDevName = String(body?.deviceName || '').replace(/[\r\n\t\0]/g, ' ').trim().slice(0, 64);
+      const deviceName = rawDevName || 'Gemineko Android';
+      const rawDevId = String(body?.deviceId || '').trim();
+      const deviceId = DEVICE_ID_RE.test(rawDevId) ? rawDevId : `mob-${randomBytes(8).toString('hex')}`;
+
+      const token = randomBytes(32).toString('hex');
+      const tokenHash = sha256Hex(token);
+      const clientIp = String(resolveClientIp(req) || '').slice(0, 64);
+
+      const existingIdx = persisted.devices.findIndex((d) => d.deviceId === deviceId);
+      const record = {
+        deviceId,
+        deviceName,
+        tokenHash,
+        pairedAt: now,
+        lastSeenAt: now,
+        remoteAddress: clientIp,
+      };
+      if (existingIdx >= 0) {
+        persisted.devices[existingIdx] = record;
+        disconnectMobileSseByDeviceIds(new Set([deviceId]));
+      } else {
+        persisted.devices.push(record);
+      }
+      savePersistedState();
+
+      sendJson(res, 200, {
+        ok: true,
+        token,
+        deviceId,
+        deviceName,
+        serverName: String(hostName),
+        serverVersion: String(serverVersion),
+        bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
+      });
+      return true;
+    }
+
+    // 3. GET /api/mobile/pair/devices（管理型配对接口：仅本机 + 回环 Host/Origin，禁 CORS *）
+    if (req.method === 'GET' && pathname === '/api/mobile/pair/devices') {
+      if (!isRequestLoopback(req)) {
+        sendLocalJson(res, 403, { ok: false, error: 'Forbidden: /api/mobile/pair/devices is restricted to localhost' });
+        return true;
+      }
+      const hdrCheck = validateLocalAdminHeaders(req);
+      if (!hdrCheck.ok) {
+        sendLocalJson(res, 403, { ok: false, error: hdrCheck.error });
+        return true;
+      }
+      sendLocalJson(res, 200, {
+        ok: true,
+        devices: persisted.devices.map((d) => ({
+          deviceId: d.deviceId,
+          deviceName: d.deviceName,
+          pairedAt: d.pairedAt,
+          lastSeenAt: d.lastSeenAt,
+          remoteAddress: d.remoteAddress,
+        })),
+      });
+      return true;
+    }
+
+    // 4. POST /api/mobile/pair/revoke（本机管理吊销指定或全部设备，或已授权远端设备吊销自身）
+    if (req.method === 'POST' && pathname === '/api/mobile/pair/revoke') {
+      const isLocal = isRequestLoopback(req);
+      const authedDevice = authenticateRequest(req, urlObj, false);
+      if (!isLocal && !authedDevice) {
+        sendLocalJson(res, 401, { ok: false, error: 'Unauthorized: missing or invalid mobile bearer token' });
+        return true;
+      }
+
+      if (isLocal) {
+        const hdrCheck = validateLocalAdminHeaders(req);
+        if (!hdrCheck.ok) {
+          sendLocalJson(res, 403, { ok: false, error: hdrCheck.error });
+          return true;
+        }
+      }
+
+      const body = await readBodyCapped(req, PAIR_EXCHANGE_MAX_BODY_BYTES);
+      const requestedDeviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : '';
+      const revokeAll = body?.all === true;
+
+      if (!isLocal && authedDevice) {
+        if (revokeAll || (requestedDeviceId && requestedDeviceId !== authedDevice.deviceId)) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: remote device may only revoke its own token' });
+          return true;
+        }
+        const targetId = authedDevice.deviceId;
+        const before = persisted.devices.length;
+        persisted.devices = persisted.devices.filter((d) => d.deviceId !== targetId);
+        const revokedCount = before - persisted.devices.length;
+        disconnectMobileSseByDeviceIds(new Set([targetId]));
+        savePersistedState();
+        sendJson(res, 200, {
+          ok: true,
+          revokedCount,
+          revokedDeviceIds: revokedCount > 0 ? [targetId] : [],
+          remainingDevices: persisted.devices.length,
+        });
+        return true;
+      }
+
+      // 本机管理吊销（严禁下发 Access-Control-Allow-Origin: *）
+      let revokedIds = [];
+      if (revokeAll || !requestedDeviceId) {
+        revokedIds = persisted.devices.map((d) => d.deviceId);
+        persisted.devices = [];
+      } else {
+        const hit = persisted.devices.find((d) => d.deviceId === requestedDeviceId);
+        if (hit) {
+          revokedIds = [hit.deviceId];
+          persisted.devices = persisted.devices.filter((d) => d.deviceId !== requestedDeviceId);
+        }
+      }
+      if (revokedIds.length > 0) {
+        disconnectMobileSseByDeviceIds(new Set(revokedIds));
+        savePersistedState();
+      }
+      sendLocalJson(res, 200, {
+        ok: true,
+        revokedCount: revokedIds.length,
+        revokedDeviceIds: revokedIds,
+        remainingDevices: persisted.devices.length,
+      });
+      return true;
+    }
+
+    // ==================== 以下全部 /api/mobile/* 强制 Bearer Token 鉴权 ====================
+    const allowQueryTok = req.method === 'GET' && pathname === '/api/mobile/events';
+    const authedDevice = authenticateRequest(req, urlObj, allowQueryTok);
+    if (!authedDevice) {
+      sendJson(res, 401, { ok: false, error: 'Unauthorized: missing or invalid mobile bearer token' });
+      return true;
+    }
+
+    // 5. GET /api/mobile/status
+    if (req.method === 'GET' && pathname === '/api/mobile/status') {
+      sendJson(res, 200, buildSanitizedStatus());
+      return true;
+    }
+
+    // 6. GET /api/mobile/events（独立移动 SSE 池，上限 16，与桌面 sseClients 彻底隔离）
+    if (req.method === 'GET' && pathname === '/api/mobile/events') {
+      evictExcessMobileSseClients();
+      res.writeHead(200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      mobileSseClients.set(res, {
+        deviceId: authedDevice.deviceId,
+        connectedAt: nowFn(),
+      });
+      const statusSnap = buildSanitizedStatus();
+      res.write(
+        `event: hello\ndata: ${JSON.stringify({
+          ok: true,
+          bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
+          deviceId: authedDevice.deviceId,
+          seq: mobileEventSeq,
+          version: statusSnap.version,
+          activeCharacter: statusSnap.activeCharacter,
+          activeMood: statusSnap.activeMood,
+          activeThemeId: statusSnap.activeThemeId,
+          ts: nowFn(),
+        })}\n\n`,
+      );
+      const cleanup = () => {
+        mobileSseClients.delete(res);
+      };
+      req.on('close', cleanup);
+      res.on('close', cleanup);
+      res.on('error', cleanup);
+      return true;
+    }
+
+    // 7. GET /api/mobile/sync/theme
+    if (req.method === 'GET' && pathname === '/api/mobile/sync/theme') {
+      sendJson(res, 200, buildThemeSyncPayload());
+      return true;
+    }
+
+    // 8. PUT /api/mobile/sync/theme
+    if (req.method === 'PUT' && pathname === '/api/mobile/sync/theme') {
+      const body = await readJsonBody(req);
+      let nextPatch = null;
+      let warnings = [];
+
+      if (typeof body?.shareCode === 'string' && body.shareCode.trim()) {
+        const decoded = decodeThemeShareCode(body.shareCode);
+        if (!decoded.ok) {
+          sendJson(res, 400, { ok: false, error: decoded.error || 'Invalid theme shareCode' });
+          return true;
+        }
+        const installed = packManager.installPack(decoded.pack);
+        if (!installed?.ok) {
+          sendJson(res, 400, { ok: false, error: installed?.error || 'Failed to install theme pack' });
+          return true;
+        }
+        warnings = [...(decoded.warnings || []), ...(installed.warnings || [])];
+        nextPatch = {
+          enabled: true,
+          activeThemePackId: installed.pack.id,
+          ...(installed.pack.basePreset ? { preset: installed.pack.basePreset } : {}),
+          ...(installed.pack.themeIntensity ? { themeIntensity: installed.pack.themeIntensity } : {}),
+        };
+      } else if (
+        (typeof body?.activeThemeId === 'string' && body.activeThemeId.trim()) ||
+        (body?.patch && typeof body.patch === 'object' && !Array.isArray(body.patch))
+      ) {
+        nextPatch = stripUnsafeDesktopPathsFromPatch(body?.patch);
+        if (typeof body?.activeThemeId === 'string' && body.activeThemeId.trim()) {
+          const reqId = body.activeThemeId.trim().toLowerCase();
+          if (reqId === 'official-gemineko') {
+            nextPatch.activeThemePackId = 'official-gemineko';
+          } else {
+            const found = packManager.getPackById(reqId);
+            if (!found) {
+              sendJson(res, 404, { ok: false, error: `Theme pack not found: ${reqId}` });
+              return true;
+            }
+            nextPatch.activeThemePackId = found.id;
+            if (!nextPatch.preset && found.basePreset) nextPatch.preset = found.basePreset;
+            if (!nextPatch.themeIntensity && found.themeIntensity) nextPatch.themeIntensity = found.themeIntensity;
+          }
+        }
+      } else {
+        sendJson(res, 400, { ok: false, error: 'Request body must provide shareCode, activeThemeId, or patch' });
+        return true;
+      }
+
+      const nextCfg = getEnrichedThemeConfig(themeStore.update(nextPatch));
+      broadcastThemeConfig(nextCfg);
+      const payload = buildThemeSyncPayload(nextCfg);
+      sendJson(res, 200, warnings.length > 0 ? { ...payload, warnings } : payload);
+      return true;
+    }
+
+    // 9. GET /api/mobile/sync/widgets
+    if (req.method === 'GET' && pathname === '/api/mobile/sync/widgets') {
+      const slotParam = String(urlObj.searchParams.get('slot') || '').trim().toLowerCase();
+      sendJson(res, 200, buildWidgetSyncPayload(getEnrichedThemeConfig(), slotParam));
+      return true;
+    }
+
+    // 10. PUT /api/mobile/sync/widgets
+    if (req.method === 'PUT' && pathname === '/api/mobile/sync/widgets') {
+      const body = await readJsonBody(req);
+      const curSlots = { ...(themeStore.get()?.widgetSlots || {}) };
+      let preferredSlot = '';
+      let warnings = [];
+
+      if (typeof body?.shareCode === 'string' && body.shareCode.trim()) {
+        const decoded = decodeWidgetShareCode(body.shareCode);
+        if (!decoded.ok) {
+          sendJson(res, 400, { ok: false, error: decoded.error || 'Invalid widget shareCode' });
+          return true;
+        }
+        const installed = widgetPackManager.installPack(decoded.pack);
+        if (!installed?.ok) {
+          sendJson(res, 400, { ok: false, error: installed?.error || 'Failed to install widget pack' });
+          return true;
+        }
+        warnings = [...(decoded.warnings || []), ...(installed.warnings || [])];
+        curSlots[installed.pack.slot] = installed.pack.id;
+        preferredSlot = installed.pack.slot;
+      } else if (typeof body?.slotId === 'string' || typeof body?.slot === 'string') {
+        const slotId = String(body.slotId || body.slot || '').trim().toLowerCase();
+        const slotMeta = WIDGET_SLOT_MAP.get(slotId);
+        if (!slotMeta) {
+          sendJson(res, 400, { ok: false, error: `Unknown widget slot: ${slotId || '(empty)'}` });
+          return true;
+        }
+        const packId = String(body?.packId || slotMeta.defaultPackId).trim().toLowerCase();
+        if (packId !== 'native') {
+          const found = widgetPackManager.getPackById(packId);
+          if (!found || found.slot !== slotId) {
+            sendJson(res, 404, { ok: false, error: `Widget pack ${packId} not found for slot ${slotId}` });
+            return true;
+          }
+        }
+        curSlots[slotId] = packId;
+        preferredSlot = slotId;
+      } else if (body?.slots && typeof body.slots === 'object' && !Array.isArray(body.slots)) {
+        const entries = Object.entries(body.slots);
+        if (entries.length === 0) {
+          sendJson(res, 400, { ok: false, error: 'slots object must not be empty' });
+          return true;
+        }
+        for (const [rawSlot, rawPack] of entries) {
+          const slotId = String(rawSlot || '').trim().toLowerCase();
+          const slotMeta = WIDGET_SLOT_MAP.get(slotId);
+          if (!slotMeta) {
+            sendJson(res, 400, { ok: false, error: `Unknown widget slot: ${slotId || '(empty)'}` });
+            return true;
+          }
+          const packId = String(rawPack || slotMeta.defaultPackId).trim().toLowerCase();
+          if (packId !== 'native') {
+            const found = widgetPackManager.getPackById(packId);
+            if (!found || found.slot !== slotId) {
+              sendJson(res, 404, { ok: false, error: `Widget pack ${packId} not found for slot ${slotId}` });
+              return true;
+            }
+          }
+          curSlots[slotId] = packId;
+          if (!preferredSlot) preferredSlot = slotId;
+        }
+      } else {
+        sendJson(res, 400, { ok: false, error: 'Request body must provide shareCode, { slotId, packId }, or { slots }' });
+        return true;
+      }
+
+      const nextCfg = getEnrichedThemeConfig(themeStore.update({ widgetSlots: curSlots }));
+      prevSlotsJson = JSON.stringify(nextCfg.widgetSlots || {});
+      broadcastThemeConfig(nextCfg);
+      const payload = buildWidgetSyncPayload(nextCfg, preferredSlot);
+      broadcast('widgets', payload);
+      sendJson(res, 200, warnings.length > 0 ? { ...payload, warnings } : payload);
+      return true;
+    }
+
+    // 11. GET /api/mobile/sync/achievements
+    if (req.method === 'GET' && pathname === '/api/mobile/sync/achievements') {
+      sendJson(res, 200, {
+        ok: true,
+        achievements: buildAchievementsSnapshot(),
+      });
+      return true;
+    }
+
+    // 12. POST /api/mobile/sync/achievements（幂等合并：unlocked 并集 + 计数器 Math.max + 较早解锁时间保留）
+    if (req.method === 'POST' && pathname === '/api/mobile/sync/achievements') {
+      const body = await readJsonBody(req);
+      const incoming = body?.achievements && typeof body.achievements === 'object' ? body.achievements : (body || {});
+      const now = nowFn();
+      const curCfg = themeStore.get();
+      const curStats = curCfg?.achievements?.stats || {};
+      const inStats = incoming?.stats && typeof incoming.stats === 'object' ? incoming.stats : {};
+
+      const mergedSeenRoles = Array.from(
+        new Set([
+          ...(Array.isArray(curStats.seenRoles) ? curStats.seenRoles : []),
+          ...(Array.isArray(inStats.seenRoles) ? inStats.seenRoles : []),
+        ]
+          .map((r) => String(r || '').trim().toLowerCase())
+          .filter((r) => ALLOWED_VOICE_ROLES.has(r))),
+      );
+
+      const mergedSeenKeywords = Array.from(
+        new Set([
+          ...(Array.isArray(curStats.seenKeywords) ? curStats.seenKeywords : []),
+          ...(Array.isArray(inStats.seenKeywords) ? inStats.seenKeywords : []),
+        ]
+          .map((k) => String(k || '').trim().toLowerCase().slice(0, 24))
+          .filter(Boolean)),
+      );
+
+      const mergedConsecutiveErrors = Math.max(
+        Math.max(0, Math.round(Number(curStats.consecutiveErrors) || 0)),
+        Math.max(0, Math.round(Number(inStats.consecutiveErrors) || 0)),
+      );
+
+      const mergedStats = {
+        conversations: Math.max(
+          Math.max(0, Math.round(Number(curStats.conversations) || 0)),
+          Math.max(0, Math.round(Number(inStats.conversations) || 0)),
+        ),
+        streakDays: Math.max(
+          Math.max(0, Math.round(Number(curStats.streakDays) || 0)),
+          Math.max(0, Math.round(Number(inStats.streakDays) || 0)),
+        ),
+        lastActiveDate: pickLaterIsoDate(curStats.lastActiveDate, inStats.lastActiveDate),
+        seenRoles: mergedSeenRoles,
+        seenKeywords: mergedSeenKeywords,
+        consecutiveErrors: mergedConsecutiveErrors,
+        maxConsecutiveErrors: Math.max(
+          Math.max(0, Math.round(Number(curStats.maxConsecutiveErrors) || 0)),
+          Math.max(0, Math.round(Number(inStats.maxConsecutiveErrors) || 0)),
+          mergedConsecutiveErrors,
+        ),
+        intimacyTotal: Math.max(
+          Math.max(0, Math.round(Number(curStats.intimacyTotal) || 0)),
+          Math.max(0, Math.round(Number(inStats.intimacyTotal) || 0)),
+          Math.max(0, Math.round(Number(incoming?.intimacyTotal) || 0)),
+        ),
+        hasSwarm: Boolean(curStats.hasSwarm || inStats.hasSwarm),
+        hasAskQuestion: Boolean(curStats.hasAskQuestion || inStats.hasAskQuestion),
+        hasNightOwl: Boolean(curStats.hasNightOwl || inStats.hasNightOwl),
+      };
+
+      const unionUnlockedInput = Array.from(
+        new Set([
+          ...(Array.isArray(curCfg?.achievements?.unlocked) ? curCfg.achievements.unlocked : []),
+          ...(Array.isArray(incoming?.unlocked) ? incoming.unlocked : []),
+        ].filter((id) => ALLOWED_ACHIEVEMENT_IDS.has(id))),
+      );
+
+      const evaluated = evaluateAchievements(mergedStats, unionUnlockedInput);
+      const nextAchUnlocked = evaluated.nextUnlocked;
+
+      const rawInEggs = Array.isArray(incoming?.easterEggs?.unlocked)
+        ? incoming.easterEggs.unlocked
+        : (Array.isArray(incoming?.easterEggsUnlocked) ? incoming.easterEggsUnlocked : []);
+      const nextEggUnlocked = Array.from(
+        new Set([
+          ...(Array.isArray(curCfg?.easterEggs?.unlocked) ? curCfg.easterEggs.unlocked : []),
+          ...rawInEggs,
+        ].filter((id) => ALLOWED_EASTER_EGG_IDS.has(id))),
+      );
+
+      const inAchTimestamps = normalizeTimestampMap(incoming?.unlockedAt, ALLOWED_ACHIEVEMENT_IDS);
+      const inEggTimestamps = normalizeTimestampMap(
+        incoming?.easterEggs?.unlockedAt || incoming?.easterEggUnlockedAt,
+        ALLOWED_EASTER_EGG_IDS,
+      );
+
+      persisted.achievementUnlockedAt = mergeEarlierTimestamps(
+        persisted.achievementUnlockedAt,
+        inAchTimestamps,
+        nextAchUnlocked,
+        now,
+      );
+      persisted.easterEggUnlockedAt = mergeEarlierTimestamps(
+        persisted.easterEggUnlockedAt,
+        inEggTimestamps,
+        nextEggUnlocked,
+        now,
+      );
+      savePersistedState();
+
+      const nextCfg = getEnrichedThemeConfig(
+        themeStore.update({
+          achievements: {
+            unlocked: nextAchUnlocked,
+            stats: mergedStats,
+          },
+          easterEggs: {
+            ...(curCfg?.easterEggs || {}),
+            unlocked: nextEggUnlocked,
+          },
+        }),
+      );
+      prevAchJson = JSON.stringify({
+        u: nextCfg.achievements?.unlocked || [],
+        s: nextCfg.achievements?.stats || {},
+        e: nextCfg.easterEggs?.unlocked || [],
+      });
+      broadcastThemeConfig(nextCfg);
+
+      const snapshot = buildAchievementsSnapshot(nextCfg);
+      broadcast('achievements', {
+        source: 'mobile-sync',
+        newlyUnlocked: evaluated.newlyUnlocked,
+        achievements: snapshot,
+      });
+
+      sendJson(res, 200, {
+        ok: true,
+        newlyUnlocked: evaluated.newlyUnlocked,
+        achievements: snapshot,
+      });
+      return true;
+    }
+
+    // 13. GET /api/mobile/assets/manifest
+    if (req.method === 'GET' && pathname === '/api/mobile/assets/manifest') {
+      const cat = String(urlObj.searchParams.get('category') || '').trim();
+      const manifest = scanAssetManifest(cat);
+      sendJson(res, 200, manifest);
+      return true;
+    }
+
+    // 14. GET / HEAD /api/mobile/assets/file?path=<rel_path>（支持 206 Partial Content / 416 / ETag / 防穿越）
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/mobile/assets/file') {
+      const relPath = urlObj.searchParams.get('path') || '';
+      const resolved = resolveSafeAssetFile(relPath);
+      if (!resolved.ok) {
+        sendJson(res, resolved.status, { ok: false, error: resolved.error });
+        return true;
+      }
+
+      const { absPath, stat, mime } = resolved;
+      const totalSize = stat.size;
+      const sha256 = computeCachedSha256(absPath, stat);
+      const etag = `"${sha256}"`;
+      const rangeHeader = String(req.headers.range || '').trim();
+
+      if (!rangeHeader && req.headers['if-none-match'] === etag) {
+        res.writeHead(304, {
+          ...MOBILE_CORS_HEADERS,
+          ETag: etag,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'private, max-age=3600',
+        });
+        res.end();
+        return true;
+      }
+
+      if (rangeHeader) {
+        const parsedRange = parseByteRangeHeader(rangeHeader, totalSize);
+        if (!parsedRange.ok) {
+          res.writeHead(416, {
+            ...MOBILE_CORS_HEADERS,
+            'Content-Range': `bytes */${totalSize}`,
+            'Accept-Ranges': 'bytes',
+            ETag: etag,
+          });
+          res.end();
+          return true;
+        }
+        const { start, end } = parsedRange;
+        res.writeHead(206, {
+          ...MOBILE_CORS_HEADERS,
+          'Content-Type': mime,
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+          'Accept-Ranges': 'bytes',
+          ETag: etag,
+          'Cache-Control': 'private, max-age=3600',
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return true;
+        }
+        fs.createReadStream(absPath, { start, end }).pipe(res);
+        return true;
+      }
+
+      res.writeHead(200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': mime,
+        'Content-Length': totalSize,
+        'Accept-Ranges': 'bytes',
+        ETag: etag,
+        'Cache-Control': 'private, max-age=3600',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return true;
+      }
+      fs.createReadStream(absPath).pipe(res);
+      return true;
+    }
+
+    sendJson(res, 404, { ok: false, error: `Unknown mobile bridge endpoint: ${req.method} ${pathname}` });
+    return true;
+  }
+
+  /**
+   * 由桌面 Sidecar 广播配置变更时调用，精准派发移动 SSE 事件（theme / widgets / achievements / state）。
+   */
+  let prevSlotsJson = JSON.stringify(themeStore?.get?.()?.widgetSlots || {});
+  let prevAchJson = JSON.stringify({
+    u: themeStore?.get?.()?.achievements?.unlocked || [],
+    s: themeStore?.get?.()?.achievements?.stats || {},
+    e: themeStore?.get?.()?.easterEggs?.unlocked || [],
+  });
+
+  function notifyDesktopConfigChange(nextCfg) {
+    if (!nextCfg || typeof nextCfg !== 'object') return;
+    broadcast('theme', buildThemeSyncPayload(nextCfg));
+
+    const nextSlotsJson = JSON.stringify(nextCfg.widgetSlots || {});
+    if (nextSlotsJson !== prevSlotsJson) {
+      prevSlotsJson = nextSlotsJson;
+      broadcast('widgets', buildWidgetSyncPayload(nextCfg));
+    }
+
+    const nextAchJson = JSON.stringify({
+      u: nextCfg.achievements?.unlocked || [],
+      s: nextCfg.achievements?.stats || {},
+      e: nextCfg.easterEggs?.unlocked || [],
+    });
+    if (nextAchJson !== prevAchJson) {
+      prevAchJson = nextAchJson;
+      const now = nowFn();
+      let tsTouched = false;
+      for (const id of nextCfg.achievements?.unlocked || []) {
+        if (ALLOWED_ACHIEVEMENT_IDS.has(id) && !persisted.achievementUnlockedAt[id]) {
+          persisted.achievementUnlockedAt[id] = now;
+          tsTouched = true;
+        }
+      }
+      for (const id of nextCfg.easterEggs?.unlocked || []) {
+        if (ALLOWED_EASTER_EGG_IDS.has(id) && !persisted.easterEggUnlockedAt[id]) {
+          persisted.easterEggUnlockedAt[id] = now;
+          tsTouched = true;
+        }
+      }
+      if (tsTouched) savePersistedState();
+      broadcast('achievements', {
+        source: 'desktop',
+        achievements: buildAchievementsSnapshot(nextCfg),
+      });
+    }
+  }
+
+  function notifyDesktopEvent(evt) {
+    if (!evt || typeof evt !== 'object') return;
+    if (evt.type === 'achievement-unlocked') {
+      broadcast('achievements', {
+        source: 'desktop-event',
+        newlyUnlocked: Array.isArray(evt.ids) ? evt.ids : [],
+        achievements: buildAchievementsSnapshot(),
+      });
+      return;
+    }
+    broadcast('state', {
+      eventType: String(evt.type || 'state'),
+      role: String(evt.role || 'neon'),
+      eggId: String(evt.eggId || ''),
+      source: String(evt.source || 'desktop'),
+    });
+  }
+
+  function close() {
+    clearInterval(mobileHeartbeatTimer);
+    for (const client of Array.from(mobileSseClients.keys())) {
+      try { client.end(); } catch {}
+    }
+    mobileSseClients.clear();
+  }
+
+  return {
+    handleRequest,
+    broadcast,
+    notifyDesktopConfigChange,
+    notifyDesktopEvent,
+    getSseClientCount: () => mobileSseClients.size,
+    getPairedDeviceCount: () => persisted.devices.length,
+    close,
+  };
+}
