@@ -1,16 +1,36 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-02
+
+### Added
+- **第 14 号开放控件槽位「无框全息光学数据观测台 (`telemetry-deck`)」与 5 角色专属「星轨光雕」立绘（#25、#29，[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[assets/sprites/holo/](assets/sprites/holo/)）**：
+  - **3 套无框光学全息范式 + 档案馆直达**：默认启用 `official-td-holo-cone`（光锥悬浮投影仪：右上角星源离轴体积光锥 + 左右翼微曲环幕全息屏 + 4 层 Z 轴鼠标视差 + 破框裸眼 3D 角色舞台），并内置 `official-td-holo-prism`（佩珀尔全息棱锥，4 维切面惯性旋转）、`official-td-holo-nebula`（激光干涉星云场）、`official-td-archive-console`（猫窝星穹档案馆直达）与 `native` 原生还原；自动无损兼容旧版 `astral-orrery` / `neko-bridge` / `chronograph-hud` 配置；
+  - **5 角色专属「星轨光雕」纯光学全息像**：在 `assets/sprites/holo/` 内置 5 位角色独立招牌动作 RGBA 透明底全息像（Neon 托四芒星轨、Hydrogen 太刀居合拔刀、Carbon 双手碳晶巨剑侧举、Claude 自动翻页魔法书与剑指施法、GPT 龙翼大张与激光龙爪），全息光锥与准星自动联动当前角色光色与流式呼吸，并支持一键切入纯光学模式；
+  - **本地只读遥测聚合与双池用量预测**：新增鉴权路由 `GET /api/telemetry/overview`、`GET /api/telemetry/daily`、`POST /api/telemetry/quota-snapshot`，只读增量扫描本地 `transcript.jsonl`，呈现 5h/周双池配额与用量预测、Tok 速率折线图、上下文健康度与缓存命中率、18 周热力图、5 角色出勤榜及 Sidecar「📊 观测台」本地战报 PNG 导出；支持 `neko-zh` / `zh` / `off` 三态文案即时切换；Theme Studio MCP 同步扩展至 14 槽位。
+- **伴侣台全屏自由拖拽磁吸与隐私工作区一键脱敏（[dock-drag-geometry.mjs](src/cdp/dock-drag-geometry.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[dock-drag-snap.test.mjs](tests/dock-drag-snap.test.mjs)、[privacy-showcase.test.mjs](tests/privacy-showcase.test.mjs)）**：
+  - 输入栏小猫伴侣台支持自由拖动到屏幕任意位置、边界与参考线磁吸对齐、锁定/复位与关联浮层同步跟随；
+  - 新增隐私工作区脱敏开关，可在录屏或演示时一键遮蔽侧栏真实工作区名称并跟随宿主布局动态重算遮罩几何。
+- **电脑端移动桥 `/api/mobile/*` 与受鉴权只读远程文件查看（#26、#30，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
+  - 默认严格绑定 `127.0.0.1`；开启 `GEMINEKO_MOBILE_LAN=1` 时强制校验回环来源隔离桌面管理路由（非回环返回 `403`），支持 6 位一次性配对码交换 256-bit Bearer Token（磁盘仅存 SHA-256 哈希）、独立移动 SSE 连接池（上限 16）、`lanUrls` 双端回退、`/api/mobile/acp/tunnel` 桌面 ACP 升级隧道、RFC 9110 `206 Partial Content` 资产断点续传及主题/控件/成就同步；
+  - 新增 `GET /api/mobile/fs/read`（UTF-8 行切片、2 MiB 上限、NUL 二进制探测）与 `GET / HEAD /api/mobile/fs/raw`（15 MiB 常见位图流式输出、`ETag 304`，`.svg` 归回文本防脚本风险），经 `realpathSync` 前后双检硬拦截 UNC、路径穿越、`.env*`、`.ssh/`、密钥与 OAuth 凭据文件。
+- **统一浮层与动效系统、音频池防炸麦、Canvas 性能工具与无打扰新手引导（#27、#28，[overlay-motion-tokens.mjs](src/cdp/theme/overlay-motion-tokens.mjs)、[audio-engine-helpers.mjs](src/cdp/theme/audio-engine-helpers.mjs)、[canvas-perf-helpers.mjs](src/cdp/theme/canvas-perf-helpers.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)、[docs/overlay-motion-guide.md](docs/overlay-motion-guide.md)）**：
+  - 统一 `--gk-z-*` 层级 Token、`--gk-dur-*` 时长与 `prefers-reduced-motion` 降级，补齐 Toast `pauseOnHover` + WAAPI 退场、Tooltip 延迟与边界避让、抽屉 `overscroll-behavior: contain` 及 Modal 焦点闭环；
+  - 新增统一音频池（并发上限 4、50ms 冷却防连点炸麦、人声播报 `-6dB` Ducking）、Canvas `DPR <= 2` 与对象池/切后台停帧助手、以及 Theme Workshop 首次单次引导状态机。
+
+### Performance
+- **全息观测台、拖拽与后端缓存降载优化（[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)）**：
+  - 全息面板与浮标均关闭时停止后台 25s 空转轮询；高频 `onActivity()` 走轻量快径仅更新右上角星芒触发器；`localStorage` 缓存按内容签名去重写入；视差 `pointermove` 复用缓存矩形减少同步 Reflow；
+  - 体积光束与星尘底光 Canvas 引擎均加 `32ms`（约 30fps）限帧，并按几何/角色/主题签名缓存渐变对象；
+  - 伴侣台拖拽 `pointermove` 改为 `requestAnimationFrame` 合批；`getDaily()` 增加按 `days` 隔离的 3s TTL 缓存（上限 16 项）；`mobile-bridge` `fileHashCache` 增加 1024 项 FIFO 上限。
 
 ### Fixed
+- **全息立绘直出路由兼容与裂图自愈（[server.mjs](src/sidecar/server.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)）**：新增白名单路径 `/gemineko-sprites/holo/<role>.png`（拦截路径穿越，缺失回退 `holo/neon.png`，保留 `?pack=holo` 兼容）以兼容旧版冷启静态代理；重开面板时主动清理残留 `.gk-holo-3d-stage.is-broken` 实现断图自愈，并补全卸载时的定时器句柄与 `data-gk-telemetry-deck` 属性清理。
+- **Windows 高频配置持久化 `EPERM` 容错（[host-theme-config.mjs](src/theme/host-theme-config.mjs)）**：为原子写入临时文件补充自增序号及 `EPERM`/`EBUSY` 重试覆盖兜底，避免连续保存或杀毒扫描锁文件时抛出异常；完整工作台同步补调隐私脱敏几何重算。
 - **修复 SSE 长连接堆积打满 Chromium 同源 6 连接池导致全屏立绘/图标裂图与状态卡死的问题（#24，[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-visual-stages.mjs](src/cdp/theme/theme-visual-stages.mjs)）**：
-  - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 永久预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；
-  - 侧栏与主窗口客户端在收到 `superseded` 后停止重连，并在页面隐藏（`document.hidden`）或卸载（`pagehide`）时立即释放 SSE 连接；
-  - 主窗口恢复连接或切回前台时自动重试已裂图的立绘元素（`recoverBrokenSprites`）。
+  - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；
+  - 侧栏与主窗口客户端在收到 `superseded` 后停止重连，并在页面隐藏（`document.hidden`）或卸载（`pagehide`）时立即释放 SSE 连接；主窗口恢复连接或切回前台时自动重试已裂图的立绘元素（`recoverBrokenSprites`）。
 - **修复模型配额面板将设置页静态说明误判为 `余 0%` 且缓存永久黏死的问题（#23，[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)）**：
-  - 过滤 `Models & Usage` 设置页「启用 AI 额度超额抵扣」的静态说明文案（`once you're out of model quota` / `当模型配额耗尽时`），避免污染默认分组为 `0%`；
-  - 采集面板文案改用 `el.innerText` 保留块级换行，修复 `0% used` 被耗尽正则覆写为 `0%` 及窗口名 `5 小时剩余` 被误判为倒计时的问题；
-  - 持久化键升级至 `v2` 自动清理旧版脏缓存，增加无倒计时面板快照 6 小时过期与正常回复自愈机制，并将底部配额进度条方向统一为剩余比例显示。
+  - 过滤 `Models & Usage` 设置页超额抵扣静态说明文案，改用 `el.innerText` 保留块级换行，修复 `0% used` 与窗口名误判；持久化键升级至 `v2` 自动清理旧脏缓存并增加过期自愈；全仓自动化测试扩展至 **10 套套件 142 项全部通过**。
 
 ## [1.0.4] - 2026-12-01
 

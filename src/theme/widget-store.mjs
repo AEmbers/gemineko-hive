@@ -1,7 +1,7 @@
 /**
  * @file Gemineko Hive 开放控件商店（Widget Store）与单控件安全消毒引擎（零外部依赖）。
  * 核心设计：将「全局主题包（氛围/配色）」与「单控件（单个交互槽位的独立形态与样式替换）」彻底解耦，
- * 支持全量 13 大槽位独立装卸、跨主题自由混搭、深/浅色双态自适配、GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
+ * 支持全量 14 大槽位独立装卸、跨主题自由混搭、深/浅色双态自适配、GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -131,6 +131,14 @@ export const WIDGET_SLOT_CATALOG = Object.freeze([
     defaultPackId: 'official-vp-full-cast',
     allowedRenderers: Object.freeze(['full-cast', 'interactive-only', 'subtitle-only', 'custom-audio', 'custom-css', 'native']),
   },
+  {
+    id: 'telemetry-deck',
+    label: '数据观测台',
+    icon: '📊',
+    desc: '底栏微缩全息发射晶座与无框光学观测台（光锥悬浮投影仪 / 佩珀尔全息棱锥 / 激光干涉星云场 / 档案馆 / 原生）',
+    defaultPackId: 'official-td-holo-cone',
+    allowedRenderers: Object.freeze(['holo-cone', 'holo-prism', 'holo-nebula', 'archive-console', 'custom-css', 'native']),
+  },
 ]);
 
 export const WIDGET_SLOT_MAP = new Map(WIDGET_SLOT_CATALOG.map((item) => [item.id, item]));
@@ -175,7 +183,66 @@ export const OFFICIAL_BUILTIN_WIDGET_IDS = new Set([
   'official-vp-full-cast',
   'official-vp-interactive-only',
   'official-vp-subtitle-only',
+  'official-td-holo-cone',
+  'official-td-holo-prism',
+  'official-td-holo-nebula',
+  'official-td-archive-console',
 ]);
+
+/** 数据观测台旧版 ID 与渲染器无损别名映射 */
+export const TELEMETRY_DECK_LEGACY_PACK_ALIASES = Object.freeze({
+  'official-td-astral-orrery': 'official-td-holo-cone',
+  'astral-orrery': 'official-td-holo-cone',
+  'holo-cone': 'official-td-holo-cone',
+  'official-td-neko-bridge': 'official-td-holo-prism',
+  'neko-bridge': 'official-td-holo-prism',
+  'holo-prism': 'official-td-holo-prism',
+  'official-td-chronograph-hud': 'official-td-holo-nebula',
+  'chronograph-hud': 'official-td-holo-nebula',
+  'holo-nebula': 'official-td-holo-nebula',
+  'archive-console': 'official-td-archive-console',
+});
+
+export const TELEMETRY_DECK_LEGACY_RENDERER_ALIASES = Object.freeze({
+  'official-td-astral-orrery': 'holo-cone',
+  'astral-orrery': 'holo-cone',
+  'official-td-holo-cone': 'holo-cone',
+  'official-td-neko-bridge': 'holo-prism',
+  'neko-bridge': 'holo-prism',
+  'official-td-holo-prism': 'holo-prism',
+  'official-td-chronograph-hud': 'holo-nebula',
+  'chronograph-hud': 'holo-nebula',
+  'official-td-holo-nebula': 'holo-nebula',
+  'official-td-archive-console': 'archive-console',
+});
+
+const TELEMETRY_DECK_LEGACY_OFFICIAL_IDS = new Set([
+  'official-td-astral-orrery',
+  'official-td-neko-bridge',
+  'official-td-chronograph-hud',
+]);
+
+/**
+ * 将 telemetry-deck 槽位包 ID（含旧版官方包 ID 与裸渲染器名）归一化为现行标准包 ID。
+ * @param {string} rawId
+ * @returns {string}
+ */
+export function normalizeTelemetryDeckPackId(rawId) {
+  const clean = String(rawId || '').trim().toLowerCase();
+  if (!clean) return '';
+  return TELEMETRY_DECK_LEGACY_PACK_ALIASES[clean] || clean;
+}
+
+/**
+ * 将 telemetry-deck 渲染器标识（含旧版渲染器或包 ID）归一化为现行渲染器名。
+ * @param {string} rawRenderer
+ * @returns {string}
+ */
+export function normalizeTelemetryDeckRenderer(rawRenderer) {
+  const clean = String(rawRenderer || '').trim().toLowerCase();
+  if (!clean) return '';
+  return TELEMETRY_DECK_LEGACY_RENDERER_ALIASES[clean] || clean;
+}
 
 /** 槽位默认官方包与历史单一枚举配置字段的双向映射 */
 export const REASONING_PACK_TO_LEGACY_STYLE = Object.freeze({
@@ -284,12 +351,16 @@ export function sanitizeWidgetPack(rawPack, options = {}) {
     return { ok: false, error: `未知控件槽位 slot: ${rawPack.slot || '(空)'}，仅支持 ${[...ALLOWED_WIDGET_SLOTS].join(' / ')}` };
   }
 
-  const id = String(rawPack.id || '').trim().toLowerCase();
+  let id = String(rawPack.id || '').trim().toLowerCase();
   if (!WIDGET_ID_RE.test(id) || id === 'native') {
     return { ok: false, error: '控件包 ID 须为 2~56 位小写字母、数字或连字符，且不可为 native' };
   }
-  if (!allowOfficial && OFFICIAL_BUILTIN_WIDGET_IDS.has(id)) {
+  const isReservedOfficial = OFFICIAL_BUILTIN_WIDGET_IDS.has(id) || TELEMETRY_DECK_LEGACY_OFFICIAL_IDS.has(id);
+  if (!allowOfficial && isReservedOfficial) {
     return { ok: false, error: `${id} 为官方保留控件包 ID，请更换自定义 ID` };
+  }
+  if (allowOfficial && slot === 'telemetry-deck') {
+    id = normalizeTelemetryDeckPackId(id);
   }
 
   const name = String(rawPack.name || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 64);
@@ -300,11 +371,12 @@ export function sanitizeWidgetPack(rawPack, options = {}) {
   const warnings = [];
   const scheme = ALLOWED_SCHEMES.has(rawPack.scheme) ? rawPack.scheme : 'auto';
   const rawRenderer = String(rawPack.renderer || '').trim().toLowerCase();
+  const resolvedRawRenderer = slot === 'telemetry-deck' ? normalizeTelemetryDeckRenderer(rawRenderer) : rawRenderer;
   const defaultRenderer = slotMeta.allowedRenderers[0] || 'custom-css';
   let renderer = defaultRenderer;
-  if (rawRenderer) {
-    if (slotMeta.allowedRenderers.includes(rawRenderer) && rawRenderer !== 'native') {
-      renderer = rawRenderer;
+  if (resolvedRawRenderer) {
+    if (slotMeta.allowedRenderers.includes(resolvedRawRenderer) && resolvedRawRenderer !== 'native') {
+      renderer = resolvedRawRenderer;
     } else {
       warnings.push(`未识别的 renderer "${rawRenderer}"，已安全回退为 ${defaultRenderer}`);
     }
@@ -391,10 +463,16 @@ export function sanitizeWidgetPack(rawPack, options = {}) {
  * @returns {{ ok: boolean, shareCode?: string, shareText?: string, pack?: any, error?: string }}
  */
 export function encodeWidgetShareCode(rawPack) {
-  const isOfficialInput = Boolean(rawPack && OFFICIAL_BUILTIN_WIDGET_IDS.has(String(rawPack.id || '').trim().toLowerCase()));
+  const rawId = String(rawPack?.id || '').trim().toLowerCase();
+  const isOfficialInput = Boolean(
+    rawPack && (OFFICIAL_BUILTIN_WIDGET_IDS.has(rawId) || TELEMETRY_DECK_LEGACY_OFFICIAL_IDS.has(rawId)),
+  );
+  const normalizedIdForRemix = rawPack?.slot === 'telemetry-deck'
+    ? normalizeTelemetryDeckPackId(rawId)
+    : rawId;
   const res = sanitizeWidgetPack(
     isOfficialInput
-      ? { ...rawPack, id: `${String(rawPack.id).replace(/^official-/, 'remix-')}`, builtin: false, official: false }
+      ? { ...rawPack, id: `${String(normalizedIdForRemix).replace(/^official-/, 'remix-')}`, builtin: false, official: false }
       : rawPack,
     { allowOfficial: false },
   );
@@ -581,8 +659,12 @@ export function createWidgetPackManager(options = {}) {
     const installedMap = new Map(installedList.map((p) => [p.id, p]));
     const mergedMap = new Map();
 
-    // 永远确保本地内置官方包优先存在，不因远端注册表滞后而丢失新增官方包
+    // 永远确保本地内置官方包优先存在，不因远端注册表滞后而丢失或覆盖新增官方包
+    const bundledOfficialIds = new Set(
+      bundled.filter((item) => OFFICIAL_BUILTIN_WIDGET_IDS.has(item.id)).map((item) => item.id),
+    );
     for (const item of [...bundled, ...baseList]) {
+      if (mergedMap.has(item.id) && bundledOfficialIds.has(item.id)) continue;
       const isOfficial = OFFICIAL_BUILTIN_WIDGET_IDS.has(item.id);
       const installedLocal = installedMap.get(item.id);
       mergedMap.set(item.id, {
@@ -618,9 +700,10 @@ export function createWidgetPackManager(options = {}) {
   }
 
   function getPackById(packId) {
-    const id = String(packId || '').trim().toLowerCase();
-    if (!id || id === 'native') return null;
-    const localHit = listInstalled().find((p) => p.id === id);
+    const rawId = String(packId || '').trim().toLowerCase();
+    if (!rawId || rawId === 'native') return null;
+    const id = TELEMETRY_DECK_LEGACY_PACK_ALIASES[rawId] || rawId;
+    const localHit = listInstalled().find((p) => p.id === id || p.id === rawId);
     if (localHit) return localHit;
     const bundledHit = loadBundledRegistry().find((p) => p.id === id);
     if (bundledHit) return { ...bundledHit, installed: Boolean(bundledHit.builtin), source: bundledHit.builtin ? 'official' : 'bundled' };
@@ -689,7 +772,7 @@ export function createWidgetPackManager(options = {}) {
     if (!WIDGET_ID_RE.test(id)) {
       return { ok: false, error: '无效的控件包 ID' };
     }
-    if (OFFICIAL_BUILTIN_WIDGET_IDS.has(id)) {
+    if (OFFICIAL_BUILTIN_WIDGET_IDS.has(id) || TELEMETRY_DECK_LEGACY_OFFICIAL_IDS.has(id)) {
       return { ok: false, error: '官方内置控件包不可卸载（可直接切换为原生或其他包）' };
     }
     const targetPath = path.join(widgetsDir, `${id}.json`);
@@ -707,7 +790,10 @@ export function createWidgetPackManager(options = {}) {
   function resolveActiveWidgetPacks(widgetSlots = {}) {
     const out = {};
     for (const slotMeta of WIDGET_SLOT_CATALOG) {
-      const activeId = String(widgetSlots?.[slotMeta.id] || slotMeta.defaultPackId).trim().toLowerCase();
+      const rawActiveId = String(widgetSlots?.[slotMeta.id] || slotMeta.defaultPackId).trim().toLowerCase();
+      const activeId = slotMeta.id === 'telemetry-deck'
+        ? normalizeTelemetryDeckPackId(rawActiveId)
+        : rawActiveId;
       if (!activeId || activeId === 'native') {
         out[slotMeta.id] = { id: 'native', slot: slotMeta.id, renderer: 'native', tokens: {}, customCss: '', darkCss: '', lightCss: '', options: {} };
         continue;

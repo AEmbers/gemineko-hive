@@ -9,6 +9,7 @@
 
 import { STARTUP_RELAY_VOICES } from '../theme/voice-catalog.mjs';
 import { SISTER_GEM_ANCHOR, STARTUP_CONSTELLATION_MAP } from './twin-constellation.mjs';
+import { buildCanvasPerfHelpersSnippet } from './theme/canvas-perf-helpers.mjs';
 
 /**
  * 构建主窗口 CDP 可直接执行的三合一启动动画引擎片段（定义 initHostStartupEngine）。
@@ -18,9 +19,12 @@ export function buildHostStartupRuntimeSnippet() {
   const relayVoicesJson = JSON.stringify(STARTUP_RELAY_VOICES);
   const gemAnchorJson = JSON.stringify(SISTER_GEM_ANCHOR);
   const constellationMapJson = JSON.stringify(STARTUP_CONSTELLATION_MAP);
+  const canvasPerfSnippet = buildCanvasPerfHelpersSnippet();
 
   return `
   function initHostStartupEngine(ctx) {
+${canvasPerfSnippet}
+    const canvasPerf = createGkCanvasPerfHelpers();
     const STAGE_ID = 'gemineko-startup-stage';
     const STYLE_ID = 'gemineko-startup-style';
     const STYLE_VERSION = '2026-11-30-dock-optical-canvas-v4';
@@ -477,8 +481,8 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const vw = Math.max(320, window.innerWidth || 1280);
       const vh = Math.max(240, window.innerHeight || 800);
       const dark = isDarkScheme();
-      // 限制 DPR 上限 1.5：既保持 Retina 锐度又将画布像素吞吐压到极致丝滑
-      const dpr = Math.min(1.5, Math.max(1, Number(window.devicePixelRatio) || 1));
+      // 限制 DPR 上限 1.5（基于统一 <=2 钳位）：既保持 Retina 锐度又将画布像素吞吐压到极致丝滑
+      const dpr = Math.min(1.5, canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1));
 
       // 联动星钻背后双环光晕，模拟晶石轻点水面的受压回弹波源（放进 rAF 避免第 0ms 同步强回流）
       const haloEl = document.querySelector('#gemineko-home-emblem .gk-he-constellation');
@@ -552,9 +556,25 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       }
 
       const totalDur = 2960;
-      let startAt = null;
+      let prevTs = null;
+      let elapsed = 0;
       let rafId = 0;
       let stopped = false;
+      const isDockHidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
+
+      const onDockVisibility = () => {
+        if (stopped) return;
+        if (isDockHidden()) {
+          if (rafId) {
+            try { cancelAnimationFrame(rafId); } catch {}
+            rafId = 0;
+          }
+          prevTs = null;
+        } else if (!rafId && typeof requestAnimationFrame === 'function') {
+          prevTs = null;
+          rafId = requestAnimationFrame(renderFrame);
+        }
+      };
 
       const cleanup = () => {
         if (stopped) return;
@@ -563,12 +583,14 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           try { cancelAnimationFrame(rafId); } catch {}
           rafId = 0;
         }
+        try { document.removeEventListener?.('visibilitychange', onDockVisibility); } catch {}
         if (canvas.isConnected) {
           try { canvas.remove(); } catch {}
         }
         if (stopDockOpticalFx === cleanup) stopDockOpticalFx = null;
       };
       stopDockOpticalFx = cleanup;
+      try { document.addEventListener?.('visibilitychange', onDockVisibility); } catch {}
 
       // 真实镜面水波慢扩曲线（exp ≈ 1.8~2.05）：u=0 初速约为均速 2 倍零顿挫，中后段从容舒展缓缓荡向屏幕边缘
       const evalRippleProgress = (u, exp = 1.92) => {
@@ -601,9 +623,15 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
 
       const renderFrame = (ts) => {
         if (stopped || !canvas.isConnected) return;
+        if (isDockHidden()) {
+          rafId = 0;
+          prevTs = null;
+          return;
+        }
         const curTs = Number.isFinite(ts) ? ts : nowMs();
-        if (startAt === null) startAt = curTs;
-        const elapsed = Math.max(0, curTs - startAt);
+        const dtMs = prevTs === null ? 0 : canvasPerf.clampFrameDt((curTs - prevTs) * 0.001) * 1000;
+        prevTs = curTs;
+        elapsed += dtMs;
         if (elapsed >= totalDur) {
           cleanup();
           return;
@@ -756,7 +784,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       };
 
       if (typeof requestAnimationFrame === 'function') {
-        rafId = requestAnimationFrame(renderFrame);
+        if (!isDockHidden()) rafId = requestAnimationFrame(renderFrame);
       } else {
         cleanup();
       }
@@ -911,7 +939,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const ctx2d = canvas.getContext('2d');
       if (!ctx2d) return () => {};
 
-      const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+      const dpr = canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
       let w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
       let h = (typeof window !== 'undefined' && window.innerHeight) || 720;
       let heroSize = Math.min(740, h * 0.84, w * 0.92);
@@ -1506,34 +1534,42 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const bgStarBuckets = Array.from({ length: starPalette.length * 4 }, () => []);
       const DORMANT_ALPHA_LEVELS = [0.22, 0.38];
       const dormantStarBuckets = Array.from({ length: starPalette.length * 2 }, () => []);
+      // 预分配每帧投影坐标与脉冲缓冲，消除 472 颗星每帧临时数组 GC 抖动
+      const projX = new Float32Array(starCount);
+      const projY = new Float32Array(starCount);
+      const starPulse = new Float32Array(starCount);
+      const auroraNodes = [
+        { x: 0, y: 0, r: 0, op: 0.11 },
+        { x: 0, y: 0, r: 0, op: 0.095 },
+        { x: 0, y: 0, r: 0, op: 0.08 },
+      ];
 
       let stopped = false;
       let rafId = 0;
       let prevZoom = startZoom;
-      // 零跳帧时钟：跳过首帧 GPU 纹理上传热身后再锚定 t0，并对单帧尖峰做平滑钳位，彻底消除开场跳帧卡顿
-      let startAt = null;
+      // 零跳帧时钟：跳过首帧 GPU 纹理上传热身后再锚定，并对单帧 dt 做 <= 0.05s 钳位与切后台暂停
       let warmupLeft = 1;
-      let lastSec = 0;
-      let timeOffsetSec = 0;
+      let prevTs = null;
+      let sec = 0;
+      const isStageHidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
 
       const tick = (now) => {
         if (stopped) return;
+        if (isStageHidden()) {
+          rafId = 0;
+          prevTs = null;
+          return;
+        }
         const curTs = Number.isFinite(now) ? now : nowMs();
-        if (startAt === null) {
-          if (warmupLeft > 0) {
-            warmupLeft -= 1;
-            if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
-            return;
-          }
-          startAt = curTs;
+        if (warmupLeft > 0) {
+          warmupLeft -= 1;
+          prevTs = curTs;
+          if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
+          return;
         }
-        const rawSec = Math.max(0, (curTs - startAt) * 0.001 - timeOffsetSec);
-        let sec = rawSec;
-        if (rawSec - lastSec > 0.055) {
-          timeOffsetSec += rawSec - lastSec - 0.055;
-          sec = lastSec + 0.055;
-        }
-        lastSec = sec;
+        const dtSec = prevTs === null ? 0 : canvasPerf.clampFrameDt((curTs - prevTs) * 0.001);
+        prevTs = curTs;
+        sec += dtSec;
 
         // === 1. 计算对数焦距 3D 摄像机 (camX, camY, camZoom) ===
         const fx = (focus.x - 0.5) * heroSize;
@@ -1648,14 +1684,19 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
             bgCtx.restore();
           }
 
-          // 三团大尺度实时游走的炫彩流光极光云（复用离屏光斑 drawImage，零每帧梯度重建开销）
+          // 三团大尺度实时游走的炫彩流光极光云（复用预分配节点与离屏光斑 drawImage，零每帧分配）
           bgCtx.save();
           bgCtx.globalCompositeOperation = 'screen';
-          const auroraNodes = [
-            { x: cx + Math.sin(sec * 0.42) * w * 0.22, y: cy + Math.cos(sec * 0.33) * h * 0.18, r: Math.max(w, h) * 0.34, op: 0.11 },
-            { x: cx + Math.cos(sec * 0.36 + 1.5) * w * 0.26, y: cy + Math.sin(sec * 0.29 + 0.7) * h * 0.20, r: Math.max(w, h) * 0.30, op: 0.095 },
-            { x: cx + Math.sin(sec * 0.31 + 3.1) * w * 0.24, y: cy - Math.cos(sec * 0.38) * h * 0.19, r: Math.max(w, h) * 0.28, op: 0.08 },
-          ];
+          const maxWH = Math.max(w, h);
+          auroraNodes[0].x = cx + Math.sin(sec * 0.42) * w * 0.22;
+          auroraNodes[0].y = cy + Math.cos(sec * 0.33) * h * 0.18;
+          auroraNodes[0].r = maxWH * 0.34;
+          auroraNodes[1].x = cx + Math.cos(sec * 0.36 + 1.5) * w * 0.26;
+          auroraNodes[1].y = cy + Math.sin(sec * 0.29 + 0.7) * h * 0.20;
+          auroraNodes[1].r = maxWH * 0.30;
+          auroraNodes[2].x = cx + Math.sin(sec * 0.31 + 3.1) * w * 0.24;
+          auroraNodes[2].y = cy - Math.cos(sec * 0.38) * h * 0.19;
+          auroraNodes[2].r = maxWH * 0.28;
           const blobs = nebulaTex.auroraBlobs || [];
           for (let k = 0; k < auroraNodes.length; k++) {
             const an = auroraNodes[k];
@@ -1809,15 +1850,15 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
         }
 
         // === 5. 投影全部 472 颗星座星点到屏幕坐标，并计算每颗星的径向星潮共振脉冲 ===
-        const proj = new Array(mapStars.length);
-        const starPulse = new Float32Array(mapStars.length);
+        starPulse.fill(0);
         const pAgeGlobal = sec >= tPulse ? (sec - tPulse) : -1;
         const waveFront = pAgeGlobal >= 0 ? (pAgeGlobal / 0.32) * 0.82 : -1;
         for (let i = 0; i < mapStars.length; i++) {
           const s = mapStars[i];
           const wx = (s[0] - 0.5) * heroSize;
           const wy = (s[1] - 0.5) * heroSize;
-          proj[i] = [cx + (wx - camX) * camZoom, cy + (wy - camY) * camZoom];
+          projX[i] = cx + (wx - camX) * camZoom;
+          projY[i] = cy + (wy - camY) * camZoom;
           if (pAgeGlobal >= 0 && pAgeGlobal < 0.82) {
             const distDelta = Math.abs(starGemDist[i] - waveFront);
             const ripple = Math.exp(-(distDelta * distDelta) / 0.016) * Math.max(0, 1 - pAgeGlobal / 0.68) * 1.45 * pulsePower;
@@ -1848,11 +1889,9 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
               const growDur = Math.max(0.20, Math.min(0.32, Math.abs(tB - effectiveStart) + 0.12));
               const grow = clamp01((sec - effectiveStart) / growDur);
               const ge = easeOutCubic(grow);
-              const pA = proj[aIdx];
-              const pB = proj[bIdx];
-              const x1 = pA[0], y1 = pA[1];
-              const x2 = x1 + (pB[0] - x1) * ge;
-              const y2 = y1 + (pB[1] - y1) * ge;
+              const x1 = projX[aIdx], y1 = projY[aIdx];
+              const x2 = x1 + (projX[bIdx] - x1) * ge;
+              const y2 = y1 + (projY[bIdx] - y1) * ge;
               if (Math.max(x1, x2) < -30 || Math.min(x1, x2) > w + 30 || Math.max(y1, y2) < -30 || Math.min(y1, y2) > h + 30) {
                 continue;
               }
@@ -1921,14 +1960,15 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
             for (let b = 0; b < dormantStarBuckets.length; b++) dormantStarBuckets[b].length = 0;
             for (let i = 0; i < mapStars.length; i++) {
               if (sec >= starTimes[i]) continue;
-              const p = proj[i];
-              if (p[0] < -16 || p[0] > w + 16 || p[1] < -16 || p[1] > h + 16) continue;
+              const px0 = projX[i];
+              const py0 = projY[i];
+              if (px0 < -16 || px0 > w + 16 || py0 < -16 || py0 > h + 16) continue;
               const ci = starColorIdx[i];
               const tw = 0.55 + 0.45 * Math.sin(sec * (1.8 + (i % 5) * 0.45) + starDormantPhase[i]);
               const da = (0.20 + (i % 6) * 0.028) * tw;
               const dr = (0.58 + (i % 5) * 0.13) * Math.min(1.25, starScale);
               const ai = da < 0.26 ? 0 : 1;
-              dormantStarBuckets[ci * 2 + ai].push(p[0], p[1], dr);
+              dormantStarBuckets[ci * 2 + ai].push(px0, py0, dr);
             }
             for (let ci = 0; ci < starPalette.length; ci++) {
               const tint = starPalette[ci];
@@ -1967,14 +2007,15 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
                 playStarChimePing(audioOpts.acRef, pingCount++, audioOpts.vol);
               }
 
-              const p = proj[i];
-              if (p[0] < -40 || p[0] > w + 40 || p[1] < -40 || p[1] > h + 40) continue;
+              const px0 = projX[i];
+              const py0 = projY[i];
+              if (px0 < -40 || px0 > w + 40 || py0 < -40 || py0 > h + 40) continue;
               const appear = clamp01(birthAge / 0.14);
               const tierMul = revealFade > 0.04 && tier >= 3 ? Math.max(0, 1 - revealFade * 1.45) : 1;
               const drift = revealFade > 0.01 ? (revealFade * 8 * Math.sin(sec * 1.4 + i)) : 0;
               drawOpticalStar(
-                p[0] + drift * 0.4,
-                p[1] - revealFade * 10 * (0.4 + (i % 5) * 0.12),
+                px0 + drift * 0.4,
+                py0 - revealFade * 10 * (0.4 + (i % 5) * 0.12),
                 tier,
                 starColorIdx[i],
                 starMagJitter[i],
@@ -2030,13 +2071,27 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           }
         }
 
-        if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
+        if (typeof requestAnimationFrame === 'function' && !isStageHidden()) rafId = requestAnimationFrame(tick);
       };
-      if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
+      const onVisibility = () => {
+        if (stopped) return;
+        if (isStageHidden()) {
+          if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+          rafId = 0;
+          prevTs = null;
+        } else if (!rafId && typeof requestAnimationFrame === 'function') {
+          prevTs = null;
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+      try { document.addEventListener?.('visibilitychange', onVisibility); } catch {}
+      if (typeof requestAnimationFrame === 'function' && !isStageHidden()) rafId = requestAnimationFrame(tick);
 
       return () => {
         stopped = true;
         if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        rafId = 0;
+        try { document.removeEventListener?.('visibilitychange', onVisibility); } catch {}
         window.removeEventListener?.('resize', resize);
       };
     }

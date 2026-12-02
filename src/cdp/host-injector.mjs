@@ -2,20 +2,23 @@
  * @file Antigravity 主窗口 CDP 运行时注入器（不修改 app.asar）
  * 检测 %APPDATA%\Antigravity\DevToolsActivePort 或 127.0.0.1:19222 调试端口，
  * 向主聊天界面挂载：
- * 1. 位置 A：输入栏左上沿固定锚定的透明动态猫娘 + 玻璃态模式徽章（不可拖拽，自适应缩放/字体变化）；
+ * 1. 位置 A：主窗口动态透明猫娘 + 玻璃态模式徽章（支持全窗口自由拖动、双层磁吸、自动翻边与自适应缩放/字体变化）；
  * 2. 位置 B：聊天流最底部活跃状态行（Thinking/Working/Running 等）旁动态透明立绘（结束自动收起）；
  * 3. /api/live-activity?conversationId=... 按当前主窗口对话 ID 精准追踪，不串台。
  */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildHostDockGeometrySnippet } from './dock-drag-geometry.mjs';
 import { buildHostEasterEggsRuntimeSnippet } from './host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
 import { buildHostMemeRuntimeSnippet } from './host-meme-runtime.mjs';
 import { buildHostModelReasoningRuntimeSnippet } from './host-model-reasoning-runtime.mjs';
 import { buildHostStartupRuntimeSnippet } from './host-startup-runtime.mjs';
+import { buildHostTelemetryDeckRuntimeSnippet } from './host-telemetry-deck-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from './host-theme-runtime.mjs';
 import { buildHostVoiceRuntimeSnippet } from './host-voice-runtime.mjs';
+import { buildHostOverlayHelpersSnippet } from './theme/overlay-motion-tokens.mjs';
 
 const DEFAULT_DEBUG_PORT = 19222;
 const POLL_INTERVAL_MS = 1600;
@@ -274,6 +277,9 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const startupSnippet = buildHostStartupRuntimeSnippet();
   const voiceSnippet = buildHostVoiceRuntimeSnippet();
   const modelReasoningSnippet = buildHostModelReasoningRuntimeSnippet();
+  const telemetryDeckSnippet = buildHostTelemetryDeckRuntimeSnippet();
+  const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
+  const dockGeometrySnippet = buildHostDockGeometrySnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -281,6 +287,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const INITIAL_THEME_CONFIG = ${themeCfgJson};
   const TRANSPORT = ${transportJson};
   const DOCK_ID = 'gemineko-cdp-composer-dock';
+  const SNAP_OVERLAY_ID = 'gemineko-dock-snap-overlay';
+  const DOCK_CTX_MENU_ID = 'gemineko-dock-context-menu';
   const LEGACY_CAPSULE_ID = 'gemineko-cdp-live-capsule';
   const INLINE_CLASS = 'gk-live-inline-wrap';
   const STYLE_ID = 'gemineko-cdp-style-v3';
@@ -290,11 +298,22 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     try { window.__GEMINEKO_CDP_UNMOUNT__(); } catch {}
   }
 
+${overlayHelpersSnippet}
+  const gkOverlayHelpers = createGkOverlayHelpers();
+  window.__GEMINEKO_OVERLAY_HELPERS__ = gkOverlayHelpers;
+
+${dockGeometrySnippet}
+  const gkDockGeo = createGkDockGeometry();
+
   function cleanupLegacyNodes() {
     const oldCapsule = document.getElementById(LEGACY_CAPSULE_ID);
     if (oldCapsule) oldCapsule.remove();
     const oldStyle = document.getElementById('gemineko-cdp-style');
     if (oldStyle) oldStyle.remove();
+    const oldSnap = document.getElementById(SNAP_OVERLAY_ID);
+    if (oldSnap) oldSnap.remove();
+    const oldDockCtx = document.getElementById(DOCK_CTX_MENU_ID);
+    if (oldDockCtx) oldDockCtx.remove();
     document.querySelectorAll('.gk-step-avatar').forEach((n) => n.remove());
     document.querySelectorAll('[data-gemineko-step]').forEach((el) => el.removeAttribute('data-gemineko-step'));
     document.querySelectorAll('.' + INLINE_CLASS).forEach((n) => n.remove());
@@ -459,8 +478,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       @media (prefers-reduced-motion: reduce) {
         #\${DOCK_ID} .gk-dock-cat.gk-headpat-squish img.gk-dock-sprite,
-        .gk-headpat-squish {
+        .gk-headpat-squish,
+        .\${INLINE_CLASS} .gk-inline-spark,
+        .gk-heart-pop {
           animation: none !important;
+        }
+        #\${DOCK_ID},
+        #\${DOCK_ID} img.gk-dock-sprite {
+          transition: none !important;
         }
       }
       #\${DOCK_ID} .gk-dock-badge {
@@ -690,7 +715,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       .gk-heart-pop {
         position: fixed;
-        z-index: 99999;
+        z-index: var(--gk-z-popover, 2147483610);
         pointer-events: none;
         font-size: 16px !important;
         animation: gkFloatUp 0.85s ease-out forwards;
@@ -698,6 +723,245 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       @keyframes gkFloatUp {
         0% { opacity: 1; transform: translateY(0) scale(0.9); }
         100% { opacity: 0; transform: translateY(-28px) scale(1.25); }
+      }
+      #\${DOCK_ID}.is-dragging {
+        z-index: var(--gk-z-popover, 2147483610);
+      }
+      #\${DOCK_ID}:not(.is-locked) .gk-dock-cat,
+      #\${DOCK_ID}:not(.is-locked) .gk-dock-badge {
+        cursor: grab;
+      }
+      #\${DOCK_ID}.is-locked .gk-dock-cat {
+        cursor: pointer;
+      }
+      #\${DOCK_ID}.is-locked .gk-dock-badge {
+        cursor: default;
+      }
+      #\${DOCK_ID}.is-dragging .gk-dock-cat,
+      #\${DOCK_ID}.is-dragging .gk-dock-badge {
+        cursor: move !important;
+      }
+      #\${DOCK_ID}.is-dragging .gk-dock-cat:hover img.gk-dock-sprite {
+        transform: none;
+      }
+      #\${DOCK_ID}.is-dragging .gk-dock-badge {
+        border-color: color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 68%, rgba(139, 92, 246, 0.5));
+        box-shadow: 0 10px 26px color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 28%, rgba(15, 23, 42, 0.24));
+      }
+      #\${DOCK_ID} .gk-dock-badge button {
+        cursor: pointer;
+      }
+      #\${SNAP_OVERLAY_ID} {
+        position: fixed;
+        inset: 0;
+        z-index: var(--gk-z-drawer, 2147483600);
+        pointer-events: none;
+        user-select: none;
+        overflow: hidden;
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), visibility var(--gk-dur-fast, 160ms) linear;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif !important;
+      }
+      #\${SNAP_OVERLAY_ID}.is-visible {
+        opacity: 1;
+        visibility: visible;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          radial-gradient(circle, rgba(124, 58, 237, 0.19) 1px, transparent 1.15px),
+          linear-gradient(to right, rgba(124, 58, 237, 0.04) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(124, 58, 237, 0.04) 1px, transparent 1px);
+        background-size: 16px 16px, 16px 16px, 16px 16px;
+        opacity: 0.92;
+        transition: opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      #\${SNAP_OVERLAY_ID}.is-dark .gk-snap-grid {
+        background-image:
+          radial-gradient(circle, rgba(196, 181, 253, 0.22) 1px, transparent 1.15px),
+          linear-gradient(to right, rgba(196, 181, 253, 0.045) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(196, 181, 253, 0.045) 1px, transparent 1px);
+      }
+      #\${SNAP_OVERLAY_ID}[data-snap-mode="free"] .gk-snap-grid {
+        opacity: 0.28;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-cross {
+        position: absolute;
+        left: 0;
+        top: 0;
+        opacity: 0.55;
+        will-change: transform;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-cross-x {
+        width: 1px;
+        height: 100vh;
+        border-left: 1px dashed rgba(139, 92, 246, 0.36);
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-cross-y {
+        width: 100vw;
+        height: 1px;
+        border-top: 1px dashed rgba(139, 92, 246, 0.36);
+      }
+      #\${SNAP_OVERLAY_ID}.is-dark .gk-snap-cross-x {
+        border-left-color: rgba(196, 181, 253, 0.34);
+      }
+      #\${SNAP_OVERLAY_ID}.is-dark .gk-snap-cross-y {
+        border-top-color: rgba(196, 181, 253, 0.34);
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-guide {
+        position: absolute;
+        left: 0;
+        top: 0;
+        opacity: 0;
+        will-change: transform, opacity;
+        transition: opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-guide.is-active {
+        opacity: 1;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-guide-v {
+        width: 1.5px;
+        height: 100vh;
+        background: var(--gk-role-primary, #8b5cf6);
+        box-shadow: 0 0 8px var(--gk-role-glow, rgba(139, 92, 246, 0.65));
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-guide-h {
+        width: 100vw;
+        height: 1.5px;
+        background: var(--gk-role-primary, #8b5cf6);
+        box-shadow: 0 0 8px var(--gk-role-glow, rgba(139, 92, 246, 0.65));
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-tag {
+        position: absolute;
+        left: 0;
+        top: 0;
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 10.5px !important;
+        font-weight: 700;
+        line-height: 1.3;
+        white-space: nowrap;
+        color: #ffffff;
+        background: var(--gk-role-primary, #8b5cf6);
+        box-shadow: 0 4px 12px var(--gk-role-glow, rgba(139, 92, 246, 0.42));
+        opacity: 0;
+        will-change: transform, opacity;
+        transition: opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-tag.is-active {
+        opacity: 1;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-hud {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: var(--gk-z-tooltip, 2147483620);
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px !important;
+        line-height: 1.25;
+        white-space: nowrap;
+        background: rgba(255, 252, 255, 0.94);
+        color: #261d3d;
+        border: 1px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 42%, rgba(139, 92, 246, 0.35));
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+        backdrop-filter: blur(10px);
+        will-change: transform;
+      }
+      #\${SNAP_OVERLAY_ID}.is-dark .gk-snap-hud {
+        background: rgba(20, 17, 36, 0.92);
+        color: #f5f3ff;
+        border-color: color-mix(in srgb, var(--gk-role-primary, #a78bfa) 52%, rgba(167, 139, 250, 0.35));
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-hud-state {
+        font-weight: 700;
+        color: var(--gk-role-primary, #7c3aed);
+      }
+      #\${SNAP_OVERLAY_ID}.is-dark .gk-snap-hud-state {
+        color: #ddd6fe;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-hud-coords {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px !important;
+        opacity: 0.86;
+      }
+      #\${SNAP_OVERLAY_ID} .gk-snap-hud-hint {
+        font-size: 10px !important;
+        opacity: 0.68;
+        padding-left: 6px;
+        border-left: 1px solid rgba(148, 163, 184, 0.32);
+      }
+      #\${DOCK_CTX_MENU_ID} {
+        position: fixed;
+        z-index: var(--gk-z-tooltip, 2147483620);
+        min-width: 196px;
+        padding: 6px;
+        border-radius: 13px;
+        background: var(--gk-popover-bg, rgba(255, 252, 255, 0.96));
+        background-image: var(--gk-surface-sheen, none);
+        color: var(--foreground, #261d3d);
+        border: 1.5px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 32%, var(--glass-border, rgba(139, 92, 246, 0.32)));
+        box-shadow: var(--glass-shadow, 0 12px 32px rgba(15, 23, 42, 0.22));
+        backdrop-filter: blur(14px);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transform: scale(0.95);
+        transform-origin: top left;
+        transition: opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), visibility var(--gk-dur-fast, 160ms) linear;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif !important;
+      }
+      #\${DOCK_CTX_MENU_ID}.is-dark {
+        background: var(--gk-popover-bg, rgba(24, 20, 44, 0.96));
+        color: var(--foreground, #f5f3ff);
+        border-color: color-mix(in srgb, var(--gk-role-primary, #a78bfa) 42%, rgba(167, 139, 250, 0.38));
+        box-shadow: var(--glass-shadow, 0 14px 36px rgba(0, 0, 0, 0.5));
+      }
+      #\${DOCK_CTX_MENU_ID}.is-open {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+        transform: scale(1);
+      }
+      #\${DOCK_CTX_MENU_ID} button {
+        text-align: left;
+        padding: 6px 10px;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font-size: calc(12px * var(--gk-host-font-scale, 1)) !important;
+        line-height: 1.3;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        transition: background-color var(--gk-dur-fast, 160ms) ease;
+      }
+      #\${DOCK_CTX_MENU_ID} button:hover {
+        background: var(--onyx-selected, rgba(139, 92, 246, 0.14));
+      }
+      #\${DOCK_CTX_MENU_ID} button[data-is-default="1"] {
+        opacity: 0.72;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #\${SNAP_OVERLAY_ID},
+        #\${SNAP_OVERLAY_ID} *,
+        #\${DOCK_CTX_MENU_ID},
+        #\${DOCK_CTX_MENU_ID} button,
+        #\${DOCK_ID} .gk-dock-badge {
+          transition: none !important;
+          animation: none !important;
+        }
       }
       html[data-gk-hidden="1"] *,
       html[data-gk-hidden="1"] *::before,
@@ -767,7 +1031,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (collapsed) dock.classList.add('is-collapsed');
 
     dock.innerHTML = \`
-      <div class="gk-dock-cat" title="点击摸头 💖（固定在输入栏左上沿）">
+      <div class="gk-dock-cat" title="点击摸头 💖 · 按住自由拖动（右键可锁定/归位）">
         <img class="gk-dock-sprite" alt="gemineko" />
       </div>
       <div class="gk-dock-badge">
@@ -791,7 +1055,20 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     const themeBtn = dock.querySelector('.gk-dock-theme-btn');
     const collapseBtn = dock.querySelector('.gk-collapse-btn');
 
+    dock.addEventListener('click', (e) => {
+      if (Date.now() < suppressNextClickUntil) {
+        suppressNextClickUntil = 0;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
     catEl.addEventListener('click', (e) => {
+      if (Date.now() < suppressNextClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       e.stopPropagation();
       spawnHeart(e.clientX - 8, e.clientY - 14);
       themeSuite?.onDockPoke?.(latestState.role || 'neon', e.clientX, e.clientY, catEl);
@@ -812,6 +1089,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       scheduleSync();
     });
 
+    bindDockDragInteractions(dock);
+
     document.body.appendChild(dock);
     if (typeof ResizeObserver === 'function') {
       if (dockResizeObserver) dockResizeObserver.disconnect();
@@ -822,28 +1101,651 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     return dock;
   }
 
+  function normalizeLocalDockConfig(raw) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    return {
+      side: d.side === 'right' ? 'right' : 'left',
+      catSize: Math.max(52, Math.min(140, Math.round(Number(d.catSize) || 100))),
+      badgeScale: Math.max(85, Math.min(150, Math.round(Number(d.badgeScale) || 120))),
+      sidecarAvatarSize: Math.max(44, Math.min(112, Math.round(Number(d.sidecarAvatarSize) || 64))),
+      locked: Boolean(d.locked),
+      position: gkDockGeo.normalizeDockPosition(d.position),
+    };
+  }
+
   function getHostDockConfig() {
-    const fromApi = window.__GEMINEKO_THEME_API__?.getDockConfig?.();
-    if (fromApi && typeof fromApi === 'object') return fromApi;
+    let localParsed = null;
     try {
       const raw = localStorage.getItem('gemineko_host_dock_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          return {
-            side: parsed.side === 'right' ? 'right' : 'left',
-            catSize: Math.max(52, Math.min(140, Math.round(Number(parsed.catSize) || 100))),
-            badgeScale: Math.max(85, Math.min(150, Math.round(Number(parsed.badgeScale) || 120))),
-            sidecarAvatarSize: Math.max(44, Math.min(112, Math.round(Number(parsed.sidecarAvatarSize) || 64))),
-          };
-        }
+        if (parsed && typeof parsed === 'object') localParsed = parsed;
       }
     } catch {}
-    return { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64 };
+    const fromApi = window.__GEMINEKO_THEME_API__?.getDockConfig?.();
+    if (fromApi && typeof fromApi === 'object') {
+      return normalizeLocalDockConfig({
+        ...fromApi,
+        locked: typeof fromApi.locked === 'boolean' ? fromApi.locked : Boolean(localParsed?.locked),
+        position: fromApi.position !== undefined ? fromApi.position : (localParsed?.position ?? null),
+      });
+    }
+    if (localParsed) return normalizeLocalDockConfig(localParsed);
+    return normalizeLocalDockConfig(null);
   }
 
+  function persistHostDockPatch(dockPatch) {
+    const cur = getHostDockConfig();
+    const nextDock = normalizeLocalDockConfig({
+      ...cur,
+      ...(dockPatch && typeof dockPatch === 'object' ? dockPatch : {}),
+    });
+    try {
+      localStorage.setItem('gemineko_host_dock_v1', JSON.stringify(nextDock));
+    } catch {}
+    if (typeof window.__GEMINEKO_DOCK_CONFIG_BRIDGE__?.patchDock === 'function') {
+      try {
+        const patched = window.__GEMINEKO_DOCK_CONFIG_BRIDGE__.patchDock(nextDock, { skipDockApiSync: true });
+        if (patched) return patched;
+      } catch {}
+    }
+    try {
+      const curCfg = window.__GEMINEKO_THEME_API__?.getConfig?.() || latestThemeConfig || INITIAL_THEME_CONFIG || {};
+      window.__GEMINEKO_THEME_API__?.applyConfig?.({ ...curCfg, dock: nextDock });
+    } catch {}
+    try {
+      fetch(SERVER + '/api/theme/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sidecar-Token': SIDE_TOKEN,
+        },
+        body: JSON.stringify({ dock: nextDock }),
+      }).catch(() => {});
+    } catch {}
+    try {
+      window.dispatchEvent(new CustomEvent('gemineko:dock-config-updated', { detail: nextDock }));
+    } catch {}
+    return nextDock;
+  }
+
+  let dragState = null;
+  let dragMoveRaf = 0;
+  let suppressNextClickUntil = 0;
+  let dockCtxMenuOpen = false;
+
+  function applyDockSideVisual(dock, isRight, isLocked) {
+    if (!dock) return;
+    dock.classList.toggle('is-right', Boolean(isRight));
+    if (typeof isLocked === 'boolean') {
+      dock.classList.toggle('is-locked', isLocked);
+    }
+    const lockedNow = typeof isLocked === 'boolean' ? isLocked : dock.classList.contains('is-locked');
+    const catEl = dock.querySelector('.gk-dock-cat');
+    if (catEl) {
+      const nextTitle = lockedNow
+        ? '点击摸头 💖（位置已锁定 · 右键可解锁）'
+        : '点击摸头 💖 · 按住自由拖动（右键可锁定/归位）';
+      if (catEl.title !== nextTitle) catEl.title = nextTitle;
+    }
+    const collapseBtn = dock.querySelector('.gk-collapse-btn');
+    if (collapseBtn) {
+      const nextGlyph = isRight ? (collapsed ? '‹' : '›') : (collapsed ? '›' : '‹');
+      if (collapseBtn.textContent !== nextGlyph) collapseBtn.textContent = nextGlyph;
+    }
+  }
+
+  function syncLinkedOverlaysToDock(dock) {
+    modelReasoningEngine?.reposition?.();
+    if (!dock || !dock.isConnected || dock.classList.contains('is-hidden')) return;
+    const catEl = dock.querySelector('.gk-dock-cat') || dock;
+    const cr = catEl.getBoundingClientRect ? catEl.getBoundingClientRect() : null;
+    if (!cr || cr.width < 12 || cr.height < 12) return;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+
+    const bubble = document.querySelector('.gk-speech-bubble');
+    if (bubble && bubble.isConnected) {
+      const bw = Math.ceil(bubble.offsetWidth || bubble.getBoundingClientRect?.().width || 180);
+      const bh = Math.ceil(bubble.offsetHeight || bubble.getBoundingClientRect?.().height || 40);
+      const pos = gkOverlayHelpers.computeFloatingPosition({
+        anchorRect: cr,
+        floatingRect: { width: bw, height: bh },
+        viewport: { width: vw, height: vh },
+        preferredPlacement: 'top',
+        offset: 12,
+        padding: 12,
+      });
+      bubble.style.left = pos.left + 'px';
+      bubble.style.top = pos.top + 'px';
+      bubble.classList.toggle('is-below', pos.placement === 'bottom');
+      const anchorX = Math.max(12, Math.min(vw - 12, cr.left + cr.width / 2));
+      const tailX = Math.max(16, Math.min(Math.max(16, bw - 16), Math.round(anchorX - pos.left)));
+      bubble.style.setProperty('--gk-tail-x', tailX + 'px');
+    }
+
+    const finishToast = document.getElementById('gemineko-meme-finish-toast');
+    if (finishToast && finishToast.isConnected) {
+      const tw = Math.ceil(finishToast.offsetWidth || finishToast.getBoundingClientRect?.().width || 180);
+      const th = Math.ceil(finishToast.offsetHeight || finishToast.getBoundingClientRect?.().height || 120);
+      const pos = gkOverlayHelpers.computeFloatingPosition({
+        anchorRect: cr,
+        floatingRect: { width: tw, height: th },
+        viewport: { width: vw, height: vh },
+        preferredPlacement: 'top',
+        offset: 10,
+        padding: 12,
+      });
+      finishToast.style.left = pos.left + 'px';
+      finishToast.style.top = pos.top + 'px';
+    }
+  }
+
+  function ensureSnapOverlay() {
+    let overlay = document.getElementById(SNAP_OVERLAY_ID);
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = SNAP_OVERLAY_ID;
+    overlay.setAttribute('data-gemineko-own', '1');
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.innerHTML =
+      '<div class="gk-snap-grid"></div>' +
+      '<div class="gk-snap-cross gk-snap-cross-x"></div>' +
+      '<div class="gk-snap-cross gk-snap-cross-y"></div>' +
+      '<div class="gk-snap-guide gk-snap-guide-v"></div>' +
+      '<div class="gk-snap-guide gk-snap-guide-h"></div>' +
+      '<div class="gk-snap-tag gk-snap-tag-v"></div>' +
+      '<div class="gk-snap-tag gk-snap-tag-h"></div>' +
+      '<div class="gk-snap-hud">' +
+        '<span class="gk-snap-hud-state"></span>' +
+        '<span class="gk-snap-hud-coords"></span>' +
+        '<span class="gk-snap-hud-hint">Alt 微调 · Esc 取消</span>' +
+      '</div>';
+    document.body?.appendChild(overlay);
+    return overlay;
+  }
+
+  function hideSnapOverlay() {
+    const overlay = document.getElementById(SNAP_OVERLAY_ID);
+    if (!overlay) return;
+    overlay.classList.remove('is-visible');
+    overlay.removeAttribute('data-snap-mode');
+    overlay.querySelector('.gk-snap-guide-v')?.classList.remove('is-active');
+    overlay.querySelector('.gk-snap-guide-h')?.classList.remove('is-active');
+    overlay.querySelector('.gk-snap-tag-v')?.classList.remove('is-active');
+    overlay.querySelector('.gk-snap-tag-h')?.classList.remove('is-active');
+  }
+
+  function updateSnapOverlay(snapped, drag) {
+    if (!snapped || !drag) return;
+    const overlay = ensureSnapOverlay();
+    overlay.classList.toggle('is-dark', isHostDarkTheme());
+    overlay.setAttribute('data-snap-mode', snapped.mode || 'grid');
+    overlay.classList.add('is-visible');
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const crossXPos = snapped.snappedX ? snapped.snappedX.linePos : Math.round(snapped.left + drag.dockW / 2);
+    const crossYPos = snapped.snappedY ? snapped.snappedY.linePos : Math.round(snapped.top + drag.dockH / 2);
+
+    const crossX = overlay.querySelector('.gk-snap-cross-x');
+    const crossY = overlay.querySelector('.gk-snap-cross-y');
+    if (crossX) crossX.style.transform = 'translate3d(' + crossXPos + 'px, 0, 0)';
+    if (crossY) crossY.style.transform = 'translate3d(0, ' + crossYPos + 'px, 0)';
+
+    const guideV = overlay.querySelector('.gk-snap-guide-v');
+    const tagV = overlay.querySelector('.gk-snap-tag-v');
+    if (guideV && tagV) {
+      if (snapped.snappedX) {
+        const gx = Math.round(snapped.snappedX.linePos);
+        guideV.style.transform = 'translate3d(' + gx + 'px, 0, 0)';
+        guideV.classList.add('is-active');
+        tagV.textContent = snapped.snappedX.label || '';
+        const tagW = tagV.offsetWidth || 72;
+        const tagX = Math.max(8, Math.min(vw - tagW - 8, gx + 8 > vw - tagW - 8 ? gx - tagW - 8 : gx + 8));
+        const tagY = Math.max(12, Math.min(vh - 34, snapped.top > 56 ? snapped.top - 26 : snapped.top + drag.dockH + 8));
+        tagV.style.transform = 'translate3d(' + Math.round(tagX) + 'px, ' + Math.round(tagY) + 'px, 0)';
+        tagV.classList.add('is-active');
+      } else {
+        guideV.classList.remove('is-active');
+        tagV.classList.remove('is-active');
+      }
+    }
+
+    const guideH = overlay.querySelector('.gk-snap-guide-h');
+    const tagH = overlay.querySelector('.gk-snap-tag-h');
+    if (guideH && tagH) {
+      if (snapped.snappedY) {
+        const gy = Math.round(snapped.snappedY.linePos);
+        guideH.style.transform = 'translate3d(0, ' + gy + 'px, 0)';
+        guideH.classList.add('is-active');
+        tagH.textContent = snapped.snappedY.label || '';
+        const tagW = tagH.offsetWidth || 72;
+        const tagX = Math.max(8, Math.min(vw - tagW - 8, snapped.left + drag.dockW + 10 <= vw - tagW - 8 ? snapped.left + drag.dockW + 10 : snapped.left - tagW - 10));
+        const tagY = Math.max(10, Math.min(vh - 30, gy - 24 < 10 ? gy + 6 : gy - 24));
+        tagH.style.transform = 'translate3d(' + Math.round(tagX) + 'px, ' + Math.round(tagY) + 'px, 0)';
+        tagH.classList.add('is-active');
+      } else {
+        guideH.classList.remove('is-active');
+        tagH.classList.remove('is-active');
+      }
+    }
+
+    const hud = overlay.querySelector('.gk-snap-hud');
+    const hudState = overlay.querySelector('.gk-snap-hud-state');
+    const hudCoords = overlay.querySelector('.gk-snap-hud-coords');
+    if (hud && hudState && hudCoords) {
+      if (snapped.mode === 'free') {
+        hudState.textContent = '✨ 自由微调';
+      } else if (snapped.mode === 'guide' && Array.isArray(snapped.activeGuides) && snapped.activeGuides.length > 0) {
+        hudState.textContent = '🧲 ' + snapped.activeGuides.map((g) => g.label).join(' · ');
+      } else {
+        hudState.textContent = '🧲 16px 网格';
+      }
+      hudCoords.textContent = 'X:' + snapped.left + ' Y:' + snapped.top;
+      const hudW = Math.ceil(hud.offsetWidth || 228);
+      const hudH = Math.ceil(hud.offsetHeight || 28);
+      const hudPos = gkOverlayHelpers.computeFloatingPosition({
+        anchorRect: {
+          left: snapped.left,
+          top: snapped.top,
+          width: drag.dockW,
+          height: drag.dockH,
+          right: snapped.left + drag.dockW,
+          bottom: snapped.top + drag.dockH,
+        },
+        floatingRect: { width: hudW, height: hudH },
+        viewport: { width: vw, height: vh },
+        preferredPlacement: 'top',
+        offset: 10,
+        padding: 12,
+      });
+      hud.style.transform = 'translate3d(' + hudPos.left + 'px, ' + hudPos.top + 'px, 0)';
+    }
+  }
+
+  function closeDockContextMenu() {
+    if (!dockCtxMenuOpen) {
+      const stale = document.getElementById(DOCK_CTX_MENU_ID);
+      if (stale) stale.classList.remove('is-open');
+      return;
+    }
+    dockCtxMenuOpen = false;
+    window.removeEventListener('pointerdown', onDockCtxOutsidePointer, true);
+    window.removeEventListener('keydown', onDockCtxKeyDown, true);
+    window.removeEventListener('blur', closeDockContextMenu);
+    window.removeEventListener('resize', closeDockContextMenu);
+    const menu = document.getElementById(DOCK_CTX_MENU_ID);
+    if (menu) menu.classList.remove('is-open');
+  }
+
+  function onDockCtxOutsidePointer(e) {
+    const menu = document.getElementById(DOCK_CTX_MENU_ID);
+    if (!menu || !e.target || typeof e.target.closest !== 'function' || !e.target.closest('#' + DOCK_CTX_MENU_ID)) {
+      closeDockContextMenu();
+    }
+  }
+
+  function onDockCtxKeyDown(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDockContextMenu();
+    }
+  }
+
+  function openDockContextMenu(clientX, clientY) {
+    const hostCtx = document.getElementById('gemineko-context-menu');
+    if (hostCtx) hostCtx.classList.remove('is-open');
+    let menu = document.getElementById(DOCK_CTX_MENU_ID);
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = DOCK_CTX_MENU_ID;
+      menu.setAttribute('data-gemineko-own', '1');
+      menu.setAttribute('aria-label', '立绘挂件菜单');
+      menu.addEventListener('click', (ev) => {
+        const btn = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button[data-dock-act]') : null;
+        if (!btn) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const act = btn.getAttribute('data-dock-act');
+        closeDockContextMenu();
+        if (act === 'toggle-lock') {
+          const cur = getHostDockConfig();
+          const nextLocked = !cur.locked;
+          if (nextLocked) cancelActiveDrag(true);
+          persistHostDockPatch({ locked: nextLocked });
+          syncDockPosition();
+          themeSuite?.showSpeechBubble?.(nextLocked ? '🔒 已锁定挂件位置，摸头彩蛋仍可用喵~' : '🔓 已解锁，按住挂件即可自由拖动并网格吸附喵~', 2200);
+        } else if (act === 'reset-pos') {
+          cancelActiveDrag(false);
+          persistHostDockPatch({ position: null });
+          syncDockPosition();
+          themeSuite?.showSpeechBubble?.('↺ 已归位到输入栏默认停靠位置喵~', 2000);
+        }
+      });
+      document.body?.appendChild(menu);
+    }
+
+    const cfgNow = getHostDockConfig();
+    const isLocked = Boolean(cfgNow.locked);
+    const isDefault = !cfgNow.position;
+    menu.classList.toggle('is-dark', isHostDarkTheme());
+    menu.innerHTML =
+      '<button type="button" data-dock-act="toggle-lock">' +
+        (isLocked ? '🔓 解锁自由拖动' : '🔒 锁定当前位置') +
+      '</button>' +
+      '<button type="button" data-dock-act="reset-pos"' + (isDefault ? ' data-is-default="1"' : '') + '>' +
+        '↺ 归位到默认停靠' +
+      '</button>';
+
+    menu.classList.add('is-open');
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const mw = Math.ceil(menu.offsetWidth || 200);
+    const mh = Math.ceil(menu.offsetHeight || 82);
+    const left = Math.max(8, Math.min(Math.max(8, vw - mw - 8), Math.round(clientX)));
+    const top = Math.max(8, Math.min(Math.max(8, vh - mh - 8), Math.round(clientY)));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+
+    if (!dockCtxMenuOpen) {
+      dockCtxMenuOpen = true;
+      window.addEventListener('pointerdown', onDockCtxOutsidePointer, true);
+      window.addEventListener('keydown', onDockCtxKeyDown, true);
+      window.addEventListener('blur', closeDockContextMenu);
+      window.addEventListener('resize', closeDockContextMenu);
+    }
+  }
+
+  function detachActiveDragListeners() {
+    window.removeEventListener('pointermove', onDockDragPointerMove, true);
+    window.removeEventListener('pointerup', onDockDragPointerUp, true);
+    window.removeEventListener('pointercancel', onDockDragCancelEvent, true);
+    window.removeEventListener('keydown', onDockDragKeyEvent, true);
+    window.removeEventListener('keyup', onDockDragKeyEvent, true);
+    window.removeEventListener('blur', onDockDragCancelEvent);
+  }
+
+  function updateActiveDragPosition() {
+    if (!dragState || !dragState.dragging) return;
+    const dock = document.getElementById(DOCK_ID);
+    if (!dock || !dock.isConnected) {
+      cancelActiveDrag(false);
+      return;
+    }
+    const rawLeft = dragState.startDockLeft + (dragState.lastClientX - dragState.startClientX);
+    const rawTop = dragState.startDockTop + (dragState.lastClientY - dragState.startClientY);
+    const snapped = gkDockGeo.computeSnappedDockPosition({
+      rawLeft,
+      rawTop,
+      dockSize: { width: dragState.dockW, height: dragState.dockH },
+      viewport: { width: window.innerWidth || 1280, height: window.innerHeight || 800 },
+      composerRect: dragState.composerRect,
+      altKey: Boolean(dragState.altKey),
+    });
+    const nextIsRight = gkDockGeo.shouldDockFlipRight({
+      left: snapped.left,
+      dockWidth: dragState.dockW,
+      viewportWidth: window.innerWidth || 1280,
+      composerRect: dragState.composerRect,
+      currentIsRight: dragState.currentIsRight,
+    });
+    dragState.currentLeft = snapped.left;
+    dragState.currentTop = snapped.top;
+    dragState.lastSnapped = snapped;
+    if (dock.style.left !== snapped.left + 'px') dock.style.left = snapped.left + 'px';
+    if (dock.style.top !== snapped.top + 'px') dock.style.top = snapped.top + 'px';
+    if (nextIsRight !== dragState.currentIsRight) {
+      dragState.currentIsRight = nextIsRight;
+      applyDockSideVisual(dock, nextIsRight, false);
+    }
+    updateSnapOverlay(snapped, dragState);
+    syncLinkedOverlaysToDock(dock);
+  }
+
+  function cancelActiveDrag(restorePos = true) {
+    if (dragMoveRaf) {
+      cancelAnimationFrame(dragMoveRaf);
+      dragMoveRaf = 0;
+    }
+    if (!dragState) {
+      hideSnapOverlay();
+      return;
+    }
+    const st = dragState;
+    dragState = null;
+    detachActiveDragListeners();
+    if (st.dragging) {
+      suppressNextClickUntil = Date.now() + 260;
+    }
+    try {
+      if (st.captureEl && typeof st.captureEl.hasPointerCapture === 'function' && st.captureEl.hasPointerCapture(st.pointerId)) {
+        st.captureEl.releasePointerCapture(st.pointerId);
+      }
+    } catch {}
+    hideSnapOverlay();
+    const dock = document.getElementById(DOCK_ID);
+    if (dock) {
+      dock.classList.remove('is-dragging');
+      if (restorePos && st.dragging) {
+        dock.style.left = st.startDockLeft + 'px';
+        dock.style.top = st.startDockTop + 'px';
+        applyDockSideVisual(dock, st.startIsRight, Boolean(getHostDockConfig().locked));
+        syncLinkedOverlaysToDock(dock);
+      }
+    }
+  }
+
+  function onDockDragPointerMove(e) {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    dragState.lastClientX = e.clientX;
+    dragState.lastClientY = e.clientY;
+    dragState.altKey = Boolean(e.altKey);
+
+    if (!dragState.dragging) {
+      if (!gkDockGeo.hasExceededDragThreshold(dragState.startClientX, dragState.startClientY, e.clientX, e.clientY, 6)) {
+        return;
+      }
+      const dock = document.getElementById(DOCK_ID);
+      if (!dock || dock.classList.contains('is-hidden')) {
+        cancelActiveDrag(false);
+        return;
+      }
+      dragState.dragging = true;
+      dock.classList.add('is-dragging');
+      document.getElementById('gemineko-dock-minibar')?.classList.remove('is-open');
+      if (smoothFollowRaf) {
+        cancelAnimationFrame(smoothFollowRaf);
+        smoothFollowRaf = 0;
+        smoothFollowDeadline = 0;
+        smoothStableFrames = 0;
+      }
+      const dr = dock.getBoundingClientRect();
+      if (dr.width > 20 && dr.height > 20) {
+        dragState.dockW = Math.ceil(dr.width);
+        dragState.dockH = Math.ceil(dr.height);
+      }
+      const anchor = findComposerAnchor();
+      const cr = anchor ? anchor.getBoundingClientRect() : null;
+      dragState.composerRect = (cr && cr.width >= 120 && cr.height >= 40)
+        ? { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom, width: cr.width, height: cr.height }
+        : null;
+      try {
+        dragState.captureEl?.setPointerCapture?.(dragState.pointerId);
+      } catch {}
+    }
+
+    e.preventDefault();
+    if (!dragMoveRaf) {
+      dragMoveRaf = requestAnimationFrame(() => {
+        dragMoveRaf = 0;
+        if (stopped || !dragState || !dragState.dragging) return;
+        updateActiveDragPosition();
+      });
+    }
+  }
+
+  function onDockDragPointerUp(e) {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    if (!dragState.dragging) {
+      cancelActiveDrag(false);
+      return;
+    }
+    if (dragMoveRaf) {
+      cancelAnimationFrame(dragMoveRaf);
+      dragMoveRaf = 0;
+    }
+    dragState.lastClientX = e.clientX;
+    dragState.lastClientY = e.clientY;
+    dragState.altKey = Boolean(e.altKey);
+    updateActiveDragPosition();
+
+    suppressNextClickUntil = Date.now() + 260;
+    const finalLeft = dragState.currentLeft;
+    const finalTop = dragState.currentTop;
+    const finalDockW = dragState.dockW;
+    const finalDockH = dragState.dockH;
+    const finalComposerRect = dragState.composerRect;
+    const finalSnapped = dragState.lastSnapped;
+
+    cancelActiveDrag(false);
+
+    const encodedPos = gkDockGeo.encodeDockPosition({
+      left: finalLeft,
+      top: finalTop,
+      dockSize: { width: finalDockW, height: finalDockH },
+      viewport: { width: window.innerWidth || 1280, height: window.innerHeight || 800 },
+      composerRect: finalComposerRect,
+      snappedX: finalSnapped?.snappedX || null,
+      snappedY: finalSnapped?.snappedY || null,
+    });
+    persistHostDockPatch({ position: encodedPos });
+    syncDockPosition();
+    const dock = document.getElementById(DOCK_ID);
+    if (dock) syncLinkedOverlaysToDock(dock);
+  }
+
+  function onDockDragKeyEvent(e) {
+    if (!dragState) return;
+    if (e.type === 'keydown' && e.key === 'Escape') {
+      if (dragState.dragging) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      cancelActiveDrag(true);
+      return;
+    }
+    if (e.key === 'Alt') {
+      const nextAlt = e.type === 'keydown';
+      if (dragState.altKey !== nextAlt) {
+        dragState.altKey = nextAlt;
+        if (dragState.dragging) {
+          updateActiveDragPosition();
+        }
+      }
+    }
+  }
+
+  function onDockDragCancelEvent() {
+    if (dragState) {
+      cancelActiveDrag(true);
+    }
+  }
+
+  function bindDockDragInteractions(dock) {
+    if (!dock || dock.dataset.gkDragBound === '1') return;
+    dock.dataset.gkDragBound = '1';
+
+    dock.addEventListener('pointerdown', (e) => {
+      if (stopped || e.button !== 0) return;
+      if (!e.target || typeof e.target.closest !== 'function') return;
+      if (e.target.closest('button, a, input, textarea, select')) return;
+      if (!e.target.closest('.gk-dock-cat, .gk-dock-badge')) return;
+      if (dock.classList.contains('is-hidden')) return;
+      const dockCfg = getHostDockConfig();
+      if (dockCfg.locked) return;
+
+      closeDockContextMenu();
+      if (dragState) cancelActiveDrag(false);
+
+      const dr = dock.getBoundingClientRect();
+      const anchor = findComposerAnchor();
+      const cr = anchor ? anchor.getBoundingClientRect() : null;
+      const startLeft = Math.round(dr.left);
+      const startTop = Math.round(dr.top);
+      const startIsRight = dock.classList.contains('is-right');
+
+      dragState = {
+        pointerId: e.pointerId,
+        captureEl: dock,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        lastClientX: e.clientX,
+        lastClientY: e.clientY,
+        startDockLeft: startLeft,
+        startDockTop: startTop,
+        startIsRight,
+        currentLeft: startLeft,
+        currentTop: startTop,
+        currentIsRight: startIsRight,
+        dockW: Math.ceil(dr.width || lastDockW || 180),
+        dockH: Math.ceil(dr.height || lastDockH || 100),
+        composerRect: (cr && cr.width >= 120 && cr.height >= 40)
+          ? { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom, width: cr.width, height: cr.height }
+          : null,
+        dragging: false,
+        lastSnapped: null,
+        altKey: Boolean(e.altKey),
+      };
+
+      window.addEventListener('pointermove', onDockDragPointerMove, true);
+      window.addEventListener('pointerup', onDockDragPointerUp, true);
+      window.addEventListener('pointercancel', onDockDragCancelEvent, true);
+      window.addEventListener('keydown', onDockDragKeyEvent, true);
+      window.addEventListener('keyup', onDockDragKeyEvent, true);
+      window.addEventListener('blur', onDockDragCancelEvent);
+    });
+
+    dock.addEventListener('contextmenu', (e) => {
+      if (stopped || e.shiftKey || e.altKey) return;
+      if (!e.target || typeof e.target.closest !== 'function') return;
+      if (!e.target.closest('.gk-dock-cat, .gk-dock-badge')) return;
+      if (dragState) cancelActiveDrag(true);
+      e.preventDefault();
+      e.stopPropagation();
+      openDockContextMenu(e.clientX, e.clientY);
+    });
+  }
+
+  const onDockConfigUpdated = () => {
+    if (!stopped) syncDockPosition();
+  };
+
+  window.__GEMINEKO_DOCK_API__ = {
+    syncPosition: () => {
+      if (!stopped) syncDockPosition();
+    },
+    resetPosition: () => {
+      if (stopped) return;
+      cancelActiveDrag(false);
+      closeDockContextMenu();
+      persistHostDockPatch({ position: null });
+      syncDockPosition();
+    },
+    setLocked: (v) => {
+      if (stopped) return false;
+      const nextLocked = Boolean(v);
+      if (nextLocked) cancelActiveDrag(true);
+      persistHostDockPatch({ locked: nextLocked });
+      syncDockPosition();
+      return nextLocked;
+    },
+    isLocked: () => Boolean(getHostDockConfig().locked),
+  };
+
   const NATIVE_OVERLAY_SEL = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-state="open"][role]';
-  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark, #gemineko-reasoning-slider-pop';
+  const SELF_OVERLAY_SEL = '#' + DOCK_ID + ', #' + SNAP_OVERLAY_ID + ', #' + DOCK_CTX_MENU_ID + ', #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-privacy-ws-showcase, #gemineko-context-menu, #gemineko-meme-picker, #gemineko-home-stage, #gemineko-corner-watermark, #gemineko-reasoning-slider-pop, #gemineko-telemetry-deck-trigger, #gemineko-telemetry-deck-panel, #gemineko-telemetry-home-bridge, #gemineko-telemetry-chrono-hud, #gemineko-telemetry-archive-drawer, #gemineko-telemetry-tooltip, [data-gk-td-injected="1"]';
 
   function hasBlockingNativeOverlay(dockBox) {
     const els = document.querySelectorAll(NATIVE_OVERLAY_SEL);
@@ -880,7 +1782,20 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (rawId === 'official-ic-minimal-avatar') return 'minimal-avatar';
       if (rawId === 'official-ic-sprite-badge') return 'sprite-badge';
     }
-    if (pack && typeof pack.renderer === 'string' && pack.renderer) return pack.renderer;
+    if (slotKey === 'telemetry-deck') {
+      if (rawId === 'official-td-holo-cone' || rawId === 'official-td-astral-orrery' || rawId === 'astral-orrery' || rawId === 'holo-cone') return 'holo-cone';
+      if (rawId === 'official-td-holo-prism' || rawId === 'official-td-neko-bridge' || rawId === 'neko-bridge' || rawId === 'holo-prism') return 'holo-prism';
+      if (rawId === 'official-td-holo-nebula' || rawId === 'official-td-chronograph-hud' || rawId === 'chronograph-hud' || rawId === 'holo-nebula') return 'holo-nebula';
+      if (rawId === 'official-td-archive-console' || rawId === 'archive-console') return 'archive-console';
+    }
+    if (pack && typeof pack.renderer === 'string' && pack.renderer) {
+      if (slotKey === 'telemetry-deck') {
+        if (pack.renderer === 'astral-orrery') return 'holo-cone';
+        if (pack.renderer === 'neko-bridge') return 'holo-prism';
+        if (pack.renderer === 'chronograph-hud') return 'holo-nebula';
+      }
+      return pack.renderer;
+    }
     return fallbackRenderer;
   }
 
@@ -889,6 +1804,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     const fastFollow = Boolean(opts && opts.skipHeavyOverlayCheck);
     const dockRenderer = resolveHostSlotRenderer('composer-dock', 'classic-dock');
     if (dockRenderer === 'native') {
+      cancelActiveDrag(false);
+      closeDockContextMenu();
       const oldDock = document.getElementById(DOCK_ID);
       if (oldDock) {
         if (dockResizeObserver) {
@@ -912,21 +1829,10 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       scheduleSync();
     }
     const dockCfg = getHostDockConfig();
-    const isRight = dockCfg.side === 'right';
     if (!fastFollow) {
       dock.classList.toggle('is-dark', isHostDarkTheme());
     }
-    dock.classList.toggle('is-right', isRight);
-    const catEl = dock.querySelector('.gk-dock-cat');
-    if (catEl) {
-      const nextTitle = isRight ? '点击摸头 💖（停靠在输入框右上方）' : '点击摸头 💖（停靠在输入框左上方）';
-      if (catEl.title !== nextTitle) catEl.title = nextTitle;
-    }
-    const collapseBtn = dock.querySelector('.gk-collapse-btn');
-    if (collapseBtn) {
-      const nextGlyph = isRight ? (collapsed ? '‹' : '›') : (collapsed ? '›' : '‹');
-      if (collapseBtn.textContent !== nextGlyph) collapseBtn.textContent = nextGlyph;
-    }
+    dock.classList.toggle('is-locked', Boolean(dockCfg.locked));
 
     const anchor = (fastFollow && isElementVisible(currentAnchor)) ? currentAnchor : findComposerAnchor();
     if (anchor !== currentAnchor) {
@@ -947,6 +1853,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     }
 
     if (!anchor) {
+      if (dragState) cancelActiveDrag(true);
+      closeDockContextMenu();
       dock.classList.add('is-hidden');
       modelReasoningEngine?.reposition?.();
       return;
@@ -958,6 +1866,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (homeStage && homeStage.isConnected && !homeStage.classList.contains('is-native-bar')) {
       const hr = homeStage.getBoundingClientRect();
       if (hr.width > 60 && hr.height > 20) {
+        if (dragState) cancelActiveDrag(true);
+        closeDockContextMenu();
         dock.classList.add('is-hidden');
         memeEngine?.dismissFinishSticker?.();
         modelReasoningEngine?.reposition?.();
@@ -966,6 +1876,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     }
     const askStage = document.querySelector('[data-gk-ask-stage="1"]');
     if (askStage && askStage.isConnected && askStage.offsetHeight > 40) {
+      if (dragState) cancelActiveDrag(true);
+      closeDockContextMenu();
       dock.classList.add('is-hidden');
       memeEngine?.dismissFinishSticker?.();
       modelReasoningEngine?.reposition?.();
@@ -974,8 +1886,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
 
     const r = anchor.getBoundingClientRect();
     if (r.width < 120 || r.top < 80 || r.bottom > window.innerHeight + 40) {
+      if (dragState) cancelActiveDrag(true);
+      closeDockContextMenu();
       dock.classList.add('is-hidden');
       modelReasoningEngine?.reposition?.();
+      return;
+    }
+
+    if (dragState && dragState.dragging) {
       return;
     }
 
@@ -987,10 +1905,43 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     const fallbackDockH = dockRenderer === 'mini-cat' ? Math.ceil(baseCatSize * 0.78) : baseCatSize;
     const dockW = measuredW > 20 ? measuredW : lastDockW;
     const dockH = measuredH > 20 ? measuredH : (lastDockH || fallbackDockH);
-    const rawLeft = isRight ? Math.round(r.right - dockW - 12) : Math.round(r.left + 12);
-    const left = Math.max(8, Math.min(Math.max(8, window.innerWidth - dockW - 8), rawLeft));
-    // 严格停靠在输入栏顶部 2px 之上，确保小猫与气泡无论放大缩小都不压入输入区
-    const top = Math.max(40, Math.round(r.top - dockH - 2));
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const composerRect = {
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+    };
+    const decoded = gkDockGeo.decodeDockPosition({
+      position: dockCfg.position,
+      side: dockCfg.side,
+      dockSize: { width: dockW, height: dockH },
+      viewport: { width: vw, height: vh },
+      composerRect,
+      padding: 8,
+    });
+    if (!decoded) {
+      dock.classList.add('is-hidden');
+      modelReasoningEngine?.reposition?.();
+      return;
+    }
+
+    const left = decoded.left;
+    const top = decoded.top;
+    const isRight = decoded.isDefault
+      ? (dockCfg.side === 'right' || (left + dockW >= vw - 16 && left > vw * 0.35))
+      : gkDockGeo.shouldDockFlipRight({
+          left,
+          dockWidth: dockW,
+          viewportWidth: vw,
+          composerRect,
+          currentIsRight: dock.classList.contains('is-right'),
+        });
+    applyDockSideVisual(dock, isRight, Boolean(dockCfg.locked));
+
     const dockBox = { left, top, right: left + dockW, bottom: top + dockH };
 
     const nowMs = Date.now();
@@ -1013,7 +1964,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (dock.style.left !== left + 'px') dock.style.left = left + 'px';
     if (dock.style.top !== top + 'px') dock.style.top = top + 'px';
     dock.classList.remove('is-hidden');
-    modelReasoningEngine?.reposition?.();
+    syncLinkedOverlaysToDock(dock);
   }
 
   function actionClassFor(action) {
@@ -1176,6 +2127,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       if (sigChanged) {
         voiceEngine?.onActivity?.(latestState);
+        telemetryDeckEngine?.onActivity?.(latestState);
       }
     }
   }
@@ -1600,6 +2552,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       if (runFull) {
         replaceOpenSwarmPillLogo(false);
         modelReasoningEngine?.refresh?.();
+        telemetryDeckEngine?.refresh?.();
       }
     });
   }
@@ -1696,6 +2649,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     syncDocumentHiddenFlag();
     if (stopped) return;
     if (document.hidden) {
+      cancelActiveDrag(true);
+      closeDockContextMenu();
       pollSeq += 1;
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       if (pollAbortCtrl) { try { pollAbortCtrl.abort(); } catch {} pollAbortCtrl = null; }
@@ -1726,6 +2681,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       pollActivity();
       i18nEngine?.rescan?.();
       themeSuite?.onRouteChange?.();
+      telemetryDeckEngine?.onRouteChange?.();
       if (routeI18nTimer) clearTimeout(routeI18nTimer);
       routeI18nTimer = setTimeout(() => {
         routeI18nTimer = null;
@@ -1742,6 +2698,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   ${startupSnippet}
   ${voiceSnippet}
   ${modelReasoningSnippet}
+  ${telemetryDeckSnippet}
 
   let latestThemeConfig = INITIAL_THEME_CONFIG || {};
   let i18nEngine = null;
@@ -1750,6 +2707,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   let startupEngine = null;
   let voiceEngine = null;
   let modelReasoningEngine = null;
+  let telemetryDeckEngine = null;
   let deferredBootTimer = null;
   let deferredMounted = false;
   const coldStartupRunning = Boolean(window.__GEMINEKO_COLD_STARTUP_ACTIVE__ && window.__GEMINEKO_STARTUP_PLAYING__);
@@ -1770,6 +2728,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       startupEngine?.applyConfig?.(nextCfg);
       voiceEngine?.updateConfig?.(nextCfg);
       modelReasoningEngine?.applyConfig?.(nextCfg);
+      telemetryDeckEngine?.applyConfig?.(nextCfg);
       if (deferredMounted) {
         renderDockState();
         syncActiveStatusSprite();
@@ -1838,6 +2797,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
         getActivity: () => latestState,
         showSpeechBubble: themeSuite?.showSpeechBubble,
         spawnStardust: themeSuite?.spawnStardust,
+      });
+      telemetryDeckEngine = initHostTelemetryDeckEngine({
+        server: SERVER,
+        token: SIDE_TOKEN,
+        initialConfig: cfgNow,
+        getActivity: () => latestState,
+        getConversationId: getCurrentConversationId,
+        showSpeechBubble: themeSuite?.showSpeechBubble,
       });
     };
     const markReady = () => {
@@ -2047,7 +3014,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const onHostPageHide = () => closeHostEventSource();
   window.addEventListener('pagehide', onHostPageHide);
 
-  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"]';
+  const SELF_MUTATION_SEL = '#gemineko-cdp-composer-dock, #' + SNAP_OVERLAY_ID + ', #' + DOCK_CTX_MENU_ID + ', .' + INLINE_CLASS + ', .gk-inline-meme-card, #gemineko-meme-picker-pop, #gemineko-meme-finish-toast, .gk-mr-gacha-bar, .gk-mr-usage-meter, #gemineko-reasoning-pill-trigger, #gemineko-reasoning-slider-pop, #gemineko-telemetry-deck-trigger, #gemineko-telemetry-deck-panel, #gemineko-telemetry-home-bridge, #gemineko-telemetry-chrono-hud, #gemineko-telemetry-archive-drawer, #gemineko-telemetry-tooltip, #gemineko-conv-aurora, #gemineko-corner-watermark, #gemineko-home-stage, #gemineko-home-emblem, #gemineko-light-crystal-canvas, #gemineko-liquid-refraction-svg, #gemineko-ask-cat-stage, #gemineko-dock-minibar, #gemineko-privacy-ws-toggle, #gemineko-privacy-ws-showcase, #gemineko-context-menu, .gk-speech-bubble, .gk-stardust-particle, .gk-send-spark, .gk-code-sticky-bar, [data-gemineko-own="1"], [data-gk-mr-injected="1"], [data-gk-td-injected="1"]';
 
   function isOwnMutationNode(node) {
     if (!node || node.nodeType !== 1) return false;
@@ -2115,6 +3082,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   window.addEventListener('resize', onViewportChange);
   window.addEventListener('scroll', onScrollViewportChange, true);
   window.addEventListener('popstate', onUrlCheck);
+  window.addEventListener('gemineko:dock-config-updated', onDockConfigUpdated);
   document.addEventListener('click', onOverlayTrigger, true);
   document.addEventListener('keydown', onOverlayTrigger, true);
   document.addEventListener('transitionrun', onLayoutTransition, true);
@@ -2157,6 +3125,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
     if (scrollDockRaf) { cancelAnimationFrame(scrollDockRaf); scrollDockRaf = null; }
     if (smoothFollowRaf) { cancelAnimationFrame(smoothFollowRaf); smoothFollowRaf = 0; }
+    if (dragMoveRaf) { cancelAnimationFrame(dragMoveRaf); dragMoveRaf = 0; }
     smoothFollowDeadline = 0;
     smoothStableFrames = 0;
     closeHostEventSource();
@@ -2170,6 +3139,9 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     window.removeEventListener('scroll', onScrollViewportChange, true);
     window.removeEventListener('popstate', onUrlCheck);
     window.removeEventListener('pagehide', onHostPageHide);
+    window.removeEventListener('gemineko:dock-config-updated', onDockConfigUpdated);
+    cancelActiveDrag(false);
+    closeDockContextMenu();
     document.removeEventListener('click', onOverlayTrigger, true);
     document.removeEventListener('keydown', onOverlayTrigger, true);
     document.removeEventListener('transitionrun', onLayoutTransition, true);
@@ -2182,6 +3154,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     startupEngine?.unmount?.();
     voiceEngine?.unmount?.();
     modelReasoningEngine?.unmount?.();
+    telemetryDeckEngine?.unmount?.();
     themeSuite?.unmount?.();
     cleanupLegacyNodes();
     const dock = document.getElementById(DOCK_ID);
@@ -2190,6 +3163,8 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (st) st.remove();
     window.__GEMINEKO_HOST_TRANSPORT__ = '';
     window.__GEMINEKO_HOST_SERVER__ = '';
+    window.__GEMINEKO_OVERLAY_HELPERS__ = null;
+    window.__GEMINEKO_DOCK_API__ = null;
     window.__GEMINEKO_HOST_VISUAL_READY__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V2__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V3__ = false;

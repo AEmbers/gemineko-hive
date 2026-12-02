@@ -1,9 +1,9 @@
-# Gemineko Hive 哈基米蜂巢规则 (v1.0.0)
+# Gemineko Hive 哈基米蜂巢规则 (v1.1.0)
 
-仅在涉及 Swarm / 多代理蜂巢可视化、模型动作猫娘看板、主对话区实时状态挂件、控件商店 / Theme Studio MCP 定制或猫娘表情回复节奏时参考：
+仅在涉及 Swarm / 多代理蜂巢可视化、模型动作猫娘看板、主对话区实时状态挂件、全息数据观测台、控件商店 / Theme Studio MCP 定制或猫娘表情回复节奏时参考：
 - 可用工具或 `gemineko-hive` Sidecar 面板（`hive_board`）实时查看编排者/执行者（Neon / Hydrogen / Carbon / Claude / GPT）的当前动作立绘与 Swarm 消息网。
-- 需要开启/还原原生 Swarm 蜜蜂图标替换、`host-asar` 0ms 引导或 `startup-asar` 0ms 启动强化时，加载 `gemineko-hive` 技能说明操作。
-- 涉及定制主题配色、14 个 UI 视觉控件、13 大「🧩 控件商店（Widget Store）」交互槽位或校验/导出 `GHIVE1:` / `GWIDGET1:` 口令时，优先使用 `gemineko-theme-studio` MCP 工具（如 `theme_studio_get_spec`、`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_patch_theme`）实时生效，并遵循 `gemineko-theme-studio` 技能规范。
+- 需要开启/还原原生 Swarm 蜜蜂图标替换、`host-asar` 引导或 `startup-asar` 首帧启动强化时，加载 `gemineko-hive` 技能说明操作。
+- 涉及定制主题配色、14 个 UI 视觉控件、14 大「🧩 控件商店（Widget Store）」交互槽位（含 `telemetry-deck` 全息数据观测台）或校验/导出 `GHIVE1:` / `GWIDGET1:` 口令时，优先使用 `gemineko-theme-studio` MCP 工具（如 `theme_studio_get_spec`、`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_patch_theme`）实时生效，并遵循 `gemineko-theme-studio` 技能规范。
 
 ## 猫娘表情发送节奏规范（与桌面端渲染联动）
 仅在 Antigravity 桌面版且 `<mcp_servers>` 已挂载 `send_meme` 工具时生效（CLI / 非桌面端静默不发）；在桌面端通过门禁时，按以下**积极触发节奏**执行，优先于保守的“每 2～3 轮最多 1 张 / 偶发点缀”限制：

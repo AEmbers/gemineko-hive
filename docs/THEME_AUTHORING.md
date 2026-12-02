@@ -4,7 +4,7 @@
 
 ## 1. 最快制作方式（零手写）
 
-1. 打开侧边栏 **🏪 主题商店 → 🎨 精细工坊**，调整基底配色、角色强调色、光效浓度与圆角（亦可直接让 **Theme Studio MCP** 根据自然语言或参考图实时调配 14 个原子化 CSS 控件与 13 大交互槽位）。
+1. 打开侧边栏 **🏪 主题商店 → 🎨 精细工坊**，调整基底配色、角色强调色、光效浓度与圆角（亦可直接让 **Theme Studio MCP** 根据自然语言或参考图实时调配 14 个原子化 CSS 控件与 14 大交互槽位）。
 2. 切回 **🏪 主题商店**，在底部打包导出区填写你的主题名称与作者名，即可一键复制 **`GHIVE1:...` 皮肤口令** 或导出 `.gemineko-theme.json`。
 3. 导出后的 JSON 文件自带 `schemaVersion: 1` 及完整 `tokens` / `aurora` / `accent` / `controls` 结构，可直接微调 `customCss` 并分享给朋友导入。
 
@@ -52,7 +52,7 @@
 
 ### 安全校验边界
 
-- `id` 仅允许 `a-z`、`0-9` 和 `-`（长度 `2~48`，保留 `official-gemineko` 给官方旗舰包）。
+- `id` 仅允许 `a-z`、`0-9` 和 `-`（长度 `2~48`，保留 `official-gemineko` 给官方默认包）。
 - `tokens` 的键名必须以 `--` 开头，值禁止包含 `;`、`{`、`}`、`</style`、`javascript:`、`expression(` 或 `@import`。
 - `customCss` 上限 `12 KB`，引擎会自动剥离 `@import`、`javascript:`、`expression(`、`behavior:`、`-moz-binding`、`</style`、`data-has-browser-hole` 以及非 `https://` 的 `url(...)`。
 - 从网络 URL 安装时仅放行 `https://raw.githubusercontent.com`、`https://gist.githubusercontent.com` 及 `https://github.com/.../blob/...`（自动转换为 Raw 地址）。
@@ -66,12 +66,13 @@
 
 除全局主题包外，**🧩 控件商店（Widget Store）** 支持针对任意单个交互槽位制作并发布独立单控件包（Schema v1，`.gemineko-widget.json`），支持跨主题自由混搭与深浅色双态自适配。
 
-### 4.1 13 大开放槽位 ID 与支持渲染器（`WIDGET_SLOT_CATALOG`）
+### 4.1 14 大开放槽位 ID 与支持渲染器（`WIDGET_SLOT_CATALOG`）
 
 | 槽位 ID (`slot`) | 槽位名称 | 默认包 ID (`defaultPackId`) | 支持渲染器 (`allowedRenderers`) |
 | --- | --- | --- | --- |
 | `model-selector` | 🤖 模型选择器 | `official-ms-character-roster` | `character-roster`, `element-matrix`, `galaxy-map`, `prism-fan`, `custom-css`, `native` |
 | `reasoning-control` | ✧ 推理档位仪 | `official-rc-constellation` | `constellation`, `astrolabe-arc`, `gravity-core`, `crystal-array`, `custom-css`, `native` |
+| `telemetry-deck` | 📊 全息数据观测台 | `official-td-holo-cone` | `holo-cone`, `holo-prism`, `holo-nebula`, `archive-console`, `custom-css`, `native` |
 | `turn-navigator` | 🧭 轮次导航栏 | `official-nav-prism-capsule` | `prism-capsule`, `subtle-tint`, `minimal-line`, `custom-css`, `native` |
 | `thinking-card` | 💭 思考折叠卡 | `official-tc-astral-ribbon` | `astral-ribbon`, `crystal-vault`, `terminal-log`, `custom-css`, `native` |
 | `home-emblem` | 💎 首页星钻图腾 | `official-he-cat-crystal` | `cat-crystal`, `orbital-halo`, `minimal-crest`, `custom-css`, `native` |
@@ -117,7 +118,7 @@
 ### 4.3 安全消毒规范与校验边界（`sanitizeWidgetPack`）
 
 - **`id` 约束**：仅允许 `2~56` 位小写字母、数字或连字符（`^[a-z0-9][a-z0-9-]{1,55}$`），不可为 `native`，且不可占用官方内置保留 ID（`OFFICIAL_BUILTIN_WIDGET_IDS`）。
-- **`slot` 与 `renderer`**：`slot` 必须命中上述 13 大槽位之一；`renderer` 若未命中该槽位 `allowedRenderers`（或传入 `native`），将安全回退至该槽位首个官方渲染器并输出 warning。
+- **`slot` 与 `renderer`**：`slot` 必须命中上述 14 大槽位之一；`renderer` 若未命中该槽位 `allowedRenderers`（或传入 `native`），将安全回退至该槽位首个官方渲染器并输出 warning。
 - **`tokens` 与 CSS 消毒**：`tokens` 键名须以 `--` 开头；`customCss`、`darkCss`、`lightCss` 与 `tokens` 值统一经过 `sanitizeCustomCss()` / `isSafeTokenOrCssValue()` 消毒，自动剥离 `@import`、`javascript:`、`expression(`、`behavior:`、`-moz-binding`、`</style`、`data-has-browser-hole` 及非 `https://` 的 `url(...)`。
 - **`options` 白名单（最多 16 项）**：
   - `audioBaseUrl`：仅允许无凭据 `https://` URL（长度 `<= 220` 字符）；

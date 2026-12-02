@@ -210,21 +210,52 @@ export function bootGeminekoHive() {
   const SPRITE_Q_KEY = 'gemineko_sprite_quality_v1';
   const DOCK_STORAGE_KEY = 'gemineko_dock_prefs_v1';
 
-  function normDockPrefs(raw, base) {
-    const d = raw && typeof raw === 'object' ? raw : {};
-    const b = base && typeof base === 'object' ? base : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64 };
+  function normDockPos(rawPos) {
+    if (!rawPos || typeof rawPos !== 'object' || Array.isArray(rawPos)) return null;
+    const anchor = rawPos.anchor === 'composer'
+      ? 'composer'
+      : (rawPos.anchor === 'viewport' ? 'viewport' : 'default');
+    if (anchor === 'default') return null;
     const clampInt = (v, min, max, fb) => {
       const n = Number(v);
-      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
+      if (!Number.isFinite(n)) return fb;
+      const r = Math.min(max, Math.max(min, Math.round(n)));
+      return r === 0 ? 0 : r;
+    };
+    return {
+      anchor,
+      offsetX: clampInt(rawPos.offsetX, -4000, 4000, 0),
+      offsetY: clampInt(rawPos.offsetY, -4000, 4000, 0),
+      edgeX: rawPos.edgeX === 'right' ? 'right' : 'left',
+      edgeY: rawPos.edgeY === 'top' ? 'top' : 'bottom',
+      marginX: clampInt(rawPos.marginX, 0, 4000, 0),
+      marginY: clampInt(rawPos.marginY, 0, 4000, 0),
+    };
+  }
+
+  function normDockPrefs(raw, base) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    const b = base && typeof base === 'object'
+      ? base
+      : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64, locked: false, position: null };
+    const clampInt = (v, min, max, fb) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fb;
+      const r = Math.min(max, Math.max(min, Math.round(n)));
+      return r === 0 ? 0 : r;
     };
     const side = d.side === 'right' || d.side === 'left'
       ? d.side
       : (b.side === 'right' ? 'right' : 'left');
+    const locked = typeof d.locked === 'boolean' ? d.locked : Boolean(b.locked);
+    const position = d.position !== undefined ? normDockPos(d.position) : normDockPos(b.position);
     return {
       side,
-      catSize: clampInt(d.catSize, 52, 140, b.catSize ?? 100),
-      badgeScale: clampInt(d.badgeScale, 85, 150, b.badgeScale ?? 120),
-      sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, b.sidecarAvatarSize ?? 64),
+      catSize: clampInt(d.catSize, 52, 140, clampInt(b.catSize, 52, 140, 100)),
+      badgeScale: clampInt(d.badgeScale, 85, 150, clampInt(b.badgeScale, 85, 150, 120)),
+      sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, clampInt(b.sidecarAvatarSize, 44, 112, 64)),
+      locked,
+      position,
     };
   }
 
@@ -2872,6 +2903,10 @@ export function bootGeminekoHive() {
             <span class="gn-nav-card-title">🏆 成就皮肤</span>
             <span class="gn-nav-card-sub">已解锁 ${achUnlocked}/17</span>
           </button>
+          <button type="button" class="gn-nav-card gn-telemetry-nav ${wsOpen && wsTab === 'telemetry' ? 'is-active' : ''}" data-gn-act="nav-telemetry" title="打开星穹观测台：双轨配额、30天趋势、18周星海图与5哈基米算力战报">
+            <span class="gn-nav-card-title">📊 观测台</span>
+            <span class="gn-nav-card-sub">配额 · 星海 · 战报</span>
+          </button>
         </div>`
       : '';
 
@@ -2933,6 +2968,10 @@ export function bootGeminekoHive() {
           return;
         } else if (act === 'nav-achievements') {
           workshop?.setTab?.('achievements');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-telemetry') {
+          workshop?.setTab?.('telemetry');
           renderToolbar();
           return;
         } else if (act === 'toggle-workshop') {
@@ -3413,7 +3452,11 @@ export function bootGeminekoHive() {
       sidecarFeaturesActivated = true;
       ensureWorkshopController();
       try {
-        if (new URLSearchParams(window.location.search || '').get('embed') === 'workshop') {
+        const sp = new URLSearchParams(window.location.search || '');
+        const initTab = String(sp.get('tab') || '').trim().toLowerCase();
+        if (initTab && ['store', 'widgets', 'workshop', 'achievements', 'telemetry'].includes(initTab)) {
+          workshop?.setTab?.(initTab);
+        } else if (sp.get('embed') === 'workshop') {
           workshop?.setOpen?.(true);
         }
       } catch {}
@@ -3627,6 +3670,17 @@ export function bootGeminekoHive() {
       const msg = ev?.data;
       if (msg && msg.type === 'gemineko:bridge-endpoint') {
         applyUnifiedBridgeEndpoint(msg.origin, msg.token);
+      } else if (msg && (msg.type === 'gemineko:open-telemetry' || msg.type === 'gemineko:open-telemetry-archive')) {
+        ensureWorkshopController()?.setTab?.('telemetry');
+        renderToolbar();
+      } else if (msg && (msg.type === 'gemineko:open-workshop' || msg.type === 'gemineko:switch-tab')) {
+        const ws = ensureWorkshopController();
+        if (msg.tab === 'hive') {
+          ws?.setOpen?.(false);
+        } else {
+          ws?.setTab?.(msg.tab || 'store');
+        }
+        renderToolbar();
       }
     });
 

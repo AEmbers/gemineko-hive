@@ -1,0 +1,1663 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+import {
+  DEFAULT_HOST_THEME_CONFIG,
+  sanitizeHostThemeConfig,
+} from '../src/theme/host-theme-config.mjs';
+import {
+  OFFICIAL_BUILTIN_WIDGET_IDS,
+  WIDGET_SLOT_CATALOG,
+  WIDGET_SLOT_MAP,
+  createWidgetPackManager,
+  decodeWidgetShareCode,
+  encodeWidgetShareCode,
+  normalizeTelemetryDeckPackId,
+  normalizeTelemetryDeckRenderer as normalizeStoreTelemetryRenderer,
+} from '../src/theme/widget-store.mjs';
+import { createThemeStudioHandler } from '../src/mcp/theme-studio-server.mjs';
+import { getThemeWidgetSlotsSnippet } from '../src/cdp/theme/theme-widget-slots.mjs';
+import { buildHoloOpticsCss } from '../src/cdp/telemetry-holo/holo-optics-css.mjs';
+import { HOLO_PARADIGM_IDS, buildHoloRenderersSnippet } from '../src/cdp/telemetry-holo/holo-renderers.mjs';
+import * as telemetryRuntime from '../src/cdp/host-telemetry-deck-runtime.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function readRepoFile(relPath) {
+  return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+}
+
+function makeTmpDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'gk-holo-td-'));
+}
+
+/**
+ * 构建轻量可控 DOM + 定时器沙箱，用于真实执行宿主注入的 `initHostTelemetryDeckEngine()`。
+ */
+function createTelemetryRuntimeHarness({
+  server = '',
+  initialConfig = { widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' } },
+  cachedOverview = null,
+  voiceQuotaSnapshot = null,
+  activity = { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  withComposerCard = true,
+  composerRect = { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+  composerDock = null,
+  viewport = { innerWidth: 1280, innerHeight: 800 },
+  panelWidth = 680,
+  panelHeight = 420,
+  reducedMotion = false,
+} = {}) {
+  const byId = new Map();
+  let nextTimerId = 1;
+  let nextRafId = 1;
+  let nowMs = 1_760_000_000_000;
+  const timers = new Map();
+  const rafQueue = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const storageMap = new Map();
+
+  if (cachedOverview) {
+    storageMap.set('gemineko_telemetry_overview_cache_v1', JSON.stringify(cachedOverview));
+  }
+
+  function makeClassList(el) {
+    return {
+      add(...cls) {
+        const cur = new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+        for (const c of cls) if (c) cur.add(c);
+        el.className = [...cur].join(' ');
+      },
+      remove(...cls) {
+        const drop = new Set(cls.filter(Boolean));
+        el.className = String(el.className || '')
+          .split(/\s+/)
+          .filter((c) => c && !drop.has(c))
+          .join(' ');
+      },
+      contains(c) {
+        return String(el.className || '').split(/\s+/).includes(c);
+      },
+      toggle(c, force) {
+        const has = this.contains(c);
+        const want = typeof force === 'boolean' ? force : !has;
+        if (want) this.add(c);
+        else this.remove(c);
+        return want;
+      },
+    };
+  }
+
+  function matchesCompoundSelector(el, sel) {
+    if (!el || !sel) return false;
+    let s = sel.trim();
+    if (!s) return false;
+    if (s.startsWith(':scope >')) {
+      s = s.slice(':scope >'.length).trim();
+    }
+    const attrTokens = [];
+    s = s.replace(/\[([^\]]+)\]/g, (_m, inner) => {
+      attrTokens.push(inner);
+      return '';
+    });
+    for (const inner of attrTokens) {
+      const containsMatch = inner.match(/^([^=*]+)\*=["']?([^"']*)["']?$/);
+      if (containsMatch) {
+        const val = el.getAttribute(containsMatch[1].trim());
+        if (val === null || !String(val).includes(containsMatch[2])) return false;
+        continue;
+      }
+      const eqMatch = inner.match(/^([^=]+)=["']?([^"']*)["']?$/);
+      if (eqMatch) {
+        const val = el.getAttribute(eqMatch[1].trim());
+        if (val !== eqMatch[2]) return false;
+        continue;
+      }
+      if (el.getAttribute(inner.trim()) === null) return false;
+    }
+    const idMatch = s.match(/#([A-Za-z0-9_-]+)/g);
+    if (idMatch) {
+      for (const tok of idMatch) {
+        if (el.id !== tok.slice(1)) return false;
+      }
+      s = s.replace(/#[A-Za-z0-9_-]+/g, '');
+    }
+    const clsMatches = s.match(/\.[A-Za-z0-9_-]+/g);
+    if (clsMatches) {
+      for (const tok of clsMatches) {
+        if (!el.classList.contains(tok.slice(1))) return false;
+      }
+      s = s.replace(/\.[A-Za-z0-9_-]+/g, '');
+    }
+    const tag = s.trim();
+    if (tag && tag !== '*' && el.tagName !== tag.toUpperCase()) return false;
+    return true;
+  }
+
+  function matchesSelectorChain(el, sel) {
+    const raw = String(sel || '').trim();
+    if (!raw) return false;
+    if (raw.startsWith(':scope >')) {
+      return matchesCompoundSelector(el, raw.slice(':scope >'.length));
+    }
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return matchesCompoundSelector(el, raw);
+    if (!matchesCompoundSelector(el, parts[parts.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      while (cur && !matchesCompoundSelector(cur, parts[i])) {
+        cur = cur.parentElement;
+      }
+      if (!cur) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  function collectAllDescendants(root, out = []) {
+    for (const child of root.children) {
+      out.push(child);
+      collectAllDescendants(child, out);
+    }
+    return out;
+  }
+
+  const VOID_TAGS = new Set(['img', 'path', 'circle', 'ellipse', 'line', 'polygon', 'rect', 'stop', 'input', 'br', 'hr']);
+
+  function parseHtmlInto(html, parent) {
+    const stack = [parent];
+    const tokenRe = /<(\/?)([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g;
+    let match;
+    while ((match = tokenRe.exec(html)) !== null) {
+      if (match[4]) {
+        const top = stack[stack.length - 1];
+        if (top && match[4].trim()) {
+          top.textContent += match[4].replace(/<[^>]+>/g, '');
+        }
+        continue;
+      }
+      const isClose = match[1] === '/';
+      const tag = match[2].toLowerCase();
+      const attrStr = match[3] || '';
+      if (isClose) {
+        for (let i = stack.length - 1; i >= 1; i -= 1) {
+          if (stack[i].tagName === tag.toUpperCase()) {
+            stack.length = i;
+            break;
+          }
+        }
+        continue;
+      }
+      const child = createElement(tag, { isConnected: parent.isConnected });
+      const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
+      let am;
+      while ((am = attrRe.exec(attrStr)) !== null) {
+        if (am[1] === '/') continue;
+        const val = am[2] ?? am[3] ?? am[4] ?? '';
+        child.setAttribute(am[1], val);
+      }
+      stack[stack.length - 1].appendChild(child);
+      const selfClose = attrStr.trim().endsWith('/') || VOID_TAGS.has(tag);
+      if (!selfClose) {
+        stack.push(child);
+      }
+    }
+  }
+
+  function createElement(tagName, init = {}) {
+    const attrs = new Map();
+    const listeners = new Map();
+    let _id = '';
+    let _innerHTML = '';
+
+    const styleObj = {
+      position: init.position || '',
+      display: init.display || '',
+      visibility: init.visibility || '',
+      opacity: init.opacity || '',
+      setProperty(k, v) { this[k] = v; },
+      removeProperty(k) { delete this[k]; },
+    };
+
+    const el = {
+      tagName: String(tagName || 'div').toUpperCase(),
+      className: init.className || '',
+      dataset: {},
+      style: styleObj,
+      children: [],
+      parentElement: null,
+      isConnected: Boolean(init.isConnected),
+      get offsetWidth() {
+        const w = parseFloat(styleObj.width);
+        return Number.isFinite(w) && w > 0 ? w : (init.offsetWidth ?? panelWidth);
+      },
+      get offsetHeight() {
+        const h = parseFloat(styleObj.height);
+        return Number.isFinite(h) && h > 0 ? h : (init.offsetHeight ?? panelHeight);
+      },
+      width: 0,
+      height: 0,
+      textContent: '',
+      get id() { return _id; },
+      set id(val) {
+        if (_id && byId.get(_id) === el) byId.delete(_id);
+        _id = String(val || '');
+        if (_id) byId.set(_id, el);
+      },
+      get innerHTML() { return _innerHTML; },
+      set innerHTML(val) {
+        _innerHTML = String(val ?? '');
+        for (const oldChild of collectAllDescendants(el)) {
+          if (oldChild.id && byId.get(oldChild.id) === oldChild) byId.delete(oldChild.id);
+        }
+        el.children = [];
+        el.textContent = '';
+        if (_innerHTML) parseHtmlInto(_innerHTML, el);
+      },
+      setAttribute(k, v) {
+        const key = String(k);
+        const val = String(v);
+        if (key === 'id') el.id = val;
+        else if (key === 'class') el.className = val;
+        else if (key.startsWith('data-')) {
+          attrs.set(key, val);
+          const camel = key.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          el.dataset[camel] = val;
+        } else attrs.set(key, val);
+      },
+      getAttribute(k) {
+        const key = String(k);
+        if (key === 'id') return _id || null;
+        if (key === 'class') return el.className || null;
+        return attrs.has(key) ? attrs.get(key) : null;
+      },
+      removeAttribute(k) {
+        attrs.delete(String(k));
+      },
+      appendChild(child) {
+        if (child.parentElement) {
+          child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
+        }
+        child.parentElement = el;
+        const setConn = (node, c) => {
+          node.isConnected = c;
+          for (const ch of node.children) setConn(ch, c);
+        };
+        setConn(child, el.isConnected);
+        el.children.push(child);
+        return child;
+      },
+      insertAdjacentElement(_pos, child) {
+        return el.appendChild(child);
+      },
+      remove() {
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+          el.parentElement = null;
+        }
+        el.isConnected = false;
+        if (_id && byId.get(_id) === el) byId.delete(_id);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        if (!listeners.has(type)) return;
+        listeners.set(type, listeners.get(type).filter((f) => f !== fn));
+      },
+      dispatch(type, evInit = {}) {
+        const ev = {
+          type,
+          target: el,
+          preventDefault() {},
+          stopPropagation() {},
+          ...evInit,
+        };
+        for (const fn of (listeners.get(type) || [])) {
+          fn(ev);
+        }
+      },
+      querySelector(sel) {
+        const all = collectAllDescendants(el);
+        for (const part of String(sel || '').split(',')) {
+          const found = all.find((node) => matchesSelectorChain(node, part));
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const all = collectAllDescendants(el);
+        const parts = String(sel || '').split(',');
+        return all.filter((node) => parts.some((p) => matchesSelectorChain(node, p)));
+      },
+      closest(sel) {
+        let cur = el;
+        const parts = String(sel || '').split(',');
+        while (cur) {
+          if (parts.some((p) => matchesSelectorChain(cur, p))) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      getBoundingClientRect() {
+        if (init.rect) return { ...init.rect };
+        if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
+          const rRight = (composerRect.right ?? 992) - 10;
+          const rTop = (composerRect.top ?? 650) + 5;
+          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 22, width: 22, height: 22 };
+        }
+        if (el.id === 'gemineko-telemetry-deck-panel') {
+          const left = Number.isFinite(parseFloat(styleObj.left)) ? parseFloat(styleObj.left) : 310;
+          const top = Number.isFinite(parseFloat(styleObj.top)) ? parseFloat(styleObj.top) : 200;
+          const width = el.offsetWidth;
+          const height = el.offsetHeight;
+          return { left, top, right: left + width, bottom: top + height, width, height };
+        }
+        if (el.classList.contains('surface-composer-card')) {
+          return { ...composerRect };
+        }
+        return { left: 100, top: 100, right: 200, bottom: 140, width: 100, height: 40 };
+      },
+      getContext() {
+        const noop = () => {};
+        const grad = { addColorStop: noop };
+        return {
+          save: noop,
+          restore: noop,
+          setTransform: noop,
+          clearRect: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          quadraticCurveTo: noop,
+          bezierCurveTo: noop,
+          ellipse: noop,
+          rect: noop,
+          arc: noop,
+          fill: noop,
+          stroke: noop,
+          fillRect: noop,
+          setLineDash: noop,
+          clip: noop,
+          translate: noop,
+          rotate: noop,
+          scale: noop,
+          fillText: noop,
+          strokeText: noop,
+          measureText: () => ({ width: 0 }),
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: 'source-over',
+        };
+      },
+      focus() {},
+    };
+    el.classList = makeClassList(el);
+    if (init.id) el.id = init.id;
+    return el;
+  }
+
+  const documentElement = createElement('html', { isConnected: true });
+  const head = createElement('head', { isConnected: true });
+  const body = createElement('body', { isConnected: true });
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+  documentElement.setAttribute('data-gk-scheme', 'dark');
+
+  let composerCard = null;
+  if (withComposerCard) {
+    composerCard = createElement('div', { className: 'surface-composer-card', position: 'static', isConnected: true });
+    body.appendChild(composerCard);
+  }
+
+  let dockEl = null;
+  if (composerDock) {
+    const dockLeft = composerDock.left ?? 340;
+    const dockTop = composerDock.top ?? 590;
+    const dockW = composerDock.width ?? 160;
+    const dockH = composerDock.height ?? 60;
+    dockEl = createElement('div', {
+      id: 'gemineko-cdp-composer-dock',
+      className: composerDock.hidden ? 'is-hidden' : '',
+      display: composerDock.display || 'flex',
+      opacity: '1',
+      isConnected: true,
+      rect: { left: dockLeft, top: dockTop, right: dockLeft + dockW, bottom: dockTop + dockH, width: dockW, height: dockH },
+    });
+    if (composerDock.spriteTop !== undefined) {
+      const st = composerDock.spriteTop;
+      const sprite = createElement('img', {
+        className: 'gk-dock-sprite',
+        isConnected: true,
+        rect: { left: dockLeft + 6, top: st, right: dockLeft + 54, bottom: dockTop + dockH, width: 48, height: dockTop + dockH - st },
+      });
+      dockEl.appendChild(sprite);
+    }
+    if (composerDock.pillTop !== undefined) {
+      const pt = composerDock.pillTop;
+      const pill = createElement('div', {
+        className: 'gk-dock-pill',
+        isConnected: true,
+        rect: { left: dockLeft + 60, top: pt, right: dockLeft + 150, bottom: pt + 22, width: 90, height: 22 },
+      });
+      dockEl.appendChild(pill);
+    }
+    body.appendChild(dockEl);
+  }
+
+  const documentMock = {
+    documentElement,
+    head,
+    body,
+    hidden: false,
+    hasFocus: () => true,
+    createElement: (tag) => createElement(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: (sel) => documentElement.querySelector(sel),
+    querySelectorAll: (sel) => documentElement.querySelectorAll(sel),
+    addEventListener(t, fn) {
+      if (!docListeners.has(t)) docListeners.set(t, []);
+      docListeners.get(t).push(fn);
+    },
+    removeEventListener(t, fn) {
+      if (!docListeners.has(t)) return;
+      docListeners.set(t, docListeners.get(t).filter((f) => f !== fn));
+    },
+  };
+
+  function scheduleTimer(fn, delay = 0) {
+    const id = nextTimerId++;
+    timers.set(id, { fn, runAt: nowMs + Math.max(0, Number(delay) || 0) });
+    return id;
+  }
+  function cancelTimer(id) {
+    timers.delete(id);
+  }
+  function advanceTime(deltaMs) {
+    const target = nowMs + Math.max(0, Number(deltaMs) || 0);
+    while (true) {
+      let nextEntry = null;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.runAt <= target && (!nextEntry || entry.runAt < nextEntry.entry.runAt)) {
+          nextEntry = { id, entry };
+        }
+      }
+      if (!nextEntry) break;
+      timers.delete(nextEntry.id);
+      nowMs = nextEntry.entry.runAt;
+      nextEntry.entry.fn();
+    }
+    nowMs = target;
+  }
+  function flushRaf() {
+    const pending = [...rafQueue.values()];
+    rafQueue.clear();
+    for (const cb of pending) cb(nowMs);
+  }
+
+  let isReduced = Boolean(reducedMotion);
+  const windowMock = {
+    innerWidth: viewport.innerWidth ?? 1280,
+    innerHeight: viewport.innerHeight ?? 800,
+    devicePixelRatio: 1,
+    __geminekoVoice: voiceQuotaSnapshot ? { getQuotaContextState: () => voiceQuotaSnapshot } : null,
+    getComputedStyle: (el) => ({
+      position: el?.style?.position || 'static',
+      display: el?.style?.display || 'block',
+      visibility: el?.style?.visibility || 'visible',
+      opacity: el?.style?.opacity || '1',
+    }),
+    matchMedia: (q) => ({
+      matches: String(q || '').includes('prefers-reduced-motion') ? isReduced : false,
+    }),
+    addEventListener(t, fn) {
+      if (!winListeners.has(t)) winListeners.set(t, []);
+      winListeners.get(t).push(fn);
+    },
+    removeEventListener(t, fn) {
+      if (!winListeners.has(t)) return;
+      winListeners.set(t, winListeners.get(t).filter((f) => f !== fn));
+    },
+  };
+
+  const snippet = telemetryRuntime.buildHostTelemetryDeckRuntimeSnippet();
+  const marker = 'return {\n    applyConfig(nextCfg)';
+  assert.equal(snippet.includes(marker), true, 'runtime snippet must expose return { applyConfig(nextCfg) } boundary');
+  const instrumented = snippet.replace(
+    marker,
+    `return {
+    __probe: () => ({
+      panelOpen,
+      panelPinned,
+      pureOptics,
+      normalizedModel,
+      buildNormalizedModel,
+      hasSyncedQuotaPct,
+      setOverviewRaw: (v) => { overviewRaw = v; },
+      setVoiceQuota: (v) => { window.__geminekoVoice = v ? { getQuotaContextState: () => v } : null; },
+    }),
+    applyConfig(nextCfg)`,
+  );
+
+  const sandbox = {
+    window: windowMock,
+    document: documentMock,
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    },
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    AbortController: class { constructor() { this.signal = {}; } abort() {} },
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    setTimeout: scheduleTimer,
+    clearTimeout: cancelTimer,
+    requestAnimationFrame: (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id); },
+    Date: class extends Date {
+      static now() { return nowMs; }
+    },
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    Error,
+    Promise,
+  };
+  sandbox.window.window = windowMock;
+  sandbox.window.document = documentMock;
+  sandbox.window.localStorage = sandbox.localStorage;
+
+  vm.runInNewContext(`${instrumented}\nglobalThis.__initTd = initHostTelemetryDeckEngine;`, sandbox);
+  let curActivity = { ...activity };
+  const engine = sandbox.__initTd({
+    server,
+    initialConfig,
+    getActivity: () => curActivity,
+    getConversationId: () => 'conv-test-1',
+  });
+
+  return {
+    engine,
+    probe: () => engine.__probe(),
+    document: documentMock,
+    window: windowMock,
+    storage: storageMap,
+    composerCard,
+    dockEl,
+    setReducedMotion: (v) => { isReduced = Boolean(v); },
+    setActivity: (nextAct) => {
+      curActivity = { ...nextAct };
+      engine.onActivity(curActivity);
+    },
+    advanceTime,
+    flushRaf,
+    getTrigger: () => documentMock.getElementById('gemineko-telemetry-deck-trigger'),
+    getPanel: () => documentMock.getElementById('gemineko-telemetry-deck-panel'),
+  };
+}
+
+test('telemetry-deck slot metadata, registry.json and legacy ID aliases normalize losslessly', async () => {
+  const tdSlot = WIDGET_SLOT_MAP.get('telemetry-deck');
+  assert.ok(tdSlot, 'telemetry-deck slot must exist in WIDGET_SLOT_CATALOG');
+  assert.equal(WIDGET_SLOT_CATALOG.length, 14);
+  assert.equal(tdSlot.defaultPackId, 'official-td-holo-cone');
+  assert.deepEqual([...tdSlot.allowedRenderers], [
+    'holo-cone',
+    'holo-prism',
+    'holo-nebula',
+    'archive-console',
+    'custom-css',
+    'native',
+  ]);
+
+  const expectedOfficialIds = [
+    'official-td-holo-cone',
+    'official-td-holo-prism',
+    'official-td-holo-nebula',
+    'official-td-archive-console',
+  ];
+  for (const id of expectedOfficialIds) {
+    assert.equal(OFFICIAL_BUILTIN_WIDGET_IDS.has(id), true, `missing official id: ${id}`);
+  }
+  for (const retiredId of ['official-td-astral-orrery', 'official-td-neko-bridge', 'official-td-chronograph-hud']) {
+    assert.equal(OFFICIAL_BUILTIN_WIDGET_IDS.has(retiredId), false, `retired id should not be active builtin: ${retiredId}`);
+  }
+
+  // registry.json check
+  const regRaw = JSON.parse(readRepoFile('widgets/registry.json'));
+  const tdRegPacks = (regRaw.widgets || []).filter((w) => w.slot === 'telemetry-deck');
+  assert.equal(tdRegPacks.length, 4);
+  assert.deepEqual(
+    tdRegPacks.map((w) => [w.id, w.renderer]),
+    [
+      ['official-td-holo-cone', 'holo-cone'],
+      ['official-td-holo-prism', 'holo-prism'],
+      ['official-td-holo-nebula', 'holo-nebula'],
+      ['official-td-archive-console', 'archive-console'],
+    ],
+  );
+
+  // Pack ID & renderer normalization mapping
+  const aliasPairs = [
+    ['official-td-astral-orrery', 'official-td-holo-cone', 'holo-cone'],
+    ['astral-orrery', 'official-td-holo-cone', 'holo-cone'],
+    ['official-td-neko-bridge', 'official-td-holo-prism', 'holo-prism'],
+    ['neko-bridge', 'official-td-holo-prism', 'holo-prism'],
+    ['official-td-chronograph-hud', 'official-td-holo-nebula', 'holo-nebula'],
+    ['chronograph-hud', 'official-td-holo-nebula', 'holo-nebula'],
+  ];
+  for (const [legacyInput, expectedPackId, expectedRenderer] of aliasPairs) {
+    assert.equal(normalizeTelemetryDeckPackId(legacyInput), expectedPackId);
+    assert.equal(normalizeStoreTelemetryRenderer(legacyInput), expectedRenderer);
+    assert.equal(telemetryRuntime.normalizeTelemetryDeckRenderer(legacyInput), expectedRenderer);
+
+    const cfg = sanitizeHostThemeConfig({ widgetSlots: { 'telemetry-deck': legacyInput } });
+    assert.equal(cfg.widgetSlots['telemetry-deck'], expectedPackId, `sanitizeHostThemeConfig failed for ${legacyInput}`);
+  }
+
+  assert.equal(DEFAULT_HOST_THEME_CONFIG.widgetSlots['telemetry-deck'], 'official-td-holo-cone');
+  assert.equal(telemetryRuntime.normalizeTelemetryDeckRenderer('archive-console'), 'archive-console');
+  assert.equal(telemetryRuntime.normalizeTelemetryDeckRenderer('native'), 'native');
+
+  // WidgetPackManager resolves legacy IDs seamlessly
+  const tmp = makeTmpDir();
+  try {
+    const mgr = createWidgetPackManager({
+      widgetsDir: path.join(tmp, 'widgets'),
+      disableNetwork: true,
+    });
+    assert.equal(mgr.getPackById('official-td-astral-orrery')?.id, 'official-td-holo-cone');
+    assert.equal(mgr.getPackById('neko-bridge')?.id, 'official-td-holo-prism');
+    assert.equal(mgr.getPackById('chronograph-hud')?.id, 'official-td-holo-nebula');
+
+    const resolved = mgr.resolveActiveWidgetPacks({ 'telemetry-deck': 'official-td-neko-bridge' });
+    assert.equal(resolved['telemetry-deck']?.id, 'official-td-holo-prism');
+    assert.equal(resolved['telemetry-deck']?.renderer, 'holo-prism');
+
+    // GWIDGET1 share code with legacy renderer seamlessly upgrades on decode
+    const legacyShare = encodeWidgetShareCode({
+      schemaVersion: 1,
+      id: 'community-holo-remix',
+      slot: 'telemetry-deck',
+      name: '社区光锥改版',
+      renderer: 'astral-orrery',
+      author: 'Tester',
+    });
+    assert.equal(legacyShare.ok, true);
+    const decoded = decodeWidgetShareCode(legacyShare.shareCode);
+    assert.equal(decoded.ok, true);
+    assert.equal(decoded.pack.renderer, 'holo-cone');
+    assert.equal(decoded.warnings.length, 0);
+
+    const encodedOfficialLegacy = encodeWidgetShareCode({
+      schemaVersion: 1,
+      id: 'official-td-chronograph-hud',
+      slot: 'telemetry-deck',
+      name: '星云场改版',
+      renderer: 'chronograph-hud',
+      author: 'Tester',
+    });
+    assert.equal(encodedOfficialLegacy.ok, true);
+    const decodedOfficialRemix = decodeWidgetShareCode(encodedOfficialLegacy.shareCode);
+    assert.equal(decodedOfficialRemix.ok, true);
+    assert.equal(decodedOfficialRemix.pack.id, 'remix-td-holo-nebula');
+    assert.equal(decodedOfficialRemix.pack.renderer, 'holo-nebula');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('MCP theme-studio-server normalizes legacy telemetry-deck IDs in slot switching, patching and sharing', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const mcp = createThemeStudioHandler({
+      endpointPath: path.join(tmp, 'no-live.json'),
+      themeConfigPath: path.join(tmp, 'theme-config.json'),
+      themePacksDir: path.join(tmp, 'themes'),
+      widgetsDir: path.join(tmp, 'widgets'),
+    });
+
+    const sw1 = await mcp.callTool('theme_studio_set_widget_slot', {
+      slot: 'telemetry-deck',
+      widgetId: 'astral-orrery',
+    });
+    assert.equal(sw1.ok, true);
+    assert.equal(sw1.widgetSlots['telemetry-deck'], 'official-td-holo-cone');
+
+    const patchRes = await mcp.callTool('theme_studio_patch_theme', {
+      name: '全息测试皮肤',
+      widgetSlots: { 'telemetry-deck': 'official-td-chronograph-hud' },
+    });
+    assert.equal(patchRes.ok, true);
+    assert.equal(patchRes.widgetSlots['telemetry-deck'], 'official-td-holo-nebula');
+
+    const expLegacy = await mcp.callTool('theme_studio_export_widget_share', {
+      widgetId: 'official-td-neko-bridge',
+    });
+    assert.equal(expLegacy.ok, true);
+    assert.equal(expLegacy.sourceWidgetId, 'official-td-holo-prism');
+    assert.match(expLegacy.shareCode, /^GWIDGET1:/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('unsynced quota 0% false-alert regression: residual 0 without synced:true stays unsynced and never alerts', () => {
+  const harness = createTelemetryRuntimeHarness({
+    cachedOverview: {
+      current: { contextPct: 24 },
+      quota: {
+        synced: false,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+        effectiveRemainingPct: 0,
+      },
+    },
+    voiceQuotaSnapshot: {
+      quotaRemainingPct: 0,
+      fiveHourRemainingPct: null,
+      weeklyRemainingPct: null,
+    },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    const p1 = harness.probe();
+    const m1 = p1.normalizedModel;
+    assert.equal(m1.quota.synced, false, 'synced:false with residual 0 must stay unsynced');
+    assert.equal(m1.quota.fiveHourRemainingPct, null);
+    assert.equal(m1.quota.weeklyRemainingPct, null);
+    assert.equal(m1.quota.effectiveRemainingPct, null, 'effectiveRemainingPct must remain null when unsynced');
+    assert.equal(m1.quota.state, 'unsynced');
+    assert.equal(m1.isAlert, false, 'unsynced residual 0 must never trigger isAlert');
+
+    // Trigger & rendered panel must not show false alert or 0% quota
+    const trig = harness.getTrigger();
+    assert.equal(trig.classList.contains('is-alert'), false);
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot').innerHTML;
+    const barHtml = panel.querySelector(':scope > .gk-holo-bar-slot').innerHTML;
+    assert.match(bodyHtml, /待同步/);
+    assert.match(bodyHtml, /相位失锁/);
+    assert.match(bodyHtml, /data-td-sync-quota/);
+    assert.doesNotMatch(barHtml, /配额低余量/);
+
+    // Case 2: No synced flag at all, only null pools + residual 0
+    p1.setOverviewRaw({
+      current: { contextPct: 31 },
+      quota: {
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    });
+    const m2 = p1.buildNormalizedModel();
+    assert.equal(m2.quota.synced, false);
+    assert.equal(m2.quota.effectiveRemainingPct, null);
+    assert.equal(m2.isAlert, false);
+
+    // Case 3: Unsynced residual 0 + context >= 85% -> isAlert triggers solely for context, quota still unsynced
+    p1.setOverviewRaw({
+      current: { contextPct: 88 },
+      quota: {
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    });
+    harness.setActivity({ active: false, contextTokens: 440_000, contextLimit: 500_000, tokenRatio: 0.88, role: 'neon' });
+    const m3 = harness.probe().normalizedModel;
+    assert.equal(m3.quota.synced, false);
+    assert.equal(m3.quota.effectiveRemainingPct, null);
+    assert.equal(m3.isAlert, true, 'context >= 85% must still trigger context alert');
+    assert.match(m3.commentary, /88%|压缩/);
+
+    // Case 4: Upstream synced:true + residual 0 with null pools must STILL be discarded as unsynced noise
+    const upstreamNoiseVoiceQ = {
+      synced: true,
+      quotaRemainingPct: 0,
+      fiveHourRemainingPct: null,
+      weeklyRemainingPct: null,
+    };
+    p1.setVoiceQuota(upstreamNoiseVoiceQ);
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        effectiveRemainingPct: 0,
+        groups: {
+          gemini: {
+            effectiveRemainingPct: 0,
+            fiveHourRemainingPct: null,
+            weeklyRemainingPct: null,
+          },
+        },
+      },
+    });
+    harness.setActivity({ active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' });
+    const mUpstreamNoise = harness.probe().normalizedModel;
+    assert.equal(mUpstreamNoise.quota.synced, false, 'synced:true with null pools and residual 0 must stay unsynced');
+    assert.equal(mUpstreamNoise.quota.effectiveRemainingPct, null);
+    assert.equal(mUpstreamNoise.isAlert, false);
+
+    // Case 5: Genuine single-pool 0% exhaustion (fiveHourRemainingPct: 0) DOES mark synced & alerts
+    p1.setVoiceQuota(null);
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: 0,
+        weeklyRemainingPct: 60,
+      },
+    });
+    const mGenuineZero = p1.buildNormalizedModel();
+    assert.equal(mGenuineZero.quota.synced, true);
+    assert.equal(mGenuineZero.quota.fiveHourRemainingPct, 0);
+    assert.equal(mGenuineZero.quota.effectiveRemainingPct, 0);
+    assert.equal(mGenuineZero.quota.state, 'low');
+    assert.equal(mGenuineZero.isAlert, true);
+
+    // Case 6: Legitimately synced low quota DOES mark synced & alerts
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: 15,
+        weeklyRemainingPct: 72,
+      },
+    });
+    const m4 = p1.buildNormalizedModel();
+    assert.equal(m4.quota.synced, true);
+    assert.equal(m4.quota.effectiveRemainingPct, 15);
+    assert.equal(m4.quota.state, 'low');
+    assert.equal(m4.isAlert, true);
+
+    // Case 7: hasSyncedQuotaPct guard checks
+    const { hasSyncedQuotaPct } = harness.probe();
+    assert.equal(hasSyncedQuotaPct(null), false);
+    assert.equal(hasSyncedQuotaPct({ quotaRemainingPct: 0 }), false);
+    assert.equal(hasSyncedQuotaPct(upstreamNoiseVoiceQ), false);
+    assert.equal(hasSyncedQuotaPct({ synced: false, fiveHourRemainingPct: 60 }), false);
+    assert.equal(hasSyncedQuotaPct({ fiveHourRemainingPct: 60 }), true);
+    assert.equal(hasSyncedQuotaPct({ synced: true, fiveHourRemainingPct: 0 }), true);
+    assert.equal(hasSyncedQuotaPct({ quotaRemainingPct: 45 }), true);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('corner-star takeover, off-axis beam projection and 3 holographic paradigms', () => {
+  assert.deepEqual([...HOLO_PARADIGM_IDS], ['holo-cone', 'holo-prism', 'holo-nebula']);
+  assert.ok(Array.isArray(telemetryRuntime.TELEMETRY_DECK_PACK_META));
+  assert.equal(telemetryRuntime.TELEMETRY_DECK_PACK_META.length, 5);
+  assert.deepEqual(
+    telemetryRuntime.TELEMETRY_DECK_PACK_META.map((p) => p.id),
+    ['holo-cone', 'holo-prism', 'holo-nebula', 'archive-console', 'native'],
+  );
+
+  const snippet = telemetryRuntime.buildHostTelemetryDeckRuntimeSnippet();
+  assert.equal(typeof snippet, 'string');
+  assert.ok(snippet.length > 5000);
+  new vm.Script(`(() => { ${snippet} })()`, { filename: 'holo-telemetry-deck-runtime.js' });
+
+  const slotSnippet = getThemeWidgetSlotsSnippet();
+  new vm.Script(`(() => { ${slotSnippet} })()`, { filename: 'theme-widget-slots.js' });
+  assert.match(slotSnippet, /official-td-holo-cone/);
+  assert.match(slotSnippet, /official-td-astral-orrery/);
+
+  // Runtime DOM mount & native restore check
+  const harness = createTelemetryRuntimeHarness({ withComposerCard: true });
+  try {
+    const trig = harness.getTrigger();
+    assert.ok(trig, 'trigger must be mounted');
+    assert.equal(trig.parentElement, harness.composerCard, 'trigger must mount inside .surface-composer-card');
+    assert.equal(trig.getAttribute('data-gk-td-mount'), 'corner-star');
+    assert.equal(harness.composerCard.style.position, 'relative');
+    assert.equal(harness.composerCard.getAttribute('data-gk-td-pos-patched'), '1');
+    assert.equal(harness.document.documentElement.getAttribute('data-gk-td-corner-star'), '1');
+
+    // Switch to native cleans up corner-star attribute & trigger
+    harness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
+    assert.equal(harness.document.documentElement.getAttribute('data-gk-td-corner-star'), null);
+    assert.equal(harness.getTrigger(), null);
+    assert.equal(harness.composerCard.getAttribute('data-gk-td-pos-patched'), null);
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Source contracts for corner-star takeover, off-axis beam geometry & 3 paradigms
+  const themeCssBaseSrc = readRepoFile('src/cdp/theme/theme-css-base.mjs');
+  const renderersSnippet = buildHoloRenderersSnippet();
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  const combinedRuntime = `${runtimeSrc}\n${renderersSnippet}`;
+
+  assert.match(
+    themeCssBaseSrc,
+    /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card::after\s*\{[\s\S]*?opacity:\s*0\s*!important/,
+    'theme-css-base.mjs must hide static pseudo star when corner-star takeover is active',
+  );
+  assert.match(combinedRuntime, /data-gk-td-corner-star/);
+  assert.match(combinedRuntime, /findComposerCard/);
+  assert.match(combinedRuntime, /createHoloBeamCanvasEngine/);
+  assert.match(combinedRuntime, /BEAM_CANVAS_ID/);
+  assert.match(combinedRuntime, /syncBeamOverlay/);
+  assert.match(combinedRuntime, /lastBeamGeom\s*=\s*\{\s*sx,\s*sy,\s*ax,\s*ay,\s*bx,\s*by,\s*cx,\s*cy\s*\}/);
+  assert.match(combinedRuntime, /effectiveParadigm\s*=\s*\(r\s*===\s*'holo-prism'\s*\|\|\s*r\s*===\s*'holo-nebula'\)\s*\?\s*r\s*:\s*'holo-cone'/);
+
+  // 3 holographic paradigms & distinct DOM structures
+  assert.match(combinedRuntime, /gk-hc-stage/);
+  assert.match(combinedRuntime, /gk-holo-cone-canvas/);
+  assert.match(combinedRuntime, /gk-hp-stage/);
+  assert.match(combinedRuntime, /gk-hp-carousel/);
+  assert.match(combinedRuntime, /gk-hp-facet/);
+  assert.match(combinedRuntime, /gk-hn-stage/);
+  assert.match(combinedRuntime, /gk-hn-tether-svg/);
+  assert.match(combinedRuntime, /gk-hn-node/);
+
+  // Emitter, pure optics toggle & pin beacon
+  assert.match(combinedRuntime, /gk-td-trig-emitter/);
+  assert.match(combinedRuntime, /gk-td-trig-beam/);
+  assert.match(combinedRuntime, /data-td-pure-optics/);
+  assert.match(combinedRuntime, /data-gk-pure-optics/);
+  assert.match(combinedRuntime, /data-td-pin-toggle/);
+  assert.match(combinedRuntime, /data-td-pin-close/);
+  assert.match(combinedRuntime, /gk-pin-metrics/);
+  assert.match(combinedRuntime, /相位失锁/);
+  assert.match(combinedRuntime, /待同步/);
+  assert.match(combinedRuntime, /data-td-sync-quota/);
+  assert.doesNotMatch(renderersSnippet, /effectiveRemainingPct\s*\|\|\s*0\b/);
+});
+
+test('hover-open, beam-corridor grace, click-to-pin anti-deadlock and leave-delay close state machine', () => {
+  const harness = createTelemetryRuntimeHarness();
+  try {
+    const trig = harness.getTrigger();
+    assert.equal(harness.probe().panelOpen, false);
+
+    // 1. Hover trigger -> 110ms debounce -> opens unpinned preview
+    trig.dispatch('mouseenter');
+    harness.advanceTime(80);
+    assert.equal(harness.probe().panelOpen, false, 'panel must wait for 110ms hover delay');
+    harness.advanceTime(35);
+    assert.equal(harness.probe().panelOpen, true, 'panel must open after 110ms hover');
+    assert.equal(harness.probe().panelPinned, false, 'hover open must stay unpinned preview');
+
+    // 2. Click while in hover preview -> locks panelPinned=true WITHOUT closing (anti-deadlock)
+    trig.dispatch('click');
+    assert.equal(harness.probe().panelOpen, true, 'clicking from hover preview must NOT close panel');
+    assert.equal(harness.probe().panelPinned, true, 'clicking from hover preview must lock panelPinned=true');
+
+    // 3. Mouse leave while pinned must NOT close after 320ms
+    trig.dispatch('mouseleave');
+    harness.advanceTime(400);
+    assert.equal(harness.probe().panelOpen, true, 'pinned panel must stay open on mouseleave');
+
+    // 4. Second click while pinned -> closes panel
+    trig.dispatch('click');
+    assert.equal(harness.probe().panelOpen, false, 'second click while pinned must close panel');
+    assert.equal(harness.probe().panelPinned, false);
+
+    // 5. Hover preview -> mouseleave -> entering panel cancels close -> panel mouseleave closes after 320ms
+    trig.dispatch('mouseenter');
+    harness.advanceTime(120);
+    assert.equal(harness.probe().panelOpen, true);
+    assert.equal(harness.probe().panelPinned, false);
+
+    trig.dispatch('mouseleave');
+    harness.advanceTime(150);
+    const panel = harness.getPanel();
+    panel.dispatch('mouseenter');
+    harness.advanceTime(300);
+    assert.equal(harness.probe().panelOpen, true, 'entering panel during grace window must cancel close');
+
+    panel.dispatch('mouseleave');
+    harness.advanceTime(250);
+    assert.equal(harness.probe().panelOpen, true, 'panel must wait full 320ms grace before closing');
+    harness.advanceTime(100);
+    assert.equal(harness.probe().panelOpen, false, 'unpinned panel must close after 320ms leave grace');
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Source assertions for interaction wiring
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
+  assert.match(runtimeSrc, /scheduleHoverOpen/);
+  assert.match(runtimeSrc, /scheduleHoverClose/);
+  assert.match(runtimeSrc, /isPointInBeamCorridor/);
+  assert.match(runtimeSrc, /Math\.hypot/);
+  assert.match(runtimeSrc, /findRightMascotLeftEdge/);
+  assert.match(runtimeSrc, /panelPinned/);
+  assert.match(runtimeSrc, /handleTriggerWheel/);
+  assert.match(runtimeSrc, /mouseenter/);
+  assert.match(runtimeSrc, /mouseleave/);
+  assert.match(renderersSrc, /data-td-lock-toggle/);
+});
+
+test('high-readability optical filter film, typography >=11px, CSS compliance, Canvas perf and anti-exaggeration rules', () => {
+  const css = buildHoloOpticsCss({
+    TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+    PANEL_ID: 'gemineko-telemetry-deck-panel',
+    PIN_ID: 'gemineko-telemetry-pin',
+    ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+    TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+    BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+  });
+
+  // No bare transition: all, bare magic z-index, or cursor: grab / grabbing
+  assert.equal(/transition\s*:\s*all\b/i.test(css), false, 'holo-optics-css must not contain transition: all');
+  assert.equal(/z-index\s*:\s*(99999|2147483647)\b/.test(css), false, 'holo-optics-css must not hardcode bare z-index 99999/2147483647');
+  assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
+
+  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS
+  assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
+  assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
+  assert.match(css, /\[data-gk-td-mount="corner-star"\]/);
+  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
+  assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
+  assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
+  assert.match(css, /--holo-font-mono[\s\S]*?JetBrains Mono/);
+  assert.match(css, /font-variant-numeric\s*:\s*tabular-nums/);
+
+  // Required tokens, scroll containment, transparent trigger & reduced motion
+  assert.match(css, /--gk-z-popover/);
+  assert.match(css, /--gk-z-drawer/);
+  assert.match(css, /--gk-z-tooltip/);
+  assert.match(css, /overscroll-behavior\s*:\s*contain/i);
+  assert.match(css, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-trigger[\s\S]*?background\s*:\s*transparent/);
+
+  // Strict >= 11px typography floor across CSS and SVG renderers
+  const cssSrc = readRepoFile('src/cdp/telemetry-holo/holo-optics-css.mjs');
+  const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+
+  for (const [label, src] of [
+    ['holo-optics-css.mjs', cssSrc],
+    ['holo-renderers.mjs', renderersSrc],
+  ]) {
+    for (const m of src.matchAll(/font-size\s*[:=]\s*['"]?([0-9.]+)(?:px)?['"]?/gi)) {
+      const px = Number(m[1]);
+      assert.ok(px >= 11, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
+    }
+  }
+
+  // Canvas performance constraints
+  assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(runtimeSrc), false, 'host-telemetry-deck-runtime must not contain cursor: grab/grabbing');
+  assert.match(runtimeSrc, /createGkCanvasPerfHelpers|buildCanvasPerfHelpersSnippet/);
+  assert.match(renderersSrc, /clampCanvasDpr/);
+  assert.match(renderersSrc, /clampFrameDt/);
+  assert.match(renderersSrc, /createObjectPool/);
+  assert.match(renderersSrc, /document\.hidden/);
+  assert.equal(/\.shadowBlur\s*=/.test(renderersSrc), false, 'holo-renderers hot loop must not assign ctx.shadowBlur');
+  assert.equal(/activePhotons\.splice\s*\(/.test(renderersSrc), false, 'holo-renderers photon loop must use O(1) swap-pop instead of .splice(');
+
+  // Anti-exaggeration copy checks across registry, holo modules & spec
+  const reg = JSON.parse(readRepoFile('widgets/registry.json'));
+  const tdRegText = JSON.stringify((reg.widgets || []).filter((w) => w.slot === 'telemetry-deck'));
+  const specText = readRepoFile('.agents/specs/20261202-holographic-telemetry-deck.md');
+  const forbiddenPatterns = [
+    /(?:^|[^\d.])0ms\b/i,
+    /绝对/,
+    /零延迟/,
+    /100%\s*无感/,
+    /旗舰/,
+    /高定/,
+    /剧场级/,
+    /高保真/,
+    /全链路闭环/,
+  ];
+  for (const [label, content] of [
+    ['widgets/registry.json (telemetry-deck)', tdRegText],
+    ['holo-optics-css.mjs', cssSrc],
+    ['holo-renderers.mjs', renderersSrc],
+    ['host-telemetry-deck-runtime.mjs', runtimeSrc],
+    ['.agents/specs/20261202-holographic-telemetry-deck.md', specText],
+  ]) {
+    for (const pattern of forbiddenPatterns) {
+      assert.equal(pattern.test(content), false, `${label} must not contain exaggerated term matching ${pattern}`);
+    }
+  }
+});
+
+test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsule and clamps safely', () => {
+  // 1. Visible dock sprite protruding above composer card: panel bottom must clear dockTop - 20
+  const dockHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 340,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    composerRect: { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+    composerDock: { left: 340, top: 590, width: 160, height: 60, spriteTop: 556, pillTop: 582, hidden: false },
+  });
+  try {
+    dockHarness.getTrigger().dispatch('click');
+    const panel = dockHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    const bottomPx = topPx + 340;
+    assert.ok(Number.isFinite(topPx), 'panel.style.top must be numeric');
+    assert.ok(topPx >= 10, `panel top (${topPx}) must stay inside safe viewport top`);
+    assert.ok(bottomPx <= 556 - 20, `panel bottom (${bottomPx}) must clear dock sprite top (556 - 20 = 536)`);
+    assert.ok(bottomPx < 650 - 44, `panel bottom (${bottomPx}) must clear composer top`);
+    assert.equal(panel.getAttribute('data-gk-td-compact'), '0');
+  } finally {
+    dockHarness.engine.unmount();
+  }
+
+  // 2. Hidden dock falls back to composerTop - 44 clearance
+  const hiddenDockHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 340,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    composerRect: { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+    composerDock: { left: 340, top: 590, width: 160, height: 60, spriteTop: 556, hidden: true },
+  });
+  try {
+    hiddenDockHarness.getTrigger().dispatch('click');
+    const panel = hiddenDockHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    assert.equal(topPx + 340, 650 - 44, 'hidden dock should fall back to composerTop - 44 clearance');
+  } finally {
+    hiddenDockHarness.engine.unmount();
+  }
+
+  // 3. Tight viewport clamps top safely >= 10 without clipping above screen, and narrow viewport enables compact flag
+  const narrowHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 540,
+    viewport: { innerWidth: 580, innerHeight: 620 },
+    composerRect: { left: 20, top: 530, right: 560, bottom: 600, width: 540, height: 70 },
+    composerDock: { left: 32, top: 492, width: 140, height: 38, spriteTop: 472, hidden: false },
+  });
+  try {
+    narrowHarness.getTrigger().dispatch('click');
+    const panel = narrowHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    assert.ok(topPx >= 10, `tight viewport panel top (${topPx}) must clamp >= 10`);
+    assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 620px) must set data-gk-td-compact="1"');
+  } finally {
+    narrowHarness.engine.unmount();
+  }
+
+  // 4. Runtime source contracts for dock detection & elevation math
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  assert.match(runtimeSrc, /function findComposerDockTopEdge\s*\(\)/);
+  assert.match(runtimeSrc, /getElementById\('gemineko-cdp-composer-dock'\)/);
+  assert.match(runtimeSrc, /anchorBottomLine\s*=\s*hasVisibleDock\s*\?\s*Math\.min\(composerTop,\s*dockTop\)\s*:\s*composerTop/);
+  assert.match(runtimeSrc, /data-gk-td-compact/);
+});
+
+test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout sprite stage and pure-optics toggle', () => {
+  const sampleOverview = {
+    current: { contextPct: 24 },
+    quota: { synced: true, fiveHourRemainingPct: 82, weeklyRemainingPct: 90 },
+  };
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    panelHeight: 360,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const barSlot = panel.querySelector(':scope > .gk-holo-bar-slot');
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    // Initial curved panoramic hologram + 4-layer 3D popout stage
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.ok(bodySlot.querySelector('.gk-hc-curved-grid'), 'Layer 0 curved grid must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-top .gk-hc-curve-arc-svg'), 'top curved SVG arc must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-bot .gk-hc-curve-arc-svg'), 'bottom curved SVG arc must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-wing-left'), 'left curved wing must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-wing-right'), 'right curved wing must render');
+
+    const deckEl = bodySlot.querySelector('[data-hc-deck="1"]');
+    assert.ok(deckEl && deckEl.classList.contains('has-3d-stage'), 'holo-cone deck must enable has-3d-stage');
+    const stage3d = bodySlot.querySelector('.gk-holo-3d-stage');
+    assert.ok(stage3d && !stage3d.classList.contains('is-empty'), '3D popout stage must render when spriteUrl is available');
+    assert.ok(stage3d.querySelector('.gk-holo-3d-aura'));
+    assert.ok(stage3d.querySelector('.gk-holo-3d-pop'));
+    assert.ok(stage3d.querySelector('.gk-holo-3d-pedestal-ring'));
+    const spriteImg = stage3d.querySelector('.gk-holo-3d-img');
+    assert.ok(spriteImg, 'popout 3D sprite image must render');
+    assert.match(spriteImg.getAttribute('src') || '', /gemineko-sprites\/holo\/neon\.png/i);
+    assert.match(stage3d.querySelector('.gk-holo-3d-badge')?.textContent || '', /氖基米/);
+
+    const widthWith3d = parseFloat(panel.style.width);
+    assert.ok(widthWith3d > 740 && widthWith3d <= 812, `3D stage lane width (${widthWith3d}) should widen up to 812px`);
+
+    // 3D pointermove parallax updates --holo-px/--holo-py/--holo-rx/--holo-ry and pointerleave resets them
+    const rect = panel.getBoundingClientRect();
+    panel.dispatch('pointermove', {
+      clientX: rect.left + rect.width * 0.9,
+      clientY: rect.top + rect.height * 0.2,
+    });
+    harness.flushRaf();
+    const px = Number(panel.style['--holo-px']);
+    const py = Number(panel.style['--holo-py']);
+    const ry = parseFloat(panel.style['--holo-ry']);
+    const rx = parseFloat(panel.style['--holo-rx']);
+    assert.ok(px > 0.5 && px <= 1, `expected positive --holo-px, got ${px}`);
+    assert.ok(py < -0.3 && py >= -1, `expected negative --holo-py, got ${py}`);
+    assert.ok(ry > 2 && ry <= 4.5, `expected --holo-ry in (2, 4.5], got ${ry}`);
+    assert.ok(rx > 1 && rx <= 3.6, `expected --holo-rx in (1, 3.6], got ${rx}`);
+    const layersEl = bodySlot.querySelector('.gk-hc-layers');
+    assert.equal(layersEl.style['--holo-rx'], panel.style['--holo-rx']);
+    assert.equal(layersEl.style['--holo-ry'], panel.style['--holo-ry']);
+
+    panel.dispatch('pointerleave');
+    harness.flushRaf();
+    assert.equal(panel.style['--holo-px'], '0.000');
+    assert.equal(panel.style['--holo-py'], '0.000');
+    assert.equal(panel.style['--holo-rx'], '0.00deg');
+    assert.equal(panel.style['--holo-ry'], '0.00deg');
+
+    // Role switch updates popout 3D sprite & badge
+    harness.setActivity({ active: true, contextTokens: 150_000, contextLimit: 500_000, tokenRatio: 0.30, role: 'claude' });
+    const updatedImg = bodySlot.querySelector('.gk-holo-3d-img');
+    assert.match(updatedImg?.getAttribute('src') || '', /claude/i);
+    assert.match(bodySlot.querySelector('.gk-holo-3d-badge')?.textContent || '', /克劳德|Claude/i);
+
+    // 顶栏与底栏已彻底移除去容器化，星穹档案入口直接融入全息内容内
+    assert.equal(barSlot.innerHTML.trim(), '', 'hologram panel must have no chrome header bar');
+    const archiveLink = bodySlot.querySelector('[data-td-open-archive="1"]');
+    assert.ok(archiveLink, 'archive link must be embedded organically inside hologram content');
+
+    // Pure optics toggle still works cleanly via panel click handler & persists preference
+    const syntheticPureBtn = {
+      closest(sel) { return String(sel || '').includes('button') ? this : null; },
+      getAttribute(k) { return k === 'data-td-pure-optics' ? '1' : null; },
+    };
+    panel.dispatch('click', { target: syntheticPureBtn });
+
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '1');
+    assert.equal(harness.probe().pureOptics, true);
+    assert.equal(harness.probe().panelPinned, true);
+    assert.equal(harness.storage.get('gemineko_telemetry_pure_optics_v1'), '1');
+    assert.equal(bodySlot.querySelector('[data-hc-deck="1"]').classList.contains('has-3d-stage'), false);
+    assert.equal(bodySlot.querySelector('[data-hc-slot="stage3d"]').classList.contains('is-empty'), true);
+    assert.equal(bodySlot.querySelector('.gk-holo-3d-pop'), null, 'pure optics mode must hide 3D popout sprite');
+    const widthPureOptics = parseFloat(panel.style.width);
+    assert.ok(widthPureOptics <= 740, `pure optics width (${widthPureOptics}) must shrink back <= 740px`);
+
+    // Toggling pure optics off restores 3D popout stage
+    panel.dispatch('click', { target: syntheticPureBtn });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.ok(bodySlot.querySelector('.gk-holo-3d-pop'), 'toggling pure optics off must restore 3D popout sprite');
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Reduced motion suppresses parallax tilt and offsets
+  const reducedHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    reducedMotion: true,
+  });
+  try {
+    reducedHarness.getTrigger().dispatch('click');
+    const panel = reducedHarness.getPanel();
+    const rect = panel.getBoundingClientRect();
+    panel.dispatch('pointermove', { clientX: rect.left + rect.width * 0.9, clientY: rect.top + 20 });
+    reducedHarness.flushRaf();
+    assert.equal(panel.style['--holo-px'] || '0', '0');
+    assert.equal(panel.style['--holo-py'] || '0', '0');
+  } finally {
+    reducedHarness.engine.unmount();
+  }
+
+  // CSS & renderer contracts for curved screen, 4-layer translateZ, feathering mask & reduced motion
+  const css = buildHoloOpticsCss({
+    TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+    PANEL_ID: 'gemineko-telemetry-deck-panel',
+    PIN_ID: 'gemineko-telemetry-pin',
+    ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+    TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+    BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+  });
+  const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
+
+  assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?perspective\s*:\s*1200px/);
+  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?inset\s*:\s*-8px\s+-12px[\s\S]*?ellipse\s+86%\s+84%[\s\S]*?mask-composite\s*:\s*intersect/);
+  assert.match(css, /\.gk-hc-wing-left\s*\{[\s\S]*?transform\s*:\s*rotateY\(5deg\)\s+translateZ\(8px\)/);
+  assert.match(css, /\.gk-hc-wing-right\s*\{[\s\S]*?transform\s*:\s*rotateY\(-5deg\)\s+translateZ\(8px\)/);
+  assert.match(css, /\.gk-hc-curved-grid\s*\{[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*-4px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*-3px\),\s*-16px\)/);
+  assert.match(css, /\.gk-hc-stage\s+\.gk-holo-ctx-segs\s*\{[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*5px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*4px\),\s*24px\)/);
+  assert.match(css, /\.gk-holo-3d-stage\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?rotateY\(-7deg\)\s+translateZ\(14px\)/);
+  assert.match(css, /\.gk-holo-3d-pop\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*11px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*7px\),\s*46px\)/);
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-pure-optics="1"\]\s+\.gk-holo-3d-stage[\s\S]*?display\s*:\s*none\s*!important/);
+  assert.match(css, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{[\s\S]*?--holo-px:\s*0;[\s\S]*?\.gk-holo-3d-pop[\s\S]*?transform:\s*none\s*!important/);
+  assert.match(css, /html\[data-gk-motion="off"\]\s+\.gk-holo-3d-pop[\s\S]*?transform:\s*none\s*!important/);
+
+  assert.match(renderersSrc, /function buildHoloCurveArcSvg\(/);
+  assert.match(renderersSrc, /function buildHolo3dStageHtml\(/);
+  assert.match(renderersSrc, /gk-hc-curve-arc-top/);
+  assert.match(renderersSrc, /gk-hc-curve-arc-bot/);
+  assert.match(renderersSrc, /gk-holo-3d-stage/);
+  assert.match(renderersSrc, /gk-holo-3d-pedestal-ring/);
+});
+
+test('velocity sparkline chart, 5h/weekly forecast pills and hover-to-switch week/month/3-month activity explorer', () => {
+  const nowMs = Date.now();
+  const sampleSeries = Array.from({ length: 24 }, (_, idx) => ({
+    ts: nowMs - (23 - idx) * 300_000,
+    label: String(13 + Math.floor(idx / 12)).padStart(2, '0') + ':' + String((idx % 12) * 5).padStart(2, '0'),
+    tokens: (idx + 1) * 15_000,
+    turns: idx % 3 + 1,
+    tokPerMin: (idx + 1) * 3_000,
+  }));
+  const sampleHeatmap = Array.from({ length: 126 }, (_, idx) => {
+    const d = new Date(nowMs - (125 - idx) * 86_400_000);
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return { date: key, tokens: (idx % 7) * 50_000, turns: idx % 10, cacheHitPct: 80, level: idx % 5 };
+  });
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 49, usedTokens: 245_000, contextLimit: 500_000 },
+      quota: {
+        synced: true,
+        planTier: 'ultra',
+        fiveHourRemainingPct: 86,
+        weeklyRemainingPct: 81,
+        fiveHourResetAtMs: nowMs + 3 * 3_600_000,
+        weeklyResetAtMs: nowMs + 5 * 86_400_000,
+        fiveHourForecast: {
+          remainingPct: 86,
+          usedPct: 14,
+          burnRatePctPerHour: 7,
+          etaToEmptyMs: 12 * 3_600_000,
+          willExhaust: false,
+          projectedTotalUsedPct: 35,
+          projectedRemainingPct: 65,
+          projectedOverPct: 0,
+          basis: 'window-avg',
+        },
+        weeklyForecast: {
+          remainingPct: 81,
+          usedPct: 19,
+          burnRatePctPerHour: 0.9,
+          etaToEmptyMs: 90 * 3_600_000,
+          willExhaust: true,
+          projectedTotalUsedPct: 127,
+          projectedRemainingPct: 0,
+          projectedOverPct: 27,
+          basis: 'window-avg',
+        },
+      },
+      velocity: {
+        bucketMinutes: 5,
+        windowMinutes: 120,
+        currentTokPerMin: 66_000,
+        peakTokPerMin: 72_000,
+        avgTokPerMin: 36_000,
+        tokensLast1h: 2_500_000,
+        tokensLast5h: 6_000_000,
+        series: sampleSeries,
+      },
+      heatmap18w: sampleHeatmap,
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    // 1. 双池配额预测胶囊：5h 显示不会用光+预计用35%，Weekly 显示约多久用光+超+27%
+    const pills = bodySlot.querySelectorAll('.gk-holo-forecast-pill').map((n) => n.textContent || '');
+    assert.equal(pills.length, 2, 'should render forecast pills for both 5h and weekly pools');
+    assert.match(pills[0], /不会用光[\s\S]*35%/);
+    assert.match(pills[1], /超 \+27%/);
+
+    // 2. 近期 Tok 速率科技感折线图渲染（含 SVG 路径与 24 个悬停采样列）
+    const velEl = bodySlot.querySelector('[data-hc-slot="velocity"]');
+    assert.ok(velEl, 'velocity chart slot must render');
+    assert.ok(velEl.querySelector('.gk-holo-vel-svg'), 'velocity SVG sparkline must exist');
+    assert.equal(velEl.querySelectorAll('.gk-vel-hit-col').length, 24, 'should render 24 interactive hover columns');
+
+    // 3. 活跃区默认选中「月」(30 天频谱柱)，鼠标悬停「周」和「3月」自动无缝切换无需点击
+    const terrainEl = bodySlot.querySelector('[data-hc-slot="terrain"]');
+    assert.ok(terrainEl.querySelector('[data-act-view="month"]'), 'default activity view must be month (30d)');
+    assert.equal(terrainEl.querySelectorAll('.gk-holo-mbar-col').length, 30);
+
+    const weekTab = terrainEl.querySelector('[data-td-act-range="week"]');
+    assert.ok(weekTab, 'week range tab must exist');
+    panel.dispatch('pointerover', { target: weekTab, clientX: 100, clientY: 100 });
+    assert.ok(terrainEl.querySelector('[data-act-view="week"]'), 'hovering week tab must switch to 7-day bars without clicking');
+    assert.equal(terrainEl.querySelectorAll('.gk-holo-wbar-col').length, 7);
+    assert.equal(terrainEl.querySelector('[data-td-act-range="week"]')?.classList.contains('is-on'), true);
+
+    const quarterTab = terrainEl.querySelector('[data-td-act-range="quarter"]');
+    assert.ok(quarterTab, 'quarter range tab must exist');
+    panel.dispatch('pointerover', { target: quarterTab, clientX: 140, clientY: 100 });
+    assert.ok(terrainEl.querySelector('[data-act-view="quarter"]'), 'hovering 3-month tab must switch to 13-week matrix without clicking');
+    assert.equal(terrainEl.querySelector('[data-td-act-range="quarter"]')?.classList.contains('is-on'), true);
+
+    // 4. 防抖动与防闪烁静态契约：档案按钮悬停无位移、三视图严格等高 118px、positionMainPanel 具备微抖死区
+    const cssText = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.doesNotMatch(cssText, /\.gk-holo-inline-link:hover\s*\{[^}]*transform\s*:/, 'inline archive link hover must not shift geometry');
+    assert.match(cssText, /\.gk-holo-week-bars\s*\{[^}]*height:\s*118px/);
+    assert.match(cssText, /\.gk-holo-month-stage\s*\{[^}]*height:\s*118px/);
+    assert.match(cssText, /\.gk-holo-terrain-stage\s*\{[^}]*height:\s*118px/);
+    const rtSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+    assert.match(rtSrc, /lastPositionedGeom/);
+    assert.match(rtSrc, /isGeminekoFrame/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('5-role wireframe holographic figures: assets exist, /holo/<role>.png URL per role, hide/restore pure optics and prism sync', () => {
+  // Verify all 5 shipped wireframe RGBA assets exist on disk
+  for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+    const abs = path.join(REPO_ROOT, 'assets', 'sprites', 'holo', `${role}.png`);
+    assert.equal(fs.existsSync(abs), true, `missing holo wireframe asset: ${role}.png`);
+    assert.ok(fs.statSync(abs).size > 1024, `asset too small: ${role}.png`);
+  }
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 26 },
+      quota: { synced: true, fiveHourRemainingPct: 86, weeklyRemainingPct: 81 },
+    },
+    activity: { active: false, contextTokens: 130_000, contextLimit: 500_000, tokenRatio: 0.26, role: 'neon' },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    const getImgSrc = () => bodySlot.querySelector('.gk-holo-3d-img')?.getAttribute('src') || '';
+
+    for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+      harness.setActivity({ active: false, contextTokens: 130_000, contextLimit: 500_000, tokenRatio: 0.26, role });
+      assert.match(getImgSrc(), new RegExp(`gemineko-sprites/holo/${role}\\.png`));
+    }
+
+    // Hide to pure optics via badge-adjacent hide button, then restore via corner restore button
+    const hideBtn = bodySlot.querySelector('.gk-holo-3d-hide-btn');
+    assert.ok(hideBtn, 'pure optics hide button must render');
+    panel.dispatch('click', { target: hideBtn });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '1');
+    assert.equal(bodySlot.querySelector('.gk-holo-3d-img'), null);
+
+    const restoreBtn = bodySlot.querySelector('.gk-holo-3d-restore-btn');
+    assert.ok(restoreBtn, 'restore button must render in pure optics mode');
+    panel.dispatch('click', { target: restoreBtn });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.match(getImgSrc(), /gemineko-sprites\/holo\/gpt\.png/);
+
+    // Verify holo-prism mini ghost also uses /holo/<role>.png wireframe asset
+    harness.engine.applyConfig({
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-prism' },
+      activeWidgetPacks: {
+        'telemetry-deck': { id: 'official-td-holo-prism', slot: 'telemetry-deck', renderer: 'holo-prism' },
+      },
+    });
+    const ghostImg = bodySlot.querySelector('.gk-holo-ghost-img');
+    assert.ok(ghostImg, 'holo-prism ghost image must render');
+    assert.match(ghostImg.getAttribute('src') || '', /gemineko-sprites\/holo\/gpt\.png/);
+
+    // Verify pure-optical wireframe screen blend & light-mode contrast CSS rules
+    const css = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.match(css, /\.gk-holo-3d-img\s*\{[\s\S]*?mix-blend-mode\s*:\s*screen/);
+    assert.match(css, /\[data-gk-td-scheme="light"\]\s+\.gk-holo-3d-img\s*\{[\s\S]*?mix-blend-mode\s*:\s*normal/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('telemetry-deck 全息数据板支持 neko-zh / zh / off 三态即时切换文案', () => {
+  const harness = createTelemetryRuntimeHarness({
+    initialConfig: {
+      i18n: { mode: 'neko-zh', autoChineseStyle: 'neko-zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    },
+    cachedOverview: {
+      current: { contextPct: 38, usedTokens: 190_000, contextLimit: 500_000 },
+      today: { totalTokens: 420_000, cacheHitPct: 72, savedTokens: 180_000, turns: 12 },
+      quota: { synced: true, fiveHourRemainingPct: 84, weeklyRemainingPct: 76 },
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    const readAllSlotsHtml = () => ['quota', 'velocity', 'prism', 'roles', 'terrain']
+      .map((name) => bodySlot.querySelector(`[data-hc-slot="${name}"]`)?.innerHTML || '')
+      .join('\n');
+
+    // 1. neko-zh 哈基米萌系模式
+    const nekoHtml = readAllSlotsHtml();
+    assert.match(nekoHtml, /双池猫粮/);
+    assert.match(nekoHtml, /5h 猫粮环/);
+    assert.match(nekoHtml, /本周猫粮环/);
+    assert.match(nekoHtml, /猫脑记忆槽/);
+    assert.match(nekoHtml, /吞吐猫速/);
+    assert.match(nekoHtml, /5 哈基米光谱/);
+    assert.match(nekoHtml, /每日猫爪活跃/);
+
+    // 2. 切换至 zh 标准中文模式，应即时刷新为标准专业中文
+    harness.engine.applyConfig({
+      i18n: { mode: 'zh', autoChineseStyle: 'zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    });
+    const zhHtml = readAllSlotsHtml();
+    assert.match(zhHtml, /双池配额/);
+    assert.match(zhHtml, /上下文健康度/);
+    assert.match(zhHtml, /5 角色光谱/);
+    assert.match(zhHtml, /每日用量活跃/);
+
+    // 3. 切换至 off 英文模式，无硬编码中文残留
+    harness.engine.applyConfig({
+      i18n: { mode: 'off' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    });
+    const enHtml = readAllSlotsHtml();
+    assert.match(enHtml, /Dual-Pool Quota/);
+    assert.match(enHtml, /Context Health/);
+    assert.match(enHtml, /5-Role Spectrum/);
+    assert.match(enHtml, /Daily Usage/);
+    assert.doesNotMatch(enHtml, /双池猫粮|双池配额|每日用量活跃/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('性能与稳定性回归：面板关闭走轻量快径、打开自愈断图、30fps 渐变缓存与宿主清理守卫', () => {
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 24, role: 'neon' },
+      quota: { synced: true, fiveHourRemainingPct: 88, weeklyRemainingPct: 80 },
+    },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    // 1. 面板未打开时收到高频 onActivity，仍能轻量刷新触发器上下文百分比与警示态
+    harness.setActivity({ active: true, contextTokens: 430_000, contextLimit: 500_000, tokenRatio: 0.86, role: 'gpt' });
+    const trig = harness.getTrigger();
+    assert.ok(trig.classList.contains('is-alert'), '高占用下轻量快径应立即点亮触发器警示态');
+    assert.match(trig.innerHTML, /86%/);
+
+    // 2. 打开面板 -> 模拟立绘裂图标记 is-broken -> 关闭再打开应自动移除 is-broken 恢复全息像
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const stage3d = panel.querySelector('.gk-holo-3d-stage');
+    assert.ok(stage3d, '全息 3D 舞台应存在');
+    stage3d.classList.add('is-broken');
+    assert.equal(stage3d.classList.contains('is-broken'), true);
+
+    trig.dispatch('click'); // 关闭
+    trig.dispatch('click'); // 再次打开，自愈清除 is-broken
+    const stageAfterReopen = panel.querySelector('.gk-holo-3d-stage');
+    assert.ok(stageAfterReopen);
+    assert.equal(stageAfterReopen.classList.contains('is-broken'), false, '重开面板应自愈清除 is-broken 裂图状态');
+
+    // 3. 核验 Canvas 引擎 30fps 限帧与渐变缓存、拖拽 rAF 合批及主题卸载属性清理均就位
+    const renderersSnippet = buildHoloRenderersSnippet();
+    assert.match(renderersSnippet, /FRAME_MIN_INTERVAL_MS\s*=\s*32/);
+    assert.match(renderersSnippet, /cachedGradSig/);
+    assert.match(renderersSnippet, /cachedWashSig/);
+
+    const hostInjectorSrc = readRepoFile('src/cdp/host-injector.mjs');
+    assert.match(hostInjectorSrc, /let dragMoveRaf = 0;/);
+
+    const themeLifecycleSrc = readRepoFile('src/cdp/theme/theme-lifecycle-entry.mjs');
+    assert.match(themeLifecycleSrc, /'data-gk-telemetry-deck'/);
+    assert.match(themeLifecycleSrc, /'data-gk-slot-telemetry-deck'/);
+  } finally {
+    harness.engine.unmount();
+  }
+});

@@ -802,7 +802,7 @@ function initHostModelReasoningEngine(options) {
   const ctx = options || {};
   const INSTANCE_ID = 'mr-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   const STYLE_ID = 'gemineko-host-model-reasoning-style';
-  const STYLE_VER = '0.9.12-widget-packs-model-selector-v6';
+  const STYLE_VER = '0.9.16-constellation-anchor-radiance';
   const LOCAL_STYLE_KEY = 'gemineko_model_reasoning_style_v2';
   const LOCAL_ALWAYS_ON_KEY = 'gemineko_model_reasoning_always_on_v1';
   const LOCAL_MS_RENDERER_KEY = 'gemineko_model_selector_renderer_v1';
@@ -1001,7 +1001,8 @@ function initHostModelReasoningEngine(options) {
     const mode = String(cfg?.i18n?.mode || 'auto');
     if (mode === 'off' || mode === 'zh') return false;
     if (mode === 'neko-zh') return true;
-    return String(cfg?.i18n?.autoStyle || 'neko-zh') === 'neko-zh' && isZhUi();
+    const autoStyle = String(cfg?.i18n?.autoChineseStyle || cfg?.i18n?.autoStyle || 'neko-zh');
+    return autoStyle === 'neko-zh' && isZhUi();
   }
 
   function setAttrIfChanged(el, name, value) {
@@ -1072,10 +1073,10 @@ function initHostModelReasoningEngine(options) {
   50% { opacity: 1; }
 }
 @keyframes gkMrStarTwinkle {
-  0%, 100% { transform: translate(-50%, -50%) scale(0.90); opacity: 0.34; }
-  30% { transform: translate(-50%, -50%) scale(1.12); opacity: 0.82; }
-  56% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.48; }
-  78% { transform: translate(-50%, -50%) scale(1.06); opacity: 0.70; }
+  0%, 100% { transform: translate(-50%, -50%) scale(0.94); opacity: 0.68; }
+  30% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }
+  56% { transform: translate(-50%, -50%) scale(0.98); opacity: 0.78; }
+  78% { transform: translate(-50%, -50%) scale(1.06); opacity: 0.92; }
 }
 @keyframes gkMrRingSpin {
   0% { transform: rotate(0deg); }
@@ -1131,24 +1132,24 @@ function initHostModelReasoningEngine(options) {
   66% { transform: translate(-50%, -50%) scale(0.99); opacity: 0.50; }
 }
 @keyframes gkMrDormantGemBreathe {
-  0%, 100% { transform: scale(0.96); opacity: 0.66; }
-  32% { transform: scale(1.04); opacity: 0.98; }
-  60% { transform: scale(0.98); opacity: 0.76; }
+  0%, 100% { transform: scale(0.97); opacity: 0.88; }
+  32% { transform: scale(1.04); opacity: 1; }
+  60% { transform: scale(0.99); opacity: 0.93; }
 }
 @keyframes gkMrAscendedGemTwinkle {
-  0%, 100% { transform: translateY(0px) scale(0.97); opacity: 0.82; }
-  30% { transform: translateY(-1.8px) scale(1.05); opacity: 1; }
-  60% { transform: translateY(-0.6px) scale(0.99); opacity: 0.88; }
+  0%, 100% { transform: translateY(0px) scale(0.98); opacity: 0.92; }
+  30% { transform: translateY(-1.8px) scale(1.06); opacity: 1; }
+  60% { transform: translateY(-0.6px) scale(1.01); opacity: 0.96; }
 }
 @keyframes gkMrCrossFlareX {
-  0%, 100% { transform: translate(-50%, -50%) scaleX(0.82); opacity: 0.50; }
-  30% { transform: translate(-50%, -50%) scaleX(1.08); opacity: 0.96; }
-  60% { transform: translate(-50%, -50%) scaleX(0.90); opacity: 0.64; }
+  0%, 100% { transform: translate(-50%, -50%) scaleX(0.84); opacity: 0.62; }
+  30% { transform: translate(-50%, -50%) scaleX(1.08); opacity: 1; }
+  60% { transform: translate(-50%, -50%) scaleX(0.92); opacity: 0.76; }
 }
 @keyframes gkMrCrossFlareY {
-  0%, 100% { transform: translate(-50%, -50%) scaleY(0.82); opacity: 0.50; }
-  30% { transform: translate(-50%, -50%) scaleY(1.08); opacity: 0.96; }
-  60% { transform: translate(-50%, -50%) scaleY(0.90); opacity: 0.64; }
+  0%, 100% { transform: translate(-50%, -50%) scaleY(0.84); opacity: 0.62; }
+  30% { transform: translate(-50%, -50%) scaleY(1.08); opacity: 1; }
+  60% { transform: translate(-50%, -50%) scaleY(0.92); opacity: 0.76; }
 }
 @keyframes gkMrAmbStarTwinkle {
   0%, 100% { transform: scale(0.90); opacity: 0.56; }
@@ -1234,7 +1235,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] [data-testid="model-
   flex-shrink: 0 !important;
   user-select: none !important;
   overflow: visible !important;
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, color var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${PILL_TRIGGER_ID}:hover,
 #\${PILL_TRIGGER_ID}.is-open {
@@ -1454,7 +1455,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
 /* ---------- 2. 向上/左侧展开的「0 背板凌空全息 4 范式推理仪」(#gemineko-reasoning-slider-pop) ---------- */
 #\${SLIDER_POP_ID} {
   position: fixed !important;
-  z-index: 2147482800 !important;
+  z-index: var(--gk-z-popover, 2147483610) !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif !important;
   user-select: none !important;
   color: #F1F5F9 !important;
@@ -1467,7 +1468,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   opacity: 0;
   transform: translateY(6px) scale(0.96);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID}.is-open {
   opacity: 1 !important;
@@ -1511,7 +1512,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   line-height: 1 !important;
   font-weight: 700 !important;
   cursor: pointer !important;
-  transition: all 0.16s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-rn-switcher button:hover {
   color: #fff !important;
@@ -1664,7 +1665,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   filter: brightness(1.06) saturate(1.26) drop-shadow(0 0 9px rgba(167, 139, 250, 0.75)) drop-shadow(0 0 4px rgba(56, 189, 248, 0.62)) !important;
 }
 
-/* ==================== 范式 ✧：北斗星穹（经典水平镜像 7 星 6 段纯单链 × 深空观测仪 / 浅色晶钻双态高定） ==================== */
+/* ==================== 范式 ✧：北斗星穹（真 3D 空间坐标投影 × 近粗远细透视星轨 × 深浅双态） ==================== */
 #\${SLIDER_POP_ID}[data-gk-paradigm="constellation"] {
   width: 280px !important;
 }
@@ -1675,6 +1676,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   margin: 0 auto !important;
   touch-action: none !important;
   cursor: pointer !important;
+  overflow: visible !important;
 }
 #\${SLIDER_POP_ID} .gk-const-svg {
   position: absolute !important;
@@ -1687,7 +1689,10 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
 #\${SLIDER_POP_ID} .gk-const-star-btn {
   appearance: none !important;
   position: absolute !important;
-  transform: translate(-50%, -50%) !important;
+  --gk-p-scale: 1;
+  --gk-p-alpha: 1;
+  transform: translate(-50%, -50%) scale(var(--gk-p-scale, 1)) !important;
+  opacity: var(--gk-p-alpha, 1);
   border: 0 !important;
   background: transparent !important;
   padding: 6px !important;
@@ -1696,7 +1701,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   align-items: center !important;
   gap: 3px !important;
   cursor: pointer !important;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: left, top, transform !important;
 }
 /* 前 3 颗可调四芒星：深空模式采用晶莹棱面冷星辉 + 聚焦星环；浅色模式保持柔和冰蓝-星紫-微粉虹彩 */
 #\${SLIDER_POP_ID} .gk-const-star-core {
@@ -1712,7 +1717,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   box-shadow: none !important;
   opacity: 0.58 !important;
   filter: saturate(0.28) brightness(0.84) !important;
-  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease !important;
+  transition: opacity var(--gk-dur-base, 220ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-base, 220ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-core::before {
   content: "";
@@ -1895,27 +1900,27 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
 #\${SLIDER_POP_ID} .gk-const-star-btn[data-effort="high"].is-lit .gk-const-lbl { opacity: 1 !important; }
 #\${SLIDER_POP_ID} .gk-const-star-btn:is(.is-current, .is-hover-target) .gk-const-lbl { opacity: 1 !important; }
 
-/* 第 4 颗星（极高 / 天枢星钻）：
- * 深色模式下未选中时收敛为沉静通透月光棱面（26px，微光轻呼吸不抢焦点）；
- * 选中升华（is-primary-ascended）后优雅跃升至 38px 折射星钻 + 轻柔星冕环 + 纤锐十字衍射星芒！ */
+/* 第 4 颗星（极高 / 天枢主星钻）：
+ * 深色模式下未点亮待命态亦保持璀璨通透星辉（30px 晶钻 + 饱满星晕 + 纤细微十字星芒，绝不发灰）；
+ * 选中升华（is-primary-ascended）后光焰再跃升一档至 40px 炽亮星钻 + 64px 星冕环 + 66px 强十字衍射星芒！ */
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem-wrap {
   position: relative !important;
-  width: 28px !important;
-  height: 28px !important;
+  width: 32px !important;
+  height: 32px !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  opacity: 0.84 !important;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease !important;
+  opacity: 1 !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-slow, 280ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem {
   position: relative !important;
   z-index: 2 !important;
-  width: 26px !important;
-  height: 26px !important;
+  width: 28px !important;
+  height: 28px !important;
   object-fit: contain !important;
-  filter: brightness(0.92) saturate(1.08) contrast(1.08) drop-shadow(0 0 5px rgba(99, 102, 241, 0.44)) !important;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease !important;
+  filter: brightness(1.16) saturate(1.38) contrast(1.06) drop-shadow(0 0 8px rgba(167, 139, 250, 0.78)) drop-shadow(0 0 16px rgba(99, 102, 241, 0.48)) drop-shadow(0 0 3.5px rgba(125, 211, 252, 0.74)) !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-slow, 280ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-primary-flare {
   display: block !important;
@@ -1924,46 +1929,18 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   top: 50% !important;
   z-index: 1 !important;
   transform: translate(-50%, -50%);
-  width: 31px !important;
-  height: 31px !important;
+  width: 44px !important;
+  height: 44px !important;
   border-radius: 999px !important;
-  background: radial-gradient(circle, rgba(224, 242, 254, 0.26) 0%, rgba(129, 140, 248, 0.16) 48%, transparent 76%) !important;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.56) 0%, rgba(196, 181, 253, 0.36) 28%, rgba(129, 140, 248, 0.24) 52%, rgba(56, 189, 248, 0.10) 70%, transparent 84%) !important;
   pointer-events: none !important;
   will-change: transform, opacity;
   animation: gkMrStarTwinkle 3.85s ease-in-out -1.5s infinite;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.28s ease !important;
+  transition: opacity var(--gk-dur-slow, 280ms) ease, background var(--gk-dur-slow, 280ms) ease, box-shadow var(--gk-dur-slow, 280ms) ease !important;
 }
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem-wrap {
-  opacity: 1 !important;
-}
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem {
-  width: 32px !important;
-  height: 32px !important;
-  filter: brightness(1.02) saturate(1.22) contrast(1.08) drop-shadow(0 0 8px rgba(167, 139, 250, 0.65)) !important;
-}
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap {
-  width: 40px !important;
-  height: 40px !important;
-  opacity: 1 !important;
-}
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem {
-  width: 38px !important;
-  height: 38px !important;
-  will-change: transform, opacity !important;
-  animation: gkMrAscendedGemTwinkle 3.2s ease-in-out -0.4s infinite !important;
-  filter: brightness(1.04) saturate(1.26) contrast(1.10) drop-shadow(0 0 9px rgba(168, 85, 247, 0.68)) drop-shadow(0 0 4px rgba(103, 232, 249, 0.62)) !important;
-}
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-primary-flare {
-  width: 52px !important;
-  height: 52px !important;
-  border: 1px solid rgba(196, 181, 253, 0.36) !important;
-  background: radial-gradient(circle, rgba(224, 242, 254, 0.28) 0%, rgba(168, 85, 247, 0.22) 38%, rgba(56, 189, 248, 0.10) 64%, transparent 82%) !important;
-  box-shadow: 0 0 18px -4px rgba(168, 85, 247, 0.46) !important;
-  animation: gkMrStarTwinkle 3.2s ease-in-out -0.4s infinite !important;
-}
-/* 升华主星四向纤锐天文十字衍射星芒（仅升华态呈现，极简克制微呼吸） */
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap::before,
-#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap::after {
+/* 天枢主星纤细微十字星芒（待命态已自带高级星芒质感，点亮升华后大幅拉长爆发） */
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem-wrap::before,
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem-wrap::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -1974,19 +1951,62 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   pointer-events: none;
   will-change: transform, opacity;
 }
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem-wrap::before {
+  width: 36px;
+  height: 1.1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(167, 139, 250, 0.52) 28%, rgba(255, 255, 255, 0.88) 50%, rgba(103, 232, 249, 0.52) 72%, transparent 100%);
+  box-shadow: 0 0 5px rgba(167, 139, 250, 0.48);
+  animation: gkMrCrossFlareX 3.85s ease-in-out -1.5s infinite;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem-wrap::after {
+  width: 1.1px;
+  height: 36px;
+  background: linear-gradient(180deg, transparent 0%, rgba(103, 232, 249, 0.52) 28%, rgba(255, 255, 255, 0.88) 50%, rgba(167, 139, 250, 0.52) 72%, transparent 100%);
+  box-shadow: 0 0 5px rgba(129, 140, 248, 0.48);
+  animation: gkMrCrossFlareY 3.85s ease-in-out -1.5s infinite;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem-wrap {
+  opacity: 1 !important;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem {
+  animation: none !important;
+  transform: scale(1.22) !important;
+  filter: brightness(1.24) saturate(1.48) contrast(1.08) drop-shadow(0 0 11px rgba(192, 132, 252, 0.86)) drop-shadow(0 0 20px rgba(129, 140, 248, 0.58)) drop-shadow(0 0 5px rgba(125, 211, 252, 0.84)) !important;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap {
+  width: 42px !important;
+  height: 42px !important;
+  opacity: 1 !important;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem {
+  width: 40px !important;
+  height: 40px !important;
+  will-change: transform, opacity !important;
+  animation: gkMrAscendedGemTwinkle 3.0s ease-in-out -0.4s infinite !important;
+  filter: brightness(1.28) saturate(1.54) contrast(1.08) drop-shadow(0 0 12px rgba(232, 121, 249, 0.90)) drop-shadow(0 0 24px rgba(139, 92, 246, 0.72)) drop-shadow(0 0 6px rgba(125, 211, 252, 0.94)) !important;
+}
+#\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-primary-flare {
+  width: 64px !important;
+  height: 64px !important;
+  border: 1px solid rgba(216, 180, 254, 0.52) !important;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.78) 0%, rgba(232, 121, 249, 0.42) 26%, rgba(168, 85, 247, 0.28) 48%, rgba(56, 189, 248, 0.14) 68%, transparent 84%) !important;
+  box-shadow: 0 0 24px -2px rgba(192, 132, 252, 0.68), inset 0 0 14px rgba(224, 242, 254, 0.34) !important;
+  animation: gkMrStarTwinkle 3.0s ease-in-out -0.4s infinite !important;
+}
+/* 升华主星四向爆发天文十字衍射星芒 */
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap::before {
-  width: 54px;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent 0%, rgba(192, 132, 252, 0.68) 28%, rgba(255, 255, 255, 0.92) 50%, rgba(103, 232, 249, 0.68) 72%, transparent 100%);
-  box-shadow: 0 0 6px rgba(192, 132, 252, 0.62);
-  animation: gkMrCrossFlareX 3.2s ease-in-out -0.4s infinite;
+  width: 66px;
+  height: 1.8px;
+  background: linear-gradient(90deg, transparent 0%, rgba(232, 121, 249, 0.78) 24%, rgba(255, 255, 255, 0.98) 50%, rgba(103, 232, 249, 0.80) 76%, transparent 100%);
+  box-shadow: 0 0 10px rgba(232, 121, 249, 0.82), 0 0 4px rgba(255, 255, 255, 0.90);
+  animation: gkMrCrossFlareX 3.0s ease-in-out -0.4s infinite;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap::after {
-  width: 1.5px;
-  height: 54px;
-  background: linear-gradient(180deg, transparent 0%, rgba(103, 232, 249, 0.68) 28%, rgba(255, 255, 255, 0.92) 50%, rgba(192, 132, 252, 0.68) 72%, transparent 100%);
-  box-shadow: 0 0 6px rgba(129, 140, 248, 0.62);
-  animation: gkMrCrossFlareY 3.2s ease-in-out -0.4s infinite;
+  width: 1.8px;
+  height: 66px;
+  background: linear-gradient(180deg, transparent 0%, rgba(103, 232, 249, 0.80) 24%, rgba(255, 255, 255, 0.98) 50%, rgba(232, 121, 249, 0.78) 76%, transparent 100%);
+  box-shadow: 0 0 10px rgba(139, 92, 246, 0.82), 0 0 4px rgba(255, 255, 255, 0.90);
+  animation: gkMrCrossFlareY 3.0s ease-in-out -0.4s infinite;
 }
 
 /* 浅色模式下第 4 颗星保留柔和冰透彩钻与清透白晕，确保浅底质感丰盈且不锁死闪烁动画 */
@@ -2034,7 +2054,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   box-shadow: 0 0 10px rgba(139, 92, 246, 0.95);
 }
 
-/* 档位标签：深空清晰锐利银灰 -> 冰白 -> 聚焦纯星白（未选极高不再刺眼压过当前档） */
+/* 档位标签：深空清晰锐利银灰 -> 冰白 -> 聚焦纯星白 */
 #\${SLIDER_POP_ID} .gk-const-lbl {
   position: absolute !important;
   left: 50% !important;
@@ -2117,7 +2137,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   border-radius: 999px !important;
   background: rgba(148, 163, 184, 0.32) !important;
   border: 1.4px solid rgba(203, 213, 225, 0.45) !important;
-  transition: all 0.18s ease !important;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-astro-star-btn.is-passed .gk-astro-dot {
   background: #818CF8 !important;
@@ -2125,8 +2145,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   box-shadow: 0 0 8px rgba(129, 140, 248, 0.65) !important;
 }
 #\${SLIDER_POP_ID} .gk-astro-star-btn.is-active .gk-astro-dot {
-  width: 12.5px !important;
-  height: 12.5px !important;
+  transform: scale(1.32) !important;
   background: radial-gradient(circle, #FFFFFF 24%, #A78BFA 66%, #38BDF8 100%) !important;
   border-color: #F8FAFC !important;
   box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.22), 0 0 12px rgba(167, 139, 250, 0.82) !important;
@@ -2193,7 +2212,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   border: 1.25px dashed rgba(148, 163, 184, 0.24) !important;
   background: transparent !important;
   pointer-events: none !important;
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--gk-dur-base, 220ms) ease, box-shadow var(--gk-dur-base, 220ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-grav-ring.is-lit {
   border-style: solid !important;
@@ -2273,13 +2292,15 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   pointer-events: none !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-bridge-fill {
+  width: 100% !important;
   height: 100% !important;
   border-radius: 999px !important;
   background: linear-gradient(90deg, #38BDF8, #818CF8, #C084FC, #F472B6) !important;
   background-size: 200% 100% !important;
   animation: gkMrPrismFlow 3.6s linear infinite !important;
   box-shadow: 0 0 8px rgba(129, 140, 248, 0.68) !important;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transform-origin: left center !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-node {
   appearance: none !important;
@@ -2308,7 +2329,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   object-fit: contain !important;
   opacity: 0.22;
   filter: grayscale(0.72) brightness(0.62);
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-base, 220ms) ease, filter var(--gk-dur-base, 220ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-node.is-lit .gk-crys-gem {
   opacity: 0.94 !important;
@@ -2530,9 +2551,11 @@ html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS} .
   background: color-mix(in srgb, var(--foreground) 12%, transparent) !important;
 }
 html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS} .gk-mr-um-fill {
+  width: 100% !important;
   height: 100% !important; border-radius: 999px !important;
   background: var(--gk-role-gradient, linear-gradient(90deg, #38BDF8, #8B5CF6, #EC4899)) !important;
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transform-origin: left center !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS}[data-quota="low"] .gk-mr-um-fill {
   background: linear-gradient(90deg, #F59E0B, #EF4444) !important;
@@ -2603,14 +2626,14 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
 }
 #\${MODEL_POP_ID} {
   position: fixed !important;
-  z-index: 2147482850 !important;
+  z-index: var(--gk-z-popover, 2147483610) !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
   user-select: none !important;
   color: #E2E8F0 !important;
   opacity: 0;
   transform: translateY(8px) scale(0.97);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${MODEL_POP_ID}.is-open {
   opacity: 1 !important;
@@ -2668,7 +2691,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   display: inline-flex !important;
   align-items: center !important;
   gap: 3px !important;
-  transition: all 0.16s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-mini-btn {
   background: rgba(255, 255, 255, 0.84) !important;
@@ -2700,7 +2723,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   background: rgba(15, 23, 42, 0.56) !important;
   color: rgba(148, 163, 184, 0.82) !important;
   cursor: pointer !important;
-  transition: all 0.15s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-eff-pill {
   background: rgba(241, 245, 249, 0.90) !important;
@@ -2857,7 +2880,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   border-radius: 9px !important;
   border: 1px solid transparent !important;
   cursor: pointer !important;
-  transition: all 0.14s ease !important;
+  transition: background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID} .gk-ms-roster-row:hover {
   background: rgba(30, 41, 59, 0.56) !important;
@@ -2906,7 +2929,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   background: linear-gradient(145deg, rgba(24, 31, 56, 0.68), rgba(15, 20, 38, 0.74)) !important;
   border: 1px solid rgba(148, 163, 184, 0.15) !important;
   cursor: pointer !important;
-  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-elem-tile {
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(245, 247, 255, 0.86)) !important;
@@ -3027,6 +3050,22 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-orb::after,
 html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-sprite-img,
 html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #\${PILL_TRIGGER_ID},
+  #\${PILL_TRIGGER_ID} *,
+  #\${SLIDER_POP_ID},
+  #\${SLIDER_POP_ID} *,
+  #\${SLIDER_POP_ID} *::before,
+  #\${SLIDER_POP_ID} *::after,
+  #\${MODEL_POP_ID},
+  #\${MODEL_POP_ID} *,
+  .\${USAGE_METER_CLASS} *,
+  [data-testid="model-selector-trigger"],
+  [data-testid="thinking-collapsible-trigger"]::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 \`;
   }
@@ -3410,62 +3449,245 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     setAttrIfChanged(pop, 'data-dock', layout.dock);
   }
 
+  // 北斗星穹真 3D 空间坐标（以舞台中心 134,58 为原点；z > 0 更靠近观察者，z < 0 深入深空）
+  // 7 颗星沿空间前后折返穿梭，使连线呈现真实的 3D 空间路径而非 2D 平面折线
+  const CONST_3D_CENTER = { x: 134, y: 58 };
+  const CONST_3D_FOCAL = 280;
+  const CONST_3D_NODES = [
+    { x: 30, y: 62, z: -48, kind: 'amb', ambIdx: 0 },
+    { x: 48, y: 96, z: -20, kind: 'amb', ambIdx: 1 },
+    { x: 106, y: 92, z: -4, kind: 'slot', slotIdx: 0 },
+    { x: 122, y: 66, z: 26, kind: 'slot', slotIdx: 1 },
+    { x: 162, y: 48, z: -24, kind: 'slot', slotIdx: 2 },
+    { x: 208, y: 32, z: 42, kind: 'slot', slotIdx: 3 },
+    { x: 248, y: 46, z: -38, kind: 'amb', ambIdx: 2 },
+  ];
+  const CONST_3D_DUST = [
+    { x: 16, y: 24, z: -88, r: 0.9, op: 0.34 },
+    { x: 76, y: 32, z: -72, r: 1.1, op: 0.42 },
+    { x: 94, y: 18, z: -92, r: 0.8, op: 0.28 },
+    { x: 146, y: 88, z: -68, r: 1.0, op: 0.36 },
+    { x: 194, y: 80, z: -84, r: 0.85, op: 0.32 },
+    { x: 254, y: 22, z: -76, r: 1.15, op: 0.44 },
+  ];
+  const const3dCam = {
+    yaw: 0,
+    pitch: 0,
+    targetYaw: 0,
+    targetPitch: 0,
+    hovering: false,
+    rafId: 0,
+  };
+
+  function isConst3dReducedMotion() {
+    try {
+      if (document.documentElement?.getAttribute?.('data-gk-motion') === 'off') return true;
+      return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function projectConst3dPoint(pt, yawDeg, pitchDeg) {
+    const yaw = (yawDeg * Math.PI) / 180;
+    const pitch = (pitchDeg * Math.PI) / 180;
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+
+    const dx0 = pt.x - CONST_3D_CENTER.x;
+    const dy0 = pt.y - CONST_3D_CENTER.y;
+    const dz0 = pt.z || 0;
+
+    const x1 = dx0 * cy + dz0 * sy;
+    const z1 = -dx0 * sy + dz0 * cy;
+    const y2 = dy0 * cp - z1 * sp;
+    const z2 = dy0 * sp + z1 * cp;
+
+    const scale = CONST_3D_FOCAL / Math.max(120, CONST_3D_FOCAL - z2);
+    const x = CONST_3D_CENTER.x + x1 * scale;
+    const y = CONST_3D_CENTER.y + y2 * scale;
+    const depthNorm = Math.max(0, Math.min(1, (z2 + 60) / 110));
+    return { x, y, z: z2, scale, depthNorm };
+  }
+
+  function buildTaperedEdgePoints(p0, p1, halfW) {
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const w0 = halfW * Math.pow(p0.scale, 1.7);
+    const w1 = halfW * Math.pow(p1.scale, 1.7);
+    return \`\${(p0.x + nx * w0).toFixed(1)},\${(p0.y + ny * w0).toFixed(1)} \${(p1.x + nx * w1).toFixed(1)},\${(p1.y + ny * w1).toFixed(1)} \${(p1.x - nx * w1).toFixed(1)},\${(p1.y - ny * w1).toFixed(1)} \${(p0.x - nx * w0).toFixed(1)},\${(p0.y - ny * w0).toFixed(1)}\`;
+  }
+
+  function syncConst3dDom(pop, yawDeg, pitchDeg) {
+    if (!pop) return;
+    const stage = pop.querySelector?.('.gk-const-stage');
+    if (!stage) return;
+    const projNodes = CONST_3D_NODES.map((n) => projectConst3dPoint(n, yawDeg, pitchDeg));
+
+    const edgeEls = stage.querySelectorAll?.('[data-const-edge-idx]') || [];
+    for (const el of edgeEls) {
+      const idx = Number(el.getAttribute('data-const-edge-idx'));
+      if (!Number.isFinite(idx) || idx < 0 || idx >= projNodes.length - 1) continue;
+      const p0 = projNodes[idx];
+      const p1 = projNodes[idx + 1];
+      const hw = Number(el.getAttribute('data-const-edge-hw'));
+      if (el.tagName && el.tagName.toLowerCase() === 'polygon' && Number.isFinite(hw) && hw > 0) {
+        el.setAttribute('points', buildTaperedEdgePoints(p0, p1, hw));
+      } else {
+        el.setAttribute('x1', p0.x.toFixed(1));
+        el.setAttribute('y1', p0.y.toFixed(1));
+        el.setAttribute('x2', p1.x.toFixed(1));
+        el.setAttribute('y2', p1.y.toFixed(1));
+      }
+    }
+
+    const ambEls = stage.querySelectorAll?.('[data-const-amb]') || [];
+    for (const el of ambEls) {
+      const aIdx = Number(el.getAttribute('data-const-amb'));
+      const nodeIdx = aIdx === 0 ? 0 : (aIdx === 1 ? 1 : 6);
+      const p = projNodes[nodeIdx];
+      if (!p) continue;
+      el.setAttribute('transform', \`translate(\${p.x.toFixed(1)}, \${p.y.toFixed(1)}) scale(\${p.scale.toFixed(3)})\`);
+      el.setAttribute('opacity', (0.52 + p.depthNorm * 0.48).toFixed(2));
+    }
+
+    const dustEls = stage.querySelectorAll?.('[data-const-dust]') || [];
+    for (const el of dustEls) {
+      const dIdx = Number(el.getAttribute('data-const-dust'));
+      const d = CONST_3D_DUST[dIdx];
+      if (!d) continue;
+      const p = projectConst3dPoint(d, yawDeg, pitchDeg);
+      el.setAttribute('cx', p.x.toFixed(1));
+      el.setAttribute('cy', p.y.toFixed(1));
+    }
+
+    const slotEls = stage.querySelectorAll?.('[data-const-slot]') || [];
+    for (const el of slotEls) {
+      const sIdx = Number(el.getAttribute('data-const-slot'));
+      const p = projNodes[sIdx + 2];
+      if (!p) continue;
+      if (el.style) {
+        el.style.left = \`\${p.x.toFixed(1)}px\`;
+        el.style.top = \`\${p.y.toFixed(1)}px\`;
+        el.style.zIndex = String(Math.round(p.z + 100));
+        if (typeof el.style.setProperty === 'function') {
+          el.style.setProperty('--gk-p-scale', p.scale.toFixed(3));
+          el.style.setProperty('--gk-p-alpha', (0.76 + p.depthNorm * 0.24).toFixed(2));
+        }
+      }
+    }
+  }
+
+  function stopConst3dLoop() {
+    if (const3dCam.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(const3dCam.rafId);
+    }
+    const3dCam.rafId = 0;
+  }
+
+  function startConst3dLoop() {
+    if (const3dCam.rafId || typeof requestAnimationFrame !== 'function') return;
+    const tick = (now) => {
+      const3dCam.rafId = 0;
+      const pop = document.getElementById(SLIDER_POP_ID);
+      if (stopped || !sliderPopOpen || !pop || !pop.isConnected || resolveStyle() !== 'constellation') {
+        return;
+      }
+      if (isConst3dReducedMotion()) {
+        if (const3dCam.yaw !== 0 || const3dCam.pitch !== 0) {
+          const3dCam.yaw = 0;
+          const3dCam.pitch = 0;
+          syncConst3dDom(pop, 0, 0);
+        }
+        return;
+      }
+      if (!const3dCam.hovering) {
+        const t = (now || Date.now()) * 0.001;
+        // 极度克制的宇宙空间微呼吸（仅 ±3.2° / ±2.0°），让 3D 路径自然呈现纵深视差
+        const3dCam.targetYaw = Math.sin(t * 0.62) * 3.2;
+        const3dCam.targetPitch = Math.cos(t * 0.44) * 2.0;
+      }
+      const ease = const3dCam.hovering ? 0.13 : 0.06;
+      const3dCam.yaw += (const3dCam.targetYaw - const3dCam.yaw) * ease;
+      const3dCam.pitch += (const3dCam.targetPitch - const3dCam.pitch) * ease;
+      syncConst3dDom(pop, const3dCam.yaw, const3dCam.pitch);
+      const3dCam.rafId = requestAnimationFrame(tick);
+    };
+    const3dCam.rafId = requestAnimationFrame(tick);
+  }
+
   function buildConstellationHtml(levels, activeIdx, activeEffort, hoverIdx, zh, gemSrc, scheme = 'dark') {
     const isDark = scheme !== 'light';
     const count = Math.max(1, levels.length);
     const displayIdx = hoverIdx >= 0 ? hoverIdx : activeIdx;
     const isFourSlot = count >= 4;
-    // 经典北斗七星严格左右水平镜像（从左到右 7 颗星，一颗连一颗，绝不多连）：
-    // M0(左勺口) -> M1(左勺底) -> [S0 低] -> [S1 中] -> [S2 高] -> [S3 极高 · 最高点] -> M2(最右末梢，略低于 S3)
-    const m0 = { x: 30, y: 62, r: isDark ? 2.1 : 3.2 };
-    const m1 = { x: 48, y: 96, r: isDark ? 2.3 : 3.5 };
-    const m2 = { x: 248, y: 46, r: isDark ? 2.1 : 3.2 };
-    const slots = [
-      { x: 106, y: 92 }, // 原第 5 颗镜像：低
-      { x: 122, y: 66 }, // 原第 4 颗镜像：中
-      { x: 162, y: 48 }, // 原第 3 颗镜像：高
-      { x: 208, y: 32 }, // 原第 2 颗镜像：极高（全北斗最高点，深色收敛待命 -> 激活升华主星）
+    // 首帧按基准视角 (0, 0) 生成确定性模板以保证 stageSig 稳定，写入 DOM 后由 syncConst3dDom 瞬时对齐当前 3D 视角
+    const curYaw = 0;
+    const curPitch = 0;
+    const projNodes = CONST_3D_NODES.map((n) => projectConst3dPoint(n, curYaw, curPitch));
+    const ambRad = [isDark ? 2.1 : 3.2, isDark ? 2.3 : 3.5, isDark ? 2.1 : 3.2];
+    const ambNodes = [
+      { ...projNodes[0], r: ambRad[0], ambIdx: 0 },
+      { ...projNodes[1], r: ambRad[1], ambIdx: 1 },
+      { ...projNodes[6], r: ambRad[2], ambIdx: 2 },
     ];
-    const chain = [m0, m1, slots[0], slots[1], slots[2], slots[3], m2];
+    const slots = [projNodes[2], projNodes[3], projNodes[4], projNodes[5]];
     const isPrimaryAscended = isFourSlot && displayIdx >= 3;
     const allThreeLit = displayIdx >= 2;
 
-    const edgesSvg = chain.slice(0, -1).map((p0, i) => {
-      const p1 = chain[i + 1];
-      // i=0: M0-M1(伴星); i=1: M1-S0(低); i=2: S0-S1(中); i=3: S1-S2(高); i=4: S2-S3(极高/高共鸣); i=5: S3-M2(伴星末梢)
+    // 6 段真 3D 空间星轨：点亮边采用近粗远细的透视梯形光束，一眼呈现 Z 轴前后穿梭路径
+    const edgesSvg = projNodes.slice(0, -1).map((p0, i) => {
+      const p1 = projNodes[i + 1];
       const isAmbientEdge = i === 0 || i === 5;
       const lit = isAmbientEdge
         ? true
         : (i === 4 ? (isFourSlot ? displayIdx >= 3 : allThreeLit) : displayIdx >= i - 1);
+      const avgDepth = (p0.depthNorm + p1.depthNorm) * 0.5;
 
       if (isDark) {
         if (!lit) {
-          return \`<line x1="\${p0.x}" y1="\${p0.y}" x2="\${p1.x}" y2="\${p1.y}" stroke="rgba(148, 163, 184, 0.24)" stroke-width="1.05" stroke-dasharray="2.4 3.4" stroke-linecap="round" />\`;
+          const dimOp = (0.18 + avgDepth * 0.16).toFixed(2);
+          return \`<line data-const-edge-idx="\${i}" x1="\${p0.x.toFixed(1)}" y1="\${p0.y.toFixed(1)}" x2="\${p1.x.toFixed(1)}" y2="\${p1.y.toFixed(1)}" stroke="rgba(148, 163, 184, \${dimOp})" stroke-width="\${(0.95 * ((p0.scale + p1.scale) * 0.5)).toFixed(2)}" stroke-dasharray="2.4 3.4" stroke-linecap="round" />\`;
         }
         if (isAmbientEdge && !isPrimaryAscended) {
-          return \`<line x1="\${p0.x}" y1="\${p0.y}" x2="\${p1.x}" y2="\${p1.y}" stroke="rgba(129, 140, 248, 0.36)" stroke-width="1.15" opacity="0.82" stroke-linecap="round" />\`;
+          const ambHw = 0.62;
+          return \`<polygon data-const-edge-idx="\${i}" data-const-edge-hw="\${ambHw}" points="\${buildTaperedEdgePoints(p0, p1, ambHw)}" fill="rgba(129, 140, 248, 0.36)" opacity="\${(0.58 + avgDepth * 0.30).toFixed(2)}" />\`;
         }
         const coreGrad = isPrimaryAscended ? 'url(#gkConstSuperDark)' : 'url(#gkConstLitDark)';
-        const glowOp = isPrimaryAscended ? '0.34' : '0.22';
-        const coreW = isPrimaryAscended ? '1.75' : '1.45';
+        const glowOp = isPrimaryAscended ? '0.32' : '0.22';
+        const glowHw = 2.05;
+        const coreHw = isPrimaryAscended ? 0.92 : 0.78;
         return \`
-          <line x1="\${p0.x}" y1="\${p0.y}" x2="\${p1.x}" y2="\${p1.y}" stroke="\${coreGrad}" stroke-width="4.2" opacity="\${glowOp}" stroke-linecap="round" />
-          <line x1="\${p0.x}" y1="\${p0.y}" x2="\${p1.x}" y2="\${p1.y}" stroke="\${coreGrad}" stroke-width="\${coreW}" opacity="0.96" stroke-linecap="round" />
+          <polygon data-const-edge-idx="\${i}" data-const-edge-hw="\${glowHw}" points="\${buildTaperedEdgePoints(p0, p1, glowHw)}" fill="\${coreGrad}" opacity="\${glowOp}" />
+          <polygon data-const-edge-idx="\${i}" data-const-edge-hw="\${coreHw}" points="\${buildTaperedEdgePoints(p0, p1, coreHw)}" fill="\${coreGrad}" opacity="0.96" />
         \`;
       }
 
-      const stroke = lit
-        ? (isPrimaryAscended ? 'url(#gkConstSuperLight)' : (isAmbientEdge ? 'rgba(124, 58, 237, 0.48)' : 'url(#gkConstLitLight)'))
-        : 'rgba(124, 58, 237, 0.22)';
-      const sw = isPrimaryAscended ? 2.4 : (lit ? (isAmbientEdge ? 1.5 : 2.1) : 1.2);
-      const op = lit ? (isAmbientEdge && !isPrimaryAscended ? '0.78' : '0.96') : '0.50';
-      return \`<line x1="\${p0.x}" y1="\${p0.y}" x2="\${p1.x}" y2="\${p1.y}" stroke="\${stroke}" stroke-width="\${sw}" opacity="\${op}" stroke-linecap="round" />\`;
+      if (!lit) {
+        return \`<line data-const-edge-idx="\${i}" x1="\${p0.x.toFixed(1)}" y1="\${p0.y.toFixed(1)}" x2="\${p1.x.toFixed(1)}" y2="\${p1.y.toFixed(1)}" stroke="rgba(124, 58, 237, 0.22)" stroke-width="1.2" opacity="0.50" stroke-linecap="round" />\`;
+      }
+      const fill = isPrimaryAscended ? 'url(#gkConstSuperLight)' : (isAmbientEdge ? 'rgba(124, 58, 237, 0.48)' : 'url(#gkConstLitLight)');
+      const hw = isPrimaryAscended ? 1.2 : (isAmbientEdge ? 0.78 : 1.05);
+      const op = isAmbientEdge && !isPrimaryAscended ? '0.78' : '0.96';
+      return \`<polygon data-const-edge-idx="\${i}" data-const-edge-hw="\${hw}" points="\${buildTaperedEdgePoints(p0, p1, hw)}" fill="\${fill}" opacity="\${op}" />\`;
     }).join('');
 
-    const ambientSvg = [m0, m1, m2].map((a, idx) => (
-      isDark
+    const dustCol = isDark ? '#C7D2FE' : '#8B5CF6';
+    const depthDustSvg = CONST_3D_DUST.map((d, idx) => {
+      const p = projectConst3dPoint(d, curYaw, curPitch);
+      return \`<circle data-const-dust="\${idx}" cx="\${p.x.toFixed(1)}" cy="\${p.y.toFixed(1)}" r="\${d.r}" fill="\${dustCol}" opacity="\${d.op}" />\`;
+    }).join('');
+
+    const ambientSvg = ambNodes.map((a, idx) => {
+      const op = (0.52 + a.depthNorm * 0.48).toFixed(2);
+      return isDark
         ? \`
-          <g transform="translate(\${a.x}, \${a.y})">
+          <g data-const-amb="\${idx}" transform="translate(\${a.x.toFixed(1)}, \${a.y.toFixed(1)}) scale(\${a.scale.toFixed(3)})" opacity="\${op}">
             <g class="gk-const-amb-star gk-const-amb-\${idx}">
               <circle class="gk-const-amb-halo" cx="0" cy="0" r="\${a.r + 3.0}" fill="rgba(129, 140, 248, 0.16)" />
               <path class="gk-const-amb-spark" d="M 0 -5.2 L 0.55 -0.55 L 5.2 0 L 0.55 0.55 L 0 5.2 L -0.55 0.55 L -5.2 0 L -0.55 -0.55 Z" fill="rgba(224, 242, 254, 0.78)" />
@@ -3475,7 +3697,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           </g>
         \`
         : \`
-          <g transform="translate(\${a.x}, \${a.y})">
+          <g data-const-amb="\${idx}" transform="translate(\${a.x.toFixed(1)}, \${a.y.toFixed(1)}) scale(\${a.scale.toFixed(3)})" opacity="\${op}">
             <g class="gk-const-amb-star gk-const-amb-\${idx}">
               <circle class="gk-const-amb-halo" cx="0" cy="0" r="\${a.r + 3.4}" fill="rgba(167, 139, 250, 0.20)" />
               <path class="gk-const-amb-spark" d="M 0 -5.6 L 0.65 -0.65 L 5.6 0 L 0.65 0.65 L 0 5.6 L -0.65 0.65 L -5.6 0 L -0.65 -0.65 Z" fill="rgba(139, 92, 246, 0.62)" />
@@ -3483,8 +3705,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               <circle cx="0" cy="0" r="0.85" fill="#FFFFFF" opacity="0.95" />
             </g>
           </g>
-        \`
-    )).join('');
+        \`;
+    }).join('');
 
     // 深色模式按星等梯度分配专属冷星青 -> 电光星蓝紫 -> 星曜紫晶；未点亮态收敛为静谧冷钢蓝
     const darkPalettes = [
@@ -3512,8 +3734,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       const stops = isDark ? (lit ? (darkPalettes[idx] || darkPalettes[2]) : darkDimStops) : lightStops;
       const strokeCol = isDark ? (lit ? 'rgba(241, 245, 249, 0.62)' : 'rgba(148, 163, 184, 0.34)') : 'rgba(255, 255, 255, 0.88)';
       const coreOp = isDark ? (lit ? '0.92' : '0.32') : '0.98';
+      const pScale = pt.scale.toFixed(3);
+      const pAlpha = (0.76 + pt.depthNorm * 0.24).toFixed(2);
+      const zIdx = Math.round(pt.z + 100);
       return \`
-        <button type="button" class="gk-const-star-btn \${cls}" data-effort="\${lv}" style="left:\${pt.x}px;top:\${pt.y}px;">
+        <button type="button" class="gk-const-star-btn \${cls}" data-effort="\${lv}" data-const-slot="\${idx}" style="left:\${pt.x.toFixed(1)}px;top:\${pt.y.toFixed(1)}px;z-index:\${zIdx};--gk-p-scale:\${pScale};--gk-p-alpha:\${pAlpha};">
           <span class="gk-const-star-core">
             <svg class="gk-const-star-svg" viewBox="0 0 32 32" aria-hidden="true">
               <defs>
@@ -3540,7 +3765,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       \`;
     }).join('');
 
-    // 第 4 颗星（原第 2 颗镜像，全北斗最高点）：深色待命态克制收晕不抢焦点；点亮极高后升华为璀璨深空主星！
+    // 第 4 颗星（原第 2 颗镜像，全北斗最高点且位于最前景 Z=+42）：深色待命态克制收晕不抢焦点；点亮极高后升华为璀璨深空主星！
     const anchorPt = slots[3];
     const anchorEffort = isFourSlot ? levels[3] : '';
     const anchorCls = [
@@ -3549,9 +3774,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       (isFourSlot && hoverIdx === 3) ? 'is-hover-target' : '',
     ].filter(Boolean).join(' ');
     const anchorLabel = isFourSlot ? formatEffortLabel(anchorEffort, zh) : '';
+    const anchorScale = anchorPt.scale.toFixed(3);
+    const anchorAlpha = (0.76 + anchorPt.depthNorm * 0.24).toFixed(2);
+    const anchorZIdx = Math.round(anchorPt.z + 100);
     const anchorHtml = isFourSlot
       ? \`
-        <button type="button" class="gk-const-star-btn \${anchorCls}" data-effort="\${anchorEffort}" style="left:\${anchorPt.x}px;top:\${anchorPt.y}px;">
+        <button type="button" class="gk-const-star-btn \${anchorCls}" data-effort="\${anchorEffort}" data-const-slot="3" style="left:\${anchorPt.x.toFixed(1)}px;top:\${anchorPt.y.toFixed(1)}px;z-index:\${anchorZIdx};--gk-p-scale:\${anchorScale};--gk-p-alpha:\${anchorAlpha};">
           <span class="gk-const-gem-wrap">
             <span class="gk-const-primary-flare"></span>
             <img class="gk-const-gem" src="\${gemSrc}" alt="" draggable="false" />
@@ -3560,8 +3788,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         </button>
       \`
       : \`
-        <span class="gk-const-star-btn is-anchor-star" style="left:\${anchorPt.x}px;top:\${anchorPt.y}px;pointer-events:none;">
+        <span class="gk-const-star-btn is-anchor-star" data-const-slot="3" style="left:\${anchorPt.x.toFixed(1)}px;top:\${anchorPt.y.toFixed(1)}px;z-index:\${anchorZIdx};--gk-p-scale:\${anchorScale};--gk-p-alpha:\${anchorAlpha};pointer-events:none;">
           <span class="gk-const-gem-wrap">
+            <span class="gk-const-primary-flare"></span>
             <img class="gk-const-gem" src="\${gemSrc}" alt="" draggable="false" />
           </span>
         </span>
@@ -3620,6 +3849,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       <div class="gk-const-stage" data-stage="constellation" data-scheme="\${isDark ? 'dark' : 'light'}">
         <svg class="gk-const-svg" viewBox="0 0 268 108">
           <defs>\${defsSvg}</defs>
+          <g class="gk-const-dust">\${depthDustSvg}</g>
           <g class="gk-const-edges">\${edgesSvg}</g>
           \${ambientSvg}
         </svg>
@@ -3765,7 +3995,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     }).join('');
     return \`
       <div class="gk-crys-stage" data-stage="crystal" data-scheme="\${isDark ? 'dark' : 'light'}">
-        <div class="gk-crys-bridge"><div class="gk-crys-bridge-fill" style="width:\${bridgePct.toFixed(1)}%"></div></div>
+        <div class="gk-crys-bridge"><div class="gk-crys-bridge-fill" style="transform:scaleX(\${(Math.max(0, Math.min(100, bridgePct)) / 100).toFixed(4)})"></div></div>
         \${nodesHtml}
       </div>
     \`;
@@ -3806,6 +4036,10 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     if (bodyEl && bodyEl.dataset.sig !== stageSig) {
       bodyEl.innerHTML = stageHtml;
       bodyEl.dataset.sig = stageSig;
+      if (style === 'constellation') {
+        const reduced = isConst3dReducedMotion();
+        syncConst3dDom(pop, reduced ? 0 : const3dCam.yaw, reduced ? 0 : const3dCam.pitch);
+      }
     }
 
     if (footEl) {
@@ -3819,6 +4053,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     }
 
     syncActiveStyleButtons(style);
+    if (sliderPopOpen && style === 'constellation') startConst3dLoop();
+    else stopConst3dLoop();
     if (forceWave) emitMagneticWave(pop, 50, 56);
   }
 
@@ -3836,10 +4072,13 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     positionSliderPopover(true);
     pop.classList.add('is-open');
     if (pill) pill.classList.add('is-open');
+    if (resolveStyle() === 'constellation') startConst3dLoop();
   }
 
   function closeSliderPopover() {
     cancelHoverClose();
+    stopConst3dLoop();
+    const3dCam.hovering = false;
     sliderPopOpen = false;
     sliderPinned = false;
     sliderAutoOpenedByModelPop = false;
@@ -5582,11 +5821,28 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       <div class="gk-rn-foot"></div>
     \`;
 
+    // 北斗星穹真 3D 观察者微视差（幅度极度克制：最大 ±8.5° / ±5.8°，只微调立体观测角度，不翻板不甩动）
+    const updateConst3dTarget = (stageEl, clientX, clientY) => {
+      if (!stageEl || stageEl.getAttribute('data-stage') !== 'constellation' || isConst3dReducedMotion()) return;
+      const r = stageEl.getBoundingClientRect();
+      if (!r || r.width < 10 || r.height < 10) return;
+      const nx = Math.max(-1, Math.min(1, ((clientX - r.left) / r.width) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((clientY - r.top) / r.height) * 2 - 1));
+      const3dCam.targetYaw = nx * 8.5;
+      const3dCam.targetPitch = -ny * 5.8;
+      const3dCam.hovering = true;
+      startConst3dLoop();
+    };
+    const releaseConst3d = () => {
+      const3dCam.hovering = false;
+    };
+
     pop.addEventListener('mouseenter', () => {
       if (Date.now() < sliderCloseAfterPickUntil) return;
       cancelHoverClose();
     });
     pop.addEventListener('mouseleave', () => {
+      releaseConst3d();
       if (hoveredEffort) {
         hoveredEffort = '';
         renderParadigmPopoverContent(false);
@@ -5628,12 +5884,15 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       return '';
     };
 
-    // 指针移动即亮：靠近谁谁就亮，但此时不改真实档位
+    // 指针移动即亮：靠近谁谁就亮，但此时不改真实档位；北斗星穹同步驱动裸眼 3D 视差倾角
     pop.addEventListener('pointermove', (ev) => {
-      const activeInfo = resonanceModelInfo || lastTriggerInfo;
-      if (activeInfo.locked) return;
       const stageEl = ev.target?.closest?.('[data-stage]') || pop.querySelector('[data-stage]');
       if (!stageEl) return;
+      if (stageEl.getAttribute('data-stage') === 'constellation') {
+        updateConst3dTarget(stageEl, ev.clientX, ev.clientY);
+      }
+      const activeInfo = resonanceModelInfo || lastTriggerInfo;
+      if (activeInfo.locked) return;
       const nearest = calcEffortFromPointer(stageEl, ev.clientX, ev.clientY);
       if (nearest && nearest !== hoveredEffort) {
         hoveredEffort = nearest;
@@ -5879,8 +6138,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       stateEl.className = 'gk-mr-um-state' + (stateClass ? ' ' + stateClass : '');
     }
     if (fillEl) {
-      const w = fillWidth + '%';
-      if (fillEl.style.width !== w) fillEl.style.width = w;
+      const ratio = Math.max(0, Math.min(100, Number(fillWidth) || 0)) / 100;
+      const tf = 'scaleX(' + ratio.toFixed(4) + ')';
+      if (fillEl.style.transform !== tf) fillEl.style.transform = tf;
     }
   }
 

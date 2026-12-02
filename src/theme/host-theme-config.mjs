@@ -7,7 +7,7 @@
  * 4. 原子化持久化配置存储。
  */
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -17,6 +17,7 @@ import {
   ALLOWED_ACHIEVEMENT_IDS,
 } from './achievement-catalog.mjs';
 import { sanitizeThemePack } from './theme-store.mjs';
+import { normalizeTelemetryDeckPackId } from './widget-store.mjs';
 
 export const ALLOWED_PRESETS = new Set([
   'auto',
@@ -692,6 +693,7 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     'ask-stage': 'official-as-ponder-stage',
     'startup-stage': 'official-ss-starlight-sketch',
     'voice-pack': 'official-vp-full-cast',
+    'telemetry-deck': 'official-td-holo-cone',
   },
   lightCrystalStyle: 'liquid',
   askStageEnabled: true,
@@ -746,6 +748,8 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     catSize: 100,
     badgeScale: 120,
     sidecarAvatarSize: 64,
+    locked: false,
+    position: null,
   },
   easterEggs: {
     soundEnabled: true,
@@ -799,6 +803,63 @@ function clampNumber(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  const r = Math.min(max, Math.max(min, Math.round(n)));
+  return r === 0 ? 0 : r;
+}
+
+/**
+ * 归一化 Dock 自定义拖动锚点位置；显式传入 null 或 anchor='default' 时返回 null。
+ * @param {any} rawPos
+ */
+export function normalizeDockPosition(rawPos) {
+  if (!rawPos || typeof rawPos !== 'object' || Array.isArray(rawPos)) {
+    return null;
+  }
+  const anchor = rawPos.anchor === 'composer'
+    ? 'composer'
+    : (rawPos.anchor === 'viewport' ? 'viewport' : 'default');
+  if (anchor === 'default') {
+    return null;
+  }
+  return {
+    anchor,
+    offsetX: clampInt(rawPos.offsetX, -4000, 4000, 0),
+    offsetY: clampInt(rawPos.offsetY, -4000, 4000, 0),
+    edgeX: rawPos.edgeX === 'right' ? 'right' : 'left',
+    edgeY: rawPos.edgeY === 'top' ? 'top' : 'bottom',
+    marginX: clampInt(rawPos.marginX, 0, 4000, 0),
+    marginY: clampInt(rawPos.marginY, 0, 4000, 0),
+  };
+}
+
+/**
+ * 归一化 Dock 停靠配置，保留 locked 与 position；仅当 patch 未传 position（undefined）时继承 base.position。
+ * @param {any} raw
+ * @param {any} [base]
+ */
+export function normalizeDockConfig(raw, base = DEFAULT_HOST_THEME_CONFIG.dock) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const b = base && typeof base === 'object' ? base : DEFAULT_HOST_THEME_CONFIG.dock;
+  const side = ALLOWED_DOCK_SIDES.has(d.side)
+    ? d.side
+    : (ALLOWED_DOCK_SIDES.has(b.side) ? b.side : 'left');
+  const locked = typeof d.locked === 'boolean' ? d.locked : Boolean(b.locked);
+  const position = d.position !== undefined
+    ? normalizeDockPosition(d.position)
+    : normalizeDockPosition(b.position);
+  return {
+    side,
+    catSize: clampInt(d.catSize, 52, 140, clampInt(b.catSize, 52, 140, 100)),
+    badgeScale: clampInt(d.badgeScale, 85, 150, clampInt(b.badgeScale, 85, 150, 120)),
+    sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, clampInt(b.sidecarAvatarSize, 44, 112, 64)),
+    locked,
+    position,
+  };
 }
 
 function asBool(val, fallback) {
@@ -1039,9 +1100,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const bTypo = b.typography || DEFAULT_HOST_THEME_CONFIG.typography;
   const srcDock = src.dock && typeof src.dock === 'object' ? src.dock : {};
   const bDock = b.dock || DEFAULT_HOST_THEME_CONFIG.dock;
-  const dockSide = ALLOWED_DOCK_SIDES.has(srcDock.side)
-    ? srcDock.side
-    : (ALLOWED_DOCK_SIDES.has(bDock.side) ? bDock.side : 'left');
+  const normalizedDock = normalizeDockConfig(srcDock, bDock);
   const srcEggs = src.easterEggs && typeof src.easterEggs === 'object' ? src.easterEggs : {};
   const bEggs = b.easterEggs || DEFAULT_HOST_THEME_CONFIG.easterEggs;
   const srcStartup = src.startup && typeof src.startup === 'object' ? src.startup : {};
@@ -1175,6 +1234,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     'ask-stage': pickSlotPack('ask-stage'),
     'startup-stage': pickSlotPack('startup-stage'),
     'voice-pack': pickSlotPack('voice-pack'),
+    'telemetry-deck': normalizeTelemetryDeckPackId(pickSlotPack('telemetry-deck')),
   };
   // 历史字段与单控件包槽位双向平滑联动（仅当显式传旧字段且未显式传对应槽位时反推）
   const rcLegacyToPack = {
@@ -1339,12 +1399,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       sidecarFontSize: Math.round(clampNumber(srcTypo.sidecarFontSize, 11, 22, bTypo.sidecarFontSize ?? 14)),
       hostFontScale: Math.round(clampNumber(srcTypo.hostFontScale, 85, 135, bTypo.hostFontScale ?? 100)),
     },
-    dock: {
-      side: dockSide,
-      catSize: Math.round(clampNumber(srcDock.catSize, 52, 140, bDock.catSize ?? 100)),
-      badgeScale: Math.round(clampNumber(srcDock.badgeScale, 85, 150, bDock.badgeScale ?? 120)),
-      sidecarAvatarSize: Math.round(clampNumber(srcDock.sidecarAvatarSize, 44, 112, bDock.sidecarAvatarSize ?? 64)),
-    },
+    dock: normalizedDock,
     easterEggs: {
       soundEnabled: unifiedVoiceEnabled,
       unlocked: Array.from(unlockedSet),
@@ -1447,14 +1502,41 @@ export function createThemeConfigStore(customPath) {
   }
 
   let current = load();
+  let saveSeq = 0;
 
   function save(nextConfig) {
     const dir = path.dirname(filePath);
     mkdirSync(dir, { recursive: true });
     const { activeThemePack: _runtimePack, activeWidgetPacks: _runtimeWidgets, ...persistable } = nextConfig || {};
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(tmp, JSON.stringify(persistable, null, 2), 'utf8');
-    renameSync(tmp, filePath);
+    const payload = JSON.stringify(persistable, null, 2);
+    saveSeq += 1;
+    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${saveSeq}`;
+    writeFileSync(tmp, payload, 'utf8');
+    let renamed = false;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        renameSync(tmp, filePath);
+        renamed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const code = err && typeof err === 'object' ? err.code : '';
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          break;
+        }
+      }
+    }
+    if (!renamed) {
+      try {
+        // Windows 杀软/索引瞬时锁住目标文件时退回直接覆盖写入并清理临时文件
+        writeFileSync(filePath, payload, 'utf8');
+      } catch {
+        try { unlinkSync(tmp); } catch {}
+        throw lastErr;
+      }
+      try { unlinkSync(tmp); } catch {}
+    }
     current = persistable;
     return current;
   }
