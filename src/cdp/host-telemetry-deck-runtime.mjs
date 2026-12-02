@@ -2316,10 +2316,59 @@ ${canvasPerfSnippet}
     return false;
   }
 
+  function findSettingsDialogEl() {
+    const dialogs = document.querySelectorAll('[role="dialog"], .agy-overlay');
+    for (let i = dialogs.length - 1; i >= 0; i -= 1) {
+      const el = dialogs[i];
+      if (!el || el.closest?.('[data-gk-td-injected="1"]')) continue;
+      const txt = String(el.textContent || '');
+      if (/(?:Search\s+settings|General|Models|通用|猫窝设置|提交反馈)/i.test(txt)) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function clickModelsNavInSettings(dialogEl) {
+    if (!dialogEl) return false;
+    const candidates = dialogEl.querySelectorAll('button, [role="tab"], [role="button"], a, li');
+    for (let i = 0; i < candidates.length; i += 1) {
+      const el = candidates[i];
+      if (!el || el.closest?.('[data-gk-td-injected="1"]')) continue;
+      const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^(?:模型|模型与配额|Models|Models\s*&\s*Usage)$/i.test(t)) {
+        try { el.click(); return true; } catch {}
+      }
+    }
+    return false;
+  }
+
+  function closeSettingsDialog(dialogEl) {
+    if (!dialogEl || !dialogEl.isConnected) return;
+    const closeBtns = dialogEl.querySelectorAll('button');
+    for (let i = 0; i < closeBtns.length; i += 1) {
+      const b = closeBtns[i];
+      const aria = String(b.getAttribute?.('aria-label') || '');
+      const txt = String(b.textContent || '').trim();
+      const hasXSvg = Boolean(b.querySelector?.('svg') && !txt);
+      const rect = b.getBoundingClientRect?.();
+      const dRect = dialogEl.getBoundingClientRect?.();
+      const isTopRight = Boolean(rect && dRect && rect.right >= dRect.right - 64 && rect.top <= dRect.top + 64);
+      if (/close|关闭/i.test(aria) || txt === '✕' || txt === '×' || (hasXSvg && isTopRight)) {
+        try { b.click(); return; } catch {}
+      }
+    }
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    } catch {}
+  }
+
   async function triggerNativeQuotaSync() {
     if (syncingQuota || stopped) return;
     syncingQuota = true;
     renderAllVisibleViews();
+    let openedSettingsByUs = false;
+    let settingsDialog = null;
     try {
       let snap = window.__geminekoVoice?.scanQuotaNow?.();
       if (hasSyncedQuotaPct(snap)) {
@@ -2338,25 +2387,48 @@ ${canvasPerfSnippet}
           }
         }, 120);
       } else {
-        const settingsBtn = document.querySelector('[data-testid="settings-button"]');
-        if (settingsBtn) {
-          try { settingsBtn.click(); triggeredNative = true; } catch {}
+        settingsDialog = findSettingsDialogEl();
+        if (!settingsDialog) {
+          const settingsBtn = document.querySelector('[data-testid="settings-button"]');
+          if (settingsBtn) {
+            try {
+              settingsBtn.click();
+              triggeredNative = true;
+              openedSettingsByUs = true;
+            } catch {}
+          }
+        } else {
+          triggeredNative = true;
         }
       }
 
       if (!triggeredNative) {
-        ctx.showSpeechBubble?.('✦ 打开 Antigravity「Models & Usage」或配额弹窗即可自动捕获快照喵~', 3600);
+        ctx.showSpeechBubble?.('✦ 打开 Antigravity「设置 → 模型」或配额弹窗即可自动捕获快照喵~', 3600);
       }
 
-      for (const waitMs of [420, 950, 1750]) {
+      let clickedModels = false;
+      for (const waitMs of [220, 380, 750, 1200]) {
         await new Promise((r) => setTimeout(r, waitMs));
         if (stopped) return;
+        if (!clickedModels) {
+          settingsDialog = findSettingsDialogEl() || settingsDialog;
+          if (settingsDialog) {
+            clickedModels = clickModelsNavInSettings(settingsDialog);
+            if (clickedModels) continue;
+          }
+        }
         snap = window.__geminekoVoice?.scanQuotaNow?.();
         if (hasSyncedQuotaPct(snap)) {
+          if (openedSettingsByUs && settingsDialog) {
+            closeSettingsDialog(settingsDialog);
+          }
           await fetchOverview(true);
           ctx.showSpeechBubble?.('✨ 官方双池配额已同步入库喵！', 2400);
           return;
         }
+      }
+      if (openedSettingsByUs && settingsDialog) {
+        closeSettingsDialog(settingsDialog);
       }
       await fetchOverview(true);
     } finally {
