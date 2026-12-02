@@ -900,6 +900,9 @@ html[data-gk-theme]:not([data-gk-intensity="minimal"]) .surface-composer-card::a
   pointer-events: none;
   filter: drop-shadow(0 0 6px var(--gk-role-glow));
 }
+html[data-gk-td-corner-star="1"] .surface-composer-card::after {
+  opacity: 0 !important;
+}
 html[data-gk-theme] #antigravity\\.agentSidePanelInputBox:focus-within > .surface-composer-card,
 html[data-gk-theme] .surface-composer-card:focus-within {
   border-color: color-mix(in srgb, var(--gk-role-primary) 64%, var(--glass-border)) !important;

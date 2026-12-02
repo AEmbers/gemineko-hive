@@ -107,7 +107,7 @@ export function pickNekoCommentary(model, roleId = 'neon', isZh = true) {
   const ctxPct = Number(model?.current?.contextPct) || 0;
   const cachePct = Number(model?.today?.cacheHitPct || model?.current?.cacheHitPct) || 0;
   const quota = model?.quota || {};
-  const isLowQuota = quota.state === 'low' || (quota.synced && quota.effectiveRemainingPct !== null && quota.effectiveRemainingPct <= 20);
+  const isLowQuota = Boolean(quota.synced) && (quota.state === 'low' || (quota.effectiveRemainingPct !== null && quota.effectiveRemainingPct <= 20));
   const unsynced = !quota.synced;
   const todayTokens = Number(model?.today?.totalTokens) || 0;
 
@@ -178,6 +178,7 @@ const RUNTIME_DOM_IDS = Object.freeze({
   PIN_ID: 'gemineko-telemetry-pin-beacon',
   ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
   TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+  BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
 });
 
 /**
@@ -209,6 +210,7 @@ ${canvasPerfSnippet}
   const PIN_ID = '${RUNTIME_DOM_IDS.PIN_ID}';
   const ARCHIVE_DRAWER_ID = '${RUNTIME_DOM_IDS.ARCHIVE_DRAWER_ID}';
   const TOOLTIP_ID = '${RUNTIME_DOM_IDS.TOOLTIP_ID}';
+  const BEAM_CANVAS_ID = '${RUNTIME_DOM_IDS.BEAM_CANVAS_ID}';
   const LEGACY_IDS = ['gemineko-telemetry-home-bridge', 'gemineko-telemetry-chrono-hud'];
 
   const CACHE_KEY = 'gemineko_telemetry_overview_cache_v1';
@@ -238,7 +240,12 @@ ${canvasPerfSnippet}
   let overviewRaw = null;
   let normalizedModel = null;
   let panelOpen = false;
+  let panelPinned = false;
   let panelCloseTimer = 0;
+  let hoverOpenTimer = 0;
+  let hoverCloseTimer = 0;
+  let triggerWheelCooldownUntil = 0;
+  let lastBeamGeom = null;
   let archiveDrawerOpen = false;
   let pureOptics = false;
   let pinOpen = false;
@@ -409,6 +416,8 @@ ${canvasPerfSnippet}
   ${holoRenderersSnippet}
 
   const coneCanvasEngine = createHoloConeCanvasEngine(canvasPerf);
+  const beamCanvasEngine = createHoloBeamCanvasEngine(canvasPerf);
+  const HOLO_CYCLE_IDS = ['holo-cone', 'holo-prism', 'holo-nebula'];
 
   function buildNormalizedModel() {
     const raw = overviewRaw && typeof overviewRaw === 'object' ? overviewRaw : {};
@@ -470,34 +479,56 @@ ${canvasPerfSnippet}
       streaming: Boolean(act.active || document.querySelector('[data-testid="input-cancel-button"], [data-testid="stop-button"]')),
     };
 
-    // 2. 双池配额（严格规范：未同步时严禁假报 0%）
+    // 2. 双池配额（严格守卫：未同步时严禁假报 0% 或触发误报预警）
     const rawQ = raw.quota && typeof raw.quota === 'object' ? raw.quota : {};
+    const rawQExplicitUnsynced = rawQ.synced === false;
+    const rawQExplicitSynced = rawQ.synced === true;
+    const voiceQExplicitUnsynced = voiceQ?.synced === false;
+    const voiceQExplicitSynced = voiceQ?.synced === true;
+    const voiceQTrustedPct = !voiceQExplicitUnsynced && isFinitePct(voiceQ?.quotaRemainingPct) && Number(voiceQ.quotaRemainingPct) > 0;
+
     const defaultActiveGroup = String(rawQ.activeGroup || rawQ.quotaGroup || voiceQ?.quotaGroup || act.quotaGroup || 'gemini');
     const activeGroup = selectedQuotaGroup && /^(gemini|claude_gpt|orchestrator)$/.test(selectedQuotaGroup)
       ? selectedQuotaGroup
       : defaultActiveGroup;
 
     const groupsMap = {};
-    const srcGroups = (rawQ.groups && typeof rawQ.groups === 'object' && Object.keys(rawQ.groups).length > 0)
+    const useRawGroups = Boolean(!rawQExplicitUnsynced && rawQ.groups && typeof rawQ.groups === 'object' && Object.keys(rawQ.groups).length > 0);
+    const srcGroups = useRawGroups
       ? rawQ.groups
-      : (voiceQ?.groups && typeof voiceQ.groups === 'object' ? voiceQ.groups : {});
+      : (!voiceQExplicitUnsynced && voiceQ?.groups && typeof voiceQ.groups === 'object' ? voiceQ.groups : {});
 
     for (const gk of ['gemini', 'claude_gpt', 'orchestrator', 'default']) {
       const g = srcGroups[gk];
       if (!g || typeof g !== 'object') continue;
+      const gExplicitUnsynced = g.synced === false || (useRawGroups && rawQExplicitUnsynced);
+      const gExplicitSynced = g.synced === true || (useRawGroups ? rawQExplicitSynced : voiceQExplicitSynced);
+      if (gExplicitUnsynced) continue;
+
       const fh = isFinitePct(g.fiveHourRemainingPct ?? g.fiveHour?.remainingPct)
         ? Math.max(0, Math.min(100, Math.round(Number(g.fiveHourRemainingPct ?? g.fiveHour?.remainingPct))))
         : null;
       const wk = isFinitePct(g.weeklyRemainingPct ?? g.weekly?.remainingPct)
         ? Math.max(0, Math.min(100, Math.round(Number(g.weeklyRemainingPct ?? g.weekly?.remainingPct))))
         : null;
-      const eff = isFinitePct(g.effectiveRemainingPct ?? g.remainingPct)
-        ? Math.max(0, Math.min(100, Math.round(Number(g.effectiveRemainingPct ?? g.remainingPct))))
-        : (fh !== null && wk !== null ? Math.min(fh, wk) : (fh !== null ? fh : wk));
+      const rawGroupEff = g.effectiveRemainingPct ?? g.remainingPct;
+      let eff = null;
+      if (fh !== null && wk !== null) {
+        eff = Math.min(fh, wk);
+      } else if (fh !== null) {
+        eff = fh;
+      } else if (wk !== null) {
+        eff = wk;
+      } else if (gExplicitSynced && isFinitePct(rawGroupEff) && Number(rawGroupEff) > 0) {
+        eff = Math.max(0, Math.min(100, Math.round(Number(rawGroupEff))));
+      }
+
+      const gSynced = Boolean(fh !== null || wk !== null || (gExplicitSynced && eff !== null && eff > 0));
       groupsMap[gk] = {
-        fiveHourRemainingPct: fh,
-        weeklyRemainingPct: wk,
-        effectiveRemainingPct: eff,
+        synced: gSynced,
+        fiveHourRemainingPct: gSynced ? fh : null,
+        weeklyRemainingPct: gSynced ? wk : null,
+        effectiveRemainingPct: gSynced ? eff : null,
         fiveHourResetAtMs: Number(g.fiveHourResetAtMs ?? g.fiveHour?.resetAtMs ?? (g.bottleneck === '5h' ? g.resetAtMs : 0)) || 0,
         weeklyResetAtMs: Number(g.weeklyResetAtMs ?? g.weekly?.resetAtMs ?? (g.bottleneck === 'weekly' ? g.resetAtMs : 0)) || 0,
         resetAtMs: Number(g.resetAtMs || 0),
@@ -518,28 +549,35 @@ ${canvasPerfSnippet}
     let effectivePct = selPool ? selPool.effectiveRemainingPct : null;
 
     if (isDefaultGroupSelected) {
-      if (fiveHourPct === null && isFinitePct(rawQ.fiveHour?.remainingPct ?? rawQ.fiveHourRemainingPct)) {
-        fiveHourPct = Math.max(0, Math.min(100, Math.round(Number(rawQ.fiveHour?.remainingPct ?? rawQ.fiveHourRemainingPct))));
+      if (!rawQExplicitUnsynced) {
+        if (fiveHourPct === null && isFinitePct(rawQ.fiveHour?.remainingPct ?? rawQ.fiveHourRemainingPct)) {
+          fiveHourPct = Math.max(0, Math.min(100, Math.round(Number(rawQ.fiveHour?.remainingPct ?? rawQ.fiveHourRemainingPct))));
+        }
+        if (weeklyPct === null && isFinitePct(rawQ.weekly?.remainingPct ?? rawQ.weeklyRemainingPct)) {
+          weeklyPct = Math.max(0, Math.min(100, Math.round(Number(rawQ.weekly?.remainingPct ?? rawQ.weeklyRemainingPct))));
+        }
       }
-      if (weeklyPct === null && isFinitePct(rawQ.weekly?.remainingPct ?? rawQ.weeklyRemainingPct)) {
-        weeklyPct = Math.max(0, Math.min(100, Math.round(Number(rawQ.weekly?.remainingPct ?? rawQ.weeklyRemainingPct))));
+      if (!voiceQExplicitUnsynced) {
+        if (fiveHourPct === null && isFinitePct(voiceQ?.fiveHourRemainingPct)) {
+          fiveHourPct = Math.max(0, Math.min(100, Math.round(Number(voiceQ.fiveHourRemainingPct))));
+        }
+        if (weeklyPct === null && isFinitePct(voiceQ?.weeklyRemainingPct)) {
+          weeklyPct = Math.max(0, Math.min(100, Math.round(Number(voiceQ.weeklyRemainingPct))));
+        }
       }
-      if (fiveHourPct === null && isFinitePct(voiceQ?.fiveHourRemainingPct)) {
-        fiveHourPct = Math.max(0, Math.min(100, Math.round(Number(voiceQ.fiveHourRemainingPct))));
-      }
-      if (weeklyPct === null && isFinitePct(voiceQ?.weeklyRemainingPct)) {
-        weeklyPct = Math.max(0, Math.min(100, Math.round(Number(voiceQ.weeklyRemainingPct))));
-      }
-      if (effectivePct === null) {
-        if (isFinitePct(rawQ.effectiveRemainingPct ?? rawQ.remainingPct)) {
-          effectivePct = Math.max(0, Math.min(100, Math.round(Number(rawQ.effectiveRemainingPct ?? rawQ.remainingPct))));
-        } else if (fiveHourPct !== null && weeklyPct !== null) {
-          effectivePct = Math.min(fiveHourPct, weeklyPct);
-        } else if (fiveHourPct !== null) {
-          effectivePct = fiveHourPct;
-        } else if (weeklyPct !== null) {
-          effectivePct = weeklyPct;
-        } else if (isFinitePct(voiceQ?.quotaRemainingPct)) {
+
+      if (fiveHourPct !== null && weeklyPct !== null) {
+        effectivePct = Math.min(fiveHourPct, weeklyPct);
+      } else if (fiveHourPct !== null) {
+        effectivePct = fiveHourPct;
+      } else if (weeklyPct !== null) {
+        effectivePct = weeklyPct;
+      } else if (effectivePct === null) {
+        // fiveHourPct === null && weeklyPct === null：单值兜底仅在 >0 时采信，残余 0 一律按未同步噪声丢弃
+        const rawEff = rawQ.effectiveRemainingPct ?? rawQ.remainingPct;
+        if (rawQExplicitSynced && isFinitePct(rawEff) && Number(rawEff) > 0) {
+          effectivePct = Math.max(0, Math.min(100, Math.round(Number(rawEff))));
+        } else if (voiceQTrustedPct) {
           effectivePct = Math.max(0, Math.min(100, Math.round(Number(voiceQ.quotaRemainingPct))));
         }
       }
@@ -554,8 +592,22 @@ ${canvasPerfSnippet}
       ? Number(rawQ.aiCredits)
       : (voiceQ?.aiCredits !== undefined && voiceQ?.aiCredits !== null ? Number(voiceQ.aiCredits) : null);
 
-    const anyPoolSynced = fiveHourPct !== null || weeklyPct !== null || effectivePct !== null;
-    const synced = Boolean(anyPoolSynced);
+    const hasExplicitSyncedSource = Boolean(
+      (rawQExplicitSynced && isDefaultGroupSelected) ||
+      (voiceQExplicitSynced && isDefaultGroupSelected) ||
+      (selPool && selPool.synced) ||
+      (isDefaultGroupSelected && voiceQTrustedPct)
+    );
+    const synced = Boolean(
+      fiveHourPct !== null ||
+      weeklyPct !== null ||
+      (hasExplicitSyncedSource && effectivePct !== null && effectivePct > 0)
+    );
+    if (!synced) {
+      fiveHourPct = null;
+      weeklyPct = null;
+      effectivePct = null;
+    }
 
     const nowMs = Date.now();
     const fhResetMs = Number(selPool?.fiveHourResetAtMs || (isDefaultGroupSelected ? (rawQ.fiveHour?.resetAtMs ?? rawQ.fiveHourResetAtMs ?? voiceQ?.fiveHourResetAtMs) : 0)) || 0;
@@ -565,11 +617,13 @@ ${canvasPerfSnippet}
     const fhEtaRaw = selPool?.fiveHourEtaMs ?? (isDefaultGroupSelected ? (rawQ.fiveHour?.etaMs ?? rawQ.fiveHourEtaMs ?? rawQ.etaMs) : null);
     const wkEtaRaw = selPool?.weeklyEtaMs ?? (isDefaultGroupSelected ? (rawQ.weekly?.etaMs ?? rawQ.weeklyEtaMs) : null);
 
-    const quotaState = String(
-      (synced && effectivePct !== null && effectivePct <= 20)
-        ? 'low'
-        : (rawQ.state || voiceQ?.quotaState || act.quotaState || 'ok')
-    );
+    const quotaState = !synced
+      ? 'unsynced'
+      : String(
+          (effectivePct !== null && effectivePct <= 20)
+            ? 'low'
+            : ((rawQ.state && rawQ.state !== 'unsynced' ? rawQ.state : '') || (voiceQ?.quotaState && voiceQ.quotaState !== 'unsynced' ? voiceQ.quotaState : '') || 'ok')
+        );
 
     const quota = {
       synced,
@@ -719,7 +773,8 @@ ${canvasPerfSnippet}
       }
     }
 
-    const isAlert = current.contextPct >= 85 || quota.state === 'low' || (quota.synced && quota.effectiveRemainingPct !== null && quota.effectiveRemainingPct <= 20);
+    const isQuotaLow = Boolean(quota.synced && (quota.state === 'low' || (quota.effectiveRemainingPct !== null && quota.effectiveRemainingPct <= 20)));
+    const isAlert = current.contextPct >= 85 || isQuotaLow;
     const out = {
       generatedAt: Number(raw.generatedAt) || Date.now(),
       current,
@@ -788,21 +843,70 @@ ${canvasPerfSnippet}
     return st;
   }
 
-  /* ==================== 原生指示器柔和接管与无损还原 ==================== */
+  /* ==================== 原生指示器柔和接管、右上角星芒接管与无损还原 ==================== */
   function restoreNativeIndicator() {
     document.querySelectorAll('[data-gk-td-native-hidden="1"]').forEach((el) => {
       el.removeAttribute('data-gk-td-native-hidden');
     });
+    document.querySelectorAll('[data-gk-td-pos-patched="1"]').forEach((el) => {
+      el.style.position = '';
+      el.removeAttribute('data-gk-td-pos-patched');
+    });
+    try {
+      document.documentElement?.removeAttribute?.('data-gk-td-corner-star');
+    } catch {}
     capturedNativeIndicator = null;
   }
 
+  function findComposerCard() {
+    const isVisibleCard = (el) => {
+      if (!el || !el.isConnected) return false;
+      try {
+        const r = el.getBoundingClientRect?.();
+        return Boolean(r && r.width > 0);
+      } catch {
+        return false;
+      }
+    };
+    const byId = document.getElementById('antigravity.agentSidePanelInputBox');
+    let firstConnected = null;
+    if (byId && byId.isConnected) {
+      if (byId.classList?.contains?.('surface-composer-card')) {
+        if (isVisibleCard(byId)) return byId;
+        firstConnected = firstConnected || byId;
+      }
+      const directList = byId.querySelectorAll?.('.surface-composer-card') || [];
+      for (let i = 0; i < directList.length; i += 1) {
+        const el = directList[i];
+        if (!el || !el.isConnected) continue;
+        if (isVisibleCard(el)) return el;
+        firstConnected = firstConnected || el;
+      }
+      const ancestor = byId.closest?.('.surface-composer-card');
+      if (ancestor && ancestor.isConnected) {
+        if (isVisibleCard(ancestor)) return ancestor;
+        firstConnected = firstConnected || ancestor;
+      }
+    }
+    const cards = document.querySelectorAll?.('.surface-composer-card') || [];
+    for (let i = 0; i < cards.length; i += 1) {
+      const el = cards[i];
+      if (!el || !el.isConnected) continue;
+      if (isVisibleCard(el)) return el;
+      firstConnected = firstConnected || el;
+    }
+    return firstConnected;
+  }
+
   function findComposerContainer() {
+    const card = findComposerCard();
+    if (card) return card;
     const byId = document.getElementById('antigravity.agentSidePanelInputBox');
     if (byId && byId.isConnected) {
-      return byId.closest('.surface-composer-card, .surface-composer, form') || byId;
+      return byId.closest('.surface-composer, form') || byId;
     }
-    const card = document.querySelector('.surface-composer-card, .surface-composer');
-    if (card && card.isConnected) return card;
+    const fallbackCard = document.querySelector('.surface-composer');
+    if (fallbackCard && fallbackCard.isConnected) return fallbackCard;
     const ms = document.querySelector('[data-testid="model-selector-trigger"]');
     return ms?.closest?.('form, div') || null;
   }
@@ -823,6 +927,98 @@ ${canvasPerfSnippet}
     return null;
   }
 
+  /* ==================== 推理条同款悬停展开 / 过桥宽限 / 点击锁定防死锁节拍 ==================== */
+  function cancelHoverOpen() {
+    if (hoverOpenTimer) {
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = 0;
+    }
+  }
+
+  function cancelHoverClose() {
+    if (hoverCloseTimer) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = 0;
+    }
+  }
+
+  function scheduleHoverOpen() {
+    cancelHoverClose();
+    const r = resolveRenderer();
+    if (panelOpen || r === 'native' || r === 'archive-console') return;
+    cancelHoverOpen();
+    hoverOpenTimer = setTimeout(() => {
+      hoverOpenTimer = 0;
+      const curR = resolveRenderer();
+      if (!stopped && !panelOpen && curR !== 'native' && curR !== 'archive-console') {
+        openMainPanel(false);
+      }
+    }, 110);
+  }
+
+  function scheduleHoverClose(delayMs = 320) {
+    cancelHoverOpen();
+    if (!panelOpen || panelPinned) return;
+    cancelHoverClose();
+    hoverCloseTimer = setTimeout(() => {
+      hoverCloseTimer = 0;
+      if (!stopped && panelOpen && !panelPinned && !prismDragging) {
+        closeMainPanel();
+      }
+    }, delayMs);
+  }
+
+  function isPointInBeamCorridor(px, py) {
+    if (!lastBeamGeom) return false;
+    const { sx, sy, ax, ay, bx, by } = lastBeamGeom;
+    const pad = 18;
+    const minX = Math.min(sx, ax, bx) - pad;
+    const maxX = Math.max(sx, ax, bx) + pad;
+    const minY = Math.min(sy, ay, by) - pad;
+    const maxY = Math.max(sy, ay, by) + pad;
+    if (px < minX || px > maxX || py < minY || py > maxY) return false;
+
+    const sign = (x1, y1, x2, y2, x3, y3) => (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3);
+    const edgeTol = (x1, y1, x2, y2) => Math.max(1, Math.hypot(x2 - x1, y2 - y1)) * 18;
+    const d1 = sign(px, py, sx, sy, ax, ay);
+    const d2 = sign(px, py, ax, ay, bx, by);
+    const d3 = sign(px, py, bx, by, sx, sy);
+    const t1 = edgeTol(sx, sy, ax, ay);
+    const t2 = edgeTol(ax, ay, bx, by);
+    const t3 = edgeTol(bx, by, sx, sy);
+    const hasNeg = (d1 < -t1) || (d2 < -t2) || (d3 < -t3);
+    const hasPos = (d1 > t1) || (d2 > t2) || (d3 > t3);
+    return !(hasNeg && hasPos);
+  }
+
+  function handleTriggerWheel(ev) {
+    const curR = resolveRenderer();
+    if (curR === 'native' || curR === 'archive-console') return;
+    const delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (Math.abs(delta) < 4) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const now = Date.now();
+    if (now < triggerWheelCooldownUntil) return;
+    triggerWheelCooldownUntil = now + 220;
+    const curIdx = Math.max(0, HOLO_CYCLE_IDS.indexOf(curR));
+    const nextIdx = (curIdx + (delta > 0 ? 1 : -1) + HOLO_CYCLE_IDS.length) % HOLO_CYCLE_IDS.length;
+    activateTelemetryPack(HOLO_CYCLE_IDS[nextIdx]);
+  }
+
+  function ensureBeamCanvas() {
+    let beam = document.getElementById(BEAM_CANVAS_ID);
+    if (!beam) {
+      beam = document.createElement('canvas');
+      beam.id = BEAM_CANVAS_ID;
+      beam.setAttribute('data-gk-td-injected', '1');
+      beam.setAttribute('data-gemineko-own', '1');
+      beam.setAttribute('aria-hidden', 'true');
+      document.body?.appendChild(beam);
+    }
+    return beam;
+  }
+
   function ensureTriggerMounted() {
     const renderer = resolveRenderer();
     if (renderer === 'native') {
@@ -835,8 +1031,12 @@ ${canvasPerfSnippet}
       if (oldEl) oldEl.remove();
     }
     ensureStyle();
-    const composer = findComposerContainer();
-    if (!composer) return;
+    const composerCard = findComposerCard();
+    const composer = composerCard || findComposerContainer();
+    if (!composer) {
+      try { document.documentElement?.removeAttribute?.('data-gk-td-corner-star'); } catch {}
+      return;
+    }
 
     const nativeInd = findNativeQuotaIndicator(composer);
     if (nativeInd) {
@@ -853,58 +1053,102 @@ ${canvasPerfSnippet}
       trigger.type = 'button';
       trigger.setAttribute('data-gk-td-injected', '1');
       trigger.setAttribute('data-gemineko-own', '1');
+      trigger.addEventListener('mouseenter', () => {
+        scheduleHoverOpen();
+      });
+      trigger.addEventListener('mouseleave', () => {
+        cancelHoverOpen();
+        if (panelOpen && !panelPinned) {
+          scheduleHoverClose(320);
+        }
+      });
+      trigger.addEventListener('wheel', handleTriggerWheel, { passive: false });
       trigger.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        cancelHoverOpen();
+        cancelHoverClose();
         const curR = resolveRenderer();
         if (curR === 'archive-console') {
           void openSidecarTelemetryArchive();
+          return;
+        }
+        // 防死锁点击闭环：未开->常驻开；悬停预览态->立即转为常驻锁定绝不反关；已常驻再点->关闭
+        if (!panelOpen) {
+          openMainPanel(true);
+        } else if (!panelPinned) {
+          panelPinned = true;
+          renderTriggerContent();
+          renderMainPanel();
         } else {
-          toggleMainPanel();
+          closeMainPanel();
         }
       });
       trigger.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        toggleMainPanel(true);
+        cancelHoverOpen();
+        cancelHoverClose();
+        if (panelOpen && panelPinned) {
+          closeMainPanel();
+        } else {
+          openMainPanel(true);
+        }
       });
     }
 
-    let desiredParent = null;
-    let insertMode = 'beforebegin';
-    let refNode = null;
-
-    if (nativeInd && nativeInd.parentElement) {
-      desiredParent = nativeInd.parentElement;
-      refNode = nativeInd;
-      insertMode = 'beforebegin';
-    } else {
-      const sendBtn = composer.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="stop-button"]');
-      if (sendBtn && sendBtn.parentElement) {
-        let anchor = sendBtn;
-        const p = sendBtn.parentElement;
-        if (p && p.children.length === 1 && p.parentElement && p.parentElement !== composer) {
-          anchor = p;
+    if (composerCard && composerCard.isConnected) {
+      try {
+        const cs = window.getComputedStyle?.(composerCard);
+        if (cs && cs.position === 'static') {
+          composerCard.style.position = 'relative';
+          composerCard.setAttribute('data-gk-td-pos-patched', '1');
         }
-        desiredParent = anchor.parentElement;
-        refNode = anchor;
+      } catch {}
+      if (trigger.parentElement !== composerCard) {
+        try { composerCard.appendChild(trigger); } catch {}
+      }
+      trigger.setAttribute('data-gk-td-mount', 'corner-star');
+      try { document.documentElement?.setAttribute?.('data-gk-td-corner-star', '1'); } catch {}
+    } else {
+      try { document.documentElement?.removeAttribute?.('data-gk-td-corner-star'); } catch {}
+      trigger.setAttribute('data-gk-td-mount', 'fallback');
+      let desiredParent = null;
+      let insertMode = 'beforebegin';
+      let refNode = null;
+
+      if (nativeInd && nativeInd.parentElement) {
+        desiredParent = nativeInd.parentElement;
+        refNode = nativeInd;
         insertMode = 'beforebegin';
       } else {
-        const msBtn = composer.querySelector('[data-testid="model-selector-trigger"]');
-        if (msBtn && msBtn.parentElement) {
-          desiredParent = msBtn.parentElement;
-          refNode = msBtn;
-          insertMode = 'afterend';
+        const sendBtn = composer.querySelector('[data-testid="send-button"], [data-testid="input-cancel-button"], [data-testid="stop-button"]');
+        if (sendBtn && sendBtn.parentElement) {
+          let anchor = sendBtn;
+          const p = sendBtn.parentElement;
+          if (p && p.children.length === 1 && p.parentElement && p.parentElement !== composer) {
+            anchor = p;
+          }
+          desiredParent = anchor.parentElement;
+          refNode = anchor;
+          insertMode = 'beforebegin';
+        } else {
+          const msBtn = composer.querySelector('[data-testid="model-selector-trigger"]');
+          if (msBtn && msBtn.parentElement) {
+            desiredParent = msBtn.parentElement;
+            refNode = msBtn;
+            insertMode = 'afterend';
+          }
         }
       }
-    }
 
-    if (desiredParent && refNode && refNode.isConnected) {
-      const alreadyPlaced = insertMode === 'beforebegin'
-        ? (trigger.parentElement === desiredParent && trigger.nextElementSibling === refNode)
-        : (trigger.parentElement === desiredParent && trigger.previousElementSibling === refNode);
-      if (!alreadyPlaced) {
-        try { refNode.insertAdjacentElement(insertMode, trigger); } catch {}
+      if (desiredParent && refNode && refNode.isConnected) {
+        const alreadyPlaced = insertMode === 'beforebegin'
+          ? (trigger.parentElement === desiredParent && trigger.nextElementSibling === refNode)
+          : (trigger.parentElement === desiredParent && trigger.previousElementSibling === refNode);
+        if (!alreadyPlaced) {
+          try { refNode.insertAdjacentElement(insertMode, trigger); } catch {}
+        }
       }
     }
 
@@ -925,13 +1169,14 @@ ${canvasPerfSnippet}
     trigger.classList.toggle('is-alert', Boolean(m.isAlert));
     trigger.classList.toggle('is-streaming', Boolean(m.current.streaming));
     trigger.classList.toggle('is-open', Boolean(panelOpen));
+    trigger.classList.toggle('is-pinned', Boolean(panelOpen && panelPinned));
 
     const svgHtml = buildHoloTriggerSvg(renderer, m, scheme);
     const numText = renderer === 'archive-console'
       ? (zh ? '档案' : 'Arc')
       : (m.current.contextPct + '%');
     const offlineDot = isOffline ? '<span class="gk-td-offline-dot" title="Sidecar 离线 · 低功耗缓存光束"></span>' : '';
-    const html = \`<span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span><span class="gk-td-trig-num">\${numText}</span>\${offlineDot}\`;
+    const html = \`\${offlineDot}<span class="gk-td-trig-num">\${numText}</span><span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span>\`;
 
     if (trigger.dataset.sig !== html) {
       trigger.innerHTML = html;
@@ -940,8 +1185,9 @@ ${canvasPerfSnippet}
 
     const qTip = m.quota.synced && m.quota.effectiveRemainingPct !== null
       ? ('配额余量 ' + m.quota.effectiveRemainingPct + '%')
-      : '官方配额相位失锁（点击同步）';
-    trigger.title = 'Gemineko 全息数据观测台 · 上下文 ' + m.current.contextPct + '% · ' + qTip + (isOffline ? ' · 离线缓存' : '');
+      : '官方配额待同步';
+    const stateTip = panelOpen && panelPinned ? '（已常驻 · 再点关闭）' : '（悬停预览 · 点击常驻 · 滚轮切范式）';
+    trigger.title = 'Gemineko 全息数据观测台 · 上下文 ' + m.current.contextPct + '% · ' + qTip + stateTip + (isOffline ? ' · 离线缓存' : '');
   }
 
   /* ==================== 全息主舞台（holo-cone / holo-prism / holo-nebula） ==================== */
@@ -1043,24 +1289,52 @@ ${canvasPerfSnippet}
     panel.setAttribute('data-gk-td-injected', '1');
     panel.setAttribute('data-gemineko-own', '1');
 
+    panel.addEventListener('mouseenter', () => {
+      cancelHoverClose();
+    });
+    panel.addEventListener('mouseleave', () => {
+      if (panelOpen && !panelPinned && !prismDragging) {
+        scheduleHoverClose(320);
+      }
+    });
+
     panel.addEventListener('click', (ev) => {
       const btn = ev.target?.closest?.('button');
       if (btn) {
         ev.preventDefault();
         ev.stopPropagation();
         const sw = btn.getAttribute('data-td-switch');
-        if (sw) { activateTelemetryPack(sw); return; }
+        if (sw) {
+          if (sw !== 'native' && sw !== 'archive-console') panelPinned = true;
+          activateTelemetryPack(sw);
+          return;
+        }
         if (btn.getAttribute('data-td-close') === '1') { closeMainPanel(); return; }
+        if (btn.getAttribute('data-td-lock-toggle') === '1') {
+          panelPinned = !panelPinned;
+          cancelHoverClose();
+          renderTriggerContent();
+          renderMainPanel();
+          return;
+        }
         if (btn.getAttribute('data-td-refresh') === '1') { void fetchOverview(true); return; }
-        if (btn.getAttribute('data-td-sync-quota') === '1') { void triggerNativeQuotaSync(); return; }
+        if (btn.getAttribute('data-td-sync-quota') === '1') {
+          panelPinned = true;
+          cancelHoverClose();
+          renderTriggerContent();
+          void triggerNativeQuotaSync();
+          return;
+        }
         if (btn.getAttribute('data-td-open-archive') === '1') {
           closeMainPanel();
           void openSidecarTelemetryArchive();
           return;
         }
         if (btn.getAttribute('data-td-pure-optics') === '1') {
+          panelPinned = true;
           pureOptics = !pureOptics;
           try { localStorage.setItem(PURE_OPTICS_KEY, pureOptics ? '1' : '0'); } catch {}
+          renderTriggerContent();
           renderMainPanel();
           return;
         }
@@ -1078,18 +1352,22 @@ ${canvasPerfSnippet}
         }
         const facetBtn = btn.getAttribute('data-td-prism-facet');
         if (facetBtn !== null) {
+          panelPinned = true;
           rotatePrismToFacet(Number(facetBtn));
+          renderTriggerContent();
+          renderMainPanel();
           return;
         }
         const grp = btn.getAttribute('data-td-qgroup');
         if (grp) {
+          panelPinned = true;
           selectedQuotaGroup = grp;
           buildNormalizedModel();
           renderAllVisibleViews();
           return;
         }
         if (btn.getAttribute('data-td-png-download') === '1') {
-          void exportBattleReportPng('download', btn);
+          void exportBattleReportPng(ev.shiftKey ? 'copy' : 'download', btn);
           return;
         }
         if (btn.getAttribute('data-td-png-copy') === '1') {
@@ -1105,12 +1383,14 @@ ${canvasPerfSnippet}
         if (sideFacet) {
           ev.preventDefault();
           ev.stopPropagation();
+          panelPinned = true;
           rotatePrismToFacet(Number(sideFacet.getAttribute('data-facet-idx') || 0));
+          renderTriggerContent();
         }
       }
     });
 
-    // 光锥 3D 视差倾斜 & 星云激光牵引
+    // 光锥轻柔 3D 视差倾斜（克制幅度保持正面文字锐利可读）& 星云激光牵引
     panel.addEventListener('pointermove', (ev) => {
       onStarMove(ev);
       const r = resolveRenderer();
@@ -1119,7 +1399,7 @@ ${canvasPerfSnippet}
         if (rect.width > 40 && rect.height > 40) {
           const nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
           const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
-          targetParallax = { rx: -ny * 6.2, ry: nx * 8.2 };
+          targetParallax = { rx: -ny * 2.2, ry: nx * 2.8 };
           if (!parallaxRaf) parallaxRaf = requestAnimationFrame(flushParallaxFrame);
         }
       }
@@ -1215,38 +1495,140 @@ ${canvasPerfSnippet}
     return panel;
   }
 
+  function syncBeamOverlay(panel, left, top, pw, ph) {
+    const trig = document.getElementById(TRIGGER_ID);
+    const emitterEl = trig?.querySelector?.('.gk-td-trig-emitter') || trig;
+    const emitterRect = emitterEl && emitterEl.isConnected ? emitterEl.getBoundingClientRect() : null;
+    if (!panelOpen || !emitterRect || emitterRect.width <= 0) {
+      lastBeamGeom = null;
+      beamCanvasEngine.stop();
+      const beamEl = document.getElementById(BEAM_CANVAS_ID);
+      if (beamEl) beamEl.classList.remove('is-open', 'is-closing');
+      return;
+    }
+
+    const sx = emitterRect.left + emitterRect.width / 2;
+    const sy = emitterRect.top + emitterRect.height / 2;
+    const pLeft = left;
+    const pTop = top;
+    const pRight = left + pw;
+    const pBottom = top + ph;
+
+    // 从右下角星源向左上斜角投影到面板下缘/右缘角点
+    const ax = pLeft + Math.min(22, pw * 0.08);
+    const ay = pBottom - 2;
+    let bx = pRight - Math.min(18, pw * 0.06);
+    let by = pBottom - 2;
+    let cx = pLeft + pw * 0.44;
+    let cy = pBottom - 2;
+    if (sx > pRight + 10) {
+      bx = pRight - 2;
+      by = pTop + Math.min(44, ph * 0.22);
+      cx = pRight - 14;
+      cy = pBottom - 2;
+    }
+
+    lastBeamGeom = { sx, sy, ax, ay, bx, by, cx, cy };
+    const beamCanvas = ensureBeamCanvas();
+    beamCanvas.classList.remove('is-closing');
+    beamCanvas.classList.add('is-open');
+    const r = resolveRenderer();
+    const effectiveParadigm = (r === 'holo-prism' || r === 'holo-nebula') ? r : 'holo-cone';
+    beamCanvasEngine.start(beamCanvas, lastBeamGeom, {
+      scheme: resolveScheme(),
+      paradigm: effectiveParadigm,
+      offline: isOffline,
+    });
+  }
+
+  function findRightMascotLeftEdge(safe) {
+    let mascotLeft = Infinity;
+    const midX = (safe.left + safe.right) / 2;
+    const nodes = document.querySelectorAll?.('#gemineko-cdp-composer-dock, #gemineko-corner-watermark') || [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const el = nodes[i];
+      if (!el || !el.isConnected) continue;
+      let r = null;
+      try { r = el.getBoundingClientRect?.(); } catch {}
+      if (!r || r.width <= 40 || r.height <= 40) continue;
+      const cx = (r.left + r.right) / 2;
+      if (cx <= midX) continue;
+      try {
+        const cs = window.getComputedStyle?.(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.2)) {
+          continue;
+        }
+      } catch {}
+      mascotLeft = Math.min(mascotLeft, Math.round(r.left));
+    }
+    return mascotLeft < Infinity ? mascotLeft : 0;
+  }
+
   function positionMainPanel(panelEl) {
     const panel = panelEl || document.getElementById(PANEL_ID);
     if (!panel || !panelOpen) return;
     const safe = getSafeViewportRect();
-    const maxW = Math.min(820, Math.max(300, safe.width - 16));
+
+    // 空中正面成像：悬浮于输入框上方偏中/左上方（避开右侧立绘与底部输入框），为右下星源留出斜角光束走廊
+    const trig = document.getElementById(TRIGGER_ID);
+    const emitterEl = trig?.querySelector?.('.gk-td-trig-emitter') || trig;
+    const trigRect = emitterEl && emitterEl.isConnected ? emitterEl.getBoundingClientRect() : null;
+    const composerCard = findComposerCard();
+    const cardRect = composerCard && composerCard.isConnected ? composerCard.getBoundingClientRect() : null;
+    const mascotLeft = findRightMascotLeftEdge(safe);
+
+    let maxW = Math.min(740, Math.max(300, safe.width - 20));
+    let wideTargetRight = 0;
+    if (trigRect && trigRect.width > 0) {
+      const trigCx = trigRect.left + trigRect.width / 2;
+      const candidateRight = Math.min(
+        Math.round(trigCx - 48),
+        mascotLeft > 0 ? (mascotLeft - 12) : Infinity
+      );
+      const availLeftSpan = candidateRight - (safe.left + 12);
+      if (availLeftSpan >= 520) {
+        wideTargetRight = candidateRight;
+        maxW = Math.min(740, availLeftSpan);
+      }
+    }
+
     panel.style.width = maxW + 'px';
     const pw = panel.offsetWidth || maxW;
-    const ph = panel.offsetHeight || 460;
+    const ph = panel.offsetHeight || 420;
 
-    // 默认从底栏发射晶座就地升起，智能视口避让不裁切
-    const trig = document.getElementById(TRIGGER_ID);
-    const trigRect = trig && trig.isConnected ? trig.getBoundingClientRect() : null;
     let left;
     let top;
     if (trigRect && trigRect.width > 0) {
       const trigCx = trigRect.left + trigRect.width / 2;
-      left = Math.round(trigCx - pw / 2);
-      left = Math.max(safe.left + 8, Math.min(safe.right - pw - 8, left));
-      top = Math.round(trigRect.top - ph - 10);
-      if (top < safe.top + 6) {
-        top = Math.max(safe.top + 6, Math.round(safe.bottom - ph - 8));
+      let preferredLeft;
+      if (wideTargetRight > 0) {
+        // 宽屏充裕空间：将面板右缘让出星源左侧与右侧立绘，形成显著离轴斜角光束
+        preferredLeft = Math.round(wideTargetRight - pw);
+      } else {
+        preferredLeft = cardRect && cardRect.width > 0
+          ? Math.min(Math.round(trigCx - pw * 0.88), Math.round(cardRect.left + (cardRect.width - pw) * 0.42))
+          : Math.round(trigCx - pw * 0.86);
       }
-      lastOriginRatio = Math.max(0.14, Math.min(0.86, (trigCx - left) / Math.max(120, pw)));
+      left = Math.max(safe.left + 10, Math.min(safe.right - pw - 10, preferredLeft));
+      const baseBottom = cardRect && cardRect.top > 0 ? Math.min(trigRect.top, cardRect.top) : trigRect.top;
+      top = Math.round(baseBottom - ph - 36);
+      if (top < safe.top + 8) {
+        top = Math.max(safe.top + 8, Math.round(baseBottom - ph - 16));
+      }
+      if (top < safe.top + 8) {
+        top = Math.max(safe.top + 8, Math.round(safe.bottom - ph - 12));
+      }
+      lastOriginRatio = Math.max(0.14, Math.min(0.96, (trigCx - left) / Math.max(120, pw)));
     } else {
-      left = Math.max(safe.left + 8, Math.round(safe.left + (safe.width - pw) / 2));
+      left = Math.max(safe.left + 10, Math.round(safe.left + (safe.width - pw) / 2));
       top = Math.max(safe.top + 8, Math.round(safe.top + Math.max(0, (safe.height - ph) / 2)));
-      lastOriginRatio = 0.5;
+      lastOriginRatio = 0.82;
     }
 
     panel.style.left = left + 'px';
     panel.style.top = top + 'px';
     panel.style.setProperty('--holo-origin-x', (lastOriginRatio * 100).toFixed(1) + '%');
+    syncBeamOverlay(panel, left, top, pw, ph);
     coneCanvasEngine.updateOpts({ originRatio: lastOriginRatio, scheme: resolveScheme(), offline: isOffline });
     coneCanvasEngine.resize();
   }
@@ -1270,6 +1652,7 @@ ${canvasPerfSnippet}
       zh ? 1 : 0,
       state.pureOptics ? 1 : 0,
       state.pinOpen ? 1 : 0,
+      state.panelPinned ? 1 : 0,
       isOffline ? 1 : 0,
       loadState,
       syncingQuota ? 1 : 0,
@@ -1333,6 +1716,7 @@ ${canvasPerfSnippet}
     const state = {
       pureOptics,
       pinOpen,
+      panelPinned,
       spriteUrl,
       prismFacet,
       prismAngleDeg,
@@ -1345,6 +1729,7 @@ ${canvasPerfSnippet}
 
     // 关键展示状态与数据摘要无变化时直接跳过 DOM 重绘，杜绝流式刷新抖动
     if (lastPanelModeKey === modeKey && lastPanelRenderSig === renderSig) {
+      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
       if (modeKey === 'holo-cone') {
         coneCanvasEngine.updateOpts({ originRatio: lastOriginRatio, scheme, offline: isOffline });
       }
@@ -1357,17 +1742,18 @@ ${canvasPerfSnippet}
     if (sameMode && modeKey === 'holo-cone' && bodySlot.querySelector('.gk-holo-cone-canvas')) {
       // 保留持久 Canvas、.gk-hc-layers（含当前 3D 视差）与猫娘虚影，仅局部更新数据区
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="back"]'), buildHoloConeGhostHtml(state));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 120));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 118));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="prism"]'), buildPrismBlockHtml(m, scheme, zh));
       if (!activeTooltipCell) {
         setSlotHtml(bodySlot.querySelector('[data-hc-slot="terrain"]'), buildHoloConeTerrainZoneHtml(m, scheme, zh));
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="roles"]'), buildRoleSpectrumHtml(m, scheme, zh));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="comment"]'), escapeHtml(curRoleMeta.name) + ' · ' + escapeHtml(m.commentary));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="comment"]'), '<strong style="color:' + curRoleMeta.c1 + ';">' + escapeHtml(curRoleMeta.name) + '</strong> · ' + escapeHtml(m.commentary));
       const coneCanvas = bodySlot.querySelector('.gk-holo-cone-canvas');
       if (coneCanvas) {
         coneCanvasEngine.attach(coneCanvas, { originRatio: lastOriginRatio, scheme, offline: isOffline });
       }
+      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
     } else if (sameMode && modeKey === 'holo-prism' && bodySlot.querySelector('.gk-hp-carousel')) {
       // 保留 3D 棱锥当前旋转角与切面状态，仅增量刷新 4 个切面内部数据
       bodySlot.querySelectorAll('.gk-hp-facet').forEach((facetEl) => {
@@ -1376,6 +1762,7 @@ ${canvasPerfSnippet}
         setSlotHtml(facetEl, buildPrismFacetHtml(idx, m, scheme, state, zh));
       });
       applyPrismTransform(prismAngleDeg, prismFacet);
+      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
     } else if (sameMode && modeKey === 'holo-nebula' && bodySlot.querySelector('.gk-hn-stage')) {
       // 保留星云点阵悬停牵引线，悬停期间绝不重建星云节点
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="left"]'), buildPrismBlockHtml(m, scheme, zh));
@@ -1384,8 +1771,9 @@ ${canvasPerfSnippet}
       if (!activeNebulaNode && !activeTooltipCell) {
         setSlotHtml(bodySlot.querySelector('[data-hn-slot="cloud"]'), buildNebulaTerrainHtml(m, scheme, 'nebula'));
         const reticle = bodySlot.querySelector('[data-hn-reticle="1"]');
-        if (reticle) reticle.textContent = curRoleMeta.name + ' · ' + m.commentary.slice(0, 36);
+        if (reticle) reticle.textContent = curRoleMeta.name + ' · ' + m.commentary.slice(0, 40);
       }
+      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
     } else {
       activeNebulaNode = null;
       let bodyHtml = '';
@@ -1414,47 +1802,68 @@ ${canvasPerfSnippet}
     lastPanelRenderSig = renderSig;
   }
 
+  function openMainPanel(pinned) {
+    cancelHoverOpen();
+    cancelHoverClose();
+    if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
+    panelOpen = true;
+    panelPinned = Boolean(pinned);
+    lastPanelRenderSig = '';
+    const panel = ensureMainPanel();
+    panel.classList.remove('is-closing');
+    panel.classList.add('is-open');
+    renderTriggerContent();
+    renderMainPanel();
+    positionMainPanel(panel);
+    void fetchOverview(false);
+  }
+
   function toggleMainPanel(forceOpen) {
     const next = typeof forceOpen === 'boolean' ? forceOpen : !panelOpen;
     if (next) {
-      if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
-      panelOpen = true;
-      lastPanelRenderSig = '';
-      const panel = ensureMainPanel();
-      panel.classList.remove('is-closing');
-      panel.classList.add('is-open');
-      renderTriggerContent();
-      renderMainPanel();
-      positionMainPanel(panel);
-      void fetchOverview(false);
+      openMainPanel(true);
     } else {
       closeMainPanel();
     }
   }
 
   function closeMainPanel() {
+    cancelHoverOpen();
+    cancelHoverClose();
     if (!panelOpen && !panelCloseTimer) return;
     panelOpen = false;
+    panelPinned = false;
     activeNebulaNode = null;
+    lastBeamGeom = null;
     lastPanelRenderSig = '';
     hideTooltip();
     coneCanvasEngine.stop();
     renderTriggerContent();
     const panel = document.getElementById(PANEL_ID);
-    if (!panel) return;
+    const beam = document.getElementById(BEAM_CANVAS_ID);
     if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
     if (isReducedMotion()) {
-      panel.classList.remove('is-open', 'is-closing');
+      beamCanvasEngine.stop();
+      if (beam) beam.classList.remove('is-open', 'is-closing');
+      if (panel) panel.classList.remove('is-open', 'is-closing');
       return;
     }
-    panel.classList.remove('is-open');
-    panel.classList.add('is-closing');
+    if (beam) {
+      beam.classList.remove('is-open');
+      beam.classList.add('is-closing');
+    }
+    if (panel) {
+      panel.classList.remove('is-open');
+      panel.classList.add('is-closing');
+    }
     panelCloseTimer = setTimeout(() => {
       panelCloseTimer = 0;
-      if (!panelOpen && panel.isConnected) {
-        panel.classList.remove('is-closing');
+      if (!panelOpen) {
+        beamCanvasEngine.stop();
+        if (beam && beam.isConnected) beam.classList.remove('is-closing');
+        if (panel && panel.isConnected) panel.classList.remove('is-closing');
       }
-    }, 185);
+    }, 175);
   }
 
   /* ==================== 锁相微缩浮标 (Pin) ==================== */
@@ -1804,13 +2213,11 @@ ${canvasPerfSnippet}
 
   /* ==================== 未同步配额一键拉取引导 ==================== */
   function hasSyncedQuotaPct(snap) {
-    return Boolean(
-      snap && (
-        isFinitePct(snap.fiveHourRemainingPct) ||
-        isFinitePct(snap.weeklyRemainingPct) ||
-        isFinitePct(snap.quotaRemainingPct)
-      )
-    );
+    if (!snap || typeof snap !== 'object') return false;
+    if (snap.synced === false) return false;
+    if (isFinitePct(snap.fiveHourRemainingPct) || isFinitePct(snap.weeklyRemainingPct)) return true;
+    if (isFinitePct(snap.quotaRemainingPct) && Number(snap.quotaRemainingPct) > 0) return true;
+    return false;
   }
 
   async function triggerNativeQuotaSync() {
@@ -1878,7 +2285,7 @@ ${canvasPerfSnippet}
       if (!btnEl) return;
       const orig = btnEl.dataset.origLabel || btnEl.textContent;
       btnEl.dataset.origLabel = orig;
-      btnEl.textContent = label;
+      btnEl.textContent = btnEl.classList?.contains?.('is-icon') ? '✓' : label;
       if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
       copyFeedbackTimer = setTimeout(() => {
         if (btnEl && btnEl.isConnected) btnEl.textContent = orig;
@@ -2018,17 +2425,22 @@ ${canvasPerfSnippet}
   }
 
   function teardownAllInjectedUi() {
+    cancelHoverOpen();
+    cancelHoverClose();
     panelOpen = false;
+    panelPinned = false;
     archiveDrawerOpen = false;
     activeNebulaNode = null;
+    lastBeamGeom = null;
     lastPanelModeKey = '';
     lastPanelRenderSig = '';
     if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
     if (parallaxRaf) { cancelAnimationFrame(parallaxRaf); parallaxRaf = 0; }
     coneCanvasEngine.stop();
+    beamCanvasEngine.destroy();
     hideTooltip();
     restoreNativeIndicator();
-    for (const id of [TRIGGER_ID, PANEL_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
+    for (const id of [TRIGGER_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
       const el = document.getElementById(id);
       if (el) el.remove();
     }
@@ -2036,6 +2448,22 @@ ${canvasPerfSnippet}
   }
 
   /* ==================== 全局事件监听 ==================== */
+  function onDocPointerMove(ev) {
+    if (stopped || !panelOpen || panelPinned || prismDragging) return;
+    const t = ev.target;
+    if (t && typeof t.closest === 'function') {
+      if (t.closest('#' + PANEL_ID) || t.closest('#' + TRIGGER_ID)) {
+        cancelHoverClose();
+        return;
+      }
+    }
+    if (isPointInBeamCorridor(ev.clientX, ev.clientY)) {
+      cancelHoverClose();
+    } else if (!hoverCloseTimer) {
+      scheduleHoverClose(320);
+    }
+  }
+
   function onDocClickOutside(ev) {
     if (stopped || !panelOpen) return;
     const t = ev.target;
@@ -2056,6 +2484,7 @@ ${canvasPerfSnippet}
   function onVisibilityChange() {
     if (stopped) return;
     coneCanvasEngine.syncRun();
+    beamCanvasEngine.syncRun();
     if (document.hidden) {
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       if (fetchAbortCtrl) { try { fetchAbortCtrl.abort(); } catch {} fetchAbortCtrl = null; }
@@ -2067,14 +2496,19 @@ ${canvasPerfSnippet}
   function onWindowFocusChange() {
     if (stopped) return;
     coneCanvasEngine.syncRun();
+    beamCanvasEngine.syncRun();
   }
 
   function onResize() {
     if (stopped || resolveRenderer() === 'native') return;
-    if (panelOpen) positionMainPanel();
+    if (panelOpen) {
+      beamCanvasEngine.resize();
+      positionMainPanel();
+    }
     if (pinOpen) renderPinBeacon();
   }
 
+  document.addEventListener('pointermove', onDocPointerMove, { passive: true });
   document.addEventListener('click', onDocClickOutside, true);
   window.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -2176,9 +2610,12 @@ ${canvasPerfSnippet}
       if (turnDebounceTimer) { clearTimeout(turnDebounceTimer); turnDebounceTimer = null; }
       if (copyFeedbackTimer) { clearTimeout(copyFeedbackTimer); copyFeedbackTimer = null; }
       if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
+      cancelHoverOpen();
+      cancelHoverClose();
       if (parallaxRaf) { cancelAnimationFrame(parallaxRaf); parallaxRaf = 0; }
       if (fetchAbortCtrl) { try { fetchAbortCtrl.abort(); } catch {} fetchAbortCtrl = null; }
       if (schemeObserver) { schemeObserver.disconnect(); schemeObserver = null; }
+      document.removeEventListener('pointermove', onDocPointerMove);
       document.removeEventListener('click', onDocClickOutside, true);
       window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -2189,6 +2626,7 @@ ${canvasPerfSnippet}
       try {
         document.documentElement?.removeAttribute?.('data-gk-telemetry-deck');
         document.documentElement?.removeAttribute?.('data-gk-slot-telemetry-deck');
+        document.documentElement?.removeAttribute?.('data-gk-td-corner-star');
       } catch {}
     },
   };

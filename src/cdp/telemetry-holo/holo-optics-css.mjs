@@ -1,7 +1,10 @@
 /**
- * @file Gemineko Hive 第 14 号槽位 `telemetry-deck` 全息光学样式底座。
- * 反胶囊底栏发射晶座、0 实心矩形背板全息舞台、3 套光学范式（holo-cone / holo-prism / holo-nebula）、
- * 锁相微缩浮标（Pin）与暗/浅双明暗光学物理样式。
+ * @file Gemineko Hive 第 14 号槽位 `telemetry-deck` 离轴全息光学样式底座。
+ * 包含：
+ * 1. 输入框右上角星芒发射器 (#trigger) 与常驻锁定光环；
+ * 2. 离轴体积光束投影层 (#beam-canvas，固定全视口且 pointer-events: none)；
+ * 3. 高通透暗室光学滤光膜主视界 (#panel，暗/浅双明暗高对比度可读性 + >=11px 现代排版)；
+ * 4. 3 套全息范式（holo-cone / holo-prism / holo-nebula）、锁相微缩浮标 (Pin) 与档案馆抽屉。
  */
 
 /**
@@ -12,15 +15,30 @@
  *   PIN_ID: string,
  *   ARCHIVE_DRAWER_ID: string,
  *   TOOLTIP_ID: string,
+ *   BEAM_CANVAS_ID?: string,
  * }} ids
  * @returns {string}
  */
 export function buildHoloOpticsCss(ids) {
-  const { TRIGGER_ID, PANEL_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID } = ids;
+  const {
+    TRIGGER_ID,
+    PANEL_ID,
+    PIN_ID,
+    ARCHIVE_DRAWER_ID,
+    TOOLTIP_ID,
+    BEAM_CANVAS_ID = 'gemineko-telemetry-beam-canvas',
+  } = ids || {};
+
   return `
-/* Gemineko Hive · Holographic Optical Telemetry Deck (holo-cone / holo-prism / holo-nebula) */
+/* Gemineko Hive · Off-Axis Holographic Telemetry Deck (holo-cone / holo-prism / holo-nebula) */
 [data-gk-td-native-hidden="1"] {
   display: none !important;
+}
+html[data-gk-td-corner-star="1"] .surface-composer-card {
+  overflow: visible !important;
+}
+html[data-gk-td-corner-star="1"] .surface-composer-card::after {
+  opacity: 0 !important;
 }
 
 @keyframes gkHoloSpinSlow {
@@ -32,16 +50,16 @@ export function buildHoloOpticsCss(ids) {
   100% { transform: rotate(0deg); }
 }
 @keyframes gkHoloPhasePulse {
-  0%, 100% { opacity: 0.62; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.06); }
+  0%, 100% { opacity: 0.72; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.07); }
 }
 @keyframes gkHoloStageEnter {
-  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.95); }
+  from { opacity: 0; transform: translate3d(10px, 14px, 0) scale(0.94); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes gkHoloStageExit {
   from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.94); }
+  to { opacity: 0; transform: translate3d(10px, 12px, 0) scale(0.94); }
 }
 @keyframes gkHoloLaserSweep {
   0% { transform: translate3d(0, -100%, 0); opacity: 0; }
@@ -50,8 +68,8 @@ export function buildHoloOpticsCss(ids) {
   100% { transform: translate3d(0, 260%, 0); opacity: 0; }
 }
 @keyframes gkHoloSyncRipple {
-  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45); }
-  70% { box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.42); }
+  70% { box-shadow: 0 0 0 7px rgba(56, 189, 248, 0); }
   100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
 }
 @keyframes gkHoloGhostFloat {
@@ -59,7 +77,7 @@ export function buildHoloOpticsCss(ids) {
   50% { transform: translate3d(0, -4px, 0); }
 }
 @keyframes gkHoloTipIn {
-  from { opacity: 0; transform: scale(0.95); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
 
@@ -69,32 +87,35 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   animation-play-state: paused !important;
 }
 
-/* ---------- 1. 反胶囊底栏微型发射晶座 (#${TRIGGER_ID}) ---------- */
+/* ---------- 1. 输入框右上角星芒发射器 (#${TRIGGER_ID}) ---------- */
 #${TRIGGER_ID} {
+  --holo-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  --holo-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
   --holo-cyan: #38BDF8;
+  --holo-cyan-soft: rgba(56, 189, 248, 0.42);
   --holo-violet: #A78BFA;
   --holo-magenta: #F472B6;
   --holo-amber: #F59E0B;
   --holo-rose: #FB7185;
-  --holo-ink: #E0F2FE;
-  --holo-ink-shadow: 0 0 8px rgba(56, 189, 248, 0.52);
+  --holo-ink: #E2E8F0;
+  --holo-ink-muted: rgba(203, 213, 225, 0.84);
   appearance: none;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  height: 28px;
+  gap: 5px;
+  height: 24px;
   padding: 0 4px;
-  margin: 0 4px;
+  margin: 0;
   border: none;
-  border-radius: 0;
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   color: var(--holo-ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  font-family: var(--holo-font-sans);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
   user-select: none;
@@ -103,82 +124,131 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   overflow: visible;
   transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
 }
+#${TRIGGER_ID}[data-gk-td-mount="corner-star"] {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  z-index: 8;
+  height: 22px;
+  padding: 0 3px;
+}
+#${TRIGGER_ID}[data-gk-td-mount="fallback"] {
+  margin: 0 4px;
+}
 #${TRIGGER_ID}[data-gk-td-scheme="light"] {
   --holo-cyan: #0284C7;
+  --holo-cyan-soft: rgba(2, 132, 199, 0.34);
   --holo-violet: #6366F1;
   --holo-magenta: #C026D3;
   --holo-amber: #D97706;
   --holo-rose: #E11D48;
-  --holo-ink: #1E1B4B;
-  --holo-ink-shadow: 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 8px rgba(14, 165, 233, 0.24);
+  --holo-ink: #0F172A;
+  --holo-ink-muted: #334155;
 }
 #${TRIGGER_ID}:hover,
 #${TRIGGER_ID}.is-open {
-  transform: translateY(-1px);
+  transform: translateY(-0.5px);
 }
-#${TRIGGER_ID} .gk-td-trig-emitter {
-  position: relative;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  overflow: visible;
-}
-#${TRIGGER_ID} .gk-td-trig-svg {
-  width: 26px;
-  height: 26px;
-  display: block;
-  overflow: visible;
-  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.42));
-  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-fast, 160ms) ease;
-}
-#${TRIGGER_ID}[data-gk-td-scheme="light"] .gk-td-trig-svg {
-  filter: drop-shadow(0 1px 3px rgba(14, 165, 233, 0.30));
-}
-#${TRIGGER_ID}:hover .gk-td-trig-svg,
-#${TRIGGER_ID}.is-open .gk-td-trig-svg {
-  transform: scale(1.08);
-  filter: drop-shadow(0 0 9px rgba(125, 211, 252, 0.72));
-}
-#${TRIGGER_ID} .gk-td-trig-beam {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  width: 34px;
-  height: 26px;
-  pointer-events: none;
-  transform-origin: center bottom;
-  transform: translateX(-50%) scaleY(0.12);
-  opacity: 0;
-  background: conic-gradient(from 154deg at 50% 100%, transparent 0deg, rgba(56, 189, 248, 0.38) 18deg, rgba(167, 139, 250, 0.42) 32deg, transparent 52deg);
-  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
-}
-#${TRIGGER_ID}[data-gk-td-scheme="light"] .gk-td-trig-beam {
-  background: conic-gradient(from 154deg at 50% 100%, transparent 0deg, rgba(2, 132, 199, 0.30) 18deg, rgba(99, 102, 241, 0.28) 32deg, rgba(217, 119, 6, 0.22) 44deg, transparent 52deg);
-}
-#${TRIGGER_ID}:hover .gk-td-trig-beam,
-#${TRIGGER_ID}.is-open .gk-td-trig-beam {
-  transform: translateX(-50%) scaleY(1);
-  opacity: 0.92;
+#${TRIGGER_ID}:focus-visible {
+  outline: 1.5px solid var(--holo-cyan);
+  outline-offset: 2px;
 }
 #${TRIGGER_ID} .gk-td-trig-num {
+  font-family: var(--holo-font-mono);
+  font-size: 11px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   letter-spacing: -0.02em;
+  color: var(--holo-ink-muted);
+  transition: color var(--gk-dur-fast, 160ms) ease;
+}
+#${TRIGGER_ID}:hover .gk-td-trig-num,
+#${TRIGGER_ID}.is-open .gk-td-trig-num,
+#${TRIGGER_ID}.is-pinned .gk-td-trig-num {
   color: var(--holo-ink);
-  text-shadow: var(--holo-ink-shadow);
 }
 #${TRIGGER_ID}.is-alert .gk-td-trig-num {
   color: var(--holo-rose);
 }
+#${TRIGGER_ID} .gk-td-trig-emitter {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+#${TRIGGER_ID} .gk-td-trig-emitter::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--holo-cyan);
+  box-shadow: 0 0 10px var(--holo-cyan-soft), inset 0 0 5px var(--holo-cyan-soft);
+  opacity: 0;
+  transform: scale(0.76);
+  pointer-events: none;
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+#${TRIGGER_ID}.is-pinned .gk-td-trig-emitter::after {
+  opacity: 1;
+  transform: scale(1);
+}
+#${TRIGGER_ID} .gk-td-trig-svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.44));
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-fast, 160ms) ease;
+}
+#${TRIGGER_ID}[data-gk-td-scheme="light"] .gk-td-trig-svg {
+  filter: drop-shadow(0 1px 3px rgba(2, 132, 199, 0.32));
+}
+#${TRIGGER_ID}:hover .gk-td-trig-svg,
+#${TRIGGER_ID}.is-open .gk-td-trig-svg,
+#${TRIGGER_ID}.is-pinned .gk-td-trig-svg {
+  transform: scale(1.12);
+  filter: drop-shadow(0 0 9px rgba(125, 211, 252, 0.80));
+}
+#${TRIGGER_ID}[data-gk-td-scheme="light"]:hover .gk-td-trig-svg,
+#${TRIGGER_ID}[data-gk-td-scheme="light"].is-open .gk-td-trig-svg,
+#${TRIGGER_ID}[data-gk-td-scheme="light"].is-pinned .gk-td-trig-svg {
+  filter: drop-shadow(0 0 7px rgba(2, 132, 199, 0.52));
+}
+#${TRIGGER_ID} .gk-td-trig-beam {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -26px;
+  pointer-events: none;
+  transform-origin: 50% 92%;
+  transform: rotate(-42deg) scaleY(0.15);
+  opacity: 0;
+  background: conic-gradient(from 154deg at 50% 100%, transparent 0deg, rgba(56, 189, 248, 0.46) 18deg, rgba(167, 139, 250, 0.42) 34deg, transparent 54deg);
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
+}
+#${TRIGGER_ID}[data-gk-td-scheme="light"] .gk-td-trig-beam {
+  background: conic-gradient(from 154deg at 50% 100%, transparent 0deg, rgba(2, 132, 199, 0.32) 18deg, rgba(99, 102, 241, 0.28) 34deg, transparent 54deg);
+}
+#${TRIGGER_ID}:hover .gk-td-trig-beam,
+#${TRIGGER_ID}.is-open .gk-td-trig-beam {
+  transform: rotate(-42deg) scaleY(1);
+  opacity: 0.92;
+}
 #${TRIGGER_ID}.is-alert .gk-td-trig-svg {
-  animation: gkHoloPhasePulse 1.5s ease-in-out infinite;
+  animation: gkHoloPhasePulse 1.6s ease-in-out infinite;
 }
 #${TRIGGER_ID}.is-streaming .gk-holo-spin {
-  transform-origin: 14px 14px;
-  animation: gkHoloSpinSlow 2.6s linear infinite;
+  transform-origin: 12px 12px;
+  animation: gkHoloSpinSlow 2.8s linear infinite;
 }
 #${TRIGGER_ID} .gk-td-offline-dot {
   width: 5px;
@@ -189,31 +259,58 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   flex-shrink: 0;
 }
 
-/* ---------- 2. 光学色彩变量（暗色相干激光 vs 浅色雪泉棱镜彩虹箔） ---------- */
+/* ---------- 2. 离轴斜角体积光束投影层 (#${BEAM_CANVAS_ID}) ---------- */
+#${BEAM_CANVAS_ID} {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: calc(var(--gk-z-popover, 2147483610) - 1);
+  display: none;
+  opacity: 0;
+  transition: opacity var(--gk-dur-fast, 180ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+#${BEAM_CANVAS_ID}.is-open {
+  display: block;
+  opacity: 1;
+}
+#${BEAM_CANVAS_ID}.is-closing {
+  display: block;
+  opacity: 0;
+}
+
+/* ---------- 3. 光学色彩变量（暗室高对比度滤光膜 vs 浅色雪泉棱镜） ---------- */
 #${PANEL_ID},
 #${PIN_ID},
 #${ARCHIVE_DRAWER_ID} {
+  --holo-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  --holo-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
   --holo-cyan: #38BDF8;
-  --holo-cyan-soft: rgba(56, 189, 248, 0.36);
+  --holo-cyan-soft: rgba(56, 189, 248, 0.32);
   --holo-violet: #A78BFA;
-  --holo-violet-soft: rgba(167, 139, 250, 0.34);
+  --holo-violet-soft: rgba(167, 139, 250, 0.30);
   --holo-emerald: #34D399;
   --holo-amber: #FBBF24;
   --holo-rose: #FB7185;
-  --holo-ink: #F0F9FF;
-  --holo-ink-sub: rgba(186, 230, 253, 0.78);
-  --holo-ink-dim: rgba(148, 163, 184, 0.72);
-  --holo-text-halo: 0 0 10px rgba(6, 12, 28, 0.95), 0 0 18px rgba(56, 189, 248, 0.28);
-  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.65) 24%, rgba(196, 181, 253, 0.78) 52%, rgba(244, 114, 182, 0.55) 78%, transparent 100%);
-  --holo-mist: radial-gradient(66% 62% at 50% 50%, rgba(6, 11, 28, 0.84) 0%, rgba(10, 16, 38, 0.66) 54%, rgba(8, 14, 34, 0.22) 82%, transparent 100%);
-  --holo-prism-facet: linear-gradient(155deg, rgba(10, 18, 42, 0.68) 0%, rgba(22, 18, 56, 0.52) 52%, rgba(10, 26, 48, 0.60) 100%);
-  --holo-prism-edge: rgba(125, 211, 252, 0.54);
-  --holo-prism-chroma: inset 1px 0 0 rgba(56, 189, 248, 0.52), inset -1px 0 0 rgba(192, 132, 252, 0.48), 0 0 24px -8px rgba(56, 189, 248, 0.34);
-  --holo-btn-hover: rgba(56, 189, 248, 0.18);
+  --holo-ink: #F8FAFC;
+  --holo-ink-sub: #CBD5E1;
+  --holo-ink-dim: #94A3B8;
+  --holo-hairline: rgba(148, 163, 184, 0.18);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.72) 24%, rgba(196, 181, 253, 0.80) 54%, rgba(244, 114, 182, 0.52) 82%, transparent 100%);
+  --holo-surface: linear-gradient(155deg, rgba(8, 14, 30, 0.90) 0%, rgba(12, 20, 42, 0.86) 55%, rgba(10, 16, 34, 0.92) 100%);
+  --holo-surface-border: rgba(125, 211, 252, 0.24);
+  --holo-surface-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.28), inset 0 -1px 0 rgba(167, 139, 250, 0.20), 0 24px 60px -16px rgba(2, 6, 23, 0.82), 0 0 32px -12px rgba(56, 189, 248, 0.26);
+  --holo-seg-bg: rgba(15, 23, 42, 0.72);
+  --holo-btn-hover: rgba(56, 189, 248, 0.16);
   --holo-btn-active: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(167, 139, 250, 0.28));
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --holo-prism-facet: linear-gradient(155deg, rgba(10, 17, 36, 0.94) 0%, rgba(16, 22, 48, 0.92) 55%, rgba(10, 19, 38, 0.95) 100%);
+  --holo-prism-edge: rgba(125, 211, 252, 0.56);
+  --holo-prism-chroma: inset 1px 0 0 rgba(56, 189, 248, 0.45), inset -1px 0 0 rgba(167, 139, 250, 0.40), 0 16px 36px -14px rgba(2, 6, 23, 0.68);
+  font-family: var(--holo-font-sans);
   color: var(--holo-ink);
   box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
 }
 #${PANEL_ID} *,
 #${PIN_ID} *,
@@ -224,23 +321,26 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${PIN_ID}[data-gk-td-scheme="light"],
 #${ARCHIVE_DRAWER_ID}[data-gk-td-scheme="light"] {
   --holo-cyan: #0284C7;
-  --holo-cyan-soft: rgba(2, 132, 199, 0.30);
+  --holo-cyan-soft: rgba(2, 132, 199, 0.28);
   --holo-violet: #6366F1;
-  --holo-violet-soft: rgba(99, 102, 241, 0.28);
+  --holo-violet-soft: rgba(99, 102, 241, 0.26);
   --holo-emerald: #059669;
   --holo-amber: #D97706;
   --holo-rose: #E11D48;
-  --holo-ink: #1E1B4B;
-  --holo-ink-sub: rgba(30, 41, 59, 0.84);
-  --holo-ink-dim: rgba(71, 85, 105, 0.80);
-  --holo-text-halo: 0 1px 0 rgba(255, 255, 255, 0.96), 0 0 12px rgba(255, 255, 255, 0.92);
-  --holo-rail: linear-gradient(90deg, transparent 2%, rgba(2, 132, 199, 0.62) 22%, rgba(255, 255, 255, 0.98) 48%, rgba(124, 58, 237, 0.56) 72%, rgba(217, 119, 6, 0.44) 88%, transparent 98%);
-  --holo-mist: radial-gradient(68% 64% at 50% 50%, rgba(250, 252, 255, 0.90) 0%, rgba(238, 245, 255, 0.74) 54%, rgba(245, 240, 255, 0.28) 82%, transparent 100%);
-  --holo-prism-facet: linear-gradient(142deg, rgba(255, 255, 255, 0.78) 0%, rgba(224, 242, 254, 0.62) 38%, rgba(243, 232, 255, 0.60) 70%, rgba(254, 243, 199, 0.48) 100%);
-  --holo-prism-edge: rgba(2, 132, 199, 0.46);
-  --holo-prism-chroma: inset 1.5px 0 0 rgba(14, 165, 233, 0.55), inset -1.5px 0 0 rgba(139, 92, 246, 0.50), inset 0 1.5px 0 rgba(255, 255, 255, 0.95), inset 0 -1.5px 0 rgba(245, 158, 11, 0.34), 0 14px 30px -14px rgba(14, 165, 233, 0.28);
-  --holo-btn-hover: rgba(14, 165, 233, 0.14);
-  --holo-btn-active: linear-gradient(135deg, rgba(14, 165, 233, 0.20), rgba(139, 92, 246, 0.18), rgba(245, 158, 11, 0.14));
+  --holo-ink: #0F172A;
+  --holo-ink-sub: #334155;
+  --holo-ink-dim: #475569;
+  --holo-hairline: rgba(15, 23, 42, 0.11);
+  --holo-rail: linear-gradient(90deg, transparent 2%, rgba(2, 132, 199, 0.58) 24%, rgba(99, 102, 241, 0.56) 56%, rgba(217, 119, 6, 0.42) 84%, transparent 98%);
+  --holo-surface: linear-gradient(155deg, rgba(248, 251, 255, 0.93) 0%, rgba(240, 247, 255, 0.89) 100%);
+  --holo-surface-border: rgba(14, 165, 233, 0.26);
+  --holo-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.98), inset 1px 0 0 rgba(56, 189, 248, 0.24), inset -1px 0 0 rgba(139, 92, 246, 0.20), 0 20px 48px -16px rgba(15, 23, 42, 0.18), 0 0 24px -10px rgba(14, 165, 233, 0.22);
+  --holo-seg-bg: rgba(226, 232, 240, 0.65);
+  --holo-btn-hover: rgba(2, 132, 199, 0.11);
+  --holo-btn-active: linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(99, 102, 241, 0.16));
+  --holo-prism-facet: linear-gradient(148deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 247, 255, 0.94) 55%, rgba(245, 243, 255, 0.95) 100%);
+  --holo-prism-edge: rgba(2, 132, 199, 0.48);
+  --holo-prism-chroma: inset 1px 0 0 rgba(14, 165, 233, 0.42), inset -1px 0 0 rgba(139, 92, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 14px 30px -14px rgba(15, 23, 42, 0.16);
 }
 #${PANEL_ID}[data-gk-td-offline="1"],
 #${PIN_ID}[data-gk-td-offline="1"] {
@@ -248,51 +348,56 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   --holo-cyan-soft: rgba(245, 158, 11, 0.34);
   --holo-violet: #D97706;
   --holo-violet-soft: rgba(217, 119, 6, 0.28);
-  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.72) 28%, rgba(253, 224, 71, 0.80) 52%, rgba(217, 119, 6, 0.60) 78%, transparent 100%);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.72) 28%, rgba(253, 224, 71, 0.76) 54%, rgba(217, 119, 6, 0.55) 78%, transparent 100%);
 }
 
-/* ---------- 3. 无框全息主舞台 (#${PANEL_ID} · 0 实心矩形背板 / 0 全屏黑幕) ---------- */
+/* ---------- 4. 空中正面全息成像主视界 (#${PANEL_ID}) ---------- */
 #${PANEL_ID} {
-  --holo-origin-x: 50%;
+  --holo-origin-x: 86%;
   --holo-rx: 0deg;
   --holo-ry: 0deg;
   position: fixed;
   z-index: var(--gk-z-popover, 2147483610);
-  width: min(820px, calc(100vw - 24px));
-  max-height: calc(100vh - 48px);
+  width: min(740px, calc(100vw - 24px));
+  max-height: calc(100vh - 64px);
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 6px 8px 4px;
+  background: var(--holo-surface);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid var(--holo-surface-border);
+  border-radius: 16px;
+  box-shadow: var(--holo-surface-shadow);
+  padding: 0;
   display: none;
   pointer-events: auto;
-  perspective: 1180px;
-  transform-origin: var(--holo-origin-x) bottom;
+  transform-origin: var(--holo-origin-x) calc(100% + 22px);
 }
-#${PANEL_ID}.is-open {
-  display: block;
-  animation: gkHoloStageEnter var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
-}
-#${PANEL_ID}.is-closing {
-  display: block;
-  pointer-events: none;
-  animation: gkHoloStageExit 180ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+#${PANEL_ID}[data-gk-td-scheme="light"] {
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
 }
 #${PANEL_ID}::before {
   content: "";
   position: absolute;
-  inset: -10px -14px;
+  left: 16px;
+  right: 16px;
+  top: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: var(--holo-rail);
   pointer-events: none;
-  z-index: 0;
-  background: var(--holo-mist);
-  backdrop-filter: blur(8px) saturate(125%);
-  -webkit-backdrop-filter: blur(8px) saturate(125%);
-  mask-image: radial-gradient(72% 68% at 50% 50%, #000 44%, rgba(0, 0, 0, 0.68) 70%, transparent 100%);
-  -webkit-mask-image: radial-gradient(72% 68% at 50% 50%, #000 44%, rgba(0, 0, 0, 0.68) 70%, transparent 100%);
+  z-index: 6;
+}
+#${PANEL_ID}.is-open {
+  display: block;
+  animation: gkHoloStageEnter var(--gk-dur-base, 210ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+#${PANEL_ID}.is-closing {
+  display: block;
+  pointer-events: none;
+  animation: gkHoloStageExit 170ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .gk-holo-bar-slot,
 .gk-holo-body-slot {
@@ -300,128 +405,241 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   z-index: 2;
 }
 
-/* 顶部极简悬浮光束工具条（无盒子、纯激光底线） */
+/* 顶部极简去噪光束工具栏 */
 .gk-holo-bar {
   position: relative;
   z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 4px 10px 7px;
-  margin-bottom: 4px;
-  text-shadow: var(--holo-text-halo);
+  padding: 12px 18px 10px;
 }
 .gk-holo-bar::after {
   content: "";
   position: absolute;
-  left: 4%;
-  right: 4%;
+  left: 18px;
+  right: 18px;
   bottom: 0;
   height: 1px;
-  background: var(--holo-rail);
+  background: var(--holo-hairline);
   pointer-events: none;
 }
 .gk-holo-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  gap: 8px;
+  min-width: 0;
+}
+.gk-holo-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   color: var(--holo-ink);
+  white-space: nowrap;
 }
 .gk-holo-tag {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 1px 6px;
-  font-size: 10px;
-  font-weight: 700;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--holo-cyan);
-  border-left: 1.5px solid var(--holo-cyan);
-  background: transparent;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  white-space: nowrap;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-tag {
+  background: rgba(2, 132, 199, 0.10);
+  border-color: rgba(2, 132, 199, 0.24);
 }
 .gk-holo-tag.is-warn {
   color: var(--holo-rose);
-  border-left-color: var(--holo-rose);
+  background: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.32);
 }
 .gk-holo-tag.is-offline {
   color: var(--holo-amber);
-  border-left-color: var(--holo-amber);
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.30);
 }
 .gk-holo-tools {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
   flex-wrap: wrap;
+}
+.gk-holo-lock-badge {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--holo-ink-dim);
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-lock-badge:hover {
+  color: var(--holo-ink);
+  background: var(--holo-btn-hover);
+}
+.gk-holo-lock-badge.is-locked {
+  color: var(--holo-cyan);
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.32);
+}
+.gk-holo-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--holo-seg-bg);
+  border: 1px solid var(--holo-hairline);
+}
+.gk-holo-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--holo-ink-dim);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-seg-btn:hover {
+  color: var(--holo-ink);
+}
+.gk-holo-seg-btn.is-active {
+  color: var(--holo-ink);
+  background: var(--holo-btn-active);
+  box-shadow: inset 0 0 0 1px var(--holo-cyan-soft);
+}
+.gk-holo-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 .gk-holo-btn {
   appearance: none;
   position: relative;
-  border: none;
-  border-bottom: 1.5px solid transparent;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--holo-ink-sub);
-  padding: 4px 7px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-family: var(--holo-font-sans);
   font-size: 11px;
-  font-weight: 700;
-  line-height: 1.15;
+  font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 5px;
   white-space: nowrap;
-  border-radius: 4px;
-  text-shadow: var(--holo-text-halo);
   transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-btn.is-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 13px;
 }
 .gk-holo-btn:hover {
   color: var(--holo-ink);
   background: var(--holo-btn-hover);
-  border-bottom-color: var(--holo-cyan);
+  border-color: var(--holo-cyan-soft);
   transform: translateY(-1px);
 }
+.gk-holo-btn:focus-visible {
+  outline: 1.5px solid var(--holo-cyan);
+  outline-offset: 1px;
+}
 .gk-holo-btn.is-active {
-  color: var(--holo-ink);
+  color: var(--holo-cyan);
   background: var(--holo-btn-active);
-  border-bottom-color: var(--holo-cyan);
+  border-color: var(--holo-cyan-soft);
 }
 .gk-holo-btn.is-sync-pulse {
   color: var(--holo-cyan);
-  border-bottom-color: var(--holo-cyan);
-  border-radius: 999px;
-  padding: 4px 10px;
+  border-color: var(--holo-cyan);
   background: rgba(56, 189, 248, 0.14);
-  animation: gkHoloSyncRipple 2.1s ease-in-out infinite;
+  animation: gkHoloSyncRipple 2.2s ease-in-out infinite;
+}
+.gk-holo-sync-cta {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--holo-cyan);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--holo-ink);
+  font-family: var(--holo-font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: gkHoloSyncRipple 2.2s ease-in-out infinite;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), background var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-sync-cta:hover {
+  background: rgba(56, 189, 248, 0.26);
+  transform: translateY(-1px);
 }
 .gk-holo-sep {
   width: 1px;
-  height: 13px;
-  background: var(--holo-cyan-soft);
+  height: 14px;
+  background: var(--holo-hairline);
   margin: 0 2px;
-  opacity: 0.55;
 }
 
-/* 共享光学几何数据组件（0 盒子、0 传统进度条） */
+/* ---------- 5. 共享排版与 0.5 秒决策友好数据组件（字号底线 >=11px） ---------- */
 .gk-holo-kicker {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--holo-cyan);
-  text-shadow: var(--holo-text-halo);
-  margin-bottom: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--holo-ink);
+  margin-bottom: 10px;
+}
+.gk-holo-kicker-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--holo-ink);
+}
+.gk-holo-kicker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--holo-cyan);
+  flex-shrink: 0;
 }
 .gk-holo-gtabs {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 .gk-holo-gtab {
   appearance: none;
@@ -429,62 +647,76 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   border-bottom: 1.5px solid transparent;
   background: transparent;
   color: var(--holo-ink-dim);
-  padding: 2px 5px;
-  font-size: 10px;
-  font-weight: 700;
+  padding: 2px 6px;
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
   transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
 }
 .gk-holo-gtab:hover,
 .gk-holo-gtab.is-on {
-  color: var(--holo-ink);
+  color: var(--holo-cyan);
   border-bottom-color: var(--holo-cyan);
 }
 .gk-holo-num-xl {
-  font-size: 24px;
-  font-weight: 900;
+  font-family: var(--holo-font-mono);
+  font-size: 26px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
   color: var(--holo-ink);
-  text-shadow: var(--holo-text-halo);
 }
 .gk-holo-num-md {
+  font-family: var(--holo-font-mono);
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
   color: var(--holo-ink);
-  text-shadow: var(--holo-text-halo);
+}
+.gk-holo-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--holo-ink);
+  line-height: 1.3;
 }
 .gk-holo-sub {
-  font-size: 10.5px;
-  color: var(--holo-ink-sub);
-  text-shadow: var(--holo-text-halo);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--holo-ink-dim);
+}
+.gk-holo-mono {
+  font-family: var(--holo-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-/* 干涉环 SVG */
+/* 干涉双池配额 */
 .gk-holo-ring-wrap {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 .gk-holo-ring-svg {
-  width: 124px;
-  height: 124px;
+  width: 118px;
+  height: 118px;
   flex-shrink: 0;
   overflow: visible;
 }
 .gk-holo-ring-svg .gk-holo-phase-drift {
   transform-origin: 64px 64px;
-  animation: gkHoloSpinSlow 16s linear infinite;
+  animation: gkHoloSpinSlow 18s linear infinite;
 }
 .gk-holo-ring-svg .gk-holo-phase-rev {
   transform-origin: 64px 64px;
-  animation: gkHoloSpinRev 22s linear infinite;
+  animation: gkHoloSpinRev 24s linear infinite;
 }
 .gk-holo-pool-col {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 10px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -492,44 +724,108 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding-left: 8px;
+  gap: 10px;
+  padding-left: 10px;
   border-left: 2px solid var(--holo-cyan);
 }
 .gk-holo-pool-line.is-week {
   border-left-color: var(--holo-violet);
 }
 
-/* 棱镜分光折射束 SVG */
-.gk-holo-prism-svg {
+/* 上下文健康度 + 离压缩余量 + 缓存省流（高清晰排版，零微缩糊字） */
+.gk-holo-ctx-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gk-holo-ctx-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.gk-holo-ctx-headroom {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--holo-ink-sub);
+  text-align: right;
+  white-space: nowrap;
+}
+.gk-holo-ctx-headroom.is-warn {
+  color: var(--holo-rose);
+}
+.gk-holo-ctx-rail {
+  position: relative;
   width: 100%;
-  height: 112px;
-  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--holo-hairline);
   overflow: visible;
 }
+.gk-holo-ctx-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-holo-ctx-mark {
+  position: absolute;
+  left: 85%;
+  top: -3px;
+  bottom: -3px;
+  width: 1.5px;
+  background: var(--holo-rose);
+  opacity: 0.72;
+  pointer-events: none;
+}
+.gk-holo-ctx-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-top: 2px;
+}
+.gk-holo-ctx-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 2px solid var(--holo-emerald);
+}
+.gk-holo-ctx-stat.is-throughput {
+  border-left-color: var(--holo-amber);
+}
+.gk-holo-ctx-stat-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
 
-/* 5 角色光谱轨道（纯激光波长射线，无列表/无矩形条） */
+/* 5 角色光谱轨道 */
 .gk-holo-spec-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 9px;
 }
 .gk-holo-spec-ray {
   display: grid;
-  grid-template-columns: 78px 1fr 56px;
+  grid-template-columns: 82px 1fr 68px;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
-  text-shadow: var(--holo-text-halo);
+  gap: 10px;
+  font-size: 12px;
 }
 .gk-holo-spec-name {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 800;
+  font-weight: 600;
+  color: var(--holo-ink);
 }
 .gk-holo-spec-beam-wrap {
   position: relative;
@@ -542,13 +838,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   left: 0;
   right: 0;
   height: 1px;
-  background: var(--holo-cyan-soft);
-  opacity: 0.35;
+  background: var(--holo-hairline);
 }
 .gk-holo-spec-laser {
   position: relative;
   width: 100%;
-  height: 3px;
+  height: 3.5px;
   transform-origin: left center;
   border-radius: 999px;
   transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
@@ -564,34 +859,31 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 }
 .gk-holo-spec-val {
   text-align: right;
+  font-family: var(--holo-font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--holo-ink-sub);
   white-space: nowrap;
 }
 
-/* 18 周 3D 全息星云地形 */
+/* 18 周星云活跃点阵 */
 .gk-holo-terrain-stage {
-  perspective: 680px;
-  padding: 6px 2px 2px;
+  padding: 4px 0 2px;
 }
 .gk-holo-terrain-plane {
   display: grid;
   grid-template-columns: repeat(18, minmax(0, 1fr));
   gap: 3px;
-  transform: rotateX(40deg) rotateZ(-4deg);
-  transform-style: preserve-3d;
-  padding: 8px 6px 6px;
-  background: radial-gradient(75% 70% at 50% 55%, rgba(56, 189, 248, 0.12), transparent 80%);
-  border-top: 1px solid var(--holo-cyan-soft);
-  border-bottom: 1px solid var(--holo-violet-soft);
+  padding: 8px 6px;
+  border-top: 1px solid var(--holo-hairline);
+  border-bottom: 1px solid var(--holo-hairline);
+  background: radial-gradient(75% 70% at 50% 50%, rgba(56, 189, 248, 0.08), transparent 82%);
 }
 .gk-holo-terrain-col {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   align-items: center;
-  transform-style: preserve-3d;
 }
 .gk-holo-star-node {
   position: relative;
@@ -601,37 +893,17 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transform-style: preserve-3d;
   transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .gk-holo-star-node:hover {
-  transform: translateZ(14px) scale(1.45);
-}
-.gk-holo-star-stem {
-  position: absolute;
-  bottom: 50%;
-  left: 50%;
-  width: 1.5px;
-  transform-origin: bottom center;
-  transform: translateX(-50%) rotateX(-90deg);
-  pointer-events: none;
+  transform: scale(1.42);
 }
 
-/* ---------- 4. 范式 ① holo-cone（光锥悬浮投影仪 · Canvas 体积光锥 + 3 层 Z 景深视差） ---------- */
+/* ---------- 6. 范式 ① holo-cone（正面空中全息主控台 + 内部体积干涉光场） ---------- */
 .gk-hc-stage {
   position: relative;
-  min-height: 410px;
-  padding: 8px 14px 44px;
-  perspective: 1120px;
-  overflow: visible;
-}
-.gk-hc-stage::before {
-  content: "";
-  position: absolute;
-  inset: -6px 0 10px 0;
-  pointer-events: none;
-  background: var(--holo-mist);
-  z-index: 0;
+  padding: 14px 18px 14px;
+  overflow: hidden;
 }
 .gk-holo-cone-canvas {
   position: absolute;
@@ -639,128 +911,95 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 1;
+  z-index: 0;
+  opacity: 0.72;
 }
 .gk-hc-layers {
   position: relative;
   z-index: 2;
-  transform-style: preserve-3d;
-  transform: rotateX(var(--holo-rx, 0deg)) rotateY(var(--holo-ry, 0deg));
-  transition: transform 180ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   display: flex;
   flex-direction: column;
   gap: 14px;
+  transform: perspective(1400px) rotateX(var(--holo-rx, 0deg)) rotateY(var(--holo-ry, 0deg));
+  transition: transform 200ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
-/* 背光层：低干扰猫娘全息扫描线虚影 */
 .gk-hc-layer-back {
   position: absolute;
-  right: 12px;
-  bottom: 8px;
-  width: 148px;
-  height: 148px;
+  right: 4px;
+  bottom: 2px;
+  width: 108px;
+  height: 108px;
   pointer-events: none;
-  transform: translateZ(-34px);
   z-index: 1;
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  opacity: 0.22;
 }
 #${PANEL_ID}[data-gk-pure-optics="1"] .gk-hc-layer-back,
 #${PANEL_ID}[data-gk-pure-optics="1"] .gk-holo-ghost-wrap {
   display: none !important;
 }
 .gk-holo-ghost-img {
-  width: 138px;
-  height: 138px;
+  width: 104px;
+  height: 104px;
   object-fit: contain;
-  opacity: 0.24;
-  filter: hue-rotate(12deg) saturate(1.25) drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
-  mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0px, rgba(0, 0, 0, 0.92) 2px, rgba(0, 0, 0, 0.28) 2px, rgba(0, 0, 0, 0.28) 4px);
-  -webkit-mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0px, rgba(0, 0, 0, 0.92) 2px, rgba(0, 0, 0, 0.28) 2px, rgba(0, 0, 0, 0.28) 4px);
-  animation: gkHoloGhostFloat 4.6s ease-in-out infinite;
+  filter: hue-rotate(10deg) saturate(1.15) drop-shadow(0 0 8px rgba(56, 189, 248, 0.44));
+  mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.90) 0px, rgba(0, 0, 0, 0.90) 2px, rgba(0, 0, 0, 0.30) 2px, rgba(0, 0, 0, 0.30) 4px);
+  -webkit-mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.90) 0px, rgba(0, 0, 0, 0.90) 2px, rgba(0, 0, 0, 0.30) 2px, rgba(0, 0, 0, 0.30) 4px);
+  animation: gkHoloGhostFloat 4.8s ease-in-out infinite;
 }
-#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-ghost-img {
-  opacity: 0.22;
-  filter: saturate(0.95) drop-shadow(0 0 8px rgba(14, 165, 233, 0.36));
-}
-
-/* 前景层：双池激光干涉环 + 棱镜分光束 */
 .gk-hc-layer-front {
   position: relative;
-  z-index: 4;
-  transform: translateZ(32px);
+  z-index: 3;
   display: grid;
   grid-template-columns: 1.08fr 1fr;
-  gap: 18px;
-  padding: 6px 8px;
+  gap: 20px;
 }
-/* 中景层：18 周 3D 星云地形 + 5 角色光谱轨道 */
 .gk-hc-layer-mid {
   position: relative;
   z-index: 3;
-  transform: translateZ(6px);
   display: grid;
-  grid-template-columns: 1.18fr 0.92fr;
-  gap: 18px;
-  padding: 4px 8px;
+  grid-template-columns: 1.15fr 0.95fr;
+  gap: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--holo-hairline);
 }
 .gk-hc-zone {
   position: relative;
-  padding: 6px 10px;
-  border-top: 1px solid var(--holo-cyan-soft);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  min-width: 0;
 }
-.gk-hc-zone::before,
-.gk-hc-zone::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  width: 10px;
-  height: 10px;
-  pointer-events: none;
-}
-.gk-hc-zone::before {
-  left: 0;
-  border-top: 1.5px solid var(--holo-cyan);
-  border-left: 1.5px solid var(--holo-cyan);
-}
-.gk-hc-zone::after {
-  right: 0;
-  border-top: 1.5px solid var(--holo-violet);
-  border-right: 1.5px solid var(--holo-violet);
+.gk-hc-zone + .gk-hc-zone {
+  padding-left: 20px;
+  border-left: 1px solid var(--holo-hairline);
 }
 .gk-hc-pedestal {
   position: relative;
-  z-index: 4;
+  z-index: 3;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  margin-top: 2px;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--holo-hairline);
 }
 .gk-hc-comment {
-  max-width: 92%;
-  font-size: 11px;
-  line-height: 1.4;
-  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--holo-ink-sub);
-  text-shadow: var(--holo-text-halo);
-  padding: 2px 12px;
-  border-left: 1.5px solid var(--holo-cyan-soft);
-  border-right: 1.5px solid var(--holo-violet-soft);
-}
-.gk-hc-emitter-base {
-  width: 136px;
-  height: 22px;
-  display: block;
-  overflow: visible;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
-/* ---------- 5. 范式 ② holo-prism（佩珀尔全息四面晶棱锥 · 拖拽/滚轮旋转切面） ---------- */
+/* ---------- 7. 范式 ② holo-prism（佩珀尔全息四面晶棱锥 · 高对比度切面旋转） ---------- */
 .gk-hp-stage {
   position: relative;
-  min-height: 416px;
-  padding: 8px 10px 10px;
+  min-height: 368px;
+  padding: 12px 18px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -771,20 +1010,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-hp-stage.is-dragging {
   cursor: ew-resize;
 }
-.gk-hp-stage::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: var(--holo-mist);
-  z-index: 0;
-}
 .gk-hp-viewport {
   position: relative;
   z-index: 2;
   width: 100%;
-  height: 318px;
-  perspective: 1180px;
+  height: 276px;
+  perspective: 1280px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -794,20 +1025,20 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 240px;
-  height: 240px;
+  width: 220px;
+  height: 220px;
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 1;
-  opacity: 0.78;
+  opacity: 0.45;
 }
 .gk-hp-carousel {
   position: relative;
   z-index: 2;
-  width: min(460px, 86%);
-  height: 266px;
+  width: min(490px, 90%);
+  height: 244px;
   transform-style: preserve-3d;
-  transform: translateZ(-220px) rotateY(var(--prism-rot, 0deg));
+  transform: translateZ(-245px) rotateY(var(--prism-rot, 0deg));
   transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .gk-hp-stage.is-dragging .gk-hp-carousel {
@@ -816,25 +1047,22 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-hp-facet {
   position: absolute;
   inset: 0;
-  padding: 14px 18px;
-  clip-path: polygon(4% 0%, 96% 0%, 100% 10%, 97% 100%, 3% 100%, 0% 10%);
+  padding: 16px 20px;
+  border-radius: 12px;
   background: var(--holo-prism-facet);
-  border-top: 1.5px solid var(--holo-prism-edge);
-  border-bottom: 1.5px solid var(--holo-violet-soft);
+  border: 1px solid var(--holo-prism-edge);
   box-shadow: var(--holo-prism-chroma);
-  backdrop-filter: blur(12px) saturate(155%);
-  -webkit-backdrop-filter: blur(12px) saturate(155%);
-  opacity: 0.28;
-  transition: opacity var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-slow, 280ms) ease;
+  opacity: 0.24;
+  transition: opacity var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   backface-visibility: visible;
   display: flex;
   flex-direction: column;
   justify-content: center;
 }
-.gk-hp-facet[data-facet-idx="0"] { transform: rotateY(0deg) translateZ(238px); }
-.gk-hp-facet[data-facet-idx="1"] { transform: rotateY(90deg) translateZ(238px); }
-.gk-hp-facet[data-facet-idx="2"] { transform: rotateY(180deg) translateZ(238px); }
-.gk-hp-facet[data-facet-idx="3"] { transform: rotateY(270deg) translateZ(238px); }
+.gk-hp-facet[data-facet-idx="0"] { transform: rotateY(0deg) translateZ(245px); }
+.gk-hp-facet[data-facet-idx="1"] { transform: rotateY(90deg) translateZ(245px); }
+.gk-hp-facet[data-facet-idx="2"] { transform: rotateY(180deg) translateZ(245px); }
+.gk-hp-facet[data-facet-idx="3"] { transform: rotateY(270deg) translateZ(245px); }
 .gk-hp-facet.is-front {
   opacity: 1;
 }
@@ -845,7 +1073,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   pointer-events: none;
 }
 .gk-hp-facet.is-back {
-  opacity: 0.04;
+  opacity: 0.03;
   pointer-events: none;
 }
 .gk-hp-facet.is-back > * {
@@ -855,12 +1083,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: relative;
   z-index: 2;
   width: min(360px, 78%);
-  height: 28px;
-  margin-top: -12px;
+  height: 18px;
+  margin-top: -6px;
   pointer-events: none;
   background: radial-gradient(50% 65% at 50% 30%, var(--holo-cyan-soft) 0%, var(--holo-violet-soft) 42%, transparent 80%);
-  opacity: 0.56;
-  transform: scaleY(0.65);
+  opacity: 0.48;
+  transform: scaleY(0.6);
 }
 .gk-hp-controls {
   position: relative;
@@ -868,61 +1096,52 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding-top: 4px;
+  padding-top: 6px;
 }
 .gk-hp-dot {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--holo-ink-sub);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
+  gap: 6px;
+  padding: 4px 10px;
+  font-family: var(--holo-font-sans);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
-  border-bottom: 1.5px solid transparent;
-  text-shadow: var(--holo-text-halo);
-  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
 }
 .gk-hp-dot:hover {
   color: var(--holo-ink);
-  transform: translateY(-1px);
+  background: var(--holo-btn-hover);
 }
 .gk-hp-dot.is-active {
   color: var(--holo-cyan);
-  border-bottom-color: var(--holo-cyan);
+  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--holo-cyan-soft);
 }
 .gk-hp-dot-gem {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   transform: rotate(45deg);
   border: 1.5px solid var(--holo-cyan-soft);
-  transition: background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
+  transition: background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
 }
 .gk-hp-dot.is-active .gk-hp-dot-gem {
   background: var(--holo-cyan);
   border-color: var(--holo-ink);
-  transform: rotate(45deg) scale(1.22);
 }
 
-/* ---------- 6. 范式 ③ holo-nebula（激光干涉星云场 · 纯空间几何 + 激光牵引直连读数） ---------- */
+/* ---------- 8. 范式 ③ holo-nebula（激光干涉星云场 · 激光牵引直连读数） ---------- */
 .gk-hn-stage {
   position: relative;
-  min-height: 416px;
-  padding: 8px 10px 10px;
+  padding: 14px 18px 14px;
   overflow: visible;
-}
-.gk-hn-stage::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: var(--holo-mist);
-  z-index: 0;
 }
 .gk-hn-tether-svg {
   position: absolute;
@@ -957,54 +1176,60 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: relative;
   z-index: 2;
   display: grid;
-  grid-template-columns: 1fr 1.08fr 1fr;
-  gap: 12px;
-  align-items: center;
+  grid-template-columns: 1fr 0.96fr 1fr;
+  gap: 16px;
+  align-items: start;
 }
 .gk-hn-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 0 12px;
+  border-left: 1px solid var(--holo-hairline);
+  border-right: 1px solid var(--holo-hairline);
 }
 .gk-hn-wing-left,
 .gk-hn-wing-right {
   position: relative;
-  padding: 4px 6px;
+  min-width: 0;
 }
 .gk-hn-field-wrap {
   position: relative;
   z-index: 2;
-  margin-top: 10px;
-  padding: 6px 8px 4px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--holo-hairline);
 }
 .gk-hn-field-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  gap: 10px;
+  margin-bottom: 8px;
 }
 .gk-hn-reticle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 2px 10px;
-  font-size: 10.5px;
-  font-weight: 700;
+  gap: 6px;
+  padding: 3px 10px;
+  font-family: var(--holo-font-mono);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--holo-ink);
+  color: var(--holo-ink-sub);
   border-left: 2px solid var(--holo-cyan);
-  border-right: 2px solid var(--holo-violet);
-  text-shadow: var(--holo-text-halo);
   min-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 58%;
 }
 .gk-hn-cloud {
   display: grid;
   grid-template-columns: repeat(18, minmax(0, 1fr));
   gap: 4px;
   padding: 6px 4px;
-  perspective: 720px;
 }
 .gk-hn-cloud-col {
   display: flex;
@@ -1023,18 +1248,18 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 }
 .gk-hn-node:hover,
 .gk-hn-node.is-locked {
-  transform: scale(1.52);
+  transform: scale(1.48);
 }
 
-/* 激光扫频加载态（无灰框骨架） */
+/* 激光扫频加载态 */
 .gk-holo-loading {
   position: relative;
-  min-height: 240px;
+  min-height: 220px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   overflow: hidden;
 }
 .gk-holo-sweep-line {
@@ -1048,31 +1273,24 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   animation: gkHoloLaserSweep 1.6s linear infinite;
 }
 
-/* ---------- 7. 锁相微缩浮标 (#${PIN_ID} · 无框、可拖拽、不挡输入区) ---------- */
+/* ---------- 9. 锁相微缩浮标 (#${PIN_ID} · 高对比光学玻璃、可拖拽) ---------- */
 #${PIN_ID} {
   position: fixed;
   z-index: var(--gk-z-drawer, 2147483600);
   display: none;
   align-items: center;
-  gap: 8px;
-  padding: 5px 10px 5px 7px;
-  background: transparent;
-  border: none;
-  border-bottom: 1.5px solid var(--holo-cyan-soft);
-  box-shadow: none;
+  gap: 9px;
+  padding: 7px 11px 7px 9px;
+  border-radius: 12px;
+  background: var(--holo-surface);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid var(--holo-surface-border);
+  box-shadow: var(--holo-surface-shadow);
   cursor: move;
   user-select: none;
   touch-action: none;
-  text-shadow: var(--holo-text-halo);
   transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
-}
-#${PIN_ID}::before {
-  content: "";
-  position: absolute;
-  inset: -6px -10px;
-  pointer-events: none;
-  background: var(--holo-mist);
-  z-index: -1;
 }
 #${PIN_ID}.is-open {
   display: inline-flex;
@@ -1084,15 +1302,16 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-pin-metrics {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 10.5px;
+  gap: 3px;
+  font-family: var(--holo-font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 .gk-pin-ray {
-  width: 58px;
-  height: 3px;
-  background: var(--holo-cyan-soft);
+  width: 68px;
+  height: 3.5px;
+  background: var(--holo-hairline);
   border-radius: 999px;
   overflow: hidden;
   position: relative;
@@ -1109,8 +1328,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   border: none;
   background: transparent;
   color: var(--holo-ink-dim);
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 12px;
+  font-weight: 700;
   cursor: pointer;
   padding: 2px 4px;
   line-height: 1;
@@ -1119,7 +1338,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   color: var(--holo-rose);
 }
 
-/* ---------- 8. 档案馆抽屉 & 悬浮光学 Tooltip ---------- */
+/* ---------- 10. 档案馆抽屉 & 悬浮光学 Tooltip ---------- */
 #${ARCHIVE_DRAWER_ID} {
   position: fixed;
   top: 44px;
@@ -1129,7 +1348,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   z-index: var(--gk-z-drawer, 2147483600);
   border-radius: 14px;
   background: rgba(10, 14, 34, 0.94);
-  border: 1px solid var(--holo-cyan-soft);
+  border: 1px solid var(--holo-surface-border);
   box-shadow: 0 24px 56px -18px rgba(2, 6, 23, 0.72);
   display: none;
   flex-direction: column;
@@ -1138,21 +1357,21 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 }
 #${ARCHIVE_DRAWER_ID}[data-gk-td-scheme="light"] {
   background: rgba(248, 251, 255, 0.96);
-  box-shadow: 0 20px 46px -16px rgba(14, 165, 233, 0.24);
+  box-shadow: 0 20px 46px -16px rgba(15, 23, 42, 0.20);
 }
 #${ARCHIVE_DRAWER_ID}.is-open {
   display: flex;
-  animation: gkHoloStageEnter var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: gkHoloStageEnter var(--gk-dur-base, 210ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .gk-td-drawer-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--holo-cyan-soft);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--holo-hairline);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 #${ARCHIVE_DRAWER_ID} iframe {
   flex: 1 1 auto;
@@ -1166,17 +1385,17 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: fixed;
   z-index: var(--gk-z-tooltip, 2147483620);
   pointer-events: none;
-  padding: 5px 10px;
-  border-radius: 6px;
-  background: rgba(8, 14, 34, 0.94);
-  border-left: 2px solid #38BDF8;
-  border-right: 1px solid rgba(167, 139, 250, 0.45);
-  color: #F0F9FF;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(8, 14, 32, 0.95);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  border-left: 2.5px solid #38BDF8;
+  color: #F8FAFC;
+  font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'PingFang SC', ui-monospace, monospace;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
   display: none;
   width: max-content;
   max-width: min(320px, calc(100vw - 16px));
@@ -1184,25 +1403,40 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   animation: gkHoloTipIn var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 #${TOOLTIP_ID}[data-gk-td-scheme="light"] {
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(2, 132, 199, 0.24);
   border-left-color: #0284C7;
-  border-right-color: rgba(99, 102, 241, 0.40);
-  color: #1E1B4B;
-  box-shadow: 0 10px 24px rgba(14, 165, 233, 0.22);
+  color: #0F172A;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 680px) {
   .gk-hc-layer-front,
   .gk-hc-layer-mid,
   .gk-hn-upper {
     grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .gk-hc-zone + .gk-hc-zone {
+    padding-left: 0;
+    padding-top: 14px;
+    border-left: none;
+    border-top: 1px solid var(--holo-hairline);
+  }
+  .gk-hn-center {
+    padding: 12px 0;
+    border-left: none;
+    border-right: none;
+    border-top: 1px solid var(--holo-hairline);
+    border-bottom: 1px solid var(--holo-hairline);
   }
 }
 
-/* ---------- 9. 减弱动态完整降级（静态高清全息切片） ---------- */
+/* ---------- 11. 减弱动态降级 ---------- */
 @media (prefers-reduced-motion: reduce) {
   #${TRIGGER_ID},
   #${TRIGGER_ID} *,
+  #${BEAM_CANVAS_ID},
   #${PANEL_ID},
   #${PANEL_ID} *,
   #${PIN_ID},
@@ -1218,6 +1452,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   }
 }
 html[data-gk-motion="off"] #${TRIGGER_ID} *,
+html[data-gk-motion="off"] #${BEAM_CANVAS_ID},
 html[data-gk-motion="off"] #${PANEL_ID},
 html[data-gk-motion="off"] #${PANEL_ID} *,
 html[data-gk-motion="off"] #${PIN_ID},

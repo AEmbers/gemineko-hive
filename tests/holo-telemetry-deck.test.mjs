@@ -37,6 +37,398 @@ function makeTmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'gk-holo-td-'));
 }
 
+/**
+ * 构建轻量可控 DOM + 定时器沙箱，用于真实执行宿主注入的 `initHostTelemetryDeckEngine()`。
+ */
+function createTelemetryRuntimeHarness({
+  initialConfig = { widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' } },
+  cachedOverview = null,
+  voiceQuotaSnapshot = null,
+  activity = { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  withComposerCard = true,
+} = {}) {
+  const byId = new Map();
+  let nextTimerId = 1;
+  let nowMs = 1_760_000_000_000;
+  const timers = new Map();
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const storageMap = new Map();
+
+  if (cachedOverview) {
+    storageMap.set('gemineko_telemetry_overview_cache_v1', JSON.stringify(cachedOverview));
+  }
+
+  function makeClassList(el) {
+    return {
+      add(...cls) {
+        const cur = new Set(String(el.className || '').split(/\s+/).filter(Boolean));
+        for (const c of cls) if (c) cur.add(c);
+        el.className = [...cur].join(' ');
+      },
+      remove(...cls) {
+        const drop = new Set(cls.filter(Boolean));
+        el.className = String(el.className || '')
+          .split(/\s+/)
+          .filter((c) => c && !drop.has(c))
+          .join(' ');
+      },
+      contains(c) {
+        return String(el.className || '').split(/\s+/).includes(c);
+      },
+      toggle(c, force) {
+        const has = this.contains(c);
+        const want = typeof force === 'boolean' ? force : !has;
+        if (want) this.add(c);
+        else this.remove(c);
+        return want;
+      },
+    };
+  }
+
+  function matchesSimpleSelector(el, sel) {
+    if (!el || !sel) return false;
+    const s = sel.trim();
+    if (s.startsWith(':scope >')) {
+      return matchesSimpleSelector(el, s.slice(':scope >'.length));
+    }
+    if (s.startsWith('#')) return el.id === s.slice(1);
+    if (s.startsWith('.')) return el.classList.contains(s.slice(1));
+    const attrMatch = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+    if (attrMatch) {
+      const val = el.getAttribute(attrMatch[1]);
+      return attrMatch[2] !== undefined ? val === attrMatch[2] : val !== null;
+    }
+    return el.tagName === s.toUpperCase();
+  }
+
+  function collectAllDescendants(root, out = []) {
+    for (const child of root.children) {
+      out.push(child);
+      collectAllDescendants(child, out);
+    }
+    return out;
+  }
+
+  function createElement(tagName, init = {}) {
+    const attrs = new Map();
+    const listeners = new Map();
+    let _id = '';
+    let _innerHTML = '';
+
+    const styleObj = {
+      position: init.position || '',
+      setProperty(k, v) { this[k] = v; },
+      removeProperty(k) { delete this[k]; },
+    };
+
+    const el = {
+      tagName: String(tagName || 'div').toUpperCase(),
+      className: init.className || '',
+      dataset: {},
+      style: styleObj,
+      children: [],
+      parentElement: null,
+      isConnected: Boolean(init.isConnected),
+      offsetWidth: init.offsetWidth ?? 680,
+      offsetHeight: init.offsetHeight ?? 420,
+      width: 0,
+      height: 0,
+      textContent: '',
+      get id() { return _id; },
+      set id(val) {
+        if (_id && byId.get(_id) === el) byId.delete(_id);
+        _id = String(val || '');
+        if (_id) byId.set(_id, el);
+      },
+      get innerHTML() { return _innerHTML; },
+      set innerHTML(val) {
+        _innerHTML = String(val ?? '');
+        el.children = [];
+        if (_innerHTML.includes('gk-holo-bar-slot') && _innerHTML.includes('gk-holo-body-slot')) {
+          const bar = createElement('div', { className: 'gk-holo-bar-slot', isConnected: el.isConnected });
+          const body = createElement('div', { className: 'gk-holo-body-slot', isConnected: el.isConnected });
+          el.appendChild(bar);
+          el.appendChild(body);
+        }
+      },
+      setAttribute(k, v) {
+        const key = String(k);
+        const val = String(v);
+        if (key === 'id') el.id = val;
+        else if (key === 'class') el.className = val;
+        else attrs.set(key, val);
+      },
+      getAttribute(k) {
+        const key = String(k);
+        if (key === 'id') return _id || null;
+        if (key === 'class') return el.className || null;
+        return attrs.has(key) ? attrs.get(key) : null;
+      },
+      removeAttribute(k) {
+        attrs.delete(String(k));
+      },
+      appendChild(child) {
+        if (child.parentElement) {
+          child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
+        }
+        child.parentElement = el;
+        const setConn = (node, c) => {
+          node.isConnected = c;
+          for (const ch of node.children) setConn(ch, c);
+        };
+        setConn(child, el.isConnected);
+        el.children.push(child);
+        return child;
+      },
+      insertAdjacentElement(_pos, child) {
+        return el.appendChild(child);
+      },
+      remove() {
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((c) => c !== el);
+          el.parentElement = null;
+        }
+        el.isConnected = false;
+        if (_id && byId.get(_id) === el) byId.delete(_id);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        if (!listeners.has(type)) return;
+        listeners.set(type, listeners.get(type).filter((f) => f !== fn));
+      },
+      dispatch(type, evInit = {}) {
+        const ev = {
+          type,
+          target: el,
+          preventDefault() {},
+          stopPropagation() {},
+          ...evInit,
+        };
+        for (const fn of (listeners.get(type) || [])) {
+          fn(ev);
+        }
+      },
+      querySelector(sel) {
+        const all = collectAllDescendants(el);
+        for (const part of String(sel || '').split(',')) {
+          const found = all.find((node) => matchesSimpleSelector(node, part));
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const all = collectAllDescendants(el);
+        const parts = String(sel || '').split(',');
+        return all.filter((node) => parts.some((p) => matchesSimpleSelector(node, p)));
+      },
+      closest(sel) {
+        let cur = el;
+        const parts = String(sel || '').split(',');
+        while (cur) {
+          if (parts.some((p) => matchesSimpleSelector(cur, p))) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      getBoundingClientRect() {
+        if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
+          return { left: 960, top: 655, right: 982, bottom: 677, width: 22, height: 22 };
+        }
+        if (el.id === 'gemineko-telemetry-deck-panel') {
+          return { left: 310, top: 200, right: 990, bottom: 620, width: 680, height: 420 };
+        }
+        if (el.classList.contains('surface-composer-card')) {
+          return { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 };
+        }
+        return { left: 100, top: 100, right: 200, bottom: 140, width: 100, height: 40 };
+      },
+      getContext() {
+        const noop = () => {};
+        const grad = { addColorStop: noop };
+        return {
+          save: noop,
+          restore: noop,
+          setTransform: noop,
+          clearRect: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          arc: noop,
+          fill: noop,
+          stroke: noop,
+          fillRect: noop,
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          globalCompositeOperation: 'source-over',
+        };
+      },
+      focus() {},
+    };
+    el.classList = makeClassList(el);
+    return el;
+  }
+
+  const documentElement = createElement('html', { isConnected: true });
+  const head = createElement('head', { isConnected: true });
+  const body = createElement('body', { isConnected: true });
+  documentElement.appendChild(head);
+  documentElement.appendChild(body);
+  documentElement.setAttribute('data-gk-scheme', 'dark');
+
+  let composerCard = null;
+  if (withComposerCard) {
+    composerCard = createElement('div', { className: 'surface-composer-card', position: 'static', isConnected: true });
+    body.appendChild(composerCard);
+  }
+
+  const documentMock = {
+    documentElement,
+    head,
+    body,
+    hidden: false,
+    hasFocus: () => true,
+    createElement: (tag) => createElement(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: (sel) => documentElement.querySelector(sel),
+    querySelectorAll: (sel) => documentElement.querySelectorAll(sel),
+    addEventListener(t, fn) {
+      if (!docListeners.has(t)) docListeners.set(t, []);
+      docListeners.get(t).push(fn);
+    },
+    removeEventListener(t, fn) {
+      if (!docListeners.has(t)) return;
+      docListeners.set(t, docListeners.get(t).filter((f) => f !== fn));
+    },
+  };
+
+  function scheduleTimer(fn, delay = 0) {
+    const id = nextTimerId++;
+    timers.set(id, { fn, runAt: nowMs + Math.max(0, Number(delay) || 0) });
+    return id;
+  }
+  function cancelTimer(id) {
+    timers.delete(id);
+  }
+  function advanceTime(deltaMs) {
+    const target = nowMs + Math.max(0, Number(deltaMs) || 0);
+    while (true) {
+      let nextEntry = null;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.runAt <= target && (!nextEntry || entry.runAt < nextEntry.entry.runAt)) {
+          nextEntry = { id, entry };
+        }
+      }
+      if (!nextEntry) break;
+      timers.delete(nextEntry.id);
+      nowMs = nextEntry.entry.runAt;
+      nextEntry.entry.fn();
+    }
+    nowMs = target;
+  }
+
+  const windowMock = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    __geminekoVoice: voiceQuotaSnapshot ? { getQuotaContextState: () => voiceQuotaSnapshot } : null,
+    getComputedStyle: (el) => ({ position: el?.style?.position || 'static' }),
+    matchMedia: () => ({ matches: false }),
+    addEventListener(t, fn) {
+      if (!winListeners.has(t)) winListeners.set(t, []);
+      winListeners.get(t).push(fn);
+    },
+    removeEventListener(t, fn) {
+      if (!winListeners.has(t)) return;
+      winListeners.set(t, winListeners.get(t).filter((f) => f !== fn));
+    },
+  };
+
+  const snippet = telemetryRuntime.buildHostTelemetryDeckRuntimeSnippet();
+  const marker = 'return {\n    applyConfig(nextCfg)';
+  assert.equal(snippet.includes(marker), true, 'runtime snippet must expose return { applyConfig(nextCfg) } boundary');
+  const instrumented = snippet.replace(
+    marker,
+    `return {
+    __probe: () => ({
+      panelOpen,
+      panelPinned,
+      normalizedModel,
+      buildNormalizedModel,
+      hasSyncedQuotaPct,
+      setOverviewRaw: (v) => { overviewRaw = v; },
+      setVoiceQuota: (v) => { window.__geminekoVoice = v ? { getQuotaContextState: () => v } : null; },
+    }),
+    applyConfig(nextCfg)`,
+  );
+
+  const sandbox = {
+    window: windowMock,
+    document: documentMock,
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    },
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    AbortController: class { constructor() { this.signal = {}; } abort() {} },
+    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    setTimeout: scheduleTimer,
+    clearTimeout: cancelTimer,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    Date: class extends Date {
+      static now() { return nowMs; }
+    },
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    Error,
+    Promise,
+  };
+  sandbox.window.window = windowMock;
+  sandbox.window.document = documentMock;
+  sandbox.window.localStorage = sandbox.localStorage;
+
+  vm.runInNewContext(`${instrumented}\nglobalThis.__initTd = initHostTelemetryDeckEngine;`, sandbox);
+  let curActivity = { ...activity };
+  const engine = sandbox.__initTd({
+    server: '',
+    initialConfig,
+    getActivity: () => curActivity,
+    getConversationId: () => 'conv-test-1',
+  });
+
+  return {
+    engine,
+    probe: () => engine.__probe(),
+    document: documentMock,
+    composerCard,
+    setActivity: (nextAct) => {
+      curActivity = { ...nextAct };
+      engine.onActivity(curActivity);
+    },
+    advanceTime,
+    getTrigger: () => documentMock.getElementById('gemineko-telemetry-deck-trigger'),
+    getPanel: () => documentMock.getElementById('gemineko-telemetry-deck-panel'),
+  };
+}
+
 test('telemetry-deck slot metadata, registry.json and legacy ID aliases normalize losslessly', async () => {
   const tdSlot = WIDGET_SLOT_MAP.get('telemetry-deck');
   assert.ok(tdSlot, 'telemetry-deck slot must exist in WIDGET_SLOT_CATALOG');
@@ -183,7 +575,155 @@ test('MCP theme-studio-server normalizes legacy telemetry-deck IDs in slot switc
   }
 });
 
-test('host runtime snippet, 3 holographic paradigms, anti-capsule emitter, pin, pure-optics and unsynced non-zero guard', () => {
+test('unsynced quota 0% false-alert regression: residual 0 without synced:true stays unsynced and never alerts', () => {
+  const harness = createTelemetryRuntimeHarness({
+    cachedOverview: {
+      current: { contextPct: 24 },
+      quota: {
+        synced: false,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+        effectiveRemainingPct: 0,
+      },
+    },
+    voiceQuotaSnapshot: {
+      quotaRemainingPct: 0,
+      fiveHourRemainingPct: null,
+      weeklyRemainingPct: null,
+    },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    const p1 = harness.probe();
+    const m1 = p1.normalizedModel;
+    assert.equal(m1.quota.synced, false, 'synced:false with residual 0 must stay unsynced');
+    assert.equal(m1.quota.fiveHourRemainingPct, null);
+    assert.equal(m1.quota.weeklyRemainingPct, null);
+    assert.equal(m1.quota.effectiveRemainingPct, null, 'effectiveRemainingPct must remain null when unsynced');
+    assert.equal(m1.quota.state, 'unsynced');
+    assert.equal(m1.isAlert, false, 'unsynced residual 0 must never trigger isAlert');
+
+    // Trigger & rendered panel must not show false alert or 0% quota
+    const trig = harness.getTrigger();
+    assert.equal(trig.classList.contains('is-alert'), false);
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot').innerHTML;
+    const barHtml = panel.querySelector(':scope > .gk-holo-bar-slot').innerHTML;
+    assert.match(bodyHtml, /待同步/);
+    assert.match(bodyHtml, /相位失锁/);
+    assert.match(bodyHtml, /data-td-sync-quota/);
+    assert.doesNotMatch(barHtml, /配额低余量/);
+
+    // Case 2: No synced flag at all, only null pools + residual 0
+    p1.setOverviewRaw({
+      current: { contextPct: 31 },
+      quota: {
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    });
+    const m2 = p1.buildNormalizedModel();
+    assert.equal(m2.quota.synced, false);
+    assert.equal(m2.quota.effectiveRemainingPct, null);
+    assert.equal(m2.isAlert, false);
+
+    // Case 3: Unsynced residual 0 + context >= 85% -> isAlert triggers solely for context, quota still unsynced
+    p1.setOverviewRaw({
+      current: { contextPct: 88 },
+      quota: {
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    });
+    harness.setActivity({ active: false, contextTokens: 440_000, contextLimit: 500_000, tokenRatio: 0.88, role: 'neon' });
+    const m3 = harness.probe().normalizedModel;
+    assert.equal(m3.quota.synced, false);
+    assert.equal(m3.quota.effectiveRemainingPct, null);
+    assert.equal(m3.isAlert, true, 'context >= 85% must still trigger context alert');
+    assert.match(m3.commentary, /88%|压缩/);
+
+    // Case 4: Upstream synced:true + residual 0 with null pools must STILL be discarded as unsynced noise
+    const upstreamNoiseVoiceQ = {
+      synced: true,
+      quotaRemainingPct: 0,
+      fiveHourRemainingPct: null,
+      weeklyRemainingPct: null,
+    };
+    p1.setVoiceQuota(upstreamNoiseVoiceQ);
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        effectiveRemainingPct: 0,
+        groups: {
+          gemini: {
+            effectiveRemainingPct: 0,
+            fiveHourRemainingPct: null,
+            weeklyRemainingPct: null,
+          },
+        },
+      },
+    });
+    harness.setActivity({ active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' });
+    const mUpstreamNoise = harness.probe().normalizedModel;
+    assert.equal(mUpstreamNoise.quota.synced, false, 'synced:true with null pools and residual 0 must stay unsynced');
+    assert.equal(mUpstreamNoise.quota.effectiveRemainingPct, null);
+    assert.equal(mUpstreamNoise.isAlert, false);
+
+    // Case 5: Genuine single-pool 0% exhaustion (fiveHourRemainingPct: 0) DOES mark synced & alerts
+    p1.setVoiceQuota(null);
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: 0,
+        weeklyRemainingPct: 60,
+      },
+    });
+    const mGenuineZero = p1.buildNormalizedModel();
+    assert.equal(mGenuineZero.quota.synced, true);
+    assert.equal(mGenuineZero.quota.fiveHourRemainingPct, 0);
+    assert.equal(mGenuineZero.quota.effectiveRemainingPct, 0);
+    assert.equal(mGenuineZero.quota.state, 'low');
+    assert.equal(mGenuineZero.isAlert, true);
+
+    // Case 6: Legitimately synced low quota DOES mark synced & alerts
+    p1.setOverviewRaw({
+      current: { contextPct: 24 },
+      quota: {
+        synced: true,
+        fiveHourRemainingPct: 15,
+        weeklyRemainingPct: 72,
+      },
+    });
+    const m4 = p1.buildNormalizedModel();
+    assert.equal(m4.quota.synced, true);
+    assert.equal(m4.quota.effectiveRemainingPct, 15);
+    assert.equal(m4.quota.state, 'low');
+    assert.equal(m4.isAlert, true);
+
+    // Case 7: hasSyncedQuotaPct guard checks
+    const { hasSyncedQuotaPct } = harness.probe();
+    assert.equal(hasSyncedQuotaPct(null), false);
+    assert.equal(hasSyncedQuotaPct({ quotaRemainingPct: 0 }), false);
+    assert.equal(hasSyncedQuotaPct(upstreamNoiseVoiceQ), false);
+    assert.equal(hasSyncedQuotaPct({ synced: false, fiveHourRemainingPct: 60 }), false);
+    assert.equal(hasSyncedQuotaPct({ fiveHourRemainingPct: 60 }), true);
+    assert.equal(hasSyncedQuotaPct({ synced: true, fiveHourRemainingPct: 0 }), true);
+    assert.equal(hasSyncedQuotaPct({ quotaRemainingPct: 45 }), true);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('corner-star takeover, off-axis beam projection and 3 holographic paradigms', () => {
   assert.deepEqual([...HOLO_PARADIGM_IDS], ['holo-cone', 'holo-prism', 'holo-nebula']);
   assert.ok(Array.isArray(telemetryRuntime.TELEMETRY_DECK_PACK_META));
   assert.equal(telemetryRuntime.TELEMETRY_DECK_PACK_META.length, 5);
@@ -197,15 +737,49 @@ test('host runtime snippet, 3 holographic paradigms, anti-capsule emitter, pin, 
   assert.ok(snippet.length > 5000);
   new vm.Script(`(() => { ${snippet} })()`, { filename: 'holo-telemetry-deck-runtime.js' });
 
-  // Theme widget slots snippet compiles and handles new & legacy IDs
   const slotSnippet = getThemeWidgetSlotsSnippet();
   new vm.Script(`(() => { ${slotSnippet} })()`, { filename: 'theme-widget-slots.js' });
   assert.match(slotSnippet, /official-td-holo-cone/);
   assert.match(slotSnippet, /official-td-astral-orrery/);
 
+  // Runtime DOM mount & native restore check
+  const harness = createTelemetryRuntimeHarness({ withComposerCard: true });
+  try {
+    const trig = harness.getTrigger();
+    assert.ok(trig, 'trigger must be mounted');
+    assert.equal(trig.parentElement, harness.composerCard, 'trigger must mount inside .surface-composer-card');
+    assert.equal(trig.getAttribute('data-gk-td-mount'), 'corner-star');
+    assert.equal(harness.composerCard.style.position, 'relative');
+    assert.equal(harness.composerCard.getAttribute('data-gk-td-pos-patched'), '1');
+    assert.equal(harness.document.documentElement.getAttribute('data-gk-td-corner-star'), '1');
+
+    // Switch to native cleans up corner-star attribute & trigger
+    harness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
+    assert.equal(harness.document.documentElement.getAttribute('data-gk-td-corner-star'), null);
+    assert.equal(harness.getTrigger(), null);
+    assert.equal(harness.composerCard.getAttribute('data-gk-td-pos-patched'), null);
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Source contracts for corner-star takeover, off-axis beam geometry & 3 paradigms
+  const themeCssBaseSrc = readRepoFile('src/cdp/theme/theme-css-base.mjs');
   const renderersSnippet = buildHoloRenderersSnippet();
   const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
   const combinedRuntime = `${runtimeSrc}\n${renderersSnippet}`;
+
+  assert.match(
+    themeCssBaseSrc,
+    /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card::after\s*\{[\s\S]*?opacity:\s*0\s*!important/,
+    'theme-css-base.mjs must hide static pseudo star when corner-star takeover is active',
+  );
+  assert.match(combinedRuntime, /data-gk-td-corner-star/);
+  assert.match(combinedRuntime, /findComposerCard/);
+  assert.match(combinedRuntime, /createHoloBeamCanvasEngine/);
+  assert.match(combinedRuntime, /BEAM_CANVAS_ID/);
+  assert.match(combinedRuntime, /syncBeamOverlay/);
+  assert.match(combinedRuntime, /lastBeamGeom\s*=\s*\{\s*sx,\s*sy,\s*ax,\s*ay,\s*bx,\s*by,\s*cx,\s*cy\s*\}/);
+  assert.match(combinedRuntime, /effectiveParadigm\s*=\s*\(r\s*===\s*'holo-prism'\s*\|\|\s*r\s*===\s*'holo-nebula'\)\s*\?\s*r\s*:\s*'holo-cone'/);
 
   // 3 holographic paradigms & distinct DOM structures
   assert.match(combinedRuntime, /gk-hc-stage/);
@@ -217,7 +791,7 @@ test('host runtime snippet, 3 holographic paradigms, anti-capsule emitter, pin, 
   assert.match(combinedRuntime, /gk-hn-tether-svg/);
   assert.match(combinedRuntime, /gk-hn-node/);
 
-  // Anti-capsule emitter trigger, pure optics toggle & pin beacon
+  // Emitter, pure optics toggle & pin beacon
   assert.match(combinedRuntime, /gk-td-trig-emitter/);
   assert.match(combinedRuntime, /gk-td-trig-beam/);
   assert.match(combinedRuntime, /data-td-pure-optics/);
@@ -225,29 +799,104 @@ test('host runtime snippet, 3 holographic paradigms, anti-capsule emitter, pin, 
   assert.match(combinedRuntime, /data-td-pin-toggle/);
   assert.match(combinedRuntime, /data-td-pin-close/);
   assert.match(combinedRuntime, /gk-pin-metrics/);
-
-  // Unsynced quota must never fake 0% — phase unlocked dashed ring + sync pulse
   assert.match(combinedRuntime, /相位失锁/);
   assert.match(combinedRuntime, /待同步/);
   assert.match(combinedRuntime, /data-td-sync-quota/);
   assert.doesNotMatch(renderersSnippet, /effectiveRemainingPct\s*\|\|\s*0\b/);
 });
 
-test('CSS compliance, Canvas performance constraints and anti-exaggeration copy rules', () => {
+test('hover-open, beam-corridor grace, click-to-pin anti-deadlock and leave-delay close state machine', () => {
+  const harness = createTelemetryRuntimeHarness();
+  try {
+    const trig = harness.getTrigger();
+    assert.equal(harness.probe().panelOpen, false);
+
+    // 1. Hover trigger -> 110ms debounce -> opens unpinned preview
+    trig.dispatch('mouseenter');
+    harness.advanceTime(80);
+    assert.equal(harness.probe().panelOpen, false, 'panel must wait for 110ms hover delay');
+    harness.advanceTime(35);
+    assert.equal(harness.probe().panelOpen, true, 'panel must open after 110ms hover');
+    assert.equal(harness.probe().panelPinned, false, 'hover open must stay unpinned preview');
+
+    // 2. Click while in hover preview -> locks panelPinned=true WITHOUT closing (anti-deadlock)
+    trig.dispatch('click');
+    assert.equal(harness.probe().panelOpen, true, 'clicking from hover preview must NOT close panel');
+    assert.equal(harness.probe().panelPinned, true, 'clicking from hover preview must lock panelPinned=true');
+
+    // 3. Mouse leave while pinned must NOT close after 320ms
+    trig.dispatch('mouseleave');
+    harness.advanceTime(400);
+    assert.equal(harness.probe().panelOpen, true, 'pinned panel must stay open on mouseleave');
+
+    // 4. Second click while pinned -> closes panel
+    trig.dispatch('click');
+    assert.equal(harness.probe().panelOpen, false, 'second click while pinned must close panel');
+    assert.equal(harness.probe().panelPinned, false);
+
+    // 5. Hover preview -> mouseleave -> entering panel cancels close -> panel mouseleave closes after 320ms
+    trig.dispatch('mouseenter');
+    harness.advanceTime(120);
+    assert.equal(harness.probe().panelOpen, true);
+    assert.equal(harness.probe().panelPinned, false);
+
+    trig.dispatch('mouseleave');
+    harness.advanceTime(150);
+    const panel = harness.getPanel();
+    panel.dispatch('mouseenter');
+    harness.advanceTime(300);
+    assert.equal(harness.probe().panelOpen, true, 'entering panel during grace window must cancel close');
+
+    panel.dispatch('mouseleave');
+    harness.advanceTime(250);
+    assert.equal(harness.probe().panelOpen, true, 'panel must wait full 320ms grace before closing');
+    harness.advanceTime(100);
+    assert.equal(harness.probe().panelOpen, false, 'unpinned panel must close after 320ms leave grace');
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Source assertions for interaction wiring
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
+  assert.match(runtimeSrc, /scheduleHoverOpen/);
+  assert.match(runtimeSrc, /scheduleHoverClose/);
+  assert.match(runtimeSrc, /isPointInBeamCorridor/);
+  assert.match(runtimeSrc, /Math\.hypot/);
+  assert.match(runtimeSrc, /findRightMascotLeftEdge/);
+  assert.match(runtimeSrc, /panelPinned/);
+  assert.match(runtimeSrc, /handleTriggerWheel/);
+  assert.match(runtimeSrc, /mouseenter/);
+  assert.match(runtimeSrc, /mouseleave/);
+  assert.match(renderersSrc, /data-td-lock-toggle/);
+});
+
+test('high-readability optical filter film, typography >=11px, CSS compliance, Canvas perf and anti-exaggeration rules', () => {
   const css = buildHoloOpticsCss({
     TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
     PANEL_ID: 'gemineko-telemetry-deck-panel',
     PIN_ID: 'gemineko-telemetry-pin',
     ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
     TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+    BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
   });
 
-  // No bare transition: all, bare magic z-index, or cursor: grabbing
+  // No bare transition: all, bare magic z-index, or cursor: grab / grabbing
   assert.equal(/transition\s*:\s*all\b/i.test(css), false, 'holo-optics-css must not contain transition: all');
   assert.equal(/z-index\s*:\s*(99999|2147483647)\b/.test(css), false, 'holo-optics-css must not hardcode bare z-index 99999/2147483647');
-  assert.equal(/cursor\s*:\s*grabbing\b/i.test(css), false, 'holo-optics-css must not contain cursor: grabbing');
+  assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
 
-  // Required tokens, scroll containment, anti-capsule & reduced motion
+  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS
+  assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
+  assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
+  assert.match(css, /\[data-gk-td-mount="corner-star"\]/);
+  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
+  assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
+  assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
+  assert.match(css, /--holo-font-mono[\s\S]*?JetBrains Mono/);
+  assert.match(css, /font-variant-numeric\s*:\s*tabular-nums/);
+
+  // Required tokens, scroll containment, transparent trigger & reduced motion
   assert.match(css, /--gk-z-popover/);
   assert.match(css, /--gk-z-drawer/);
   assert.match(css, /--gk-z-tooltip/);
@@ -255,10 +904,23 @@ test('CSS compliance, Canvas performance constraints and anti-exaggeration copy 
   assert.match(css, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/i);
   assert.match(css, /#gemineko-telemetry-deck-trigger[\s\S]*?background\s*:\s*transparent/);
 
-  // Canvas performance constraints
+  // Strict >= 11px typography floor across CSS and SVG renderers
+  const cssSrc = readRepoFile('src/cdp/telemetry-holo/holo-optics-css.mjs');
   const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
   const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
-  assert.equal(/cursor\s*:\s*grabbing\b/i.test(runtimeSrc), false, 'host-telemetry-deck-runtime must not contain cursor: grabbing');
+
+  for (const [label, src] of [
+    ['holo-optics-css.mjs', cssSrc],
+    ['holo-renderers.mjs', renderersSrc],
+  ]) {
+    for (const m of src.matchAll(/font-size\s*[:=]\s*['"]?([0-9.]+)(?:px)?['"]?/gi)) {
+      const px = Number(m[1]);
+      assert.ok(px >= 11, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
+    }
+  }
+
+  // Canvas performance constraints
+  assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(runtimeSrc), false, 'host-telemetry-deck-runtime must not contain cursor: grab/grabbing');
   assert.match(runtimeSrc, /createGkCanvasPerfHelpers|buildCanvasPerfHelpersSnippet/);
   assert.match(renderersSrc, /clampCanvasDpr/);
   assert.match(renderersSrc, /clampFrameDt/);
@@ -267,10 +929,10 @@ test('CSS compliance, Canvas performance constraints and anti-exaggeration copy 
   assert.equal(/\.shadowBlur\s*=/.test(renderersSrc), false, 'holo-renderers hot loop must not assign ctx.shadowBlur');
   assert.equal(/activePhotons\.splice\s*\(/.test(renderersSrc), false, 'holo-renderers photon loop must use O(1) swap-pop instead of .splice(');
 
-  // Anti-exaggeration copy checks across registry & holo modules
+  // Anti-exaggeration copy checks across registry, holo modules & spec
   const reg = JSON.parse(readRepoFile('widgets/registry.json'));
   const tdRegText = JSON.stringify((reg.widgets || []).filter((w) => w.slot === 'telemetry-deck'));
-  const cssSrc = readRepoFile('src/cdp/telemetry-holo/holo-optics-css.mjs');
+  const specText = readRepoFile('.agents/specs/20261202-holographic-telemetry-deck.md');
   const forbiddenPatterns = [
     /(?:^|[^\d.])0ms\b/i,
     /绝对/,
@@ -279,12 +941,15 @@ test('CSS compliance, Canvas performance constraints and anti-exaggeration copy 
     /旗舰/,
     /高定/,
     /剧场级/,
+    /高保真/,
+    /全链路闭环/,
   ];
   for (const [label, content] of [
     ['widgets/registry.json (telemetry-deck)', tdRegText],
     ['holo-optics-css.mjs', cssSrc],
     ['holo-renderers.mjs', renderersSrc],
     ['host-telemetry-deck-runtime.mjs', runtimeSrc],
+    ['.agents/specs/20261202-holographic-telemetry-deck.md', specText],
   ]) {
     for (const pattern of forbiddenPatterns) {
       assert.equal(pattern.test(content), false, `${label} must not contain exaggerated term matching ${pattern}`);
