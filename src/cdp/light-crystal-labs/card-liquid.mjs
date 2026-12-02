@@ -61,15 +61,16 @@ ${P} #gemineko-conv-aurora::before,${P} #gemineko-conv-aurora::after{opacity:0${
 renderFnCode:`(function(c,g,u){
 if(!c||!(g=g||c.getContext('2d')))return()=>{};
 c.style.pointerEvents='none';
-var w=window,d=document,rF=requestAnimationFrame,cF=cancelAnimationFrame,K=0,rf=0,lt=0,sd=0,W=1,H=1,D=1,P=performance,t0=P.now(),M=Math,S=M.sin,C=M.cos,PI=M.PI,T=PI*2,V='visibilitychange',fc=d.hasFocus?d.hasFocus():true;
+var w=window,d=document,rF=requestAnimationFrame,cF=cancelAnimationFrame,K=0,rf=0,lt=0,sim=0,sd=0,W=1,H=1,D=1,M=Math,S=M.sin,C=M.cos,PI=M.PI,T=PI*2,V='visibilitychange',fc=d.hasFocus?d.hasFocus():true;
 var mq=w.matchMedia?w.matchMedia('(prefers-reduced-motion: reduce)'):null,tx=0,ty=0,pxo=0,pyo=0,pb=0;
+var silkPts=[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],silkLs=[[0,0,'',12,1],[-1.4,-1,'',1.1,1],[0,0,'',1.2,1],[1.6,1.1,'',1,1]];
 var L=['14 165 233','56 189 248','99 102 241','168 85 247','236 72 153','245 158 11','255 255 255'];
 var rc=(i,a)=>'rgb('+L[i]+'/'+a+')',gd=(q,s)=>{for(var z of s)q.addColorStop(z[0],z[2]!=null?rc(z[1],z[2]):z[1]);return q},ev=(a,b,f,o)=>a[(o?'add':'remove')+'EventListener'](b,f);
 var red=()=>!!(mq&&mq.matches)||!!u?.getMotionOff?.();
 var hid=()=>!!(d.hidden||u?.isHidden?.());
 function pm(e){if(!W||!H)return;tx=M.max(-1,M.min(1,(e.clientX/W-.5)*2));ty=M.max(-1,M.min(1,(e.clientY/H-.5)*2))}
 function bindPm(on){if(on&&!pb){w.addEventListener('pointermove',pm,{passive:true});pb=1}else if(!on&&pb){w.removeEventListener('pointermove',pm);pb=0;tx=ty=0}}
-function rz(){D=M.min(w.devicePixelRatio||1,1.25);W=c.clientWidth||w.innerWidth||1;H=c.clientHeight||w.innerHeight||1;c.width=M.round(W*D);c.height=M.round(H*D);g.setTransform(D,0,0,D,0,0);sd=0;if(!K&&!hid()&&(red()||!fc)){dr(P.now());sd=1}}
+function rz(){var rd=Number(w.devicePixelRatio);D=M.min(Number.isFinite(rd)&&rd>0?M.max(1,rd):1,1.25);W=c.clientWidth||w.innerWidth||1;H=c.clientHeight||w.innerHeight||1;c.width=M.round(W*D);c.height=M.round(H*D);g.setTransform(D,0,0,D,0,0);sd=0;if(!K&&!hid()&&(red()||!fc)){dr(sim);sd=1}}
 /* 锐利三棱镜切割光谱焦散带（窄幅高清彩虹色散 + 1px 锐利折射刃，饱和度克制收敛） */
 function prismCut(cx,cy,len,bw,ang,al){
 g.save();g.translate(cx,cy);g.rotate(ang);
@@ -80,11 +81,11 @@ g.fillStyle=rc(0,.34*al);g.fillRect(-bw*.16,y,1.1,sh+1);
 g.fillStyle=rc(6,.90*al);g.fillRect(-bw*.04,y,1.6,sh+1);
 g.fillStyle=rc(4,.25*al);g.fillRect(bw*.18,y,1,sh+1)}
 g.restore();g.globalAlpha=1}
-/* 纤毫毕现的水晶水波焦散细丝（0.9px 白锐核紧贴青/紫色散副线） */
+/* 纤毫毕现的水晶水波焦散细丝（0.9px 白锐核紧贴青/紫色散副线，复用预分配线段缓冲） */
 function causticSilk(p,al){
 g.lineCap=g.lineJoin='round';
-var ls=[[0,0,rc(0,.08*al),12,1],[-1.4,-1,rc(0,.36*al),1.1,1],[0,0,rc(6,.88*al),1.2,1],[1.6,1.1,rc(3,.28*al),1,1]];
-for(var o of ls){g.save();g.translate(o[0],o[1]);g.beginPath();g.moveTo(p[0][0],p[0][1]);for(var i=1,a,b;i<p.length-1;i++)a=p[i],b=p[i+1],g.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);g.lineTo(p[i][0],p[i][1]);g.strokeStyle=o[2];g.lineWidth=o[3];g.globalAlpha=o[4];g.stroke();g.restore()}
+silkLs[0][2]=rc(0,.08*al);silkLs[1][2]=rc(0,.36*al);silkLs[2][2]=rc(6,.88*al);silkLs[3][2]=rc(3,.28*al);
+for(var o of silkLs){g.save();g.translate(o[0],o[1]);g.beginPath();g.moveTo(p[0][0],p[0][1]);for(var i=1,a,b;i<p.length-1;i++)a=p[i],b=p[i+1],g.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);g.lineTo(p[i][0],p[i][1]);g.strokeStyle=o[2];g.lineWidth=o[3];g.globalAlpha=o[4];g.stroke();g.restore()}
 g.globalAlpha=1}
 /* 针尖四芒镜面星芒（宝石切面点睛高光） */
 function glint(x,y,r,al){
@@ -92,8 +93,8 @@ if(al<.03)return;
 var rg=gd(g.createRadialGradient(x,y,0,x,y,r*1.8),[[0,6,.95*al],[.35,1,.30*al],[1,1,0]]);
 g.fillStyle=rg;g.beginPath();g.arc(x,y,r*1.8,0,T);g.fill();
 g.strokeStyle=rc(6,.92*al);g.lineWidth=1;g.beginPath();g.moveTo(x-r*2.4,y);g.lineTo(x+r*2.4,y);g.moveTo(x,y-r*2.4);g.lineTo(x,y+r*2.4);g.stroke()}
-function dr(n){
-var t=(n-t0)*.001,mx=M.max(W,H),i,k,rm=red();
+function dr(t){
+var mx=M.max(W,H),i,k,rm=red();
 /* 指针视差缓动（lerp=0.06，±12~16px；减弱动态时归零） */
 if(rm){pxo=pyo=0}else{pxo+=(tx-pxo)*.06;pyo+=(ty-pyo)*.06}
 var ox=pxo*16,oy=pyo*12;
@@ -105,15 +106,15 @@ var fg=gd(g.createRadialGradient(px,py,0,px,py,mx*.33),[[0,1,.20],[.38,3,.11],[.
 g.fillStyle=fg;g.fillRect(0,H*.56,W,H*.44);
 /* 3. 一束主光：底部横向三棱镜光谱焦散（已移除侵入左侧文字区的斜切光束，饱和度收敛） */
 prismCut((.54+S(t*.16)*.045)*W+ox*.9,H*.91+oy*.85,W*.76,M.max(62,H*.105),1.42+S(t*.12)*.03,.78);
-/* 4. 下半屏单道极纤细水晶焦散光丝，柔化过渡 */
-var p=[];for(k=0;k<7;k++){var f=k/6;p.push([(.14+.80*f)*W+ox*.45,(.80-S(f*PI)*.048+S(t*.24+f*3.1)*.015)*H+oy*.35])}causticSilk(p,.56);
+/* 4. 下半屏单道极纤细水晶焦散光丝，柔化过渡（零每帧数组分配） */
+for(k=0;k<7;k++){var f=k/6;silkPts[k][0]=(.14+.80*f)*W+ox*.45;silkPts[k][1]=(.80-S(f*PI)*.048+S(t*.24+f*3.1)*.015)*H+oy*.35}causticSilk(silkPts,.56);
 /* 5. 底部 3 颗针尖四芒镜面星芒闪点（完全避让上半屏 0~55%H 文字留白） */
 var pts=[[W*.34,H*.86,4.8,1.6],[W*.64,H*.88,4.2,3.2],[W*.78,H*.77,3.4,4.8]];
 for(i=0;i<pts.length;i++){var q=pts[i],b=.35+.65*M.pow(.5+.5*S(t*.9+q[3]),2);glint(q[0]+S(t*.25+q[3])*7+ox*.35,q[1]+C(t*.2+q[3])*4+oy*.3,q[2],b*.72)}}
 function onF(){fc=true;sc()}
 function onB(){fc=false;sc()}
-function sc(){if(K)return;if(rf){cF(rf);rf=0}if(hid()){bindPm(0);g.clearRect(0,0,W,H);sd=0;return}if(red()||!fc){bindPm(0);if(!sd&&W>0&&H>0){dr(P.now());sd=1}return}bindPm(1);sd=0;lt=0;rf=rF(tk)}
-function tk(n){rf=0;if(K)return;if(hid()||red()||!fc)return sc();if(W>0&&H>0&&n-lt>=66){lt=n;dr(n)}rf=rF(tk)}
+function sc(){if(K)return;if(rf){cF(rf);rf=0}if(hid()){bindPm(0);g.clearRect(0,0,W,H);sd=0;return}if(red()||!fc){bindPm(0);if(!sd&&W>0&&H>0){dr(sim);sd=1}return}bindPm(1);sd=0;lt=0;rf=rF(tk)}
+function tk(n){rf=0;if(K)return;if(hid()||red()||!fc)return sc();if(W>0&&H>0&&n-lt>=66){var dt=lt?M.min(0.05,M.max(0,(n-lt)*.001)):0.016;lt=n;sim+=dt;dr(sim)}rf=rF(tk)}
 rz();ev(w,'resize',rz,1);ev(d,V,sc,1);ev(w,'focus',onF,1);ev(w,'blur',onB,1);if(mq&&mq.addEventListener)mq.addEventListener('change',sc);sc();
 return()=>{K=1;if(rf){cF(rf);rf=0}bindPm(0);ev(w,'resize',rz);ev(d,V,sc);ev(w,'focus',onF);ev(w,'blur',onB);if(mq&&mq.removeEventListener)mq.removeEventListener('change',sc);try{g.clearRect(0,0,W,H)}catch{}}
 })`

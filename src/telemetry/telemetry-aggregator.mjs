@@ -371,7 +371,7 @@ export function extractRowTokenUsage(obj, pr = null) {
  * @param {number} fileSize
  */
 function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
-  let latestTsMs = mtimeMs;
+  let maxRowTsMs = 0;
   let lastModel = '';
   let title = '';
   let checkpointCount = 0;
@@ -446,8 +446,8 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
       obj.metadata?.createdAt;
     const parsedTs = tsRaw ? Date.parse(tsRaw) : NaN;
     const rowTsMs = Number.isFinite(parsedTs) ? parsedTs : mtimeMs;
-    if (Number.isFinite(parsedTs) && parsedTs > latestTsMs) {
-      latestTsMs = parsedTs;
+    if (Number.isFinite(parsedTs) && parsedTs > maxRowTsMs) {
+      maxRowTsMs = parsedTs;
     }
 
     const rowType = String(obj.type || '').toUpperCase();
@@ -552,7 +552,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     conversationId,
     title: title || conversationId.slice(0, 12),
     mtimeMs,
-    latestTsMs,
+    latestTsMs: maxRowTsMs > 0 ? maxRowTsMs : mtimeMs,
     model: finalModel,
     role: finalRole,
     quotaGroup: resolveModelQuotaGroup(finalModel),

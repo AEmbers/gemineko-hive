@@ -15,6 +15,7 @@ import {
   OVERLAY_Z_TOKENS,
   buildHostOverlayHelpersSnippet,
 } from './theme/overlay-motion-tokens.mjs';
+import { buildHostAudioHelpersSnippet } from './theme/audio-engine-helpers.mjs';
 
 /**
  * 构造注入宿主 Renderer 的彩蛋引擎源码片段（定义 initHostEasterEggs）。
@@ -25,10 +26,11 @@ export function buildHostEasterEggsRuntimeSnippet() {
   const storyChaptersJson = JSON.stringify(CRYSTAL_STORY_CHAPTERS);
   const currentStoryChapterJson = JSON.stringify(CRYSTAL_STORY_CURRENT_CHAPTER);
   const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
+  const audioHelpersSnippet = buildHostAudioHelpersSnippet();
   return `
   function initHostEasterEggs(ctx) {
     const STYLE_ID = 'gemineko-host-eggs-style-v1';
-    const STYLE_VERSION = '0.8.6-overlay-motion-tokens';
+    const STYLE_VERSION = '0.8.7-audio-motion-audit';
     const TOAST_ID = 'gemineko-egg-unlock-toast';
     const OVERLAY_CLASS = 'gk-egg-temp-fx';
     const CATALOG = ${catalogJson};
@@ -41,13 +43,19 @@ export function buildHostEasterEggsRuntimeSnippet() {
 
 ${overlayHelpersSnippet}
     const overlayHelpers = window.__GEMINEKO_OVERLAY_HELPERS__ || createGkOverlayHelpers();
+${audioHelpersSnippet}
+    const audioHelpers = (window.__GEMINEKO_AUDIO_HELPERS__ || createGkAudioHelpers()).retain('host-easter-eggs-runtime');
 
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
+    audioHelpers.syncConfig(cfg);
     let stopped = false;
-    let audioCtx = null;
     const timers = new Set();
     const intervals = new Set();
     const activeAudios = new Set();
+    const activeAudioCleanups = new Map();
+    const activeSfxPoolHandles = new Set();
+    const activeChubbyEls = new Set();
+    const chubbyResetTimers = new WeakMap();
     let unlockedSet = new Set(Array.isArray(cfg.easterEggs?.unlocked) ? cfg.easterEggs.unlocked : []);
 
     // 各控件交互状态记录
@@ -110,6 +118,7 @@ ${overlayHelpersSnippet}
     }
 
     function isSoundOn() {
+      if (document.hidden) return false;
       const vpPack = cfg?.activeWidgetPacks?.['voice-pack'];
       const vpId = String(vpPack?.id || cfg?.widgetSlots?.['voice-pack'] || '').trim().toLowerCase();
       const vpRenderer = vpId === 'native' ? 'native' : String(vpPack?.renderer || '').trim().toLowerCase();
@@ -170,8 +179,8 @@ ${overlayHelpersSnippet}
   color: #fff !important;
 }
 @keyframes gkSpinoJitter {
-  0% { transform: translate(-1.5px, 0) rotate(-0.8deg); }
-  100% { transform: translate(1.5px, -1.5px) rotate(0.8deg); }
+  0% { transform: translate3d(-1.5px, 0, 0) rotate(-0.8deg); }
+  100% { transform: translate3d(1.5px, -1.5px, 0) rotate(0.8deg); }
 }
 .gk-egg-spino-wave {
   position: fixed;
@@ -203,19 +212,19 @@ ${overlayHelpersSnippet}
   filter: drop-shadow(0 0 22px rgba(96, 165, 250, 0.85)) brightness(1.12);
 }
 @keyframes gkCrystalNudge {
-  0% { transform: scale(1) translateY(0); }
-  22% { transform: scale(0.945) translateY(3px); }
-  58% { transform: scale(1.032) translateY(-2px); }
-  100% { transform: scale(1) translateY(0); }
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  22% { transform: translate3d(0, 3px, 0) scale(0.945); }
+  58% { transform: translate3d(0, -2px, 0) scale(1.032); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes gkCrystalRattleShake {
-  0%, 100% { transform: translate(0, 0) rotate(0deg) scale(1.02); }
-  12% { transform: translate(-6px, -2px) rotate(-6deg) scale(1.06); }
-  25% { transform: translate(7px, 2px) rotate(6deg) scale(1.08); }
-  38% { transform: translate(-7px, 1px) rotate(-5deg) scale(1.07); }
-  52% { transform: translate(6px, -2px) rotate(5deg) scale(1.06); }
-  66% { transform: translate(-4px, 1px) rotate(-3deg) scale(1.04); }
-  82% { transform: translate(3px, 0) rotate(2deg) scale(1.02); }
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  12% { transform: translate3d(-6px, -2px, 0) rotate(-6deg) scale(1.06); }
+  25% { transform: translate3d(7px, 2px, 0) rotate(6deg) scale(1.08); }
+  38% { transform: translate3d(-7px, 1px, 0) rotate(-5deg) scale(1.07); }
+  52% { transform: translate3d(6px, -2px, 0) rotate(5deg) scale(1.06); }
+  66% { transform: translate3d(-4px, 1px, 0) rotate(-3deg) scale(1.04); }
+  82% { transform: translate3d(3px, 0, 0) rotate(2deg) scale(1.02); }
 }
 /* 全屏液态光学水面波纹（先快后慢物理阻尼 + 波列节律：入水微澜 → 主波峰 → 紧随次波 → 缓拍余波） */
 .gk-liquid-ripple-wave {
@@ -555,13 +564,15 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 .gk-egg-eq-bars i {
   display: block;
   width: 6px;
+  height: 19px;
+  transform-origin: bottom center;
   border-radius: 3px;
   background: linear-gradient(180deg, #22d3ee, #ec4899);
   animation: gkEqDance 0.42s ease-in-out infinite alternate;
 }
 @keyframes gkEqDance {
-  0% { height: 4px; opacity: 0.6; }
-  100% { height: 19px; opacity: 1; }
+  0% { transform: scaleY(0.22); opacity: 0.6; }
+  100% { transform: scaleY(1); opacity: 1; }
 }
 /* 9. 叮咚鸡运势签筒浮层 */
 .gk-egg-fortune-card {
@@ -579,10 +590,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   animation: gkFortuneShake 0.48s ease;
 }
 @keyframes gkFortuneShake {
-  0%, 100% { transform: rotate(0deg) scale(1); }
-  20% { transform: rotate(-5deg) scale(1.03); }
-  45% { transform: rotate(5deg) scale(1.04); }
-  70% { transform: rotate(-3deg) scale(1.02); }
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  20% { transform: translate3d(0, 0, 0) rotate(-5deg) scale(1.03); }
+  45% { transform: translate3d(0, 0, 0) rotate(5deg) scale(1.04); }
+  70% { transform: translate3d(0, 0, 0) rotate(-3deg) scale(1.02); }
 }
 /* 10. 胖宝宝充气膨胀 */
 .gk-inline-meme-card {
@@ -677,48 +688,68 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     }
 
     function playEggSfx(kind, step = 0) {
-      if (!isSoundOn()) return;
+      if (!isSoundOn() || document.hidden || !audioHelpers.isTrackEnabled('sfx')) return;
+      const sfxKey = 'egg-sfx:' + String(kind || 'default');
+      const poolHandle = { kind: 'sfx', key: sfxKey };
+      if (!audioHelpers.pool.acquire(sfxKey, poolHandle)) return;
+      activeSfxPoolHandles.add(poolHandle);
+      const releasePool = () => {
+        if (activeSfxPoolHandles.delete(poolHandle)) {
+          audioHelpers.pool.release(poolHandle);
+        }
+      };
       try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        if (!audioCtx) audioCtx = new AC();
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-        const now = audioCtx.currentTime;
+        const ac = audioHelpers.getAudioContext();
+        const outNode = audioHelpers.getSfxOutputNode();
+        if (!ac || !outNode) {
+          releasePool();
+          return;
+        }
+        if (ac.state === 'suspended') ac.resume().catch(() => {});
+        const now = ac.currentTime;
+        // 短 UI / 彩蛋合成音效注入 ±8% 随机微变调（人声台词绝不调用此变调）
+        const pitchRate = audioHelpers.computeSfxPlaybackRate(1);
+        let maxEndSec = 0.2;
 
         const playTone = (freq, endFreq, dur, type = 'sine', gainPeak = 0.08, delay = 0) => {
           const t0 = now + delay;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
+          const fStart = Math.max(20, freq * pitchRate);
+          const fEnd = Math.max(20, endFreq * pitchRate);
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
           osc.type = type;
-          osc.frequency.setValueAtTime(freq, t0);
-          if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
+          osc.frequency.setValueAtTime(fStart, t0);
+          if (endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(fEnd, t0 + dur);
           gain.gain.setValueAtTime(0.0001, t0);
           gain.gain.exponentialRampToValueAtTime(gainPeak, t0 + 0.018);
           gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
           osc.connect(gain);
-          gain.connect(audioCtx.destination);
+          gain.connect(outNode);
           osc.start(t0);
           osc.stop(t0 + dur + 0.02);
+          maxEndSec = Math.max(maxEndSec, delay + dur + 0.04);
         };
 
         if (kind === 'hiss') {
           const dur = 0.38;
-          const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+          const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * dur), ac.sampleRate);
           const data = buf.getChannelData(0);
           for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.7;
-          const src = audioCtx.createBufferSource();
+          const src = ac.createBufferSource();
           src.buffer = buf;
-          const bp = audioCtx.createBiquadFilter();
+          src.playbackRate.value = pitchRate;
+          const bp = ac.createBiquadFilter();
           bp.type = 'bandpass';
-          bp.frequency.setValueAtTime(1900, now);
-          bp.frequency.exponentialRampToValueAtTime(3800, now + dur);
+          bp.frequency.setValueAtTime(1900 * pitchRate, now);
+          bp.frequency.exponentialRampToValueAtTime(3800 * pitchRate, now + dur);
           bp.Q.value = 2.4;
-          const g = audioCtx.createGain();
+          const g = ac.createGain();
           g.gain.setValueAtTime(0.001, now);
           g.gain.exponentialRampToValueAtTime(0.14, now + 0.05);
           g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-          src.connect(bp); bp.connect(g); g.connect(audioCtx.destination);
+          src.connect(bp); bp.connect(g); g.connect(outNode);
           src.start(now);
+          maxEndSec = Math.max(maxEndSec, dur + 0.04);
           playTone(210, 120, 0.22, 'sawtooth', 0.05, 0.02);
         } else if (kind === 'crystal-tap') {
           // 物理水滴入水咚声 + 晶石清澈泛音（随连击轻升音阶）
@@ -770,42 +801,106 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         } else if (kind === 'pop') {
           playTone(980, 240, 0.1, 'sine', 0.12, 0);
           playTone(1320, 1760, 0.16, 'triangle', 0.07, 0.06);
+        } else if (kind === 'unlock') {
+          playTone(659.25, 783.99, 0.11, 'triangle', 0.06, 0);
+          playTone(987.77, 1318.5, 0.2, 'sine', 0.065, 0.08);
         } else if (kind === 'supreme') {
           [523.25, 659.25, 783.99, 1046.5, 1318.5, 1568].forEach((f, i) => {
             playTone(f, f * 1.01, 0.45, 'triangle', 0.07, i * 0.09);
           });
         }
+        setManagedTimeout(releasePool, Math.ceil(maxEndSec * 1000) + 40);
       } catch {
+        releasePool();
         /* 忽略 autoplay 限制 */
+      }
+    }
+
+    function stopAllEggAudios() {
+      for (const oldAudio of Array.from(activeAudios)) {
+        try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
+        const cleanupFn = activeAudioCleanups.get(oldAudio);
+        if (typeof cleanupFn === 'function') {
+          try { cleanupFn(); } catch {}
+        } else {
+          activeAudios.delete(oldAudio);
+        }
       }
     }
 
     /** 优先播放 Sidecar 克隆配音/物理音效 MP3，受限或离线时无缝回退至 WebAudio 合成音效 */
     function playEggAudio(fileName, opts = {}) {
-      if (!isSoundOn()) return;
+      if (!isSoundOn() || document.hidden) return;
+      const isSfxTrack = Boolean(opts?.isSfx);
+      const trackName = isSfxTrack ? 'sfx' : 'voice';
+      if (!audioHelpers.isTrackEnabled(trackName)) return;
       const fallbackSfx = opts?.fallbackSfx || null;
       const fallbackStep = opts?.fallbackStep || 0;
       if (!fileName || !ctx.server) {
         if (fallbackSfx) playEggSfx(fallbackSfx, fallbackStep);
         return;
       }
+      const audioKey = (isSfxTrack ? 'egg-sfx-file:' : 'egg-voice:') + String(fileName);
+      if (!audioHelpers.pool.canPlay(audioKey)) return;
       try {
-        for (const oldAudio of Array.from(activeAudios)) {
-          try { oldAudio.pause(); oldAudio.currentTime = 0; } catch {}
-          activeAudios.delete(oldAudio);
+        if (!isSfxTrack) {
+          stopAllEggAudios();
         }
+        const poolHandle = { kind: trackName, key: audioKey };
+        if (!audioHelpers.pool.acquire(audioKey, poolHandle)) return;
+        activeSfxPoolHandles.add(poolHandle);
+
+        const baseVol = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
         const audio = new Audio(\`\${ctx.server}/gemineko-audio/\${encodeURIComponent(fileName)}?v=1.0.3-sleep\`);
-        audio.volume = typeof opts.volume === 'number' ? Math.max(0.05, Math.min(1, opts.volume)) : 0.92;
-        window.__geminekoVoice?.registerExternalAudio?.(audio);
-        activeAudios.add(audio);
+        // 短 SFX 接入 ±8% 随机微变调；人声/角色台词恒定原调 1.0
+        audio.playbackRate = isSfxTrack ? audioHelpers.computeSfxPlaybackRate(1) : 1;
+        audio.volume = baseVol;
+
+        let untrackAudio = null;
+        let duckToken = null;
+        let cleaned = false;
         const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
           activeAudios.delete(audio);
+          activeAudioCleanups.delete(audio);
+          try {
+            audio.removeEventListener('ended', cleanup);
+            audio.removeEventListener('pause', cleanup);
+            audio.removeEventListener('error', onAudioError);
+          } catch {}
+          if (typeof untrackAudio === 'function') {
+            try { untrackAudio(); } catch {}
+            untrackAudio = null;
+          }
+          if (duckToken) {
+            try { audioHelpers.endVoiceDuck(duckToken); } catch {}
+            duckToken = null;
+          }
+          if (activeSfxPoolHandles.delete(poolHandle)) {
+            audioHelpers.pool.release(poolHandle);
+          }
         };
-        audio.addEventListener('ended', cleanup, { once: true });
-        audio.addEventListener('error', () => {
+        const onAudioError = () => {
           cleanup();
           if (fallbackSfx) playEggSfx(fallbackSfx, fallbackStep);
-        }, { once: true });
+        };
+
+        if (isSfxTrack) {
+          untrackAudio = audioHelpers.registerSfxAudio(audio, baseVol);
+        } else if (window.__geminekoVoice?.registerExternalAudio) {
+          window.__geminekoVoice.registerExternalAudio(audio, cleanup);
+        } else {
+          untrackAudio = audioHelpers.registerVoiceAudio(audio);
+          duckToken = audioHelpers.beginVoiceDuck('egg-voice-' + Date.now());
+        }
+
+        activeAudios.add(audio);
+        activeAudioCleanups.set(audio, cleanup);
+
+        audio.addEventListener('ended', cleanup, { once: true });
+        audio.addEventListener('pause', cleanup, { once: true });
+        audio.addEventListener('error', onAudioError, { once: true });
         const p = audio.play();
         if (p && typeof p.catch === 'function') {
           p.catch(() => {
@@ -926,6 +1021,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       const dock = document.getElementById(ctx.dockId);
       if (!dock) return;
       dock.classList.remove('gk-egg-spino-active');
+      const badge = dock.querySelector('.gk-dock-badge');
+      const cat = dock.querySelector('.gk-dock-cat');
+      if (badge) badge.style.transform = '';
+      if (cat) cat.style.transform = '';
       const img = dock.querySelector('img.gk-dock-sprite');
       const phase = dock.querySelector('.gk-phase');
       const action = dock.querySelector('.gk-action');
@@ -1027,12 +1126,23 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     }
 
     function spawnCrystalSparks(cx, cy, count = 12) {
+      if (document.hidden || document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
+      try {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+      } catch {}
+      const existing = document.querySelectorAll('.gk-egg-crystal-spark');
+      if (existing.length > 24) {
+        for (let i = 0; i < existing.length - 18; i++) {
+          try { existing[i].remove(); } catch {}
+        }
+      }
       const symbols = ['✦', '✧', '❄', '⋆'];
-      for (let i = 0; i < count; i++) {
+      const safeCount = Math.min(14, Math.max(1, Number(count) || 8));
+      for (let i = 0; i < safeCount; i++) {
         const s = document.createElement('div');
         s.className = 'gk-egg-crystal-spark ' + OVERLAY_CLASS;
         s.textContent = symbols[i % symbols.length];
-        const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
+        const ang = (Math.PI * 2 * i) / safeCount + (Math.random() - 0.5) * 0.35;
         const dist = 48 + Math.random() * 88;
         s.style.left = Math.round(cx - 6) + 'px';
         s.style.top = Math.round(cy - 6) + 'px';
@@ -1045,7 +1155,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     }
 
     function spawnLiquidOpticalRipples(cx, cy, opts = {}) {
-      if (document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
+      if (document.hidden || document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
       try {
         if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
       } catch {}
@@ -1142,16 +1252,20 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       }
       document.querySelectorAll('.gk-egg-crystal-bubble').forEach((n) => n.remove());
 
-      // 第一拍：水晶轻颤 + 宏大 5 重液态光学共鸣水波纹荡遍全屏
+      // 第一拍：水晶轻颤（仅作用于彩蛋自身 .gk-he-stage，动画结束严格归零）+ 宏大液态光学共鸣水波纹
       if (emblem) {
         emblem.classList.remove('gk-egg-crystal-nudge', 'gk-egg-crystal-shake');
         void emblem.offsetWidth;
         emblem.classList.add('gk-egg-crystal-shake');
-        setManagedTimeout(() => emblem.classList.remove('gk-egg-crystal-shake'), 720);
+        setManagedTimeout(() => {
+          emblem.classList.remove('gk-egg-crystal-shake');
+          const stageEl = emblem.querySelector?.('.gk-he-stage');
+          if (stageEl) stageEl.style.transform = '';
+        }, 720);
       }
       spawnLiquidOpticalRipples(cx, coreCy, { grand: true });
       spawnCrystalSparks(cx, coreCy, 10);
-      playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.90, fallbackSfx: 'crystal-rattle' });
+      playEggAudio(ch.rattleAudio || 'crystal-rattle.mp3', { volume: 0.90, fallbackSfx: 'crystal-rattle', isSfx: true });
 
       // 第二拍（480ms 后）：实时重测星钻实体坐标，柔和气泡与逐字梦呓「主人，喵喵在睡觉呀」+ 双变体困倦语音随机播放
       setManagedTimeout(() => {
@@ -1668,6 +1782,19 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       if (count < 4) {
         const sc = (1 + count * 0.14).toFixed(2);
         el.style.transform = \`scale(\${sc})\`;
+        activeChubbyEls.add(el);
+        const prevResetTimer = chubbyResetTimers.get(el);
+        if (prevResetTimer) {
+          clearTimeout(prevResetTimer);
+          timers.delete(prevResetTimer);
+        }
+        const resetId = setManagedTimeout(() => {
+          chubbyResetTimers.delete(el);
+          activeChubbyEls.delete(el);
+          inlineClickState.set(el, { count: 0, ts: 0 });
+          if (el.isConnected) el.style.transform = '';
+        }, 3200);
+        chubbyResetTimers.set(el, resetId);
         const b = document.createElement('div');
         b.className = 'gk-egg-chubby-badge ' + OVERLAY_CLASS;
         b.textContent = \`胖宝宝 +\${count}\`;
@@ -1677,6 +1804,13 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         setManagedTimeout(() => { if (b.isConnected) b.remove(); }, 900);
         playEggSfx('inflate', count);
       } else {
+        const prevResetTimer = chubbyResetTimers.get(el);
+        if (prevResetTimer) {
+          clearTimeout(prevResetTimer);
+          timers.delete(prevResetTimer);
+          chubbyResetTimers.delete(el);
+        }
+        activeChubbyEls.delete(el);
         inlineClickState.set(el, { count: 0, ts: 0 });
         el.style.transform = '';
         spawnFishExplosion(cx, cy);
@@ -1687,6 +1821,13 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
     }
 
     function spawnFishExplosion(cx, cy) {
+      if (document.hidden) return;
+      const existing = document.querySelectorAll('.gk-egg-paw-step');
+      if (existing.length > 28) {
+        for (let i = 0; i < existing.length - 20; i++) {
+          try { existing[i].remove(); } catch {}
+        }
+      }
       for (let i = 0; i < 14; i++) {
         const f = document.createElement('div');
         f.className = 'gk-egg-paw-step ' + OVERLAY_CLASS;
@@ -1819,8 +1960,19 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
     function applyConfig(nextCfg) {
       cfg = nextCfg && typeof nextCfg === 'object' ? nextCfg : {};
+      audioHelpers.syncConfig(cfg);
       if (Array.isArray(cfg.easterEggs?.unlocked)) {
         unlockedSet = new Set(cfg.easterEggs.unlocked);
+      }
+      if (!isSoundOn()) {
+        stopAllEggAudios();
+      }
+    }
+
+    function onEggVisibilityChange() {
+      if (stopped) return;
+      if (document.hidden) {
+        stopAllEggAudios();
       }
     }
 
@@ -1835,28 +1987,42 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
         try { activeToastCleanup(true); } catch {}
         activeToastCleanup = null;
       }
-      for (const a of activeAudios) {
-        try { a.pause(); a.src = ''; } catch {}
+      stopAllEggAudios();
+      for (const h of Array.from(activeSfxPoolHandles)) {
+        try { audioHelpers.pool.release(h); } catch {}
       }
-      activeAudios.clear();
+      activeSfxPoolHandles.clear();
+      for (const el of Array.from(activeChubbyEls)) {
+        try { el.style.transform = ''; } catch {}
+      }
+      activeChubbyEls.clear();
       for (const id of timers) clearTimeout(id);
       timers.clear();
       for (const id of intervals) clearInterval(id);
       intervals.clear();
       document.removeEventListener('dblclick', onDocDblClick, true);
       document.removeEventListener('click', onDocClick, true);
+      document.removeEventListener('visibilitychange', onEggVisibilityChange);
       restoreDockSpinosaurus();
       restoreWatermarkMaodie();
+      const emblemEl = document.getElementById('gemineko-home-emblem');
+      if (emblemEl) {
+        emblemEl.classList.remove('gk-egg-crystal-shake', 'gk-egg-crystal-nudge');
+        const stageEl = emblemEl.querySelector?.('.gk-he-stage');
+        if (stageEl) stageEl.style.transform = '';
+      }
+      document.getElementById('gemineko-home-stage')?.classList.remove('gk-egg-mambo-dance');
+      document.querySelectorAll('.gk-egg-liquid-stretch').forEach((n) => n.classList.remove('gk-egg-liquid-stretch'));
       document.querySelectorAll('.' + OVERLAY_CLASS + ', #' + TOAST_ID + ', .gk-egg-code-stamp').forEach((n) => n.remove());
       document.getElementById(STYLE_ID)?.remove();
       document.getElementById('gemineko-dock-minibar')?.classList.remove('gk-egg-rave-mode');
-      try { audioCtx?.close?.(); } catch {}
-      audioCtx = null;
+      audioHelpers.releaseOwner('host-easter-eggs-runtime');
       window.__GEMINEKO_EGG_API__ = null;
     }
 
     document.addEventListener('dblclick', onDocDblClick, true);
     document.addEventListener('click', onDocClick, true);
+    document.addEventListener('visibilitychange', onEggVisibilityChange);
 
     const api = {
       applyConfig,

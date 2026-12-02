@@ -2,6 +2,7 @@
  * @file Gemineko Hive 侧边栏「高定光学主题商店 × 精细主题工坊」前端控制器。
  * 在打包阶段通过 build-bundle.mjs 内联至 dist/gemineko-hive.js。
  */
+import { ONBOARDING_DEFAULTS, createOnboardingFsm } from './onboarding-fsm.mjs';
 
 function escWorkshopHtml(str) {
   return String(str ?? '')
@@ -619,6 +620,538 @@ export function createThemeWorkshopController(deps) {
   let closeTransitionTimer = null;
   let keydownTrapBound = false;
 
+  const onboardingCfg = ONBOARDING_DEFAULTS;
+  const onboardingFsm = createOnboardingFsm({
+    storageKey: onboardingCfg.storageKey,
+    steps: [
+      {
+        id: 'workshop-primary-entry',
+        title: '一键预设 / 控件商店',
+        hint: '点此一键套用预设',
+      },
+    ],
+  });
+
+  let onboardingIdleTimer = null;
+  let onboardingHintAutoTimer = null;
+  let onboardingHintExitTimer = null;
+  let onboardingOverlayExitTimer = null;
+  let onboardingRepositionRaf = null;
+  let onboardingListenersBound = false;
+  let onboardingRootListenersTarget = null;
+  let onboardingTargetEl = null;
+
+  function ensureOnboardingStyleTag() {
+    if (typeof document === 'undefined' || !document.head) return;
+    const styleId = 'gn-ws-onboarding-styles';
+    if (document.getElementById(styleId)) return;
+    const dimAlpha = Number.isFinite(Number(onboardingCfg.spotlightDimAlpha))
+      ? Math.max(0.1, Math.min(0.95, Number(onboardingCfg.spotlightDimAlpha)))
+      : 0.7;
+    const style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = `
+      .gn-onb-overlay {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: var(--gk-z-modal, 2147483640);
+        opacity: 1;
+        transition: opacity var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      .gn-onb-overlay.is-entering,
+      .gn-onb-overlay.is-exiting {
+        opacity: 0;
+      }
+      .gn-onb-spotlight-ring {
+        position: fixed;
+        border-radius: 12px;
+        pointer-events: none;
+        border: 2px solid rgba(167, 139, 250, 0.92);
+        box-shadow: 0 0 0 9999px rgba(6, 8, 18, ${dimAlpha}), 0 0 0 4px rgba(56, 189, 248, 0.28);
+        opacity: 1;
+        transform: scale(1);
+        transition:
+          opacity var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+          transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      .gn-onb-overlay.is-entering .gn-onb-spotlight-ring,
+      .gn-onb-overlay.is-exiting .gn-onb-spotlight-ring {
+        opacity: 0;
+        transform: scale(0.95);
+      }
+      .gn-onb-skip-btn {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        pointer-events: auto;
+        z-index: var(--gk-z-popover, 2147483610);
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(148, 163, 184, 0.38);
+        background: rgba(15, 23, 42, 0.9);
+        color: #F8FAFC;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 8px 22px rgba(2, 6, 23, 0.42);
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+        transition:
+          opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+          transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      .gn-onb-skip-btn:hover {
+        transform: translate3d(0, -1px, 0);
+      }
+      .gn-onb-card {
+        position: fixed;
+        pointer-events: auto;
+        z-index: var(--gk-z-popover, 2147483610);
+        width: min(272px, calc(100vw - 24px));
+        padding: 11px 13px;
+        border-radius: 12px;
+        border: 1px solid rgba(167, 139, 250, 0.45);
+        background: rgba(15, 23, 42, 0.95);
+        color: #F8FAFC;
+        box-shadow: 0 14px 32px rgba(2, 6, 23, 0.5);
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+        transition:
+          opacity var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+          transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      .gn-onb-overlay.is-entering .gn-onb-card,
+      .gn-onb-overlay.is-exiting .gn-onb-card {
+        opacity: 0;
+        transform: translate3d(0, 6px, 0) scale(0.95);
+      }
+      .gn-onb-card-title {
+        font-size: 12.5px;
+        font-weight: 800;
+        color: #E0E7FF;
+        margin-bottom: 4px;
+      }
+      .gn-onb-card-desc {
+        font-size: 11.5px;
+        line-height: 1.45;
+        color: #CBD5E1;
+        margin-bottom: 9px;
+      }
+      .gn-onb-card-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+      }
+      .gn-onb-done-btn {
+        padding: 5px 11px;
+        border-radius: 999px;
+        border: 1px solid rgba(139, 92, 246, 0.65);
+        background: linear-gradient(135deg, #6366F1, #8B5CF6);
+        color: #FFFFFF;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .gn-onb-hint {
+        position: fixed;
+        pointer-events: none;
+        z-index: var(--gk-z-tooltip, 2147483620);
+        padding: 6px 11px;
+        border-radius: 999px;
+        border: 1px solid rgba(56, 189, 248, 0.48);
+        background: rgba(15, 23, 42, 0.95);
+        color: #E0F2FE;
+        font-size: 11.5px;
+        font-weight: 700;
+        white-space: nowrap;
+        box-shadow: 0 8px 20px rgba(2, 6, 23, 0.45);
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+        transition:
+          opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+          transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+      }
+      .gn-onb-hint.is-entering,
+      .gn-onb-hint.is-exiting {
+        opacity: 0;
+        transform: translate3d(0, 4px, 0) scale(0.95);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .gn-onb-overlay,
+        .gn-onb-spotlight-ring,
+        .gn-onb-skip-btn,
+        .gn-onb-card,
+        .gn-onb-hint {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function clearOnboardingTimers() {
+    if (onboardingIdleTimer) {
+      clearTimeout(onboardingIdleTimer);
+      onboardingIdleTimer = null;
+    }
+    if (onboardingHintAutoTimer) {
+      clearTimeout(onboardingHintAutoTimer);
+      onboardingHintAutoTimer = null;
+    }
+    if (onboardingHintExitTimer) {
+      clearTimeout(onboardingHintExitTimer);
+      onboardingHintExitTimer = null;
+    }
+    if (onboardingOverlayExitTimer) {
+      clearTimeout(onboardingOverlayExitTimer);
+      onboardingOverlayExitTimer = null;
+    }
+    if (onboardingRepositionRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(onboardingRepositionRaf);
+      onboardingRepositionRaf = null;
+    }
+  }
+
+  function removeOnboardingLayerImmediate() {
+    if (typeof document === 'undefined') return;
+    const layer = document.getElementById('gn-ws-onboarding-layer');
+    if (layer && layer.parentNode) {
+      layer.remove();
+    }
+    onboardingTargetEl = null;
+  }
+
+  function findOnboardingTargetEl() {
+    if (typeof document === 'undefined') return null;
+    const rootEl = document.getElementById('gn-theme-workshop');
+    if (!rootEl || rootEl.classList.contains('hidden')) return null;
+    const selectors = [
+      '[data-ws-preset]',
+      '[data-ws-activate]',
+      '[data-ws-tab="widgets"]',
+      '[data-ws-tab="store"]',
+    ];
+    for (const sel of selectors) {
+      const candidates = rootEl.querySelectorAll(sel);
+      for (const node of candidates) {
+        if (!node || node.disabled) continue;
+        const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+        if (!rect || (rect.width > 0 && rect.height > 0)) {
+          return node;
+        }
+      }
+    }
+    return null;
+  }
+
+  function positionOnboardingElements() {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const layer = document.getElementById('gn-ws-onboarding-layer');
+    if (!layer) return;
+    const target = onboardingTargetEl && onboardingTargetEl.isConnected
+      ? onboardingTargetEl
+      : findOnboardingTargetEl();
+    if (!target || typeof target.getBoundingClientRect !== 'function') {
+      clearOnboardingTimers();
+      removeOnboardingLayerImmediate();
+      return;
+    }
+    onboardingTargetEl = target;
+    const rect = target.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const pad = 4;
+    const ringLeft = Math.max(4, Math.round(rect.left - pad));
+    const ringTop = Math.max(4, Math.round(rect.top - pad));
+    const ringW = Math.max(24, Math.round(rect.width + pad * 2));
+    const ringH = Math.max(20, Math.round(rect.height + pad * 2));
+
+    const ringEl = layer.querySelector('.gn-onb-spotlight-ring');
+    if (ringEl) {
+      ringEl.style.left = `${ringLeft}px`;
+      ringEl.style.top = `${ringTop}px`;
+      ringEl.style.width = `${ringW}px`;
+      ringEl.style.height = `${ringH}px`;
+    }
+
+    const cardEl = layer.querySelector('.gn-onb-card');
+    let placedCardTop = null;
+    let placedCardH = 0;
+    if (cardEl) {
+      const cardW = Math.min(272, Math.max(180, vw - 24));
+      const cardH = cardEl.offsetHeight || 104;
+      const belowTop = ringTop + ringH + 10;
+      const aboveTop = ringTop - cardH - 10;
+      const cardTop = belowTop + cardH <= vh - 12
+        ? belowTop
+        : Math.max(12, aboveTop >= 12 ? aboveTop : vh - cardH - 12);
+      const cardLeft = Math.max(12, Math.min(vw - cardW - 12, ringLeft));
+      cardEl.style.left = `${Math.round(cardLeft)}px`;
+      cardEl.style.top = `${Math.round(cardTop)}px`;
+      placedCardTop = Math.round(cardTop);
+      placedCardH = cardH;
+    }
+
+    const hintEl = layer.querySelector('.gn-onb-hint');
+    if (hintEl) {
+      const hintW = hintEl.offsetWidth || 140;
+      const hintH = hintEl.offsetHeight || 30;
+      const preferTop = ringTop - hintH - 8;
+      const cardBelowTarget = placedCardTop !== null && placedCardTop >= ringTop;
+      const cardAboveTarget = placedCardTop !== null && placedCardTop < ringTop;
+      let hintTop;
+      if (preferTop >= 12 && !cardAboveTarget) {
+        hintTop = preferTop;
+      } else if (cardBelowTarget) {
+        hintTop = Math.min(vh - hintH - 12, placedCardTop + placedCardH + 8);
+      } else if (ringTop + ringH + 8 + hintH <= vh - 12) {
+        hintTop = ringTop + ringH + 8;
+      } else if (cardAboveTarget) {
+        hintTop = Math.max(12, placedCardTop - hintH - 8);
+      } else {
+        hintTop = Math.min(vh - hintH - 12, ringTop + ringH + 8);
+      }
+      const hintLeft = Math.max(12, Math.min(vw - hintW - 12, ringLeft + ringW / 2 - hintW / 2));
+      hintEl.style.left = `${Math.round(hintLeft)}px`;
+      hintEl.style.top = `${Math.round(hintTop)}px`;
+    }
+  }
+
+  function scheduleOnboardingReposition() {
+    if (onboardingRepositionRaf) return;
+    if (typeof requestAnimationFrame === 'function') {
+      onboardingRepositionRaf = requestAnimationFrame(() => {
+        onboardingRepositionRaf = null;
+        positionOnboardingElements();
+      });
+    } else {
+      positionOnboardingElements();
+    }
+  }
+
+  function scheduleOnboardingIdleHint() {
+    if (onboardingIdleTimer) {
+      clearTimeout(onboardingIdleTimer);
+      onboardingIdleTimer = null;
+    }
+    if (!state.open) return;
+    const snap = onboardingFsm.getState();
+    if (snap.state !== 'SPOTLIGHT') return;
+    const idleMs = Number(onboardingCfg.contextualIdleMs) > 0 ? Number(onboardingCfg.contextualIdleMs) : 5000;
+    onboardingIdleTimer = setTimeout(() => {
+      onboardingIdleTimer = null;
+      if (!state.open) return;
+      onboardingFsm.triggerContextualHint();
+    }, idleMs);
+  }
+
+  function hideContextualHintSmoothly() {
+    if (onboardingHintAutoTimer) {
+      clearTimeout(onboardingHintAutoTimer);
+      onboardingHintAutoTimer = null;
+    }
+    if (typeof document === 'undefined') return;
+    const hintEl = document.querySelector('#gn-ws-onboarding-layer .gn-onb-hint');
+    if (!hintEl) return;
+    if (isReducedMotionPreferred()) {
+      hintEl.remove();
+      return;
+    }
+    if (hintEl.classList.contains('is-exiting')) return;
+    hintEl.classList.add('is-exiting');
+    if (onboardingHintExitTimer) clearTimeout(onboardingHintExitTimer);
+    onboardingHintExitTimer = setTimeout(() => {
+      onboardingHintExitTimer = null;
+      if (hintEl.parentNode) hintEl.remove();
+    }, 200);
+  }
+
+  function handleOnboardingUserActivity(ev) {
+    const snap = onboardingFsm.getState();
+    if (!snap.spotlightVisible) return;
+    if (ev && (ev.type === 'scroll' || ev.type === 'wheel')) {
+      scheduleOnboardingReposition();
+    }
+    if (snap.state === 'CONTEXTUAL_HINT') {
+      onboardingFsm.dismissHint();
+      return;
+    }
+    if (snap.state === 'SPOTLIGHT') {
+      scheduleOnboardingIdleHint();
+    }
+  }
+
+  function handleOnboardingResize() {
+    scheduleOnboardingReposition();
+  }
+
+  function bindOnboardingListeners() {
+    if (onboardingListenersBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const rootEl = document.getElementById('gn-theme-workshop');
+    if (!rootEl) return;
+    onboardingListenersBound = true;
+    onboardingRootListenersTarget = rootEl;
+    rootEl.addEventListener('pointerdown', handleOnboardingUserActivity, true);
+    rootEl.addEventListener('wheel', handleOnboardingUserActivity, { passive: true });
+    rootEl.addEventListener('scroll', handleOnboardingUserActivity, { passive: true });
+    rootEl.addEventListener('keydown', handleOnboardingUserActivity, true);
+    rootEl.addEventListener('input', handleOnboardingUserActivity, true);
+    rootEl.addEventListener('touchstart', handleOnboardingUserActivity, { passive: true });
+    window.addEventListener('resize', handleOnboardingResize);
+  }
+
+  function unbindOnboardingListeners() {
+    if (!onboardingListenersBound) return;
+    onboardingListenersBound = false;
+    if (onboardingRootListenersTarget) {
+      onboardingRootListenersTarget.removeEventListener('pointerdown', handleOnboardingUserActivity, true);
+      onboardingRootListenersTarget.removeEventListener('wheel', handleOnboardingUserActivity);
+      onboardingRootListenersTarget.removeEventListener('scroll', handleOnboardingUserActivity);
+      onboardingRootListenersTarget.removeEventListener('keydown', handleOnboardingUserActivity, true);
+      onboardingRootListenersTarget.removeEventListener('input', handleOnboardingUserActivity, true);
+      onboardingRootListenersTarget.removeEventListener('touchstart', handleOnboardingUserActivity);
+      onboardingRootListenersTarget = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', handleOnboardingResize);
+    }
+  }
+
+  function cleanupOnboardingRuntime() {
+    clearOnboardingTimers();
+    unbindOnboardingListeners();
+    removeOnboardingLayerImmediate();
+  }
+
+  function teardownOnboardingLayerSmoothly() {
+    clearOnboardingTimers();
+    unbindOnboardingListeners();
+    if (typeof document === 'undefined') return;
+    const layer = document.getElementById('gn-ws-onboarding-layer');
+    if (!layer) return;
+    if (isReducedMotionPreferred()) {
+      removeOnboardingLayerImmediate();
+      return;
+    }
+    layer.classList.remove('is-entering');
+    layer.classList.add('is-exiting');
+    onboardingOverlayExitTimer = setTimeout(() => {
+      onboardingOverlayExitTimer = null;
+      removeOnboardingLayerImmediate();
+    }, 230);
+  }
+
+  function syncOnboardingOverlay() {
+    try {
+      if (typeof document === 'undefined' || !document.body) return;
+      const snap = onboardingFsm.getState();
+      if (!state.open || !state.config || !snap.spotlightVisible) {
+        if (!state.open) {
+          cleanupOnboardingRuntime();
+        } else if (!snap.spotlightVisible) {
+          teardownOnboardingLayerSmoothly();
+        }
+        return;
+      }
+
+      const target = findOnboardingTargetEl();
+      if (!target) {
+        clearOnboardingTimers();
+        unbindOnboardingListeners();
+        removeOnboardingLayerImmediate();
+        return;
+      }
+      onboardingTargetEl = target;
+      ensureOnboardingStyleTag();
+      bindOnboardingListeners();
+
+      if (onboardingOverlayExitTimer) {
+        clearTimeout(onboardingOverlayExitTimer);
+        onboardingOverlayExitTimer = null;
+      }
+
+      let layer = document.getElementById('gn-ws-onboarding-layer');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'gn-ws-onboarding-layer';
+        layer.className = isReducedMotionPreferred() ? 'gn-onb-overlay' : 'gn-onb-overlay is-entering';
+        layer.setAttribute('data-gk-overlay', 'onboarding');
+        layer.innerHTML = `
+          <div class="gn-onb-spotlight-ring" aria-hidden="true"></div>
+          <button type="button" class="gn-onb-skip-btn" data-ws-onb-skip="1">跳过引导</button>
+          <div class="gn-onb-card" role="dialog" aria-label="主题工坊快速引导">
+            <div class="gn-onb-card-title">✦ ${escWorkshopHtml(snap.currentStep?.title || '一键预设 / 控件商店')}</div>
+            <div class="gn-onb-card-desc">点此即可一键应用预设皮肤，或前往控件商店自由切换各处组件。</div>
+            <div class="gn-onb-card-actions">
+              <button type="button" class="gn-onb-done-btn" data-ws-onb-done="1">知道了</button>
+            </div>
+          </div>
+        `;
+        layer.addEventListener('click', (ev) => {
+          if (ev.target?.closest?.('[data-ws-onb-skip="1"]')) {
+            ev.preventDefault();
+            onboardingFsm.skip();
+            return;
+          }
+          if (ev.target?.closest?.('[data-ws-onb-done="1"]')) {
+            ev.preventDefault();
+            onboardingFsm.complete();
+          }
+        });
+        document.body.appendChild(layer);
+        if (layer.classList.contains('is-entering')) {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => layer.classList.remove('is-entering'));
+          } else {
+            layer.classList.remove('is-entering');
+          }
+        }
+      }
+
+      if (snap.hintVisible) {
+        if (onboardingHintExitTimer) {
+          clearTimeout(onboardingHintExitTimer);
+          onboardingHintExitTimer = null;
+        }
+        let hintEl = layer.querySelector('.gn-onb-hint');
+        if (!hintEl) {
+          hintEl = document.createElement('div');
+          hintEl.className = isReducedMotionPreferred() ? 'gn-onb-hint' : 'gn-onb-hint is-entering';
+          hintEl.setAttribute('role', 'status');
+          hintEl.textContent = snap.currentStep?.hint || '点此一键套用预设';
+          layer.appendChild(hintEl);
+          if (hintEl.classList.contains('is-entering')) {
+            if (typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => hintEl.classList.remove('is-entering'));
+            } else {
+              hintEl.classList.remove('is-entering');
+            }
+          }
+        }
+        if (onboardingHintAutoTimer) clearTimeout(onboardingHintAutoTimer);
+        onboardingHintAutoTimer = setTimeout(() => {
+          onboardingHintAutoTimer = null;
+          onboardingFsm.dismissHint();
+        }, 6000);
+      } else {
+        hideContextualHintSmoothly();
+        scheduleOnboardingIdleHint();
+      }
+
+      positionOnboardingElements();
+    } catch (err) {
+      onboardingFsm.recover(err);
+      cleanupOnboardingRuntime();
+    }
+  }
+
+  onboardingFsm.subscribe(() => {
+    syncOnboardingOverlay();
+  });
+
   function isReducedMotionPreferred() {
     try {
       if (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-gk-motion') === 'off') return true;
@@ -677,11 +1210,15 @@ export function createThemeWorkshopController(deps) {
     if (!state.open || ev.key !== 'Tab') return;
     const rootEl = document.getElementById('gn-theme-workshop');
     if (!rootEl || rootEl.classList.contains('hidden')) return;
+    const onbLayer = typeof document !== 'undefined' ? document.getElementById('gn-ws-onboarding-layer') : null;
     const active = typeof document !== 'undefined' ? document.activeElement : null;
-    const inDialog = Boolean(active && rootEl.contains(active));
+    const inDialog = Boolean(active && (rootEl.contains(active) || onbLayer?.contains(active)));
     const isModalMode = isEmbedWorkshop || rootEl.getAttribute('aria-modal') === 'true' || rootEl.classList.contains('is-modal');
     if (!inDialog && !isModalMode) return;
-    const focusables = getFocusableElements(rootEl);
+    const focusables = [
+      ...getFocusableElements(rootEl),
+      ...(onbLayer ? getFocusableElements(onbLayer) : []),
+    ];
     if (!focusables.length) {
       ev.preventDefault();
       try { rootEl.focus({ preventScroll: true }); } catch {}
@@ -3415,7 +3952,17 @@ export function createThemeWorkshopController(deps) {
       moveFocusIntoWorkshop();
     }
 
+    syncOnboardingOverlay();
+
     root.onclick = (e) => {
+      if (onboardingFsm.getState().spotlightVisible) {
+        const hitPrimaryTarget = e.target.closest('[data-ws-preset], [data-ws-activate], [data-ws-tab="widgets"], [data-ws-tab="store"]');
+        if (hitPrimaryTarget) {
+          onboardingFsm.complete();
+        } else if (onboardingFsm.getState().hintVisible) {
+          onboardingFsm.dismissHint();
+        }
+      }
       const collapseBtn = e.target.closest('[data-ws-collapse-toggle]');
       if (collapseBtn) {
         const gid = collapseBtn.getAttribute('data-ws-collapse-toggle');
@@ -4100,6 +4647,7 @@ export function createThemeWorkshopController(deps) {
       captureFocusBeforeOpen();
       pendingFocusEntry = true;
       pendingCardStagger = true;
+      onboardingFsm.start();
     }
     state.open = next;
     const root = getRoot();
@@ -4114,6 +4662,7 @@ export function createThemeWorkshopController(deps) {
       lockBackgroundScroll();
     } else if (!next && wasOpen) {
       unlockBackgroundScroll();
+      cleanupOnboardingRuntime();
     }
     const btn = document.getElementById('gn-workshop-toggle-btn');
     if (btn) btn.classList.toggle('is-active', state.open);
@@ -4154,6 +4703,11 @@ export function createThemeWorkshopController(deps) {
           return;
         }
         if (ev.key === 'Escape' && !ev.isComposing) {
+          if (onboardingFsm.getState().spotlightVisible) {
+            ev.preventDefault();
+            onboardingFsm.skip();
+            return;
+          }
           if (isEmbedWorkshop) {
             try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
           } else {
@@ -4248,9 +4802,11 @@ export function createThemeWorkshopController(deps) {
     isOpen: () => state.open,
     getTab: () => state.tab,
     hasUserClosed: () => userClosedManually,
+    getOnboardingState: () => onboardingFsm.getState(),
     setOpen,
     setTab,
     toggle: () => setOpen(!state.open, { userAction: true }),
+    destroy: cleanupOnboardingRuntime,
     loadConfig,
     pollEvents,
     triggerSidecarEgg,

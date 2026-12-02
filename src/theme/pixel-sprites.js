@@ -179,34 +179,70 @@ function normalizePixelAction(action, state) {
 }
 
 /**
+ * 像素坐标整数对齐（Pixel Snap），避免小数坐标造成像素精灵发虚或亚像素抖动。
+ * @param {number} coord
+ * @returns {number}
+ */
+export function snapPixelSpriteCoord(coord) {
+  const n = Number(coord);
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n);
+  return r === 0 ? 0 : r;
+}
+
+/**
+ * 为像素精灵元素注入 crisp / pixelated 渲染属性。
+ * @param {HTMLElement | HTMLCanvasElement | null | undefined} el
+ */
+export function applyPixelSpriteCrisp(el) {
+  if (!el || typeof el !== 'object') return;
+  if (el.style) {
+    el.style.imageRendering = 'pixelated';
+  }
+  if (el.classList && typeof el.classList.add === 'function') {
+    el.classList.add('gk-pixel-crisp');
+  }
+}
+
+/**
  * 在 32×32 Canvas 上绘制像素风 AI 娘精灵与对应工具动作道具。
  * @param {HTMLCanvasElement} canvas
- * @param {{ kind: string, memberName: string, roleMode: string, state?: string, action?: string, frame?: number }} opts
+ * @param {{ kind: string, memberName: string, roleMode: string, state?: string, action?: string, frame?: number, offsetX?: number, offsetY?: number }} opts
  */
 export function drawPixelSprite(canvas, opts) {
   const W = 32;
   const H = 32;
   canvas.width = W;
   canvas.height = H;
+  applyPixelSpriteCrisp(canvas);
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  if ('webkitImageSmoothingEnabled' in ctx) ctx.webkitImageSmoothingEnabled = false;
+  if ('mozImageSmoothingEnabled' in ctx) ctx.mozImageSmoothingEnabled = false;
+  if ('msImageSmoothingEnabled' in ctx) ctx.msImageSmoothingEnabled = false;
   ctx.clearRect(0, 0, W, H);
 
   const pal = resolvePixelPalette(opts.kind, opts.memberName, opts.roleMode);
   const frame = opts.frame ? 1 : 0;
   const action = normalizePixelAction(opts.action, opts.state);
   const asleep = action === 'idle';
-  const yOff = frame === 1 && !asleep ? -1 : 0;
+  const xOff = snapPixelSpriteCoord(opts.offsetX);
+  const yOff = snapPixelSpriteCoord(frame === 1 && !asleep ? -1 : 0) + snapPixelSpriteCoord(opts.offsetY);
 
   const px = (x, y, col) => {
-    const yy = y + yOff;
-    if (x < 0 || x >= W || yy < 0 || yy >= H) return;
+    const xx = snapPixelSpriteCoord(x) + xOff;
+    const yy = snapPixelSpriteCoord(y) + yOff;
+    if (xx < 0 || xx >= W || yy < 0 || yy >= H) return;
     ctx.fillStyle = col;
-    ctx.fillRect(x, yy, 1, 1);
+    ctx.fillRect(xx, yy, 1, 1);
   };
   const rect = (x0, y0, w, h, col) => {
-    for (let y = y0; y < y0 + h; y += 1) {
-      for (let x = x0; x < x0 + w; x += 1) px(x, y, col);
+    const sx = snapPixelSpriteCoord(x0);
+    const sy = snapPixelSpriteCoord(y0);
+    const sw = snapPixelSpriteCoord(w);
+    const sh = snapPixelSpriteCoord(h);
+    for (let y = sy; y < sy + sh; y += 1) {
+      for (let x = sx; x < sx + sw; x += 1) px(x, y, col);
     }
   };
 
@@ -371,7 +407,10 @@ const pixelImgCache = new Map();
  * 生成（带缓存）像素精灵 PNG Data URI，用于静态头像与 GIF 导出。
  */
 export function getPixelSpriteDataUri(opts) {
-  const key = `${opts.kind}|${opts.memberName}|${opts.roleMode}|${opts.action || ''}|${opts.state || ''}|${opts.frame || 0}`;
+  const ox = snapPixelSpriteCoord(opts?.offsetX);
+  const oy = snapPixelSpriteCoord(opts?.offsetY);
+  const offSuffix = ox || oy ? `|${ox},${oy}` : '';
+  const key = `${opts.kind}|${opts.memberName}|${opts.roleMode}|${opts.action || ''}|${opts.state || ''}|${opts.frame || 0}${offSuffix}`;
   if (pixelImgCache.has(key)) return pixelImgCache.get(key);
   const cv = document.createElement('canvas');
   drawPixelSprite(cv, opts);

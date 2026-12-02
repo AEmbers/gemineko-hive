@@ -4,6 +4,7 @@
  */
 
 import { buildQuotaContextMonitorSnippet } from '../theme/quota-context-monitor.mjs';
+import { buildHostAudioHelpersSnippet } from './theme/audio-engine-helpers.mjs';
 
 export const GLOBAL_PASSIVE_COOLDOWN_MS = 90_000;
 export const KEYWORD_GROUP_COOLDOWN_MS = 600_000;
@@ -297,6 +298,7 @@ export function resolveHeadpatPlayback(cfg = {}, opts = {}) {
  */
 export function buildHostVoiceRuntimeSnippet() {
   const quotaContextHelpers = buildQuotaContextMonitorSnippet();
+  const audioHelpersSnippet = buildHostAudioHelpersSnippet();
   return `
   function initHostVoiceRuntime(ctx) {
     const VOICE_COOLDOWN_MS = ${GLOBAL_PASSIVE_COOLDOWN_MS};
@@ -309,6 +311,8 @@ export function buildHostVoiceRuntimeSnippet() {
     const DOWNLOAD_BAR_ID = 'gemineko-voice-download-alert';
 
     ${quotaContextHelpers}
+${audioHelpersSnippet}
+    const audioHelpers = (window.__GEMINEKO_AUDIO_HELPERS__ || createGkAudioHelpers()).retain('host-voice-runtime');
 
     const resolveVoicePackMode = ${resolveVoicePackMode.toString()};
     const isLateNightHour = ${isLateNightHour.toString()};
@@ -318,6 +322,7 @@ export function buildHostVoiceRuntimeSnippet() {
     const lastHeadpatVariantByRole = {};
 
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
+    audioHelpers.syncConfig(cfg);
     let stopped = false;
     let catalog = null;
     let activeRole = String(cfg.voice?.lastRole || 'neon');
@@ -376,6 +381,10 @@ export function buildHostVoiceRuntimeSnippet() {
     const CLIENT_ID = 'host-' + Math.random().toString(36).slice(2, 10);
     let lastPassiveAt = -Infinity;
     let currentAudio = null;
+    let currentAudioPoolHandle = null;
+    let currentDuckToken = null;
+    let currentVoiceUntrack = null;
+    let currentExternalStop = null;
     let isSpeaking = false;
     let speechToken = 0;
     let pendingNext = null;
@@ -657,6 +666,26 @@ export function buildHostVoiceRuntimeSnippet() {
       }
     }
 
+    function releaseVoiceAudioResources() {
+      const extStop = currentExternalStop;
+      currentExternalStop = null;
+      if (typeof extStop === 'function') {
+        try { extStop(); } catch {}
+      }
+      if (typeof currentVoiceUntrack === 'function') {
+        try { currentVoiceUntrack(); } catch {}
+        currentVoiceUntrack = null;
+      }
+      if (currentAudioPoolHandle) {
+        try { audioHelpers.pool.release(currentAudioPoolHandle); } catch {}
+        currentAudioPoolHandle = null;
+      }
+      if (currentDuckToken) {
+        try { audioHelpers.endVoiceDuck(currentDuckToken); } catch {}
+        currentDuckToken = null;
+      }
+    }
+
     function stopCurrentAudio({ clearPending = true } = {}) {
       speechToken += 1;
       clearPlaybackTimers();
@@ -668,6 +697,7 @@ export function buildHostVoiceRuntimeSnippet() {
         } catch {}
         currentAudio = null;
       }
+      releaseVoiceAudioResources();
       isSpeaking = false;
     }
 
@@ -688,6 +718,7 @@ export function buildHostVoiceRuntimeSnippet() {
       if (myToken !== speechToken) return;
       clearPlaybackTimers();
       currentAudio = null;
+      releaseVoiceAudioResources();
       isSpeaking = false;
       const next = pendingNext;
       pendingNext = null;
@@ -701,6 +732,17 @@ export function buildHostVoiceRuntimeSnippet() {
 
     function startSpeechItem(item) {
       if (!item || stopped) return;
+      const voiceKey = 'voice:' + String(item.voiceId || 'speech');
+      const wantsAudio = Boolean(
+        item.shouldPlayAudio &&
+        item.src &&
+        !document.hidden &&
+        audioHelpers.isTrackEnabled('voice')
+      );
+      // 同一语音 50ms 冷却期内连点直接防抖，不误掐正在播报的前一条人声
+      if (wantsAudio && isSpeaking && currentAudioPoolHandle?.key === voiceKey && !audioHelpers.pool.canPlay(voiceKey)) {
+        return;
+      }
       stopCurrentAudio({ clearPending: false });
       claimGlobalVoice();
       const myToken = speechToken;
@@ -715,36 +757,48 @@ export function buildHostVoiceRuntimeSnippet() {
         }
       }
 
-      if (item.shouldPlayAudio && item.src) {
-        try {
-          let fallbackTried = false;
-          const playUrl = (url) => {
-            const audio = new Audio(url);
-            audio.volume = item.vol;
-            currentAudio = audio;
-            const onDone = () => finishCurrentSpeech(myToken);
-            const onErr = () => {
-              if (!fallbackTried && item.fallbackSrc && item.fallbackSrc !== url && myToken === speechToken && !stopped) {
-                fallbackTried = true;
-                playUrl(item.fallbackSrc);
-                return;
+      if (wantsAudio) {
+        const poolHandle = { kind: 'voice', key: voiceKey, token: myToken };
+        if (audioHelpers.pool.acquire(voiceKey, poolHandle)) {
+          currentAudioPoolHandle = poolHandle;
+          currentDuckToken = audioHelpers.beginVoiceDuck('voice-' + myToken);
+          try {
+            let fallbackTried = false;
+            const playUrl = (url) => {
+              const audio = new Audio(url);
+              // 真人/角色语音台词严禁变调，恒定原调 1.0
+              audio.playbackRate = 1;
+              audio.volume = item.vol;
+              if (typeof currentVoiceUntrack === 'function') {
+                try { currentVoiceUntrack(); } catch {}
               }
-              onDone();
+              currentVoiceUntrack = audioHelpers.registerVoiceAudio(audio);
+              currentAudio = audio;
+              const onDone = () => finishCurrentSpeech(myToken);
+              const onErr = () => {
+                if (!fallbackTried && item.fallbackSrc && item.fallbackSrc !== url && myToken === speechToken && !stopped) {
+                  fallbackTried = true;
+                  playUrl(item.fallbackSrc);
+                  return;
+                }
+                onDone();
+              };
+              audio.addEventListener('ended', onDone, { once: true });
+              audio.addEventListener('pause', onDone, { once: true });
+              audio.addEventListener('error', onErr, { once: true });
+              if (!finishTimer) finishTimer = setTimeout(onDone, 12_000);
+              audio.play().catch(onErr);
             };
-            audio.addEventListener('ended', onDone, { once: true });
-            audio.addEventListener('error', onErr, { once: true });
-            if (!finishTimer) finishTimer = setTimeout(onDone, 12_000);
-            audio.play().catch(onErr);
-          };
-          playUrl(item.src);
-          return;
-        } catch {
-          finishCurrentSpeech(myToken);
-          return;
+            playUrl(item.src);
+            return;
+          } catch {
+            finishCurrentSpeech(myToken);
+            return;
+          }
         }
       }
 
-      // 静音仅出字幕：保留短暂阅读间隔再切下一句
+      // 静音或通道冷却期间仅出字幕：保留短暂阅读间隔再切下一句
       finishTimer = setTimeout(() => finishCurrentSpeech(myToken), pendingNext ? 2600 : 1200);
     }
 
@@ -1038,6 +1092,7 @@ export function buildHostVoiceRuntimeSnippet() {
       if (document.hidden) {
         stopBackgroundTimers();
         clearQuotaClickTimers();
+        stopCurrentAudio({ clearPending: true });
       } else {
         startBackgroundTimers();
       }
@@ -1084,30 +1139,52 @@ export function buildHostVoiceRuntimeSnippet() {
           isSpinosaurusActive: Boolean(opts?.isSpinosaurusActive),
           isParadeBurst: Boolean(opts?.isParadeBurst),
         });
+        let played = false;
+        let playReason = decision.reason;
         if (decision.shouldPlayAudio && ctx?.server) {
-          stopCurrentAudio({ clearPending: true });
-          claimGlobalVoice();
-          const myToken = speechToken;
-          isSpeaking = true;
-          try {
-            const audio = new Audio(ctx.server + decision.audioPath + '?v=0.9.6');
-            audio.volume = decision.volume;
-            currentAudio = audio;
-            const done = () => finishCurrentSpeech(myToken);
-            audio.addEventListener('ended', done, { once: true });
-            audio.addEventListener('error', done, { once: true });
-            finishTimer = setTimeout(done, 6000);
-            audio.play().catch(done);
-          } catch {
-            finishCurrentSpeech(myToken);
+          const headpatKey = 'headpat:' + safeRole;
+          if (document.hidden || !audioHelpers.isTrackEnabled('voice')) {
+            playReason = document.hidden ? 'page-hidden' : 'voice-track-muted';
+          } else if (!audioHelpers.pool.canPlay(headpatKey)) {
+            playReason = 'audio-cooldown-or-busy';
+          } else {
+            stopCurrentAudio({ clearPending: true });
+            claimGlobalVoice();
+            const myToken = speechToken;
+            const poolHandle = { kind: 'headpat', key: headpatKey, token: myToken };
+            if (audioHelpers.pool.acquire(headpatKey, poolHandle)) {
+              currentAudioPoolHandle = poolHandle;
+              currentDuckToken = audioHelpers.beginVoiceDuck('headpat-' + myToken);
+              isSpeaking = true;
+              played = true;
+              try {
+                const audio = new Audio(ctx.server + decision.audioPath + '?v=0.9.6');
+                // 摸头角色语音保持原调，严禁微变调
+                audio.playbackRate = 1;
+                audio.volume = decision.volume;
+                currentVoiceUntrack = audioHelpers.registerVoiceAudio(audio);
+                currentAudio = audio;
+                const done = () => finishCurrentSpeech(myToken);
+                audio.addEventListener('ended', done, { once: true });
+                audio.addEventListener('pause', done, { once: true });
+                audio.addEventListener('error', done, { once: true });
+                finishTimer = setTimeout(done, 6000);
+                audio.play().catch(done);
+              } catch {
+                finishCurrentSpeech(myToken);
+                played = false;
+              }
+            } else {
+              playReason = 'audio-cooldown-or-busy';
+            }
           }
         }
         return {
           role: decision.role,
           variant: decision.variant,
           subtitle: decision.subtitle,
-          played: decision.shouldPlayAudio,
-          reason: decision.reason,
+          played,
+          reason: playReason,
         };
       },
       stopHeadpat() {
@@ -1121,16 +1198,20 @@ export function buildHostVoiceRuntimeSnippet() {
           stopCurrentAudio({ clearPending: true });
         }
       },
-      registerExternalAudio(audio) {
+      registerExternalAudio(audio, onStop) {
         if (!audio) return;
         stopCurrentAudio({ clearPending: true });
         claimGlobalVoice();
         const myToken = speechToken;
         currentAudio = audio;
+        currentExternalStop = typeof onStop === 'function' ? onStop : null;
+        currentDuckToken = audioHelpers.beginVoiceDuck('ext-' + myToken);
+        currentVoiceUntrack = audioHelpers.registerVoiceAudio(audio);
         isSpeaking = true;
         const done = () => finishCurrentSpeech(myToken);
         try {
           audio.addEventListener?.('ended', done, { once: true });
+          audio.addEventListener?.('pause', done, { once: true });
           audio.addEventListener?.('error', done, { once: true });
         } catch {}
         finishTimer = setTimeout(done, 12_000);
@@ -1152,8 +1233,9 @@ export function buildHostVoiceRuntimeSnippet() {
       updateConfig(nextCfg) {
         if (nextCfg && typeof nextCfg === 'object') {
           cfg = nextCfg;
+          audioHelpers.syncConfig(cfg);
           const vpMode = resolveVoicePackMode(cfg).renderer;
-          if (vpMode === 'native' || vpMode === 'subtitle-only') {
+          if (vpMode === 'native' || vpMode === 'subtitle-only' || cfg.enabled === false || cfg.focusMode === true || !audioHelpers.isTrackEnabled('voice')) {
             stopCurrentAudio({ clearPending: true });
             const bar = document.getElementById(DOWNLOAD_BAR_ID);
             if (bar) bar.remove();
@@ -1244,6 +1326,7 @@ export function buildHostVoiceRuntimeSnippet() {
         intervals.clear();
         seenBubbleSigs.clear();
         stopCurrentAudio({ clearPending: true });
+        audioHelpers.releaseOwner('host-voice-runtime');
         const bar = document.getElementById(DOWNLOAD_BAR_ID);
         if (bar) bar.remove();
         delete window.__geminekoVoice;

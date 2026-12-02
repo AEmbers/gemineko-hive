@@ -99,6 +99,9 @@ export function buildGeminekoBundle() {
   const demoSrc = stripModuleSyntax(
     readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'demo-data.js')),
   );
+  const onboardingFsmSrc = stripModuleSyntax(
+    readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'onboarding-fsm.mjs')),
+  );
   const workshopSrc = stripModuleSyntax(
     readUtf8Lf(path.join(REPO_ROOT, 'src', 'theme', 'theme-workshop.js')),
   );
@@ -124,6 +127,9 @@ export function buildGeminekoBundle() {
     '',
     '// === demo-data ===',
     demoSrc,
+    '',
+    '// === onboarding-fsm ===',
+    onboardingFsmSrc,
     '',
     '// === theme-workshop ===',
     workshopSrc,

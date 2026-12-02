@@ -37,13 +37,13 @@ ${P} #gemineko-conv-aurora::before,${P} #gemineko-conv-aurora::after{opacity:.08
   renderFnCode: `(function(canvas,g,env){
 if(!canvas||!(g=g||canvas.getContext('2d')))return function(){};
 canvas.style.pointerEvents='none';env=env||{};
-var raf=0,last=0,w=0,h=0,d=1,dead=0,st=0,fc=document.hasFocus?document.hasFocus():true,M=Math,S=M.sin,PI=3.1416;
+var raf=0,last=0,sim=9e4,w=0,h=0,d=1,dead=0,st=0,fc=document.hasFocus?document.hasFocus():true,M=Math,S=M.sin,PI=3.1416;
 var B=[[.11,.10,.78,0],[.54,.075,.52,2.1],[.86,.09,.48,4.3]],A=[[-.18,1.28,1.12,-1.25,.95,'14,165,233',0],[1.22,-.28,.96,1.8,1,'139,92,246',3]],
 C=[[0,'56,189,248,0'],[.14,'56,189,248,.11'],[.34,'186,230,253,.09'],[.5,'255,255,255,.46'],[.68,'196,181,253,.10'],[.86,'251,191,36,.07'],[1,'251,191,36,0']];
 function q(c){return 'rgba('+c+')';}
 function hid(){return !!(document.hidden||(env.isHidden&&env.isHidden()));}
 function motOff(){return !!(env.getMotionOff&&env.getMotionOff());}
-function rs(){d=M.min(window.devicePixelRatio||1,1.25);w=innerWidth;h=innerHeight;canvas.width=w*d|0;canvas.height=h*d|0;last=0;st=0;if(!dead&&!hid()&&(motOff()||!fc)){draw(9e4);st=1;}}
+function rs(){var r=Number(window.devicePixelRatio);d=M.min(Number.isFinite(r)&&r>0?M.max(1,r):1,1.25);w=innerWidth;h=innerHeight;canvas.width=w*d|0;canvas.height=h*d|0;last=0;st=0;if(!dead&&!hid()&&(motOff()||!fc)){draw(sim);st=1;}}
 function beam(b,s,L){var p=b[3],bw=L*b[1]*(1+.1*S(s*1.3+p)),a=b[2]*(.8+.2*S(s*.9+p)),n=16,sg=2*L/n,y,e,k,gr=g.createLinearGradient(-bw/2,0,bw/2,0);
 function ln(c,x){g.fillStyle=q(c);g.fillRect(x,y,1,sg+1);}
 C.forEach(function(c){gr.addColorStop(c[0],q(c[1]));});
@@ -64,13 +64,13 @@ bp.addColorStop(0,'rgba(56,189,248,.22)');bp.addColorStop(.45,'rgba(167,139,250,
 for(i=0;i<3;i++)beam(B[i],s,L);for(i=0;i<2;i++)arc(A[i],s,L);}
 function sync(){if(dead)return;if(raf){cancelAnimationFrame(raf);raf=0;}
 if(hid()){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,canvas.width,canvas.height);st=0;return;}
-if(motOff()||!fc){if(!st){draw(9e4);st=1;}return;}
+if(motOff()||!fc){if(!st){draw(sim);st=1;}return;}
 st=0;last=0;raf=requestAnimationFrame(loop);}
 function onF(){fc=true;sync();}
 function onB(){fc=false;sync();}
 function loop(ts){raf=0;if(dead)return;
 if(hid()||motOff()||!fc)return sync();
-if(ts-last>=66){last=ts;draw(ts);}raf=requestAnimationFrame(loop);}
+if(ts-last>=66){var dt=last?M.min(50,M.max(0,ts-last)):16;last=ts;sim+=dt;draw(sim);}raf=requestAnimationFrame(loop);}
 rs();addEventListener('resize',rs);document.addEventListener('visibilitychange',sync);addEventListener('focus',onF);addEventListener('blur',onB);sync();
 return function stop(){dead=1;if(raf){cancelAnimationFrame(raf);raf=0;}removeEventListener('resize',rs);document.removeEventListener('visibilitychange',sync);removeEventListener('focus',onF);removeEventListener('blur',onB);try{g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.clearRect(0,0,canvas.width,canvas.height);}catch{}};
 })`,

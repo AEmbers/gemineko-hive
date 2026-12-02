@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **音频池防炸麦、Canvas 渲染优化与无打扰新手引导（#28，[audio-engine-helpers.mjs](src/cdp/theme/audio-engine-helpers.mjs)、[canvas-perf-helpers.mjs](src/cdp/theme/canvas-perf-helpers.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)）**：
+  - **统一音频池与混音协同**：新增 `createAudioPool`（并发上限 4、50ms 冷却防连点炸麦、`'pause'`/`'ended'`/`'error'` 幂等释放）、`computeSfxPlaybackRate`（短 UI/彩蛋 SFX `±8%` 随机微变调，人声台词锁定 `1.0` 原调）、首次 `pointerdown` 自动唤醒 `AudioContext`、`visibilitychange` 切后台暂停以及语音播报触发 `-6dB` Ducking；彩蛋震动动效严格隔离在舞台层且首尾帧归零；
+  - **Canvas 渲染性能优化与窄侧栏防晃动**：星穹开屏、晶面实验室与像素精灵统一落实 `DPR <= 2` 封顶、`dt <= 0.05s` 帧间隔钳位、切后台暂停 `rAF`、预分配 `Float32Array`/环形对象池复用、以及 32px 像素猫娘 `Math.round` 像素整数对齐；Sidecar 窄侧栏补齐 `overflow-x: clip`、单列安全断点与触摸窄屏输入字号防缩放保护；
+  - **Theme Workshop 无打扰新手引导状态机**：通过 `build-bundle.mjs` 内联单一真源 `onboarding-fsm.mjs`，首次打开提供单次 `Spotlight`（70% 压暗高亮 + 随时跳过持久化）、停顿 5 秒 `Contextual Hint` 轻提醒（避让引导卡片防重叠）与目标缺失时即时清理遮罩；新增 3 套单测并串行接入 `npm test`（全仓 `109/109 PASS`）。
 - **统一浮层与动效系统及工程规范（#27，[overlay-motion-tokens.mjs](src/cdp/theme/overlay-motion-tokens.mjs)、[overlay-motion-guide.md](docs/overlay-motion-guide.md)、[AGENTS.md](AGENTS.md)、[overlay-motion-system.test.mjs](tests/overlay-motion-system.test.mjs)）**：
   - **统一层级与动效 Token 底座**：在宿主注入基线与侧边栏样式表中收口 `--gk-z-drawer/popover/tooltip/toast/modal/stage` 与 `--gk-dur-fast/base/slow`、`--gk-ease-out/spring`、`--gk-stagger-step`，清理多处裸写 `z-index: 99999` 与无序 `214748364*` 冲突，并补齐 `@media (prefers-reduced-motion: reduce)` 降级覆盖；
   - **浮层交互与动效体验升级**：解锁 Toast 与收工贴纸气泡补齐 `pauseOnHover` 与 Web Animations API 退场过渡；数据观测台面板/抽屉补齐 `overscroll-behavior: contain`，自定义 Tooltip 增加 `260ms` 悬停延迟与视口边界自动 `flip/shift`；模型选择器清理全部 9 处 `transition: all` 与重排过渡；Theme Workshop 模态/抽屉补齐 `trapFocus` / `restoreFocus` 焦点闭环、背景滚动锁定、`scale(0.95 -> 1)` 入退场、卡片交错入场（Stagger）与配置分组 `grid-template-rows: 0fr -> 1fr` 折叠过渡；

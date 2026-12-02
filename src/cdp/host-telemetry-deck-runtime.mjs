@@ -9,6 +9,8 @@
  * 严格零新增 EventSource/SSE 连接（仅轻量定时拉取 + 按需刷新 + 隐藏暂停），纯前端 Canvas 2D 无跨域污染导出 PNG 战报晒图卡。
  */
 
+import { buildCanvasPerfHelpersSnippet } from './theme/canvas-perf-helpers.mjs';
+
 export const TELEMETRY_DECK_PACK_META = Object.freeze([
   { id: 'astral-orrery', packId: 'official-td-astral-orrery', icon: '✦', label: '星穹天体观测台', short: '星穹台' },
   { id: 'neko-bridge', packId: 'official-td-neko-bridge', icon: '🐱', label: '哈基米舰桥战报', short: '舰桥报' },
@@ -167,10 +169,13 @@ export function buildHostTelemetryDeckRuntimeSnippet() {
   const formatCompactTokensCode = formatCompactTokens.toString();
   const formatDurationShortCode = formatDurationShort.toString();
   const pickNekoCommentaryCode = pickNekoCommentary.toString();
+  const canvasPerfSnippet = buildCanvasPerfHelpersSnippet();
 
   return `
 function initHostTelemetryDeckEngine(options) {
   const ctx = options || {};
+${canvasPerfSnippet}
+  const canvasPerf = createGkCanvasPerfHelpers();
   const INSTANCE_ID = 'td-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   const STYLE_ID = 'gemineko-telemetry-deck-style';
   const TRIGGER_ID = 'gemineko-telemetry-deck-trigger';
@@ -2741,7 +2746,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
       c.fillText(kp.v, kx + 10, 328);
     });
 
-    // 迷你 18 周星海条带
+    // 迷你 18 周星海条带（坐标 Pixel Snap 对齐整数像素）
     c.fillStyle = textSub;
     c.font = '700 13px ' + fontSans;
     c.fillText('✨ 18 周星海航迹', 430, 376);
@@ -2750,8 +2755,8 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
       for (let d = 0; d < 7; d += 1) {
         const item = hm[w * 7 + d];
         const lv = item ? Number(item.level) || 0 : 0;
-        const px = 438 + w * 18.2;
-        const py = 396 + d * 14.5;
+        const px = canvasPerf.snapPixel(438 + w * 18.2);
+        const py = canvasPerf.snapPixel(396 + d * 14.5);
         const rad = [2.1, 3.0, 3.9, 4.7, 5.6][lv] || 2.1;
         const col = lv === 0
           ? (isDark ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.34)')

@@ -3032,3 +3032,109 @@ html[data-gn-scheme="dark"] .gn-tm-mvp-tag {
     transition: none !important;
   }
 }
+
+/* ---------- 14. EP.06/EP.09 窄侧栏（320~420px）防横向晃动、单列安全断点与像素锐利工具类 ---------- */
+.gk-pixel-crisp {
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+html,
+body,
+#gemineko-sidecar-shell,
+#board,
+.board,
+.pane,
+.gn-workshop-drawer,
+.gn-tm-shell {
+  overflow-x: clip;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+#gemineko-sidecar-shell > *,
+.gn-workshop-drawer > *,
+.gn-ws-card,
+.gn-store-card,
+.gn-engine-card,
+.gn-tm-card {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 768px) {
+  #gemineko-sidecar-shell {
+    padding: 8px 10px 0;
+  }
+  .gn-workshop-drawer {
+    padding: 11px 12px;
+  }
+  .gn-ws-grid,
+  .gn-engine-hub,
+  .gn-tm-charts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gn-egg-card.is-story-card {
+    grid-column: span 1;
+  }
+  .gn-mcp-banner-copy,
+  .gn-live-info {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  #gemineko-sidecar-shell {
+    padding: 6px 8px 0;
+  }
+  .gn-workshop-drawer,
+  html[data-gn-embed="workshop"] .gn-workshop-drawer {
+    padding: 10px;
+  }
+  .gn-primary-nav,
+  .gn-settings-panel,
+  .gn-ws-grid,
+  .gn-ws-switches,
+  .gn-store-grid,
+  html[data-gn-embed="workshop"] .gn-store-grid,
+  .gn-engine-hub,
+  .gn-engine-fields-row,
+  .gn-egg-grid,
+  .gn-tm-bento,
+  .gn-tm-charts-grid,
+  .gn-tm-metrics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gn-egg-card.is-story-card {
+    grid-column: span 1;
+  }
+  .gn-ws-row select,
+  .gn-ws-row input[type="text"],
+  .gn-engine-textarea,
+  .gn-engine-fields input {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+/* 触摸/移动窄屏输入防 iOS/WebView 聚焦自动放大（>=16px），桌面细指针 320px 侧栏保持紧凑精致 */
+@media (hover: none) and (pointer: coarse) {
+  #gemineko-sidecar-shell input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  #gemineko-sidecar-shell textarea,
+  #gemineko-sidecar-shell select,
+  #board input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  #board textarea,
+  #board select,
+  .gn-workshop-drawer input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .gn-workshop-drawer textarea,
+  .gn-workshop-drawer select {
+    font-size: max(16px, 1rem);
+    line-height: 1.4;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+}
+
