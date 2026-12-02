@@ -431,13 +431,15 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   --holo-origin-x: 86%;
   --holo-rx: 0deg;
   --holo-ry: 0deg;
+  --holo-px: 0;
+  --holo-py: 0;
   position: fixed;
   z-index: var(--gk-z-popover, 2147483610);
-  width: min(748px, calc(100vw - 24px));
-  max-height: calc(100vh - 64px);
-  overflow-y: auto;
-  overflow-x: hidden;
+  width: min(812px, calc(100vw - 24px));
+  max-height: none;
+  overflow: visible;
   overscroll-behavior: contain;
+  perspective: 1200px;
   background: transparent;
   border: none;
   border-radius: 0;
@@ -447,21 +449,33 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   pointer-events: auto;
   transform-origin: var(--holo-origin-x) calc(100% + 22px);
 }
-/* 四周径向羽化光学暗室柔焦场：中心压死底字穿透，四周自然消融无矩形容器边 */
+#${PANEL_ID}[data-gk-pure-optics="1"] {
+  width: min(748px, calc(100vw - 24px));
+}
+/* 四周径向羽化光学暗室柔焦场：中心阅读平台覆盖顶栏与数据翼零底字穿透，四周最外缘自然羽化消融无硬框 */
 #${PANEL_ID}::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -8px -12px;
+  border-radius: 26px;
   pointer-events: none;
   z-index: 0;
-  background: radial-gradient(ellipse 78% 76% at 50% 50%, rgba(6, 12, 28, 0.90) 0%, rgba(9, 17, 38, 0.82) 56%, rgba(8, 15, 34, 0.42) 80%, transparent 100%);
+  background: radial-gradient(ellipse 86% 84% at 50% 50%, rgba(6, 12, 28, 0.96) 0%, rgba(9, 17, 38, 0.93) 70%, rgba(8, 15, 34, 0.72) 88%, transparent 100%);
   backdrop-filter: blur(24px) saturate(165%);
   -webkit-backdrop-filter: blur(24px) saturate(165%);
-  -webkit-mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.78) 78%, transparent 100%);
-  mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.78) 78%, transparent 100%);
+  -webkit-mask-image:
+    radial-gradient(ellipse 86% 84% at 50% 50%, #000 76%, rgba(0, 0, 0, 0.88) 90%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 4.5%, #000 95.5%, transparent 100%);
+  -webkit-mask-composite: source-in, source-in;
+  mask-image:
+    radial-gradient(ellipse 86% 84% at 50% 50%, #000 76%, rgba(0, 0, 0, 0.88) 90%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 4.5%, #000 95.5%, transparent 100%);
+  mask-composite: intersect;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"]::before {
-  background: radial-gradient(ellipse 78% 76% at 50% 50%, rgba(248, 251, 255, 0.94) 0%, rgba(240, 247, 255, 0.86) 58%, rgba(240, 247, 255, 0.44) 82%, transparent 100%);
+  background: radial-gradient(ellipse 86% 84% at 50% 50%, rgba(248, 251, 255, 0.97) 0%, rgba(240, 247, 255, 0.94) 70%, rgba(240, 247, 255, 0.74) 88%, transparent 100%);
   backdrop-filter: blur(24px) saturate(185%);
   -webkit-backdrop-filter: blur(24px) saturate(185%);
 }
@@ -513,9 +527,10 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-holo-body-slot {
   position: relative;
   z-index: 2;
+  transform-style: preserve-3d;
 }
 
-/* 顶部极简去噪光束工具栏 */
+/* 顶部极简去噪光束工具栏（贴合曲面中轴 translateZ(12px)） */
 .gk-holo-bar {
   position: relative;
   z-index: 6;
@@ -525,6 +540,9 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   gap: 12px;
   flex-wrap: wrap;
   padding: 12px 18px 10px;
+}
+#${PANEL_ID}[data-gk-td-renderer="holo-cone"] .gk-holo-bar {
+  transform: translateZ(12px);
 }
 .gk-holo-bar::after {
   content: "";
@@ -1030,11 +1048,13 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   transform: scale(1.42);
 }
 
-/* ---------- 6. 范式 ① holo-cone（正面空中全息主控台 + 内部体积干涉光场） ---------- */
+/* ---------- 6. 范式 ① holo-cone（微曲环幕全息屏 + 4 层裸眼 3D 纵深 + 破框立绘台） ---------- */
 .gk-hc-stage {
   position: relative;
-  padding: 14px 18px 14px;
-  overflow: hidden;
+  padding: 4px 18px 12px;
+  overflow: visible;
+  perspective: 1200px;
+  transform-style: preserve-3d;
 }
 .gk-holo-cone-canvas {
   position: absolute;
@@ -1050,27 +1070,258 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  transform: perspective(1400px) rotateX(var(--holo-rx, 0deg)) rotateY(var(--holo-ry, 0deg));
+  gap: 8px;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--holo-rx, 0deg)) rotateY(var(--holo-ry, 0deg));
+  transition: transform 190ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+/* Layer 0（-16px）：曲幕基准参考激光网格与水平扫描光栅 */
+.gk-hc-curved-grid {
+  position: absolute;
+  inset: 14px 4px 18px;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 18px;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.055) 0px, rgba(56, 189, 248, 0.055) 1px, transparent 1px, transparent 12px),
+    repeating-linear-gradient(90deg, rgba(167, 139, 250, 0.045) 0px, rgba(167, 139, 250, 0.045) 1px, transparent 1px, transparent 36px);
+  -webkit-mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 100%);
+  transform: translate3d(calc(var(--holo-px, 0) * -4px), calc(var(--holo-py, 0) * -3px), -16px);
+  transition: transform 210ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-curved-grid {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(2, 132, 199, 0.06) 0px, rgba(2, 132, 199, 0.06) 1px, transparent 1px, transparent 12px),
+    repeating-linear-gradient(90deg, rgba(99, 102, 241, 0.045) 0px, rgba(99, 102, 241, 0.045) 1px, transparent 1px, transparent 36px);
+}
+/* 上下微弯弧形激光轨（强化凹面环幕视觉锚点） */
+.gk-hc-curve-arc-top,
+.gk-hc-curve-arc-bot {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 18px;
+  pointer-events: none;
+  overflow: visible;
+  display: block;
+  transform: translate3d(calc(var(--holo-px, 0) * -2px), calc(var(--holo-py, 0) * -1.5px), -8px);
   transition: transform 200ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
-.gk-hc-layer-back {
-  position: absolute;
-  right: 4px;
-  bottom: 2px;
-  width: 108px;
-  height: 108px;
-  pointer-events: none;
-  z-index: 1;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  opacity: 0.22;
+.gk-hc-curve-arc-svg {
+  width: 100%;
+  height: 18px;
+  display: block;
+  overflow: visible;
 }
-#${PANEL_ID}[data-gk-pure-optics="1"] .gk-hc-layer-back,
+/* 环幕主甲板（左翼 + 右翼 + 右侧破框 3D 立绘位） */
+.gk-hc-deck {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1.06fr 1fr;
+  gap: 18px;
+  align-items: stretch;
+  transform-style: preserve-3d;
+}
+.gk-hc-deck.has-3d-stage {
+  grid-template-columns: 1.04fr 0.98fr 142px;
+  gap: 16px;
+}
+#${PANEL_ID}[data-gk-pure-optics="1"] .gk-hc-deck.has-3d-stage,
+#${PANEL_ID}[data-gk-td-compact="1"] .gk-hc-deck.has-3d-stage {
+  grid-template-columns: 1.06fr 1fr;
+}
+/* Layer 1：微曲环幕双翼（克制 ±5deg 内弯弧度，文字锐利清晰） */
+.gk-hc-wing-left {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transform-style: preserve-3d;
+  transform-origin: right center;
+  transform: rotateY(5deg) translateZ(8px);
+  backface-visibility: hidden;
+}
+.gk-hc-wing-right {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 18px;
+  border-left: 1px solid var(--holo-hairline);
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transform: rotateY(-5deg) translateZ(8px);
+  backface-visibility: hidden;
+}
+.gk-hc-zone {
+  position: relative;
+  min-width: 0;
+  transform-style: preserve-3d;
+}
+.gk-hc-wing-left .gk-hc-zone + .gk-hc-zone,
+.gk-hc-wing-right .gk-hc-zone + .gk-hc-zone {
+  padding-top: 12px;
+  border-top: 1px solid var(--holo-hairline);
+}
+.gk-hc-stage .gk-holo-ring-wrap,
+.gk-hc-stage .gk-holo-ctx-wrap,
+.gk-hc-stage .gk-holo-ctx-hero,
+.gk-hc-stage .gk-holo-terrain-stage {
+  transform-style: preserve-3d;
+}
+.gk-hc-stage .gk-holo-terrain-plane {
+  transform: translateZ(6px);
+}
+/* Layer 2（24px）：立体浮出核心指标层（大数字、双池干涉环、24 格脉冲分光刻度带） */
+.gk-hc-stage .gk-holo-num-xl,
+.gk-hc-stage .gk-holo-ring-svg,
+.gk-hc-stage .gk-holo-ctx-segs {
+  transform: translate3d(calc(var(--holo-px, 0) * 5px), calc(var(--holo-py, 0) * 4px), 24px);
+  transition: transform 180ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-hc-stage .gk-holo-ring-svg {
+  filter: drop-shadow(0 10px 14px rgba(2, 6, 23, 0.44)) drop-shadow(0 0 10px var(--holo-cyan-soft));
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-stage .gk-holo-ring-svg {
+  filter: drop-shadow(0 8px 12px rgba(15, 23, 42, 0.14)) drop-shadow(0 0 8px var(--holo-cyan-soft));
+}
+.gk-hc-stage .gk-holo-num-xl {
+  text-shadow: -1px 0 rgba(56, 189, 248, 0.58), 1px 0 rgba(244, 114, 182, 0.42), 0 8px 16px rgba(2, 6, 23, 0.54), 0 0 18px var(--holo-cyan-soft);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-stage .gk-holo-num-xl {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.94), 0 6px 12px rgba(15, 23, 42, 0.12);
+}
+.gk-hc-stage .gk-holo-ctx-segs {
+  filter: drop-shadow(0 6px 10px rgba(2, 6, 23, 0.34));
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-stage .gk-holo-ctx-segs {
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.10));
+}
+/* Layer 3（46px）：右侧专属破框裸眼 3D 全息立绘台（不遮挡任何数据文字，一键纯光学隐藏） */
+.gk-holo-3d-stage {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 248px;
+  padding: 0 4px 4px 12px;
+  border-left: 1px solid var(--holo-hairline);
+  pointer-events: none;
+  overflow: visible;
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transform: rotateY(-7deg) translateZ(14px);
+}
+.gk-holo-3d-stage.is-empty,
+.gk-holo-3d-stage.is-broken,
+#${PANEL_ID}[data-gk-pure-optics="1"] .gk-holo-3d-stage,
+#${PANEL_ID}[data-gk-td-compact="1"] .gk-holo-3d-stage,
 #${PANEL_ID}[data-gk-pure-optics="1"] .gk-holo-ghost-wrap {
   display: none !important;
 }
+.gk-holo-3d-aura {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  width: 146px;
+  height: 210px;
+  margin-left: -68px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse 62% 72% at 50% 54%, var(--holo-cyan-soft) 0%, var(--holo-violet-soft) 44%, transparent 76%);
+  opacity: 0.42;
+  transform: translate3d(calc(var(--holo-px, 0) * 5px), calc(var(--holo-py, 0) * 3px), 22px);
+  transition: transform 200ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  pointer-events: none;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-aura {
+  opacity: 0.28;
+}
+.gk-holo-3d-pop {
+  position: relative;
+  z-index: 4;
+  width: 158px;
+  height: 236px;
+  margin-top: -32px;
+  margin-right: -18px;
+  margin-bottom: -14px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: visible;
+  transform-style: preserve-3d;
+  transform: translate3d(calc(var(--holo-px, 0) * 11px), calc(var(--holo-py, 0) * 7px), 46px);
+  transition: transform 170ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-holo-3d-img {
+  width: 156px;
+  height: 230px;
+  object-fit: contain;
+  object-position: center bottom;
+  display: block;
+  user-select: none;
+  filter: drop-shadow(0 0 11px var(--holo-cyan-soft)) drop-shadow(0 14px 18px rgba(2, 6, 23, 0.48));
+  animation: gkHoloGhostFloat 4.8s ease-in-out infinite;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-img {
+  filter: drop-shadow(0 0 9px var(--holo-cyan-soft)) drop-shadow(0 10px 14px rgba(15, 23, 42, 0.16));
+}
+.gk-holo-3d-pedestal {
+  position: relative;
+  z-index: 2;
+  width: 118px;
+  height: 30px;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+  transform: translate3d(calc(var(--holo-px, 0) * 4px), calc(var(--holo-py, 0) * 2px), 18px);
+  transition: transform 190ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-holo-3d-pedestal-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--holo-cyan);
+  background: radial-gradient(ellipse 68% 68% at 50% 50%, var(--holo-cyan-soft) 0%, var(--holo-violet-soft) 48%, transparent 78%);
+  box-shadow: 0 0 16px var(--holo-cyan-soft), inset 0 0 10px var(--holo-violet-soft);
+  transform: rotateX(68deg);
+}
+.gk-holo-3d-pedestal-ring::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1px dashed var(--holo-violet);
+  opacity: 0.72;
+  animation: gkHoloSpinSlow 16s linear infinite;
+}
+.gk-holo-3d-badge {
+  position: relative;
+  z-index: 3;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  color: var(--holo-ink);
+  background: rgba(8, 14, 30, 0.62);
+  border: 1px solid var(--holo-cyan-soft);
+  white-space: nowrap;
+  transform: translateZ(20px);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-badge {
+  background: rgba(248, 251, 255, 0.84);
+}
+/* 兼容 holo-prism 四面晶棱锥内小虚影 */
 .gk-holo-ghost-img {
   width: 104px;
   height: 104px;
@@ -1080,30 +1331,6 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   -webkit-mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.90) 0px, rgba(0, 0, 0, 0.90) 2px, rgba(0, 0, 0, 0.30) 2px, rgba(0, 0, 0, 0.30) 4px);
   animation: gkHoloGhostFloat 4.8s ease-in-out infinite;
 }
-.gk-hc-layer-front {
-  position: relative;
-  z-index: 3;
-  display: grid;
-  grid-template-columns: 1.08fr 1fr;
-  gap: 20px;
-}
-.gk-hc-layer-mid {
-  position: relative;
-  z-index: 3;
-  display: grid;
-  grid-template-columns: 1.15fr 0.95fr;
-  gap: 20px;
-  padding-top: 14px;
-  border-top: 1px solid var(--holo-hairline);
-}
-.gk-hc-zone {
-  position: relative;
-  min-width: 0;
-}
-.gk-hc-zone + .gk-hc-zone {
-  padding-left: 20px;
-  border-left: 1px solid var(--holo-hairline);
-}
 .gk-hc-pedestal {
   position: relative;
   z-index: 3;
@@ -1111,9 +1338,10 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 12px;
-  padding-top: 10px;
+  margin-top: 4px;
+  padding-top: 8px;
   border-top: 1px solid var(--holo-hairline);
+  transform: translateZ(12px);
 }
 .gk-hc-comment {
   font-size: 12px;
@@ -1542,17 +1770,24 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 }
 
 @media (max-width: 680px) {
-  .gk-hc-layer-front,
-  .gk-hc-layer-mid,
+  .gk-hc-deck,
+  .gk-hc-deck.has-3d-stage,
   .gk-hn-upper {
     grid-template-columns: 1fr;
     gap: 14px;
   }
-  .gk-hc-zone + .gk-hc-zone {
+  .gk-hc-wing-left,
+  .gk-hc-wing-right {
+    transform: none;
+  }
+  .gk-hc-wing-right {
     padding-left: 0;
     padding-top: 14px;
     border-left: none;
     border-top: 1px solid var(--holo-hairline);
+  }
+  .gk-holo-3d-stage {
+    display: none;
   }
   .gk-hn-center {
     padding: 12px 0;
@@ -1578,7 +1813,29 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
     animation: none !important;
     transition: none !important;
   }
-  .gk-hc-layers {
+  #${PANEL_ID} {
+    --holo-rx: 0deg;
+    --holo-ry: 0deg;
+    --holo-px: 0;
+    --holo-py: 0;
+  }
+  #${PANEL_ID}[data-gk-td-renderer="holo-cone"] .gk-holo-bar,
+  .gk-hc-layers,
+  .gk-hc-curved-grid,
+  .gk-hc-curve-arc-top,
+  .gk-hc-curve-arc-bot,
+  .gk-hc-wing-left,
+  .gk-hc-wing-right,
+  .gk-hc-stage .gk-holo-terrain-plane,
+  .gk-hc-stage .gk-holo-num-xl,
+  .gk-hc-stage .gk-holo-ring-svg,
+  .gk-hc-stage .gk-holo-ctx-segs,
+  .gk-holo-3d-stage,
+  .gk-holo-3d-aura,
+  .gk-holo-3d-pop,
+  .gk-holo-3d-pedestal,
+  .gk-holo-3d-badge,
+  .gk-hc-pedestal {
     transform: none !important;
   }
 }
@@ -1591,7 +1848,29 @@ html[data-gk-motion="off"] #${PIN_ID} * {
   animation: none !important;
   transition: none !important;
 }
-html[data-gk-motion="off"] .gk-hc-layers {
+html[data-gk-motion="off"] #${PANEL_ID} {
+  --holo-rx: 0deg;
+  --holo-ry: 0deg;
+  --holo-px: 0;
+  --holo-py: 0;
+}
+html[data-gk-motion="off"] #${PANEL_ID}[data-gk-td-renderer="holo-cone"] .gk-holo-bar,
+html[data-gk-motion="off"] .gk-hc-layers,
+html[data-gk-motion="off"] .gk-hc-curved-grid,
+html[data-gk-motion="off"] .gk-hc-curve-arc-top,
+html[data-gk-motion="off"] .gk-hc-curve-arc-bot,
+html[data-gk-motion="off"] .gk-hc-wing-left,
+html[data-gk-motion="off"] .gk-hc-wing-right,
+html[data-gk-motion="off"] .gk-hc-stage .gk-holo-terrain-plane,
+html[data-gk-motion="off"] .gk-hc-stage .gk-holo-num-xl,
+html[data-gk-motion="off"] .gk-hc-stage .gk-holo-ring-svg,
+html[data-gk-motion="off"] .gk-hc-stage .gk-holo-ctx-segs,
+html[data-gk-motion="off"] .gk-holo-3d-stage,
+html[data-gk-motion="off"] .gk-holo-3d-aura,
+html[data-gk-motion="off"] .gk-holo-3d-pop,
+html[data-gk-motion="off"] .gk-holo-3d-pedestal,
+html[data-gk-motion="off"] .gk-holo-3d-badge,
+html[data-gk-motion="off"] .gk-hc-pedestal {
   transform: none !important;
 }
 `;

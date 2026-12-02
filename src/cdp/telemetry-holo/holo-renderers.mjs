@@ -408,7 +408,7 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-holo-seg" role="tablist" aria-label="\${zh ? '全息范式切换' : 'Hologram Modes'}">\${segBtns}</div>
           <span class="gk-holo-sep" aria-hidden="true"></span>
           <div class="gk-holo-icon-group">
-            <button type="button" class="gk-holo-btn is-icon\${state.pureOptics ? ' is-active' : ''}" data-td-pure-optics="1" title="\${state.pureOptics ? '当前纯光学模式（点击显示角色全息虚影）' : '切换纯光学模式（隐藏角色全息虚影）'}" aria-label="纯光学切换">\${state.pureOptics ? '✧' : '🐾'}</button>
+            <button type="button" class="gk-holo-btn is-icon\${state.pureOptics ? ' is-active' : ''}" data-td-pure-optics="1" title="\${state.pureOptics ? '当前纯光学模式（点击显示 3D 破框立绘）' : '切换纯光学模式（隐藏 3D 破框立绘）'}" aria-label="纯光学切换">\${state.pureOptics ? '✧' : '🐾'}</button>
             <button type="button" class="gk-holo-btn is-icon\${!qSynced ? ' is-sync-pulse' : ''}" data-td-sync-quota="1" title="\${zh ? '一键同步官方 5h / 周配额' : 'Sync Official Quota'}" aria-label="一键同步">⚡</button>
             <button type="button" class="gk-holo-btn is-icon" data-td-png-download="1" title="\${zh ? '导出全息战报 PNG（按住 Shift 点击复制到剪贴板）' : 'Export PNG (Shift+Click to copy)'}" aria-label="战报导出">📸</button>
             <button type="button" class="gk-holo-btn is-icon" data-td-open-archive="1" title="\${zh ? '打开星穹档案馆' : 'Open Archive'}" aria-label="星穹档案馆">📜</button>
@@ -436,10 +436,67 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  /* ==================== 4. 范式 ① holo-cone（正面空中全息主控台） ==================== */
-  function buildHoloConeGhostHtml(state) {
+  /* ==================== 4. 范式 ① holo-cone（微曲环幕全息屏 + 4 层裸眼 3D + 破框立绘台） ==================== */
+  function buildHoloCurveArcSvg(pos, m, scheme) {
+    const isDark = scheme !== 'light';
+    const isOfflineMode = Boolean(m?.isOffline);
+    const roleKey = String(m?.current?.role || 'neon');
+    const rolePalette = {
+      neon: isDark ? ['#A855F7', '#38BDF8', '#F472B6'] : ['#7C3AED', '#0284C7', '#DB2777'],
+      hydrogen: isDark ? ['#38BDF8', '#67E8F9', '#818CF8'] : ['#0284C7', '#0891B2', '#6366F1'],
+      carbon: isDark ? ['#60A5FA', '#818CF8', '#38BDF8'] : ['#2563EB', '#4F46E5', '#0284C7'],
+      claude: isDark ? ['#FB923C', '#FBBF24', '#F472B6'] : ['#EA580C', '#D97706', '#E11D48'],
+      gpt: isDark ? ['#34D399', '#2DD4BF', '#38BDF8'] : ['#059669', '#0D9488', '#0284C7'],
+    };
+    const pal = isOfflineMode
+      ? (isDark ? ['#F59E0B', '#FBBF24', '#FDE047'] : ['#D97706', '#F59E0B', '#CA8A04'])
+      : (rolePalette[roleKey] || rolePalette.neon);
+    const gid = 'gk-hc-arc-' + pos + '-' + INSTANCE_ID;
+    const isTop = pos === 'top';
+    const dMain = isTop ? 'M 10 3 Q 360 18 710 3' : 'M 10 15 Q 360 0 710 15';
+    const dSub = isTop ? 'M 68 6.5 Q 360 19.5 652 6.5' : 'M 68 11.5 Q 360 -1.5 652 11.5';
+    const cy = isTop ? 10.5 : 7.5;
+    const tickY1 = isTop ? 8.2 : 9.8;
+    const tickY2 = isTop ? 13.0 : 5.0;
+    const endY = isTop ? 3 : 15;
+    return \`<svg class="gk-hc-curve-arc-svg" viewBox="0 0 720 18" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="\${gid}" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="\${pal[0]}" stop-opacity="0" />
+          <stop offset="16%" stop-color="\${pal[0]}" stop-opacity="0.86" />
+          <stop offset="50%" stop-color="\${pal[1]}" stop-opacity="0.96" />
+          <stop offset="84%" stop-color="\${pal[2]}" stop-opacity="0.78" />
+          <stop offset="100%" stop-color="\${pal[2]}" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      <path d="\${dMain}" fill="none" stroke="url(#\${gid})" stroke-width="4.2" opacity="\${isDark ? '0.24' : '0.18'}" stroke-linecap="round" />
+      <path d="\${dMain}" fill="none" stroke="url(#\${gid})" stroke-width="1.35" stroke-linecap="round" />
+      <path d="\${dSub}" fill="none" stroke="url(#\${gid})" stroke-width="0.75" stroke-dasharray="4 6" opacity="0.56" />
+      <line x1="336" y1="\${tickY1}" x2="336" y2="\${tickY2}" stroke="\${pal[0]}" stroke-width="1" opacity="0.72" />
+      <line x1="348" y1="\${tickY1}" x2="348" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="1" opacity="0.84" />
+      <line x1="372" y1="\${tickY1}" x2="372" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="1" opacity="0.84" />
+      <line x1="384" y1="\${tickY1}" x2="384" y2="\${tickY2}" stroke="\${pal[2]}" stroke-width="1" opacity="0.72" />
+      <polygon points="360,\${(cy - 2.6).toFixed(1)} 363.2,\${cy.toFixed(1)} 360,\${(cy + 2.6).toFixed(1)} 356.8,\${cy.toFixed(1)}" fill="\${pal[1]}" />
+      <circle cx="360" cy="\${cy.toFixed(1)}" r="1.15" fill="#FFFFFF" />
+      <circle cx="18" cy="\${endY}" r="1.4" fill="\${pal[0]}" opacity="0.65" />
+      <circle cx="702" cy="\${endY}" r="1.4" fill="\${pal[2]}" opacity="0.65" />
+    </svg>\`;
+  }
+
+  function buildHolo3dStageHtml(m, state, zh) {
     if (state.pureOptics || !state.spriteUrl) return '';
-    return \`<img class="gk-holo-ghost-img" src="\${escapeHtml(state.spriteUrl)}" alt="" draggable="false" onerror="this.style.display='none'" />\`;
+    const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
+    const roleLabel = zh ? curRoleMeta.name : curRoleMeta.en;
+    return \`
+      <div class="gk-holo-3d-aura" aria-hidden="true"></div>
+      <div class="gk-holo-3d-pop">
+        <img class="gk-holo-3d-img" src="\${escapeHtml(state.spriteUrl)}" alt="" draggable="false" onerror="var s=this.closest('.gk-holo-3d-stage');if(s)s.classList.add('is-broken');var d=this.closest('.gk-hc-deck');if(d)d.classList.remove('has-3d-stage');" />
+      </div>
+      <div class="gk-holo-3d-pedestal" aria-hidden="true">
+        <span class="gk-holo-3d-pedestal-ring"></span>
+      </div>
+      <div class="gk-holo-3d-badge" style="color:\${curRoleMeta.c1};">✦ \${escapeHtml(roleLabel)} · \${escapeHtml(curRoleMeta.symbol)}</div>
+    \`;
   }
 
   function buildHoloConeTerrainZoneHtml(m, scheme, zh) {
@@ -454,19 +511,25 @@ export function buildHoloRenderersSnippet() {
 
   function renderHoloConeHtml(m, scheme, state, zh) {
     const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
+    const has3d = Boolean(!state.pureOptics && state.spriteUrl);
     return \`
       <div class="gk-hc-stage">
         <canvas class="gk-holo-cone-canvas" aria-hidden="true"></canvas>
         <div class="gk-hc-layers">
-          <div class="gk-hc-layer-back" data-hc-slot="back">\${buildHoloConeGhostHtml(state)}</div>
-          <div class="gk-hc-layer-front">
-            <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 118)}</div>
-            <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
+          <div class="gk-hc-curved-grid" aria-hidden="true"></div>
+          <div class="gk-hc-curve-arc-top" data-hc-slot="arc-top" aria-hidden="true">\${buildHoloCurveArcSvg('top', m, scheme)}</div>
+          <div class="gk-hc-deck\${has3d ? ' has-3d-stage' : ''}" data-hc-deck="1">
+            <div class="gk-hc-wing-left">
+              <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 118)}</div>
+              <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh)}</div>
+            </div>
+            <div class="gk-hc-wing-right">
+              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
+            </div>
+            <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" aria-hidden="true">\${buildHolo3dStageHtml(m, state, zh)}</div>
           </div>
-          <div class="gk-hc-layer-mid">
-            <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh)}</div>
-            <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
-          </div>
+          <div class="gk-hc-curve-arc-bot" data-hc-slot="arc-bot" aria-hidden="true">\${buildHoloCurveArcSvg('bot', m, scheme)}</div>
         </div>
         <div class="gk-hc-pedestal">
           <div class="gk-hc-comment" data-hc-slot="comment"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>

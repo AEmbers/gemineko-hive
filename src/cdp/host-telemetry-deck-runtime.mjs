@@ -262,9 +262,9 @@ ${canvasPerfSnippet}
   let prevActiveStreaming = false;
   let copyFeedbackTimer = null;
 
-  // holo-cone 3D 视差状态
+  // holo-cone 3D 视差状态（±4.5deg 曲幕倾斜 + 4 层景深位移系数）
   let parallaxRaf = 0;
-  let targetParallax = { rx: 0, ry: 0 };
+  let targetParallax = { rx: 0, ry: 0, px: 0, py: 0 };
   let lastOriginRatio = 0.5;
 
   // holo-prism 四面棱锥交互旋转状态
@@ -1276,10 +1276,20 @@ ${canvasPerfSnippet}
     parallaxRaf = 0;
     const panel = document.getElementById(PANEL_ID);
     if (!panel || !panelOpen) return;
+    const reduced = isReducedMotion();
+    const rx = reduced ? 0 : targetParallax.rx;
+    const ry = reduced ? 0 : targetParallax.ry;
+    const px = reduced ? 0 : targetParallax.px;
+    const py = reduced ? 0 : targetParallax.py;
+    panel.style.setProperty('--holo-rx', rx.toFixed(2) + 'deg');
+    panel.style.setProperty('--holo-ry', ry.toFixed(2) + 'deg');
+    panel.style.setProperty('--holo-px', px.toFixed(3));
+    panel.style.setProperty('--holo-py', py.toFixed(3));
     const layers = panel.querySelector('.gk-hc-layers');
-    if (!layers) return;
-    layers.style.setProperty('--holo-rx', targetParallax.rx.toFixed(2) + 'deg');
-    layers.style.setProperty('--holo-ry', targetParallax.ry.toFixed(2) + 'deg');
+    if (layers) {
+      layers.style.setProperty('--holo-rx', rx.toFixed(2) + 'deg');
+      layers.style.setProperty('--holo-ry', ry.toFixed(2) + 'deg');
+    }
   }
 
   function ensureMainPanel() {
@@ -1337,6 +1347,7 @@ ${canvasPerfSnippet}
           try { localStorage.setItem(PURE_OPTICS_KEY, pureOptics ? '1' : '0'); } catch {}
           renderTriggerContent();
           renderMainPanel();
+          positionMainPanel(panel);
           return;
         }
         if (btn.getAttribute('data-td-pin-toggle') === '1') {
@@ -1391,7 +1402,7 @@ ${canvasPerfSnippet}
       }
     });
 
-    // 光锥轻柔 3D 视差倾斜（克制幅度保持正面文字锐利可读）& 星云激光牵引
+    // 光锥曲面 3D 视差倾斜（±4.5deg 平滑微倾 + 4 层景深错位）& 星云激光牵引
     panel.addEventListener('pointermove', (ev) => {
       onStarMove(ev);
       const r = resolveRenderer();
@@ -1400,7 +1411,7 @@ ${canvasPerfSnippet}
         if (rect.width > 40 && rect.height > 40) {
           const nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
           const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
-          targetParallax = { rx: -ny * 2.2, ry: nx * 2.8 };
+          targetParallax = { rx: -ny * 3.6, ry: nx * 4.5, px: nx, py: ny };
           if (!parallaxRaf) parallaxRaf = requestAnimationFrame(flushParallaxFrame);
         }
       }
@@ -1408,7 +1419,7 @@ ${canvasPerfSnippet}
 
     panel.addEventListener('pointerleave', () => {
       if (resolveRenderer() === 'holo-cone') {
-        targetParallax = { rx: 0, ry: 0 };
+        targetParallax = { rx: 0, ry: 0, px: 0, py: 0 };
         if (!parallaxRaf) parallaxRaf = requestAnimationFrame(flushParallaxFrame);
       }
       if (resolveRenderer() === 'holo-nebula') {
@@ -1568,20 +1579,60 @@ ${canvasPerfSnippet}
     return mascotLeft < Infinity ? mascotLeft : 0;
   }
 
+  function findComposerDockTopEdge() {
+    const dock = document.getElementById('gemineko-cdp-composer-dock');
+    if (!dock || !dock.isConnected || dock.classList?.contains?.('is-hidden')) return 0;
+    try {
+      const cs = window.getComputedStyle?.(dock);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.1)) {
+        return 0;
+      }
+    } catch {}
+    let topEdge = Infinity;
+    const considerEl = (el) => {
+      if (!el || !el.isConnected) return;
+      try {
+        const cs = window.getComputedStyle?.(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.05)) {
+          return;
+        }
+        const r = el.getBoundingClientRect?.();
+        if (r && r.width > 4 && r.height > 4 && r.top > 0) {
+          topEdge = Math.min(topEdge, Math.round(r.top));
+        }
+      } catch {}
+    };
+    considerEl(dock);
+    const subNodes = dock.querySelectorAll?.('img, .gk-dock-sprite, .gk-dock-card, .gk-dock-pill, .gk-dock-status, [class*="dock"], [class*="capsule"], [class*="badge"], [class*="pill"]') || [];
+    for (let i = 0; i < subNodes.length; i += 1) {
+      considerEl(subNodes[i]);
+    }
+    const directChildren = dock.children || [];
+    for (let i = 0; i < directChildren.length; i += 1) {
+      considerEl(directChildren[i]);
+    }
+    return topEdge < Infinity ? topEdge : 0;
+  }
+
   function positionMainPanel(panelEl) {
     const panel = panelEl || document.getElementById(PANEL_ID);
     if (!panel || !panelOpen) return;
     const safe = getSafeViewportRect();
 
-    // 空中正面成像：悬浮于输入框上方偏中/左上方（避开右侧立绘与底部输入框），为右下星源留出斜角光束走廊
+    // 空中正面成像：自动抬高避让输入栏小猫立绘与状态胶囊，宽屏继续避让右侧大立绘，拉大离轴光锥仰角
     const trig = document.getElementById(TRIGGER_ID);
     const emitterEl = trig?.querySelector?.('.gk-td-trig-emitter') || trig;
     const trigRect = emitterEl && emitterEl.isConnected ? emitterEl.getBoundingClientRect() : null;
     const composerCard = findComposerCard();
-    const cardRect = composerCard && composerCard.isConnected ? composerCard.getBoundingClientRect() : null;
+    const composerRect = composerCard && composerCard.isConnected ? composerCard.getBoundingClientRect() : null;
     const mascotLeft = findRightMascotLeftEdge(safe);
+    const dockTop = findComposerDockTopEdge();
 
-    let maxW = Math.min(740, Math.max(300, safe.width - 20));
+    const activeR = resolveRenderer();
+    const has3dLane = (activeR !== 'holo-prism' && activeR !== 'holo-nebula') && !pureOptics && Boolean(resolveServerOrigin());
+    const idealMaxW = has3dLane ? 812 : 740;
+
+    let maxW = Math.min(idealMaxW, Math.max(300, safe.width - 20));
     let wideTargetRight = 0;
     if (trigRect && trigRect.width > 0) {
       const trigCx = trigRect.left + trigRect.width / 2;
@@ -1592,12 +1643,13 @@ ${canvasPerfSnippet}
       const availLeftSpan = candidateRight - (safe.left + 12);
       if (availLeftSpan >= 520) {
         wideTargetRight = candidateRight;
-        maxW = Math.min(740, availLeftSpan);
+        maxW = Math.min(idealMaxW, availLeftSpan);
       }
     }
 
     panel.style.width = maxW + 'px';
     const pw = panel.offsetWidth || maxW;
+    panel.setAttribute('data-gk-td-compact', pw < 620 ? '1' : '0');
     const ph = panel.offsetHeight || 420;
 
     let left;
@@ -1609,23 +1661,28 @@ ${canvasPerfSnippet}
         // 宽屏充裕空间：将面板右缘让出星源左侧与右侧立绘，形成显著离轴斜角光束
         preferredLeft = Math.round(wideTargetRight - pw);
       } else {
-        preferredLeft = cardRect && cardRect.width > 0
-          ? Math.min(Math.round(trigCx - pw * 0.88), Math.round(cardRect.left + (cardRect.width - pw) * 0.42))
+        preferredLeft = composerRect && composerRect.width > 0
+          ? Math.min(Math.round(trigCx - pw * 0.88), Math.round(composerRect.left + (composerRect.width - pw) * 0.42))
           : Math.round(trigCx - pw * 0.86);
       }
       left = Math.max(safe.left + 10, Math.min(safe.right - pw - 10, preferredLeft));
-      const baseBottom = cardRect && cardRect.top > 0 ? Math.min(trigRect.top, cardRect.top) : trigRect.top;
-      top = Math.round(baseBottom - ph - 36);
-      if (top < safe.top + 8) {
-        top = Math.max(safe.top + 8, Math.round(baseBottom - ph - 16));
+      const composerTop = composerRect && composerRect.top > 0 ? Math.min(trigRect.top, composerRect.top) : trigRect.top;
+      const hasVisibleDock = dockTop > 0 && dockTop < safe.bottom;
+      const anchorBottomLine = hasVisibleDock ? Math.min(composerTop, dockTop) : composerTop;
+      const desiredBottom = hasVisibleDock
+        ? Math.min(anchorBottomLine - 20, composerTop - 44)
+        : (composerTop - 44);
+      top = Math.round(desiredBottom - ph);
+      if (top < safe.top + 10) {
+        top = Math.max(safe.top + 10, Math.round(anchorBottomLine - ph - 12));
       }
-      if (top < safe.top + 8) {
-        top = Math.max(safe.top + 8, Math.round(safe.bottom - ph - 12));
+      if (top < safe.top + 10) {
+        top = safe.top + 10;
       }
       lastOriginRatio = Math.max(0.14, Math.min(0.96, (trigCx - left) / Math.max(120, pw)));
     } else {
       left = Math.max(safe.left + 10, Math.round(safe.left + (safe.width - pw) / 2));
-      top = Math.max(safe.top + 8, Math.round(safe.top + Math.max(0, (safe.height - ph) / 2)));
+      top = Math.max(safe.top + 10, Math.round(safe.top + Math.max(0, (safe.height - ph) / 2)));
       lastOriginRatio = 0.82;
     }
 
@@ -1751,8 +1808,18 @@ ${canvasPerfSnippet}
 
     const sameMode = lastPanelModeKey === modeKey;
     if (sameMode && modeKey === 'holo-cone' && bodySlot.querySelector('.gk-holo-cone-canvas')) {
-      // 保留持久 Canvas、.gk-hc-layers（含当前 3D 视差）与猫娘虚影，仅局部更新数据区
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="back"]'), buildHoloConeGhostHtml(state));
+      // 保留持久 Canvas、.gk-hc-layers（含当前 3D 视差）与曲幕骨架，仅局部更新弧轨、数据区与 3D 破框立绘台
+      const has3d = Boolean(!state.pureOptics && state.spriteUrl);
+      const deckEl = bodySlot.querySelector('[data-hc-deck="1"]');
+      if (deckEl) deckEl.classList.toggle('has-3d-stage', has3d);
+      const stage3dEl = bodySlot.querySelector('[data-hc-slot="stage3d"]');
+      if (stage3dEl) {
+        stage3dEl.classList.toggle('is-empty', !has3d);
+        stage3dEl.classList.remove('is-broken');
+        setSlotHtml(stage3dEl, buildHolo3dStageHtml(m, state, zh));
+      }
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-top"]'), buildHoloCurveArcSvg('top', m, scheme));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-bot"]'), buildHoloCurveArcSvg('bot', m, scheme));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 118));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="prism"]'), buildPrismBlockHtml(m, scheme, zh));
       if (!activeTooltipCell) {
@@ -1764,7 +1831,13 @@ ${canvasPerfSnippet}
       if (coneCanvas) {
         coneCanvasEngine.attach(coneCanvas, { originRatio: lastOriginRatio, scheme, offline: isOffline });
       }
-      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
+      beamCanvasEngine.update(lastBeamGeom, {
+        scheme,
+        paradigm: effectiveRenderer,
+        role: String(m.current.role || 'neon'),
+        streaming: Boolean(m.current.streaming),
+        offline: isOffline,
+      });
     } else if (sameMode && modeKey === 'holo-prism' && bodySlot.querySelector('.gk-hp-carousel')) {
       // 保留 3D 棱锥当前旋转角与切面状态，仅增量刷新 4 个切面内部数据
       bodySlot.querySelectorAll('.gk-hp-facet').forEach((facetEl) => {
@@ -1773,7 +1846,13 @@ ${canvasPerfSnippet}
         setSlotHtml(facetEl, buildPrismFacetHtml(idx, m, scheme, state, zh));
       });
       applyPrismTransform(prismAngleDeg, prismFacet);
-      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
+      beamCanvasEngine.update(lastBeamGeom, {
+        scheme,
+        paradigm: effectiveRenderer,
+        role: String(m.current.role || 'neon'),
+        streaming: Boolean(m.current.streaming),
+        offline: isOffline,
+      });
     } else if (sameMode && modeKey === 'holo-nebula' && bodySlot.querySelector('.gk-hn-stage')) {
       // 保留星云点阵悬停牵引线，悬停期间绝不重建星云节点
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="left"]'), buildPrismBlockHtml(m, scheme, zh));
@@ -1784,7 +1863,13 @@ ${canvasPerfSnippet}
         const reticle = bodySlot.querySelector('[data-hn-reticle="1"]');
         if (reticle) reticle.textContent = curRoleMeta.name + ' · ' + m.commentary.slice(0, 40);
       }
-      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
+      beamCanvasEngine.update(lastBeamGeom, {
+        scheme,
+        paradigm: effectiveRenderer,
+        role: String(m.current.role || 'neon'),
+        streaming: Boolean(m.current.streaming),
+        offline: isOffline,
+      });
     } else {
       activeNebulaNode = null;
       let bodyHtml = '';

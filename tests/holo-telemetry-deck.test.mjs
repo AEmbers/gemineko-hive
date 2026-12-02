@@ -41,16 +41,25 @@ function makeTmpDir() {
  * 构建轻量可控 DOM + 定时器沙箱，用于真实执行宿主注入的 `initHostTelemetryDeckEngine()`。
  */
 function createTelemetryRuntimeHarness({
+  server = '',
   initialConfig = { widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' } },
   cachedOverview = null,
   voiceQuotaSnapshot = null,
   activity = { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
   withComposerCard = true,
+  composerRect = { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+  composerDock = null,
+  viewport = { innerWidth: 1280, innerHeight: 800 },
+  panelWidth = 680,
+  panelHeight = 420,
+  reducedMotion = false,
 } = {}) {
   const byId = new Map();
   let nextTimerId = 1;
+  let nextRafId = 1;
   let nowMs = 1_760_000_000_000;
   const timers = new Map();
+  const rafQueue = new Map();
   const docListeners = new Map();
   const winListeners = new Map();
   const storageMap = new Map();
@@ -86,20 +95,70 @@ function createTelemetryRuntimeHarness({
     };
   }
 
-  function matchesSimpleSelector(el, sel) {
+  function matchesCompoundSelector(el, sel) {
     if (!el || !sel) return false;
-    const s = sel.trim();
+    let s = sel.trim();
+    if (!s) return false;
     if (s.startsWith(':scope >')) {
-      return matchesSimpleSelector(el, s.slice(':scope >'.length));
+      s = s.slice(':scope >'.length).trim();
     }
-    if (s.startsWith('#')) return el.id === s.slice(1);
-    if (s.startsWith('.')) return el.classList.contains(s.slice(1));
-    const attrMatch = s.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
-    if (attrMatch) {
-      const val = el.getAttribute(attrMatch[1]);
-      return attrMatch[2] !== undefined ? val === attrMatch[2] : val !== null;
+    const attrTokens = [];
+    s = s.replace(/\[([^\]]+)\]/g, (_m, inner) => {
+      attrTokens.push(inner);
+      return '';
+    });
+    for (const inner of attrTokens) {
+      const containsMatch = inner.match(/^([^=*]+)\*=["']?([^"']*)["']?$/);
+      if (containsMatch) {
+        const val = el.getAttribute(containsMatch[1].trim());
+        if (val === null || !String(val).includes(containsMatch[2])) return false;
+        continue;
+      }
+      const eqMatch = inner.match(/^([^=]+)=["']?([^"']*)["']?$/);
+      if (eqMatch) {
+        const val = el.getAttribute(eqMatch[1].trim());
+        if (val !== eqMatch[2]) return false;
+        continue;
+      }
+      if (el.getAttribute(inner.trim()) === null) return false;
     }
-    return el.tagName === s.toUpperCase();
+    const idMatch = s.match(/#([A-Za-z0-9_-]+)/g);
+    if (idMatch) {
+      for (const tok of idMatch) {
+        if (el.id !== tok.slice(1)) return false;
+      }
+      s = s.replace(/#[A-Za-z0-9_-]+/g, '');
+    }
+    const clsMatches = s.match(/\.[A-Za-z0-9_-]+/g);
+    if (clsMatches) {
+      for (const tok of clsMatches) {
+        if (!el.classList.contains(tok.slice(1))) return false;
+      }
+      s = s.replace(/\.[A-Za-z0-9_-]+/g, '');
+    }
+    const tag = s.trim();
+    if (tag && tag !== '*' && el.tagName !== tag.toUpperCase()) return false;
+    return true;
+  }
+
+  function matchesSelectorChain(el, sel) {
+    const raw = String(sel || '').trim();
+    if (!raw) return false;
+    if (raw.startsWith(':scope >')) {
+      return matchesCompoundSelector(el, raw.slice(':scope >'.length));
+    }
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return matchesCompoundSelector(el, raw);
+    if (!matchesCompoundSelector(el, parts[parts.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      while (cur && !matchesCompoundSelector(cur, parts[i])) {
+        cur = cur.parentElement;
+      }
+      if (!cur) return false;
+      cur = cur.parentElement;
+    }
+    return true;
   }
 
   function collectAllDescendants(root, out = []) {
@@ -110,6 +169,48 @@ function createTelemetryRuntimeHarness({
     return out;
   }
 
+  const VOID_TAGS = new Set(['img', 'path', 'circle', 'ellipse', 'line', 'polygon', 'rect', 'stop', 'input', 'br', 'hr']);
+
+  function parseHtmlInto(html, parent) {
+    const stack = [parent];
+    const tokenRe = /<(\/?)([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g;
+    let match;
+    while ((match = tokenRe.exec(html)) !== null) {
+      if (match[4]) {
+        const top = stack[stack.length - 1];
+        if (top && match[4].trim()) {
+          top.textContent += match[4].replace(/<[^>]+>/g, '');
+        }
+        continue;
+      }
+      const isClose = match[1] === '/';
+      const tag = match[2].toLowerCase();
+      const attrStr = match[3] || '';
+      if (isClose) {
+        for (let i = stack.length - 1; i >= 1; i -= 1) {
+          if (stack[i].tagName === tag.toUpperCase()) {
+            stack.length = i;
+            break;
+          }
+        }
+        continue;
+      }
+      const child = createElement(tag, { isConnected: parent.isConnected });
+      const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
+      let am;
+      while ((am = attrRe.exec(attrStr)) !== null) {
+        if (am[1] === '/') continue;
+        const val = am[2] ?? am[3] ?? am[4] ?? '';
+        child.setAttribute(am[1], val);
+      }
+      stack[stack.length - 1].appendChild(child);
+      const selfClose = attrStr.trim().endsWith('/') || VOID_TAGS.has(tag);
+      if (!selfClose) {
+        stack.push(child);
+      }
+    }
+  }
+
   function createElement(tagName, init = {}) {
     const attrs = new Map();
     const listeners = new Map();
@@ -118,6 +219,9 @@ function createTelemetryRuntimeHarness({
 
     const styleObj = {
       position: init.position || '',
+      display: init.display || '',
+      visibility: init.visibility || '',
+      opacity: init.opacity || '',
       setProperty(k, v) { this[k] = v; },
       removeProperty(k) { delete this[k]; },
     };
@@ -130,8 +234,14 @@ function createTelemetryRuntimeHarness({
       children: [],
       parentElement: null,
       isConnected: Boolean(init.isConnected),
-      offsetWidth: init.offsetWidth ?? 680,
-      offsetHeight: init.offsetHeight ?? 420,
+      get offsetWidth() {
+        const w = parseFloat(styleObj.width);
+        return Number.isFinite(w) && w > 0 ? w : (init.offsetWidth ?? panelWidth);
+      },
+      get offsetHeight() {
+        const h = parseFloat(styleObj.height);
+        return Number.isFinite(h) && h > 0 ? h : (init.offsetHeight ?? panelHeight);
+      },
       width: 0,
       height: 0,
       textContent: '',
@@ -144,20 +254,23 @@ function createTelemetryRuntimeHarness({
       get innerHTML() { return _innerHTML; },
       set innerHTML(val) {
         _innerHTML = String(val ?? '');
-        el.children = [];
-        if (_innerHTML.includes('gk-holo-bar-slot') && _innerHTML.includes('gk-holo-body-slot')) {
-          const bar = createElement('div', { className: 'gk-holo-bar-slot', isConnected: el.isConnected });
-          const body = createElement('div', { className: 'gk-holo-body-slot', isConnected: el.isConnected });
-          el.appendChild(bar);
-          el.appendChild(body);
+        for (const oldChild of collectAllDescendants(el)) {
+          if (oldChild.id && byId.get(oldChild.id) === oldChild) byId.delete(oldChild.id);
         }
+        el.children = [];
+        el.textContent = '';
+        if (_innerHTML) parseHtmlInto(_innerHTML, el);
       },
       setAttribute(k, v) {
         const key = String(k);
         const val = String(v);
         if (key === 'id') el.id = val;
         else if (key === 'class') el.className = val;
-        else attrs.set(key, val);
+        else if (key.startsWith('data-')) {
+          attrs.set(key, val);
+          const camel = key.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          el.dataset[camel] = val;
+        } else attrs.set(key, val);
       },
       getAttribute(k) {
         const key = String(k);
@@ -215,7 +328,7 @@ function createTelemetryRuntimeHarness({
       querySelector(sel) {
         const all = collectAllDescendants(el);
         for (const part of String(sel || '').split(',')) {
-          const found = all.find((node) => matchesSimpleSelector(node, part));
+          const found = all.find((node) => matchesSelectorChain(node, part));
           if (found) return found;
         }
         return null;
@@ -223,26 +336,33 @@ function createTelemetryRuntimeHarness({
       querySelectorAll(sel) {
         const all = collectAllDescendants(el);
         const parts = String(sel || '').split(',');
-        return all.filter((node) => parts.some((p) => matchesSimpleSelector(node, p)));
+        return all.filter((node) => parts.some((p) => matchesSelectorChain(node, p)));
       },
       closest(sel) {
         let cur = el;
         const parts = String(sel || '').split(',');
         while (cur) {
-          if (parts.some((p) => matchesSimpleSelector(cur, p))) return cur;
+          if (parts.some((p) => matchesSelectorChain(cur, p))) return cur;
           cur = cur.parentElement;
         }
         return null;
       },
       getBoundingClientRect() {
+        if (init.rect) return { ...init.rect };
         if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
-          return { left: 960, top: 655, right: 982, bottom: 677, width: 22, height: 22 };
+          const rRight = (composerRect.right ?? 992) - 10;
+          const rTop = (composerRect.top ?? 650) + 5;
+          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 22, width: 22, height: 22 };
         }
         if (el.id === 'gemineko-telemetry-deck-panel') {
-          return { left: 310, top: 200, right: 990, bottom: 620, width: 680, height: 420 };
+          const left = Number.isFinite(parseFloat(styleObj.left)) ? parseFloat(styleObj.left) : 310;
+          const top = Number.isFinite(parseFloat(styleObj.top)) ? parseFloat(styleObj.top) : 200;
+          const width = el.offsetWidth;
+          const height = el.offsetHeight;
+          return { left, top, right: left + width, bottom: top + height, width, height };
         }
         if (el.classList.contains('surface-composer-card')) {
-          return { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 };
+          return { ...composerRect };
         }
         return { left: 100, top: 100, right: 200, bottom: 140, width: 100, height: 40 };
       },
@@ -258,21 +378,35 @@ function createTelemetryRuntimeHarness({
           closePath: noop,
           moveTo: noop,
           lineTo: noop,
+          quadraticCurveTo: noop,
+          bezierCurveTo: noop,
+          ellipse: noop,
+          rect: noop,
           arc: noop,
           fill: noop,
           stroke: noop,
           fillRect: noop,
+          setLineDash: noop,
+          clip: noop,
+          translate: noop,
+          rotate: noop,
+          scale: noop,
+          fillText: noop,
+          strokeText: noop,
+          measureText: () => ({ width: 0 }),
           createLinearGradient: () => grad,
           createRadialGradient: () => grad,
           fillStyle: '',
           strokeStyle: '',
           lineWidth: 1,
+          globalAlpha: 1,
           globalCompositeOperation: 'source-over',
         };
       },
       focus() {},
     };
     el.classList = makeClassList(el);
+    if (init.id) el.id = init.id;
     return el;
   }
 
@@ -287,6 +421,41 @@ function createTelemetryRuntimeHarness({
   if (withComposerCard) {
     composerCard = createElement('div', { className: 'surface-composer-card', position: 'static', isConnected: true });
     body.appendChild(composerCard);
+  }
+
+  let dockEl = null;
+  if (composerDock) {
+    const dockLeft = composerDock.left ?? 340;
+    const dockTop = composerDock.top ?? 590;
+    const dockW = composerDock.width ?? 160;
+    const dockH = composerDock.height ?? 60;
+    dockEl = createElement('div', {
+      id: 'gemineko-cdp-composer-dock',
+      className: composerDock.hidden ? 'is-hidden' : '',
+      display: composerDock.display || 'flex',
+      opacity: '1',
+      isConnected: true,
+      rect: { left: dockLeft, top: dockTop, right: dockLeft + dockW, bottom: dockTop + dockH, width: dockW, height: dockH },
+    });
+    if (composerDock.spriteTop !== undefined) {
+      const st = composerDock.spriteTop;
+      const sprite = createElement('img', {
+        className: 'gk-dock-sprite',
+        isConnected: true,
+        rect: { left: dockLeft + 6, top: st, right: dockLeft + 54, bottom: dockTop + dockH, width: 48, height: dockTop + dockH - st },
+      });
+      dockEl.appendChild(sprite);
+    }
+    if (composerDock.pillTop !== undefined) {
+      const pt = composerDock.pillTop;
+      const pill = createElement('div', {
+        className: 'gk-dock-pill',
+        isConnected: true,
+        rect: { left: dockLeft + 60, top: pt, right: dockLeft + 150, bottom: pt + 22, width: 90, height: 22 },
+      });
+      dockEl.appendChild(pill);
+    }
+    body.appendChild(dockEl);
   }
 
   const documentMock = {
@@ -333,14 +502,27 @@ function createTelemetryRuntimeHarness({
     }
     nowMs = target;
   }
+  function flushRaf() {
+    const pending = [...rafQueue.values()];
+    rafQueue.clear();
+    for (const cb of pending) cb(nowMs);
+  }
 
+  let isReduced = Boolean(reducedMotion);
   const windowMock = {
-    innerWidth: 1280,
-    innerHeight: 800,
+    innerWidth: viewport.innerWidth ?? 1280,
+    innerHeight: viewport.innerHeight ?? 800,
     devicePixelRatio: 1,
     __geminekoVoice: voiceQuotaSnapshot ? { getQuotaContextState: () => voiceQuotaSnapshot } : null,
-    getComputedStyle: (el) => ({ position: el?.style?.position || 'static' }),
-    matchMedia: () => ({ matches: false }),
+    getComputedStyle: (el) => ({
+      position: el?.style?.position || 'static',
+      display: el?.style?.display || 'block',
+      visibility: el?.style?.visibility || 'visible',
+      opacity: el?.style?.opacity || '1',
+    }),
+    matchMedia: (q) => ({
+      matches: String(q || '').includes('prefers-reduced-motion') ? isReduced : false,
+    }),
     addEventListener(t, fn) {
       if (!winListeners.has(t)) winListeners.set(t, []);
       winListeners.get(t).push(fn);
@@ -360,6 +542,7 @@ function createTelemetryRuntimeHarness({
     __probe: () => ({
       panelOpen,
       panelPinned,
+      pureOptics,
       normalizedModel,
       buildNormalizedModel,
       hasSyncedQuotaPct,
@@ -383,8 +566,12 @@ function createTelemetryRuntimeHarness({
     fetch: async () => ({ ok: false, json: async () => ({}) }),
     setTimeout: scheduleTimer,
     clearTimeout: cancelTimer,
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame: () => {},
+    requestAnimationFrame: (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id); },
     Date: class extends Date {
       static now() { return nowMs; }
     },
@@ -408,7 +595,7 @@ function createTelemetryRuntimeHarness({
   vm.runInNewContext(`${instrumented}\nglobalThis.__initTd = initHostTelemetryDeckEngine;`, sandbox);
   let curActivity = { ...activity };
   const engine = sandbox.__initTd({
-    server: '',
+    server,
     initialConfig,
     getActivity: () => curActivity,
     getConversationId: () => 'conv-test-1',
@@ -418,12 +605,17 @@ function createTelemetryRuntimeHarness({
     engine,
     probe: () => engine.__probe(),
     document: documentMock,
+    window: windowMock,
+    storage: storageMap,
     composerCard,
+    dockEl,
+    setReducedMotion: (v) => { isReduced = Boolean(v); },
     setActivity: (nextAct) => {
       curActivity = { ...nextAct };
       engine.onActivity(curActivity);
     },
     advanceTime,
+    flushRaf,
     getTrigger: () => documentMock.getElementById('gemineko-telemetry-deck-trigger'),
     getPanel: () => documentMock.getElementById('gemineko-telemetry-deck-panel'),
   };
@@ -955,4 +1147,217 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
       assert.equal(pattern.test(content), false, `${label} must not contain exaggerated term matching ${pattern}`);
     }
   }
+});
+
+test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsule and clamps safely', () => {
+  // 1. Visible dock sprite protruding above composer card: panel bottom must clear dockTop - 20
+  const dockHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 340,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    composerRect: { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+    composerDock: { left: 340, top: 590, width: 160, height: 60, spriteTop: 556, pillTop: 582, hidden: false },
+  });
+  try {
+    dockHarness.getTrigger().dispatch('click');
+    const panel = dockHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    const bottomPx = topPx + 340;
+    assert.ok(Number.isFinite(topPx), 'panel.style.top must be numeric');
+    assert.ok(topPx >= 10, `panel top (${topPx}) must stay inside safe viewport top`);
+    assert.ok(bottomPx <= 556 - 20, `panel bottom (${bottomPx}) must clear dock sprite top (556 - 20 = 536)`);
+    assert.ok(bottomPx < 650 - 44, `panel bottom (${bottomPx}) must clear composer top`);
+    assert.equal(panel.getAttribute('data-gk-td-compact'), '0');
+  } finally {
+    dockHarness.engine.unmount();
+  }
+
+  // 2. Hidden dock falls back to composerTop - 44 clearance
+  const hiddenDockHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 340,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    composerRect: { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+    composerDock: { left: 340, top: 590, width: 160, height: 60, spriteTop: 556, hidden: true },
+  });
+  try {
+    hiddenDockHarness.getTrigger().dispatch('click');
+    const panel = hiddenDockHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    assert.equal(topPx + 340, 650 - 44, 'hidden dock should fall back to composerTop - 44 clearance');
+  } finally {
+    hiddenDockHarness.engine.unmount();
+  }
+
+  // 3. Tight viewport clamps top safely >= 10 without clipping above screen, and narrow viewport enables compact flag
+  const narrowHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    panelHeight: 540,
+    viewport: { innerWidth: 580, innerHeight: 620 },
+    composerRect: { left: 20, top: 530, right: 560, bottom: 600, width: 540, height: 70 },
+    composerDock: { left: 32, top: 492, width: 140, height: 38, spriteTop: 472, hidden: false },
+  });
+  try {
+    narrowHarness.getTrigger().dispatch('click');
+    const panel = narrowHarness.getPanel();
+    const topPx = parseFloat(panel.style.top);
+    assert.ok(topPx >= 10, `tight viewport panel top (${topPx}) must clamp >= 10`);
+    assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 620px) must set data-gk-td-compact="1"');
+  } finally {
+    narrowHarness.engine.unmount();
+  }
+
+  // 4. Runtime source contracts for dock detection & elevation math
+  const runtimeSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  assert.match(runtimeSrc, /function findComposerDockTopEdge\s*\(\)/);
+  assert.match(runtimeSrc, /getElementById\('gemineko-cdp-composer-dock'\)/);
+  assert.match(runtimeSrc, /anchorBottomLine\s*=\s*hasVisibleDock\s*\?\s*Math\.min\(composerTop,\s*dockTop\)\s*:\s*composerTop/);
+  assert.match(runtimeSrc, /data-gk-td-compact/);
+});
+
+test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout sprite stage and pure-optics toggle', () => {
+  const sampleOverview = {
+    current: { contextPct: 24 },
+    quota: { synced: true, fiveHourRemainingPct: 82, weeklyRemainingPct: 90 },
+  };
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    panelHeight: 360,
+    viewport: { innerWidth: 1280, innerHeight: 800 },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const barSlot = panel.querySelector(':scope > .gk-holo-bar-slot');
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    // Initial curved panoramic hologram + 4-layer 3D popout stage
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.ok(bodySlot.querySelector('.gk-hc-curved-grid'), 'Layer 0 curved grid must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-top .gk-hc-curve-arc-svg'), 'top curved SVG arc must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-bot .gk-hc-curve-arc-svg'), 'bottom curved SVG arc must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-wing-left'), 'left curved wing must render');
+    assert.ok(bodySlot.querySelector('.gk-hc-wing-right'), 'right curved wing must render');
+
+    const deckEl = bodySlot.querySelector('[data-hc-deck="1"]');
+    assert.ok(deckEl && deckEl.classList.contains('has-3d-stage'), 'holo-cone deck must enable has-3d-stage');
+    const stage3d = bodySlot.querySelector('.gk-holo-3d-stage');
+    assert.ok(stage3d && !stage3d.classList.contains('is-empty'), '3D popout stage must render when spriteUrl is available');
+    assert.ok(stage3d.querySelector('.gk-holo-3d-aura'));
+    assert.ok(stage3d.querySelector('.gk-holo-3d-pop'));
+    assert.ok(stage3d.querySelector('.gk-holo-3d-pedestal-ring'));
+    const spriteImg = stage3d.querySelector('.gk-holo-3d-img');
+    assert.ok(spriteImg, 'popout 3D sprite image must render');
+    assert.match(spriteImg.getAttribute('src') || '', /gemineko-sprites\/neon-idle\.png/i);
+    assert.match(stage3d.querySelector('.gk-holo-3d-badge')?.textContent || '', /氖基米/);
+
+    const widthWith3d = parseFloat(panel.style.width);
+    assert.ok(widthWith3d > 740 && widthWith3d <= 812, `3D stage lane width (${widthWith3d}) should widen up to 812px`);
+
+    // 3D pointermove parallax updates --holo-px/--holo-py/--holo-rx/--holo-ry and pointerleave resets them
+    const rect = panel.getBoundingClientRect();
+    panel.dispatch('pointermove', {
+      clientX: rect.left + rect.width * 0.9,
+      clientY: rect.top + rect.height * 0.2,
+    });
+    harness.flushRaf();
+    const px = Number(panel.style['--holo-px']);
+    const py = Number(panel.style['--holo-py']);
+    const ry = parseFloat(panel.style['--holo-ry']);
+    const rx = parseFloat(panel.style['--holo-rx']);
+    assert.ok(px > 0.5 && px <= 1, `expected positive --holo-px, got ${px}`);
+    assert.ok(py < -0.3 && py >= -1, `expected negative --holo-py, got ${py}`);
+    assert.ok(ry > 2 && ry <= 4.5, `expected --holo-ry in (2, 4.5], got ${ry}`);
+    assert.ok(rx > 1 && rx <= 3.6, `expected --holo-rx in (1, 3.6], got ${rx}`);
+    const layersEl = bodySlot.querySelector('.gk-hc-layers');
+    assert.equal(layersEl.style['--holo-rx'], panel.style['--holo-rx']);
+    assert.equal(layersEl.style['--holo-ry'], panel.style['--holo-ry']);
+
+    panel.dispatch('pointerleave');
+    harness.flushRaf();
+    assert.equal(panel.style['--holo-px'], '0.000');
+    assert.equal(panel.style['--holo-py'], '0.000');
+    assert.equal(panel.style['--holo-rx'], '0.00deg');
+    assert.equal(panel.style['--holo-ry'], '0.00deg');
+
+    // Role switch updates popout 3D sprite & badge
+    harness.setActivity({ active: true, contextTokens: 150_000, contextLimit: 500_000, tokenRatio: 0.30, role: 'claude' });
+    const updatedImg = bodySlot.querySelector('.gk-holo-3d-img');
+    assert.match(updatedImg?.getAttribute('src') || '', /claude/i);
+    assert.match(bodySlot.querySelector('.gk-holo-3d-badge')?.textContent || '', /克劳德|Claude/i);
+
+    // Pure optics button toggles 3D popout stage off & persists preference
+    const pureBtn = barSlot.querySelector('[data-td-pure-optics="1"]');
+    assert.ok(pureBtn, 'pure optics toggle button must exist in toolbar');
+    panel.dispatch('click', { target: pureBtn });
+
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '1');
+    assert.equal(harness.probe().pureOptics, true);
+    assert.equal(harness.probe().panelPinned, true);
+    assert.equal(harness.storage.get('gemineko_telemetry_pure_optics_v1'), '1');
+    assert.equal(bodySlot.querySelector('[data-hc-deck="1"]').classList.contains('has-3d-stage'), false);
+    assert.equal(bodySlot.querySelector('[data-hc-slot="stage3d"]').classList.contains('is-empty'), true);
+    assert.equal(bodySlot.querySelector('.gk-holo-3d-pop'), null, 'pure optics mode must hide 3D popout sprite');
+    const widthPureOptics = parseFloat(panel.style.width);
+    assert.ok(widthPureOptics <= 740, `pure optics width (${widthPureOptics}) must shrink back <= 740px`);
+
+    // Clicking pure optics button again restores 3D popout stage
+    const pureBtnAfter = barSlot.querySelector('[data-td-pure-optics="1"]');
+    panel.dispatch('click', { target: pureBtnAfter });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.ok(bodySlot.querySelector('.gk-holo-3d-pop'), 'toggling pure optics off must restore 3D popout sprite');
+  } finally {
+    harness.engine.unmount();
+  }
+
+  // Reduced motion suppresses parallax tilt and offsets
+  const reducedHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    reducedMotion: true,
+  });
+  try {
+    reducedHarness.getTrigger().dispatch('click');
+    const panel = reducedHarness.getPanel();
+    const rect = panel.getBoundingClientRect();
+    panel.dispatch('pointermove', { clientX: rect.left + rect.width * 0.9, clientY: rect.top + 20 });
+    reducedHarness.flushRaf();
+    assert.equal(panel.style['--holo-px'] || '0', '0');
+    assert.equal(panel.style['--holo-py'] || '0', '0');
+  } finally {
+    reducedHarness.engine.unmount();
+  }
+
+  // CSS & renderer contracts for curved screen, 4-layer translateZ, feathering mask & reduced motion
+  const css = buildHoloOpticsCss({
+    TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+    PANEL_ID: 'gemineko-telemetry-deck-panel',
+    PIN_ID: 'gemineko-telemetry-pin',
+    ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+    TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+    BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+  });
+  const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
+
+  assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?perspective\s*:\s*1200px/);
+  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?inset\s*:\s*-8px\s+-12px[\s\S]*?ellipse\s+86%\s+84%[\s\S]*?mask-composite\s*:\s*intersect/);
+  assert.match(css, /\.gk-hc-wing-left\s*\{[\s\S]*?transform\s*:\s*rotateY\(5deg\)\s+translateZ\(8px\)/);
+  assert.match(css, /\.gk-hc-wing-right\s*\{[\s\S]*?transform\s*:\s*rotateY\(-5deg\)\s+translateZ\(8px\)/);
+  assert.match(css, /\.gk-hc-curved-grid\s*\{[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*-4px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*-3px\),\s*-16px\)/);
+  assert.match(css, /\.gk-hc-stage\s+\.gk-holo-ctx-segs\s*\{[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*5px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*4px\),\s*24px\)/);
+  assert.match(css, /\.gk-holo-3d-stage\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?rotateY\(-7deg\)\s+translateZ\(14px\)/);
+  assert.match(css, /\.gk-holo-3d-pop\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?translate3d\(calc\(var\(--holo-px,\s*0\)\s*\*\s*11px\),\s*calc\(var\(--holo-py,\s*0\)\s*\*\s*7px\),\s*46px\)/);
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-pure-optics="1"\]\s+\.gk-holo-3d-stage[\s\S]*?display\s*:\s*none\s*!important/);
+  assert.match(css, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{[\s\S]*?--holo-px:\s*0;[\s\S]*?\.gk-holo-3d-pop[\s\S]*?transform:\s*none\s*!important/);
+  assert.match(css, /html\[data-gk-motion="off"\]\s+\.gk-holo-3d-pop[\s\S]*?transform:\s*none\s*!important/);
+
+  assert.match(renderersSrc, /function buildHoloCurveArcSvg\(/);
+  assert.match(renderersSrc, /function buildHolo3dStageHtml\(/);
+  assert.match(renderersSrc, /gk-hc-curve-arc-top/);
+  assert.match(renderersSrc, /gk-hc-curve-arc-bot/);
+  assert.match(renderersSrc, /gk-holo-3d-stage/);
+  assert.match(renderersSrc, /gk-holo-3d-pedestal-ring/);
 });
