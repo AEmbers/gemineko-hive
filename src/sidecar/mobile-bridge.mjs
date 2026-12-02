@@ -371,6 +371,165 @@ export function parseByteRangeHeader(rangeHeader, totalSize) {
   return { ok: true, start, end: Math.min(requestedEnd, totalSize - 1) };
 }
 
+export const READABLE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+export const READABLE_TEXT_TRUNCATED_BYTES = 512 * 1024;
+export const READABLE_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
+const READABLE_BINARY_PROBE_BYTES = 8 * 1024;
+
+const READABLE_MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdx']);
+
+export const READABLE_IMAGE_MIME_MAP = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+});
+
+const SENSITIVE_EXACT_SEGMENTS = new Set([
+  '.env',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+  '.kube',
+  'id_rsa',
+  'id_ed25519',
+  'id_ecdsa',
+  'id_dsa',
+  'antigravity-oauth-token',
+  'auth.json',
+  'credentials.json',
+  '.credentials.json',
+  'oauth_creds.json',
+  'secrets.json',
+  'runtime-endpoint.json',
+  'mobile-bridge-state.json',
+  'state.vscdb',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+  'cookies',
+  'login data',
+  'web data',
+  'local state',
+  '.git-credentials',
+]);
+
+const SENSITIVE_EXT_RE = /\.(pem|key|p12|pfx|kdbx|jks)$/;
+
+/**
+ * 规范化远端只读文件路径：兼容 file:///d:/...、/d:/...、D:\... 及 %20/UTF-8 URL 编码。
+ * 非绝对路径、含空字节/换行或远程 UNC/设备命名空间/file:// 主机路径一律返回空字符串。
+ * @param {string} rawInput
+ * @param {string} [platform]
+ * @returns {string}
+ */
+export function normalizeReadableFilePath(rawInput, platform = process.platform) {
+  if (typeof rawInput !== 'string') return '';
+  let raw = rawInput.trim();
+  if (!raw || /[\0\r\n]/.test(raw)) return '';
+
+  if (/^file:\/\//i.test(raw)) {
+    const localhostMatch = /^file:\/\/localhost(\/.*)$/i.exec(raw);
+    const tripleSlashMatch = /^file:\/\/\/(.*)$/i.exec(raw);
+    const driveMatch = /^file:\/\/([a-zA-Z]:[\\/].*)$/i.exec(raw);
+    if (localhostMatch) {
+      raw = localhostMatch[1];
+    } else if (tripleSlashMatch) {
+      raw = `/${tripleSlashMatch[1]}`;
+    } else if (driveMatch) {
+      raw = driveMatch[1];
+    } else {
+      return '';
+    }
+  }
+
+  raw = raw.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+    try {
+      return decodeURIComponent(seq);
+    } catch {
+      return seq;
+    }
+  });
+
+  raw = raw.trim();
+  if (!raw || /[\0\r\n]/.test(raw)) return '';
+  if (/^[\\/]{2}/.test(raw)) return '';
+
+  if (/^\/[a-zA-Z]:(?:[\\/]|$)/.test(raw)) {
+    raw = raw.slice(1);
+  }
+
+  const isWinDrive = /^[a-zA-Z]:[\\/]/.test(raw);
+  if (platform === 'win32' || isWinDrive) {
+    if (!/^[a-zA-Z]:[\\/]/.test(raw) || !path.win32.isAbsolute(raw)) return '';
+    const resolved = path.win32.resolve(raw);
+    if (resolved.startsWith('\\\\') || !/^[a-zA-Z]:\\/.test(resolved)) return '';
+    return resolved;
+  }
+
+  if (!path.posix.isAbsolute(raw)) return '';
+  return path.posix.resolve(raw);
+}
+
+/**
+ * 校验路径是否命中硬性敏感凭据或系统关键目录黑名单（大小写不敏感）。
+ * @param {string} targetPath
+ * @returns {boolean}
+ */
+export function isSensitiveReadablePath(targetPath) {
+  const raw = String(targetPath || '').trim();
+  if (!raw) return false;
+  const norm = raw.replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase();
+  const segments = norm.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (
+      SENSITIVE_EXACT_SEGMENTS.has(seg) ||
+      seg.startsWith('.env.') ||
+      seg.startsWith('antigravity-oauth-token.') ||
+      seg.startsWith('state.vscdb.') ||
+      seg.startsWith('state.vscdb-') ||
+      SENSITIVE_EXT_RE.test(seg)
+    ) {
+      return true;
+    }
+  }
+  const posixPath = norm.replace(/^[a-z]:(?=\/)/, '');
+  if (
+    /(?:^|\/)windows\/(?:system32|syswow64|ntds)(?:\/|$)/.test(posixPath) ||
+    /^\/etc\/(?:shadow|gshadow|sudoers)(?:$|\/|\.|-)/.test(posixPath) ||
+    /^\/(?:proc|sys)(?:\/|$)/.test(posixPath)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function guessReadableMime(ext, isBinary) {
+  const imageMime = READABLE_IMAGE_MIME_MAP[ext];
+  if (imageMime) return imageMime;
+  if (isBinary) return 'application/octet-stream';
+  if (READABLE_MARKDOWN_EXTS.has(ext)) return 'text/markdown; charset=utf-8';
+  if (ext === '.json' || ext === '.jsonl') return 'application/json; charset=utf-8';
+  if (ext === '.html' || ext === '.htm') return 'text/html; charset=utf-8';
+  if (ext === '.css') return 'text/css; charset=utf-8';
+  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') return 'text/javascript; charset=utf-8';
+  if (ext === '.xml') return 'application/xml; charset=utf-8';
+  if (ext === '.csv') return 'text/csv; charset=utf-8';
+  return 'text/plain; charset=utf-8';
+}
+
+function readExactUpTo(fd, buf, offset, length, position) {
+  let totalRead = 0;
+  while (totalRead < length) {
+    const n = fs.readSync(fd, buf, offset + totalRead, length - totalRead, position + totalRead);
+    if (n <= 0) break;
+    totalRead += n;
+  }
+  return totalRead;
+}
+
 function writeFileAtomicSafe(filePath, content) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
@@ -934,6 +1093,53 @@ export function createMobileBridge(deps = {}) {
     }
 
     return { ok: false, status: 404, error: 'Asset not found' };
+  }
+
+  /**
+   * 规范化、消解符号链接并严格执行敏感文件/系统目录黑名单校验的只读文件解析器。
+   * @param {string} rawPath
+   */
+  function resolveSafeReadableFile(rawPath) {
+    const raw = String(rawPath || '').trim();
+    if (!raw) {
+      return { ok: false, status: 400, error: 'Missing path parameter' };
+    }
+    const normalized = normalizeReadableFilePath(raw);
+    if (!normalized) {
+      if (isSensitiveReadablePath(raw)) {
+        return { ok: false, status: 403, error: 'Access denied: sensitive file or system path' };
+      }
+      return { ok: false, status: 400, error: 'Invalid or non-absolute file path' };
+    }
+    if (isSensitiveReadablePath(normalized)) {
+      return { ok: false, status: 403, error: 'Access denied: sensitive file or system path' };
+    }
+
+    let realPath;
+    try {
+      realPath = fs.realpathSync(normalized);
+    } catch (err) {
+      if (err && (err.code === 'EACCES' || err.code === 'EPERM')) {
+        return { ok: false, status: 403, error: 'Access denied: permission denied' };
+      }
+      return { ok: false, status: 404, error: 'File not found' };
+    }
+
+    if (isSensitiveReadablePath(realPath)) {
+      return { ok: false, status: 403, error: 'Access denied: sensitive file or system path' };
+    }
+
+    let stat;
+    try {
+      stat = fs.statSync(realPath);
+    } catch {
+      return { ok: false, status: 404, error: 'File not found' };
+    }
+    if (!stat.isFile()) {
+      return { ok: false, status: 400, error: 'Path is not a regular file' };
+    }
+
+    return { ok: true, absPath: realPath, stat };
   }
 
   // ==================== 快照构建辅助 ====================
@@ -1836,7 +2042,176 @@ export function createMobileBridge(deps = {}) {
       return true;
     }
 
-    // 15. GET /api/mobile/acp/tunnel（未带 Upgrade 头时的明确提示）
+    // 15. GET /api/mobile/fs/read?path=<abs_or_file_uri>&startLine=<1-based>&endLine=<1-based>
+    if (req.method === 'GET' && pathname === '/api/mobile/fs/read') {
+      const rawPath = urlObj.searchParams.get('path') || '';
+      const resolved = resolveSafeReadableFile(rawPath);
+      if (!resolved.ok) {
+        sendJson(res, resolved.status, { ok: false, error: resolved.error });
+        return true;
+      }
+
+      const { absPath, stat } = resolved;
+      const name = path.basename(absPath);
+      const ext = path.extname(name).toLowerCase();
+      const size = stat.size;
+      const mtimeMs = Math.trunc(stat.mtimeMs);
+      const isMarkdown = READABLE_MARKDOWN_EXTS.has(ext);
+      const isImage = Boolean(READABLE_IMAGE_MIME_MAP[ext]);
+
+      if (size === 0) {
+        sendJson(res, 200, {
+          ok: true,
+          path: absPath,
+          name,
+          size: 0,
+          mtimeMs,
+          isMarkdown,
+          isImage,
+          isBinary: false,
+          mime: guessReadableMime(ext, false),
+          totalLines: 0,
+          startLine: 0,
+          endLine: 0,
+          truncated: false,
+          content: '',
+        });
+        return true;
+      }
+
+      let isBinary = false;
+      let truncated = false;
+      let totalLines = 0;
+      let startLine = 0;
+      let endLine = 0;
+      let content = '';
+
+      const fd = fs.openSync(absPath, 'r');
+      try {
+        const probeLen = Math.min(size, READABLE_BINARY_PROBE_BYTES);
+        const probeBuf = Buffer.allocUnsafe(probeLen);
+        const probeRead = readExactUpTo(fd, probeBuf, 0, probeLen, 0);
+        isBinary = probeBuf.subarray(0, probeRead).includes(0);
+
+        if (!isImage && !isBinary) {
+          truncated = size > READABLE_TEXT_MAX_BYTES;
+          const targetBytes = truncated ? READABLE_TEXT_TRUNCATED_BYTES : size;
+          let textBuf;
+          if (targetBytes <= probeRead) {
+            textBuf = probeBuf.subarray(0, targetBytes);
+          } else {
+            textBuf = Buffer.allocUnsafe(targetBytes);
+            probeBuf.subarray(0, probeRead).copy(textBuf, 0);
+            const restRead = readExactUpTo(fd, textBuf, probeRead, targetBytes - probeRead, probeRead);
+            textBuf = textBuf.subarray(0, probeRead + restRead);
+          }
+
+          const normalizedText = textBuf.toString('utf8').replace(/\r\n/g, '\n');
+          if (normalizedText.length > 0) {
+            const lines = normalizedText.split('\n');
+            if (lines.length > 1 && lines[lines.length - 1] === '') {
+              lines.pop();
+            }
+            totalLines = lines.length;
+            if (totalLines > 0) {
+              const rawStart = urlObj.searchParams.get('startLine');
+              const rawEnd = urlObj.searchParams.get('endLine');
+              let reqStart = 1;
+              let reqEnd = totalLines;
+              if (rawStart !== null && rawStart.trim() !== '') {
+                const parsedStart = Number(rawStart);
+                if (Number.isFinite(parsedStart)) reqStart = Math.trunc(parsedStart);
+              }
+              if (rawEnd !== null && rawEnd.trim() !== '') {
+                const parsedEnd = Number(rawEnd);
+                if (Number.isFinite(parsedEnd)) reqEnd = Math.trunc(parsedEnd);
+              }
+              startLine = Math.max(1, Math.min(totalLines, reqStart));
+              endLine = Math.max(startLine, Math.min(totalLines, reqEnd));
+              content = lines.slice(startLine - 1, endLine).join('\n');
+            }
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        path: absPath,
+        name,
+        size,
+        mtimeMs,
+        isMarkdown,
+        isImage,
+        isBinary,
+        mime: guessReadableMime(ext, isBinary),
+        totalLines,
+        startLine,
+        endLine,
+        truncated,
+        content,
+      });
+      return true;
+    }
+
+    // 16. GET / HEAD /api/mobile/fs/raw?path=<abs_or_file_uri>（仅放行图片白名单扩展名，上限 15 MiB，流式响应）
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/mobile/fs/raw') {
+      const rawPath = urlObj.searchParams.get('path') || '';
+      const resolved = resolveSafeReadableFile(rawPath);
+      if (!resolved.ok) {
+        sendJson(res, resolved.status, { ok: false, error: resolved.error });
+        return true;
+      }
+
+      const { absPath, stat } = resolved;
+      const ext = path.extname(absPath).toLowerCase();
+      const mime = READABLE_IMAGE_MIME_MAP[ext];
+      if (!mime) {
+        sendJson(res, 415, { ok: false, error: `Unsupported media type: ${ext || '(none)'}` });
+        return true;
+      }
+      if (stat.size > READABLE_IMAGE_MAX_BYTES) {
+        sendJson(res, 413, { ok: false, error: `Image exceeds limit of ${READABLE_IMAGE_MAX_BYTES} bytes` });
+        return true;
+      }
+
+      const mtimeKey = Math.trunc(stat.mtimeMs);
+      const etag = `"${sha256Hex(`${absPath}|${stat.size}|${mtimeKey}`)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, {
+          ...MOBILE_CORS_HEADERS,
+          ETag: etag,
+          'Cache-Control': 'private, max-age=60',
+        });
+        res.end();
+        return true;
+      }
+
+      res.writeHead(200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': mime,
+        'Content-Length': stat.size,
+        ETag: etag,
+        'Cache-Control': 'private, max-age=60',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return true;
+      }
+      const stream = fs.createReadStream(absPath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { ok: false, error: 'Failed to read image file' });
+        } else {
+          try { res.destroy(); } catch {}
+        }
+      });
+      stream.pipe(res);
+      return true;
+    }
+
+    // 17. GET /api/mobile/acp/tunnel（未带 Upgrade 头时的明确提示）
     if (req.method === 'GET' && pathname === '/api/mobile/acp/tunnel') {
       sendJson(res, 400, { ok: false, error: 'Upgrade: gemineko-acp header required' });
       return true;

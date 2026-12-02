@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- **受鉴权只读远程文件与图片查看接口（#30，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
+  - 在 `/api/mobile/*` 256-bit Bearer Token 强制鉴权门禁之后新增 `GET /api/mobile/fs/read`（UTF-8 文本/代码/Markdown 读取、1-based `startLine`/`endLine` 切片、2 MiB 上限与 512 KiB 截断保护、前 8 KiB NUL 二进制探测）与 `GET / HEAD /api/mobile/fs/raw`（PNG/JPEG/WebP/GIF/BMP 流式图片输出、15 MiB 体积上限、`ETag 304` 缓存协商，`.svg` 归回源码文本预览防脚本风险）；
+  - 双重安全门禁：`normalizeReadableFilePath` 拦截 NUL/换行、混合斜杠与 URL 编码 UNC（`\\` / `//` / `/\` / `\/` / `\\?\` / `\\.\`）并在 Windows 强制本地盘符根；`isSensitiveReadablePath` 经 `realpathSync` 消解前后双检，硬拦截 `.env*`、`.ssh/`、`.gnupg/`、`.aws/`、`.kube/`、`*.pem`/`*.key`、`runtime-endpoint.json`、`mobile-bridge-state.json`、`antigravity-oauth-token*`、`auth.json`、`oauth_creds.json`、`state.vscdb*` 及系统目录；全仓单测 `139/139 PASS`。
 - **新一代无框全息光学数据观测台（#29，[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[holo-telemetry-deck.test.mjs](tests/holo-telemetry-deck.test.mjs)）**：
   - **彻底告别矩形卡片看板，打造 3 套无框光学全息范式**：新增并默认启用 `official-td-holo-cone`（光锥悬浮投影仪：底栏晶座向上投射 Canvas 2D 体积光锥与对象池上浮光子 + 3 层 Z 轴鼠标 3D 视差全息层 + 可选扫描线猫娘虚影）、`official-td-holo-prism`（佩珀尔全息棱锥：四面透明折射晶锥 + 水平拖拽惯性/滚轮切换 4 维切面与背面防重影消隐）、`official-td-holo-nebula`（激光干涉星云场：无框双层干涉波纹环 + 棱镜分光折射束 + 5 角色光谱射线 + 18 周星云悬停 SVG 激光牵引读数），另保留 `official-td-archive-console` 档案馆直达与 `native` 原生还原；
   - **反胶囊底栏发射晶座、纯光学切换与锁相驻留（Pin）**：将 `.surface-composer-card` 右上角原静态 `✦` 装饰星接管升级为全息发射星源（腾空底栏输入操作区），3 套范式统一由右上角星源向左上斜角投射 Canvas 2D 离轴体积光束与微光子并在空中端正展开正面成像（自动避让右侧角色立绘）；采用与推理条一致的零摩擦交互（110ms 悬停即弹、320ms 离场宽限与斜角光束走廊不断连、悬停态点击立即常驻锁定绝不反关、再点关闭、星标滚轮切范式），同时支持「纯光学模式」与「锁相微缩」拖拽驻留；

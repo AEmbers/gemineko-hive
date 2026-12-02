@@ -10,11 +10,16 @@ import test from 'node:test';
 import {
   MAX_ACP_TUNNELS,
   PAIR_EXCHANGE_MAX_BODY_BYTES,
+  READABLE_IMAGE_MAX_BYTES,
+  READABLE_TEXT_MAX_BYTES,
+  READABLE_TEXT_TRUNCATED_BYTES,
   discoverLanIpv4Addresses,
   isAllowedLoopbackOriginHeader,
   isLoopbackAddress,
   isLoopbackHostHeader,
+  isSensitiveReadablePath,
   isValidAcpAppDataDir,
+  normalizeReadableFilePath,
   parseByteRangeHeader,
   resolveAgyBinary,
   spawnAgyProcess,
@@ -357,6 +362,8 @@ test('mobile-bridge 配对权限隔离、一次性配对码、防爆破作废、
       ['POST', '/api/mobile/sync/achievements'],
       ['GET', '/api/mobile/assets/manifest'],
       ['GET', '/api/mobile/assets/file?path=sprites/neon-thinking.png'],
+      ['GET', '/api/mobile/fs/read?path=C:/test.md'],
+      ['GET', '/api/mobile/fs/raw?path=C:/test.png'],
     ];
     for (const [method, url] of protectedEndpoints) {
       const noTok = await srv.inject({ method, url });
@@ -1585,6 +1592,459 @@ test('ACP 隧道：默认 spawn 路径 ENOENT 503 与设备吊销联动断连', 
   } finally {
     try { spawned?.kill(); } catch {}
     await srvRevoke.close();
+    sb.cleanup();
+  }
+});
+
+test('远程文件只读纯函数：normalizeReadableFilePath 跨格式规范化与 isSensitiveReadablePath 硬黑名单拦截', () => {
+  // 1. file:// URI、前导斜杠盘符、反斜杠与 UTF-8 %20 解码
+  assert.equal(
+    normalizeReadableFilePath('file:///d:/dev/Gemineko%20app/README.md', 'win32'),
+    'd:\\dev\\Gemineko app\\README.md',
+  );
+  assert.equal(
+    normalizeReadableFilePath('file:///C:/Users/Test/%E4%B8%AD%E6%96%87%20file.png', 'win32'),
+    'C:\\Users\\Test\\中文 file.png',
+  );
+  assert.equal(
+    normalizeReadableFilePath('file://localhost/d:/dev/plan.md', 'win32'),
+    'd:\\dev\\plan.md',
+  );
+  assert.equal(
+    normalizeReadableFilePath('/d:/dev/notes%20v1.md', 'win32'),
+    'd:\\dev\\notes v1.md',
+  );
+  assert.equal(
+    normalizeReadableFilePath('D:\\dev\\notes.md', 'win32'),
+    'D:\\dev\\notes.md',
+  );
+  assert.equal(
+    normalizeReadableFilePath('file:///home/user/my%20docs/plan.md', 'linux'),
+    '/home/user/my docs/plan.md',
+  );
+
+  // 非法/相对/空字节/换行/UNC/混合斜杠/设备命名空间/远程主机 file:// 一律拒绝
+  for (const bad of [
+    '',
+    '   ',
+    'relative/file.md',
+    '../.env',
+    '/Users/foo/bar.txt',
+    'C:relative.txt',
+    'd:/foo\0bar.txt',
+    'd:/foo%00bar.txt',
+    'd:/foo\nbar.txt',
+    'd:/foo%0abar.txt',
+    'd:/foo%0dbar.txt',
+    '\\\\evil-server\\share\\secret.txt',
+    '//evil-server/share/secret.txt',
+    '/\\evil-server\\share\\a.txt',
+    '\\/evil-server/share/a.txt',
+    'file:///\\evil-server\\share\\a.txt',
+    '/%5cevil-server/share/a.txt',
+    'file://localhost/%5cevil-server/share/a.txt',
+    '\\\\?\\C:\\foo.txt',
+    '\\\\.\\PhysicalDrive0',
+    'file://evil-server/share/secret.txt',
+  ]) {
+    assert.equal(normalizeReadableFilePath(bad, 'win32'), '', `Expected rejection for: ${bad}`);
+  }
+
+  // 2. 敏感文件与系统目录黑名单
+  const sensitiveCases = [
+    'D:\\dev\\proj\\.env',
+    'D:\\dev\\proj\\.env.local',
+    'D:\\dev\\proj\\.env.production',
+    '~/.ssh/config',
+    '~/.ssh/custom_key',
+    '/home/user/.ssh/id_rsa',
+    '/home/user/.ssh/id_ed25519',
+    '/home/user/.ssh/id_ecdsa',
+    '/home/user/.ssh/id_dsa',
+    'C:\\Users\\me\\.ssh\\config',
+    'C:\\Users\\me\\.ssh\\custom_key',
+    'C:\\Users\\me\\.aws\\credentials',
+    '/home/user/.gnupg/secring.gpg',
+    '/home/user/.kube/config',
+    'D:\\certs\\server.pem',
+    'D:\\certs\\private.key',
+    'D:\\certs\\client.p12',
+    'D:\\certs\\cert.pfx',
+    'D:\\vault\\main.kdbx',
+    'D:\\vault\\trust.jks',
+    'C:\\Users\\me\\.gemini\\antigravity-oauth-token',
+    'C:\\Users\\me\\.gemini\\antigravity-oauth-token.json',
+    'C:\\Users\\me\\runtime-endpoint.json',
+    'C:\\Users\\me\\mobile-bridge-state.json',
+    'C:\\Users\\me\\auth.json',
+    'C:\\Users\\me\\credentials.json',
+    'C:\\Users\\me\\.credentials.json',
+    'C:\\Users\\me\\oauth_creds.json',
+    'C:\\Users\\me\\secrets.json',
+    'C:\\Users\\me\\AppData\\Roaming\\Antigravity\\User\\globalStorage\\state.vscdb',
+    '/home/user/.netrc',
+    '/home/user/.npmrc',
+    '/home/user/.pypirc',
+    '/home/user/.git-credentials',
+    'C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cookies',
+    'C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data',
+    'C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Web Data',
+    'C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Local State',
+    'D:\\backup\\.env\\readme.txt',
+    'C:\\Windows\\System32\\drivers\\etc\\hosts',
+    'C:\\Windows\\SysWOW64\\cmd.exe',
+    'C:\\Windows\\NTDS\\ntds.dit',
+    '/etc/shadow',
+    '/etc/gshadow',
+    '/etc/sudoers',
+    '/etc/sudoers.d/wheel',
+    '/proc/self/environ',
+    '/sys/class/net/eth0/address',
+  ];
+  for (const p of sensitiveCases) {
+    assert.equal(isSensitiveReadablePath(p), true, `Expected sensitive block for: ${p}`);
+  }
+
+  const safeCases = [
+    'D:\\dev\\Gemineko app\\README.md',
+    'D:\\dev\\Gemineko app\\src\\auth-helper.ts',
+    'D:\\dev\\Gemineko app\\docs\\cookies-policy.md',
+    'D:\\dev\\Gemineko app\\env-example.txt',
+    'D:\\dev\\Gemineko app\\src\\sys\\helper.rs',
+  ];
+  for (const p of safeCases) {
+    assert.equal(isSensitiveReadablePath(p), false, `Expected safe allow for: ${p}`);
+  }
+});
+
+test('远程只读文件与图片接口 (/api/mobile/fs/read & /raw)：鉴权、解码、行切片、截断、二进制、ETag 流式与敏感/符号链接拦截', async () => {
+  const sb = makeTempSandbox();
+  const docsDir = path.join(sb.root, 'my docs');
+  fs.mkdirSync(docsDir, { recursive: true });
+
+  const mdPath = path.join(docsDir, '设计 方案.md');
+  fs.writeFileSync(mdPath, '# 标题\n第2行内容\n第3行内容\n第4行内容\n', 'utf8');
+
+  const pngPath = path.join(docsDir, 'preview image.png');
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+  fs.writeFileSync(pngPath, pngBytes);
+
+  const svgPath = path.join(docsDir, 'diagram.svg');
+  fs.writeFileSync(svgPath, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', 'utf8');
+
+  const binPath = path.join(docsDir, 'blob.bin');
+  fs.writeFileSync(binPath, Buffer.from([0x41, 0x42, 0x00, 0x43, 0x44]));
+
+  const hugeTextPath = path.join(docsDir, 'huge.log');
+  const hugeLine = `${'A'.repeat(1023)}\n`;
+  fs.writeFileSync(hugeTextPath, hugeLine.repeat(2100), 'utf8'); // > 2 MiB
+
+  const hugePngPath = path.join(docsDir, 'huge.png');
+  fs.writeFileSync(hugePngPath, Buffer.alloc(0));
+  fs.truncateSync(hugePngPath, READABLE_IMAGE_MAX_BYTES + 1);
+
+  // 敏感文件与指向敏感文件的符号链接
+  const envPath = path.join(docsDir, '.env');
+  fs.writeFileSync(envPath, 'SECRET=123456\n', 'utf8');
+  const sshKeyPath = path.join(docsDir, 'id_ed25519');
+  fs.writeFileSync(sshKeyPath, 'PRIVATE KEY\n', 'utf8');
+  const oauthPath = path.join(docsDir, 'antigravity-oauth-token');
+  fs.writeFileSync(oauthPath, 'oauth-secret\n', 'utf8');
+  const authJsonPath = path.join(docsDir, 'auth.json');
+  fs.writeFileSync(authJsonPath, '{"token":"x"}\n', 'utf8');
+  const runtimeEndpointPath = path.join(docsDir, 'runtime-endpoint.json');
+  fs.writeFileSync(runtimeEndpointPath, '{"token":"desktop-admin"}\n', 'utf8');
+  const mobileBridgeStatePath = path.join(docsDir, 'mobile-bridge-state.json');
+  fs.writeFileSync(mobileBridgeStatePath, '{"devices":{}}\n', 'utf8');
+  const dotCredsPath = path.join(docsDir, '.credentials.json');
+  fs.writeFileSync(dotCredsPath, '{"secret":"x"}\n', 'utf8');
+  const oauthCredsPath = path.join(docsDir, 'oauth_creds.json');
+  fs.writeFileSync(oauthCredsPath, '{"refresh_token":"x"}\n', 'utf8');
+  const stateVscdbPath = path.join(docsDir, 'state.vscdb');
+  fs.writeFileSync(stateVscdbPath, 'SQLite format 3\n', 'utf8');
+  const sshDir = path.join(sb.root, '.ssh');
+  fs.mkdirSync(sshDir, { recursive: true });
+  const sshConfigPath = path.join(sshDir, 'config');
+  fs.writeFileSync(sshConfigPath, 'Host prod\n', 'utf8');
+  const sshCustomKeyPath = path.join(sshDir, 'custom_key');
+  fs.writeFileSync(sshCustomKeyPath, 'CUSTOM PRIVATE KEY\n', 'utf8');
+  const awsDir = path.join(sb.root, '.aws');
+  fs.mkdirSync(awsDir, { recursive: true });
+  const awsCredsPath = path.join(awsDir, 'credentials');
+  fs.writeFileSync(awsCredsPath, '[default]\n', 'utf8');
+  const gnupgDir = path.join(sb.root, '.gnupg');
+  fs.mkdirSync(gnupgDir, { recursive: true });
+  const gnupgRingPath = path.join(gnupgDir, 'secring.gpg');
+  fs.writeFileSync(gnupgRingPath, 'gpg-secret\n', 'utf8');
+  const kubeDir = path.join(sb.root, '.kube');
+  fs.mkdirSync(kubeDir, { recursive: true });
+  const kubeConfigPath = path.join(kubeDir, 'config');
+  fs.writeFileSync(kubeConfigPath, 'apiVersion: v1\n', 'utf8');
+
+  let envSymlinkPath = '';
+  let envSymlinkCreated = false;
+  try {
+    envSymlinkPath = path.join(docsDir, 'innocent-readme.md');
+    fs.symlinkSync(envPath, envSymlinkPath, 'file');
+    envSymlinkCreated = true;
+  } catch {
+    // 若无文件符号链接权限，退化使用 Windows directory junction（无需管理员权限）测试目录符号链接逃逸
+    const secretSubDir = path.join(sb.root, 'secret-holder');
+    fs.mkdirSync(secretSubDir, { recursive: true });
+    fs.writeFileSync(path.join(secretSubDir, 'nested.txt'), 'SECRET=1\n', 'utf8');
+    const junctionDir = path.join(docsDir, 'safe-alias');
+    try {
+      fs.symlinkSync(secretSubDir, junctionDir, 'junction');
+      // junction 目标不在黑名单中时仅验证 realpath 解析；再测指向 .env 同目录内的 file symlink 若失败则跳过文件符号链接
+      fs.rmSync(junctionDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  const srv = await startIsolatedServer(sb);
+  try {
+    const paired = await pairMobileClient(srv, { deviceId: 'fs-phone-1', deviceName: 'FS Phone' });
+
+    // 1. 未带 Token 与 query token（非 /events）一律 401
+    for (const ep of [
+      `/api/mobile/fs/read?path=${encodeURIComponent(mdPath)}`,
+      `/api/mobile/fs/read?path=${encodeURIComponent(mdPath)}&token=${encodeURIComponent(paired.exchange.token)}`,
+      `/api/mobile/fs/raw?path=${encodeURIComponent(pngPath)}`,
+      `/api/mobile/fs/raw?path=${encodeURIComponent(pngPath)}&token=${encodeURIComponent(paired.exchange.token)}`,
+    ]) {
+      const r401 = await srv.inject({ method: 'GET', url: ep });
+      assert.equal(r401.statusCode, 401, `${ep} without Bearer header must return 401`);
+    }
+
+    // 2. 正常读取 .md（file:///d:/... + %20 与 UTF-8 中文编码）+ 行号切片与越界 clamp
+    const mdFileUri = `file:///${mdPath.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([a-zA-Z])%3A/i, '$1:')}`;
+    const readFull = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(mdFileUri)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readFull.statusCode, 200);
+    const fullJson = readFull.json();
+    assert.equal(fullJson.ok, true);
+    assert.equal(fullJson.path, fs.realpathSync(mdPath));
+    assert.equal(fullJson.name, '设计 方案.md');
+    assert.equal(fullJson.isMarkdown, true);
+    assert.equal(fullJson.isImage, false);
+    assert.equal(fullJson.isBinary, false);
+    assert.equal(fullJson.mime, 'text/markdown; charset=utf-8');
+    assert.equal(fullJson.totalLines, 4);
+    assert.equal(fullJson.startLine, 1);
+    assert.equal(fullJson.endLine, 4);
+    assert.equal(fullJson.truncated, false);
+    assert.equal(fullJson.content, '# 标题\n第2行内容\n第3行内容\n第4行内容');
+
+    const readSlice = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(mdPath)}&startLine=2&endLine=3`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readSlice.statusCode, 200);
+    assert.equal(readSlice.json().startLine, 2);
+    assert.equal(readSlice.json().endLine, 3);
+    assert.equal(readSlice.json().content, '第2行内容\n第3行内容');
+
+    const readClamp = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(`/${mdPath.replace(/\\/g, '/')}`)}&startLine=0&endLine=999`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readClamp.statusCode, 200);
+    assert.equal(readClamp.json().startLine, 1);
+    assert.equal(readClamp.json().endLine, 4);
+    assert.equal(readClamp.json().totalLines, 4);
+
+    // 3. 超 2 MiB 文本文件截断为前 512 KiB 且 truncated: true
+    const readHuge = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(hugeTextPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readHuge.statusCode, 200);
+    const hugeJson = readHuge.json();
+    assert.equal(hugeJson.ok, true);
+    assert.ok(hugeJson.size > READABLE_TEXT_MAX_BYTES);
+    assert.equal(hugeJson.truncated, true);
+    assert.equal(Buffer.byteLength(hugeJson.content, 'utf8') <= READABLE_TEXT_TRUNCATED_BYTES, true);
+    assert.ok(hugeJson.totalLines >= 500);
+
+    // 4. 二进制文件与图片元信息（/fs/read 不吐图片或二进制正文）
+    const readBin = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(binPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readBin.statusCode, 200);
+    assert.equal(readBin.json().isBinary, true);
+    assert.equal(readBin.json().isImage, false);
+    assert.equal(readBin.json().content, '');
+    assert.equal(readBin.json().totalLines, 0);
+
+    const readPngMeta = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(pngPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readPngMeta.statusCode, 200);
+    assert.equal(readPngMeta.json().isImage, true);
+    assert.equal(readPngMeta.json().isBinary, true);
+    assert.equal(readPngMeta.json().mime, 'image/png');
+    assert.equal(readPngMeta.json().content, '');
+    assert.equal(readPngMeta.json().totalLines, 0);
+
+    const readSvgMeta = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(svgPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(readSvgMeta.statusCode, 200);
+    assert.equal(readSvgMeta.json().isImage, false);
+    assert.equal(readSvgMeta.json().isBinary, false);
+    assert.equal(readSvgMeta.json().totalLines, 1);
+    assert.equal(readSvgMeta.json().startLine, 1);
+    assert.equal(readSvgMeta.json().endLine, 1);
+    assert.equal(readSvgMeta.json().content, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>');
+
+    // 5. /api/mobile/fs/raw 图片流式读取 + ETag/304 + 415 非图片(.md/.svg) + 413 超 15 MiB
+    const pngFileUri = `file:///${pngPath.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([a-zA-Z])%3A/i, '$1:')}`;
+    const rawResp = await fetch(`${srv.origin}/api/mobile/fs/raw?path=${encodeURIComponent(pngFileUri)}`, {
+      headers: paired.authHeader,
+    });
+    assert.equal(rawResp.status, 200);
+    assert.equal(rawResp.headers.get('content-type'), 'image/png');
+    assert.equal(rawResp.headers.get('content-length'), String(pngBytes.length));
+    assert.equal(rawResp.headers.get('cache-control'), 'private, max-age=60');
+    const rawEtag = rawResp.headers.get('etag');
+    assert.match(rawEtag, /^"[0-9a-f]{64}"$/);
+    assert.ok(Buffer.from(await rawResp.arrayBuffer()).equals(pngBytes));
+
+    const raw304 = await fetch(`${srv.origin}/api/mobile/fs/raw?path=${encodeURIComponent(pngPath)}`, {
+      headers: { ...paired.authHeader, 'If-None-Match': rawEtag },
+    });
+    assert.equal(raw304.status, 304);
+
+    const raw415 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/raw?path=${encodeURIComponent(mdPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(raw415.statusCode, 415);
+
+    const rawSvg415 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/raw?path=${encodeURIComponent(svgPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(rawSvg415.statusCode, 415);
+
+    const raw413 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/raw?path=${encodeURIComponent(hugePngPath)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(raw413.statusCode, 413);
+
+    // 6. 目录 400 / 不存在 404 / 相对路径 400 / 混合斜杠与编码 UNC 绕过 400
+    const dirRes = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(docsDir)}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(dirRes.statusCode, 400);
+
+    const missingRes = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(path.join(docsDir, 'does-not-exist.md'))}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(missingRes.statusCode, 404);
+
+    const relRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/fs/read?path=relative%2Ffile.md',
+      headers: paired.authHeader,
+    });
+    assert.equal(relRes.statusCode, 400);
+
+    for (const uncBypass of [
+      '/\\evil-server\\share\\a.txt',
+      '\\/evil-server/share/a.txt',
+      'file:///\\evil-server\\share\\a.txt',
+      '/%5cevil-server/share/a.txt',
+      'file://localhost/%5cevil-server/share/a.txt',
+      '\\\\?\\C:\\foo.txt',
+    ]) {
+      const uncRes = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/fs/read?path=${encodeURIComponent(uncBypass)}`,
+        headers: paired.authHeader,
+      });
+      assert.equal(uncRes.statusCode, 400, `Expected 400 rejection for UNC bypass: ${uncBypass}`);
+    }
+
+    // 7. 硬性敏感文件与系统目录黑名单拦截（403）
+    const forbiddenTargets = [
+      envPath,
+      sshKeyPath,
+      oauthPath,
+      authJsonPath,
+      runtimeEndpointPath,
+      mobileBridgeStatePath,
+      dotCredsPath,
+      oauthCredsPath,
+      stateVscdbPath,
+      sshConfigPath,
+      sshCustomKeyPath,
+      '~/.ssh/config',
+      '~/.ssh/custom_key',
+      awsCredsPath,
+      gnupgRingPath,
+      kubeConfigPath,
+      'C:\\Windows\\System32\\drivers\\etc\\hosts',
+      '/etc/shadow',
+      '/proc/self/environ',
+      ...(envSymlinkCreated ? [envSymlinkPath] : []),
+    ];
+    for (const target of forbiddenTargets) {
+      for (const endpoint of ['/api/mobile/fs/read', '/api/mobile/fs/raw']) {
+        const res403 = await srv.inject({
+          method: 'GET',
+          url: `${endpoint}?path=${encodeURIComponent(target)}`,
+          headers: paired.authHeader,
+        });
+        assert.equal(res403.statusCode, 403, `${endpoint} must deny ${target} with 403`);
+        assert.deepEqual(res403.json(), {
+          ok: false,
+          error: 'Access denied: sensitive file or system path',
+        });
+      }
+    }
+
+    // 明确断言符号链接指向 .env 在本机已真实执行校验（或用 junction 兜底验证 realpathSync 拦截）
+    if (!envSymlinkCreated) {
+      const junctionTargetDir = path.join(sb.root, 'real-secrets');
+      const junctionEnvDir = path.join(junctionTargetDir, '.env');
+      fs.mkdirSync(junctionEnvDir, { recursive: true });
+      const nestedFile = path.join(junctionEnvDir, 'token.txt');
+      fs.writeFileSync(nestedFile, 'SECRET=1\n', 'utf8');
+      const safeLinkDir = path.join(docsDir, 'innocent-link-dir');
+      fs.symlinkSync(junctionEnvDir, safeLinkDir, 'junction');
+      const viaJunction = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/fs/read?path=${encodeURIComponent(path.join(safeLinkDir, 'token.txt'))}`,
+        headers: paired.authHeader,
+      });
+      assert.equal(viaJunction.statusCode, 403);
+      assert.deepEqual(viaJunction.json(), {
+        ok: false,
+        error: 'Access denied: sensitive file or system path',
+      });
+    }
+  } finally {
+    await srv.close();
     sb.cleanup();
   }
 });
