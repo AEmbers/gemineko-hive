@@ -479,21 +479,18 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   backdrop-filter: blur(24px) saturate(185%);
   -webkit-backdrop-filter: blur(24px) saturate(185%);
 }
-/* 全息相干水平扫描光栅（移除四隅矩形方框角标，彻底消除软件窗口容器感） */
+/* 纯净光学空气层（无细网格与扫描横纹，保持光学通透感） */
 #${PANEL_ID}::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 1;
-  background-image:
-    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.042) 0px, rgba(56, 189, 248, 0.042) 1px, transparent 1px, transparent 4px);
-  background-size: 100% 100%;
-  background-repeat: repeat;
-  opacity: 0.72;
+  background: radial-gradient(ellipse 68% 48% at 78% 82%, var(--holo-cyan-soft), transparent 72%);
+  opacity: 0.22;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"]::after {
-  opacity: 0.42;
+  opacity: 0.16;
 }
 #${PANEL_ID} .gk-holo-bar-slot:empty {
   display: none;
@@ -1085,25 +1082,24 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   transform: rotateX(var(--holo-rx, 0deg)) rotateY(var(--holo-ry, 0deg));
   transition: transform 190ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
-/* Layer 0（-16px）：曲幕基准参考激光网格与水平扫描光栅 */
+/* Layer 0（-16px）：纯净曲幕双焦点相干色散光雾（无细网格线，保留 3D 视差景深基准） */
 .gk-hc-curved-grid {
   position: absolute;
-  inset: 14px 4px 18px;
+  inset: 10px 4px 14px;
   pointer-events: none;
   z-index: 0;
-  border-radius: 18px;
-  background-image:
-    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.055) 0px, rgba(56, 189, 248, 0.055) 1px, transparent 1px, transparent 12px),
-    repeating-linear-gradient(90deg, rgba(167, 139, 250, 0.045) 0px, rgba(167, 139, 250, 0.045) 1px, transparent 1px, transparent 36px);
-  -webkit-mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 100%);
-  mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, #000 56%, transparent 100%);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse 46% 52% at 24% 34%, var(--holo-cyan-soft), transparent 72%),
+    radial-gradient(ellipse 48% 54% at 74% 64%, var(--holo-violet-soft), transparent 74%);
+  opacity: 0.30;
+  -webkit-mask-image: radial-gradient(ellipse 86% 80% at 50% 50%, #000 56%, transparent 100%);
+  mask-image: radial-gradient(ellipse 86% 80% at 50% 50%, #000 56%, transparent 100%);
   transform: translate3d(calc(var(--holo-px, 0) * -4px), calc(var(--holo-py, 0) * -3px), -16px);
   transition: transform 210ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-curved-grid {
-  background-image:
-    repeating-linear-gradient(0deg, rgba(2, 132, 199, 0.06) 0px, rgba(2, 132, 199, 0.06) 1px, transparent 1px, transparent 12px),
-    repeating-linear-gradient(90deg, rgba(99, 102, 241, 0.045) 0px, rgba(99, 102, 241, 0.045) 1px, transparent 1px, transparent 36px);
+  opacity: 0.22;
 }
 /* 上下微弯弧形激光轨（强化凹面环幕视觉锚点） */
 .gk-hc-curve-arc-top,
