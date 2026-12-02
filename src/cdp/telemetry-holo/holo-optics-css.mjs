@@ -862,11 +862,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   font-variant-numeric: tabular-nums;
 }
 
-/* 干涉双池配额 */
+/* 干涉双池配额（锁定稳定最小高度，防止双池/单池切换时下方区块与面板位置跳动） */
 .gk-holo-ring-wrap {
   display: flex;
   align-items: center;
   gap: 16px;
+  min-height: 148px;
 }
 .gk-holo-ring-svg {
   width: 118px;
