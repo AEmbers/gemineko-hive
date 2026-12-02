@@ -1001,8 +1001,23 @@ export function createTelemetryAggregator(options = {}) {
     const dir = path.dirname(quotaSnapshotPath);
     mkdirSync(dir, { recursive: true });
     const tmpPath = `${quotaSnapshotPath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmpPath, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
-    renameSync(tmpPath, quotaSnapshotPath);
+    const serialized = `${JSON.stringify(doc, null, 2)}\n`;
+    writeFileSync(tmpPath, serialized, 'utf8');
+    let renamed = false;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        renameSync(tmpPath, quotaSnapshotPath);
+        renamed = true;
+        break;
+      } catch (err) {
+        if ((err?.code !== 'EPERM' && err?.code !== 'EBUSY') || attempt === 3) {
+          try { writeFileSync(quotaSnapshotPath, serialized, 'utf8'); renamed = true; } catch { throw err; }
+          try { unlinkSync(tmpPath); } catch {}
+          break;
+        }
+      }
+    }
+    if (!renamed) renameSync(tmpPath, quotaSnapshotPath);
 
     try {
       persistedQuotaMtimeMs = statSync(quotaSnapshotPath).mtimeMs;

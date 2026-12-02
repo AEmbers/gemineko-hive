@@ -1826,7 +1826,6 @@ ${canvasPerfSnippet}
         setSlotHtml(bodySlot.querySelector('[data-hc-slot="terrain"]'), buildHoloConeTerrainZoneHtml(m, scheme, zh));
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="roles"]'), buildRoleSpectrumHtml(m, scheme, zh));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="comment"]'), '<strong style="color:' + curRoleMeta.c1 + ';">' + escapeHtml(curRoleMeta.name) + '</strong> · ' + escapeHtml(m.commentary));
       const coneCanvas = bodySlot.querySelector('.gk-holo-cone-canvas');
       if (coneCanvas) {
         coneCanvasEngine.attach(coneCanvas, { originRatio: lastOriginRatio, scheme, offline: isOffline });

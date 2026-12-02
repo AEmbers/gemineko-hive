@@ -479,40 +479,48 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   backdrop-filter: blur(24px) saturate(185%);
   -webkit-backdrop-filter: blur(24px) saturate(185%);
 }
-/* 全息相干扫描光栅 + 四隅悬空 L 形光学准星（四边完全敞开，绝非封闭方框） */
+/* 全息相干水平扫描光栅（移除四隅矩形方框角标，彻底消除软件窗口容器感） */
 #${PANEL_ID}::after {
   content: "";
   position: absolute;
-  inset: 6px 8px;
+  inset: 0;
   pointer-events: none;
   z-index: 1;
   background-image:
-    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.042) 0px, rgba(56, 189, 248, 0.042) 1px, transparent 1px, transparent 4px),
-    linear-gradient(90deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
-    linear-gradient(180deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
-    linear-gradient(270deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
-    linear-gradient(180deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
-    linear-gradient(90deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
-    linear-gradient(0deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
-    linear-gradient(270deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
-    linear-gradient(0deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px);
-  background-size:
-    100% 100%,
-    18px 1.5px, 1.5px 18px,
-    18px 1.5px, 1.5px 18px,
-    18px 1.5px, 1.5px 18px,
-    18px 1.5px, 1.5px 18px;
-  background-position:
-    0 0,
-    left top, left top,
-    right top, right top,
-    left bottom, left bottom,
-    right bottom, right bottom;
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  opacity: 0.82;
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.042) 0px, rgba(56, 189, 248, 0.042) 1px, transparent 1px, transparent 4px);
+  background-size: 100% 100%;
+  background-repeat: repeat;
+  opacity: 0.72;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"]::after {
-  opacity: 0.56;
+  opacity: 0.42;
+}
+#${PANEL_ID} .gk-holo-bar-slot:empty {
+  display: none;
+}
+.gk-holo-inline-link {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--holo-cyan) 48%, transparent);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--holo-cyan);
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-inline-link:hover {
+  color: var(--holo-ink);
+  border-bottom-color: var(--holo-cyan);
+  transform: translateY(-1px);
 }
 #${PANEL_ID}.is-open {
   display: block;
@@ -807,6 +815,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--holo-ink);
   text-shadow: -0.5px 0 rgba(56, 189, 248, 0.34), 0.5px 0 rgba(167, 139, 250, 0.28);
 }

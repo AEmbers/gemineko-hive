@@ -397,27 +397,7 @@ export function buildHoloRenderersSnippet() {
     const pinned = Boolean(state.panelPinned);
     const lockHtml = \`<button type="button" class="gk-holo-lock-badge\${pinned ? ' is-locked' : ''}" data-td-lock-toggle="1" title="\${pinned ? (zh ? '已常驻锁定，点击解除' : 'Pinned, click to unpin') : (zh ? '悬停预览态，点击星源或此处常驻锁定' : 'Hover preview, click star to pin')}">\${pinned ? (zh ? '🔒 已常驻' : '🔒 Pinned') : (zh ? '点击星源常驻' : 'Click star to pin')}</button>\`;
 
-    return \`
-      <div class="gk-holo-bar">
-        <div class="gk-holo-brand">
-          <span class="gk-holo-title">\${activeMeta.icon} \${zh ? activeMeta.label : activeMeta.id}</span>
-          \${statusBadgeHtml}
-        </div>
-        <div class="gk-holo-tools">
-          \${lockHtml}
-          <div class="gk-holo-seg" role="tablist" aria-label="\${zh ? '全息范式切换' : 'Hologram Modes'}">\${segBtns}</div>
-          <span class="gk-holo-sep" aria-hidden="true"></span>
-          <div class="gk-holo-icon-group">
-            <button type="button" class="gk-holo-btn is-icon\${state.pureOptics ? ' is-active' : ''}" data-td-pure-optics="1" title="\${state.pureOptics ? '当前纯光学模式（点击显示 3D 破框立绘）' : '切换纯光学模式（隐藏 3D 破框立绘）'}" aria-label="纯光学切换">\${state.pureOptics ? '✧' : '🐾'}</button>
-            <button type="button" class="gk-holo-btn is-icon\${!qSynced ? ' is-sync-pulse' : ''}" data-td-sync-quota="1" title="\${zh ? '一键同步官方 5h / 周配额' : 'Sync Official Quota'}" aria-label="一键同步">⚡</button>
-            <button type="button" class="gk-holo-btn is-icon" data-td-png-download="1" title="\${zh ? '导出全息战报 PNG（按住 Shift 点击复制到剪贴板）' : 'Export PNG (Shift+Click to copy)'}" aria-label="战报导出">📸</button>
-            <button type="button" class="gk-holo-btn is-icon" data-td-open-archive="1" title="\${zh ? '打开星穹档案馆' : 'Open Archive'}" aria-label="星穹档案馆">📜</button>
-            <button type="button" class="gk-holo-btn is-icon\${state.pinOpen ? ' is-active' : ''}" data-td-pin-toggle="1" title="\${zh ? '锁相微缩浮标（缩小并钉在角落）' : 'Pin Micro Beacon'}" aria-label="锁相微缩">📌</button>
-            <button type="button" class="gk-holo-btn is-icon" data-td-close="1" title="\${zh ? '关闭 (Esc)' : 'Close (Esc)'}" aria-label="关闭">✕</button>
-          </div>
-        </div>
-      </div>
-    \`;
+    return '';
   }
 
   function buildHoloLoadingHtml(scheme, zh) {
@@ -503,14 +483,13 @@ export function buildHoloRenderersSnippet() {
     return \`
       <div class="gk-holo-kicker">
         <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-cyan);"></span>\${zh ? '18 周活跃星云' : '18-Week Activity'}</span>
-        <span class="gk-holo-sub">\${zh ? '悬停查看日吞吐' : 'Hover for details'}</span>
+        <button type="button" class="gk-holo-inline-link" data-td-open-archive="1" title="\${zh ? '打开 Sidecar 完整星穹档案馆' : 'Open full Astral Archive in Sidecar'}">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
       </div>
       \${buildNebulaTerrainHtml(m, scheme, 'cone')}
     \`;
   }
 
   function renderHoloConeHtml(m, scheme, state, zh) {
-    const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
     const has3d = Boolean(!state.pureOptics && state.spriteUrl);
     return \`
       <div class="gk-hc-stage">
@@ -527,12 +506,9 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
               <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
-            <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" aria-hidden="true">\${buildHolo3dStageHtml(m, state, zh)}</div>
+            <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d">\${buildHolo3dStageHtml(m, state, zh)}</div>
           </div>
           <div class="gk-hc-curve-arc-bot" data-hc-slot="arc-bot" aria-hidden="true">\${buildHoloCurveArcSvg('bot', m, scheme)}</div>
-        </div>
-        <div class="gk-hc-pedestal">
-          <div class="gk-hc-comment" data-hc-slot="comment"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>
         </div>
       </div>
     \`;
@@ -549,7 +525,7 @@ export function buildHoloRenderersSnippet() {
       return \`
         <div class="gk-holo-kicker">
           <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '18 周星云矩阵' : '18-Week Nebula'}</span>
-          <span class="gk-holo-sub gk-holo-mono">\${zh ? '今日 ' : 'Today '}\${formatCompactTokens(m.today.totalTokens)}</span>
+          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
         </div>
         \${buildNebulaTerrainHtml(m, scheme, 'prism')}
       \`;
@@ -657,7 +633,7 @@ export function buildHoloRenderersSnippet() {
         <div class="gk-hn-field-wrap">
           <div class="gk-hn-field-head">
             <span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '18 周星云点阵 · 悬停牵引读数' : '18-Week Nebula · Hover Tether'}</span></span>
-            <span class="gk-hn-reticle" data-hn-reticle="1">\${escapeHtml(curRoleMeta.name)} · \${escapeHtml(m.commentary.slice(0, 40))}</span>
+            <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
           </div>
           <div data-hn-slot="cloud">\${buildNebulaTerrainHtml(m, scheme, 'nebula')}</div>
         </div>

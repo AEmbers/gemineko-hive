@@ -1289,10 +1289,17 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     assert.match(updatedImg?.getAttribute('src') || '', /claude/i);
     assert.match(bodySlot.querySelector('.gk-holo-3d-badge')?.textContent || '', /克劳德|Claude/i);
 
-    // Pure optics button toggles 3D popout stage off & persists preference
-    const pureBtn = barSlot.querySelector('[data-td-pure-optics="1"]');
-    assert.ok(pureBtn, 'pure optics toggle button must exist in toolbar');
-    panel.dispatch('click', { target: pureBtn });
+    // 顶栏与底栏已彻底移除去容器化，星穹档案入口直接融入全息内容内
+    assert.equal(barSlot.innerHTML.trim(), '', 'hologram panel must have no chrome header bar');
+    const archiveLink = bodySlot.querySelector('[data-td-open-archive="1"]');
+    assert.ok(archiveLink, 'archive link must be embedded organically inside hologram content');
+
+    // Pure optics toggle still works cleanly via panel click handler & persists preference
+    const syntheticPureBtn = {
+      closest(sel) { return String(sel || '').includes('button') ? this : null; },
+      getAttribute(k) { return k === 'data-td-pure-optics' ? '1' : null; },
+    };
+    panel.dispatch('click', { target: syntheticPureBtn });
 
     assert.equal(panel.getAttribute('data-gk-pure-optics'), '1');
     assert.equal(harness.probe().pureOptics, true);
@@ -1304,9 +1311,8 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     const widthPureOptics = parseFloat(panel.style.width);
     assert.ok(widthPureOptics <= 740, `pure optics width (${widthPureOptics}) must shrink back <= 740px`);
 
-    // Clicking pure optics button again restores 3D popout stage
-    const pureBtnAfter = barSlot.querySelector('[data-td-pure-optics="1"]');
-    panel.dispatch('click', { target: pureBtnAfter });
+    // Toggling pure optics off restores 3D popout stage
+    panel.dispatch('click', { target: syntheticPureBtn });
     assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
     assert.ok(bodySlot.querySelector('.gk-holo-3d-pop'), 'toggling pure optics off must restore 3D popout sprite');
   } finally {
