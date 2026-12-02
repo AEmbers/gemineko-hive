@@ -268,6 +268,7 @@ ${canvasPerfSnippet}
   let parallaxRaf = 0;
   let targetParallax = { rx: 0, ry: 0, px: 0, py: 0 };
   let lastOriginRatio = 0.5;
+  let lastPositionedGeom = null;
 
   // holo-prism 四面棱锥交互旋转状态
   let prismFacet = 0;
@@ -1434,7 +1435,7 @@ ${canvasPerfSnippet}
           try { localStorage.setItem(PURE_OPTICS_KEY, pureOptics ? '1' : '0'); } catch {}
           renderTriggerContent();
           renderMainPanel();
-          positionMainPanel(panel);
+          positionMainPanel(panel, true);
           return;
         }
         if (btn.getAttribute('data-td-pin-toggle') === '1') {
@@ -1499,6 +1500,8 @@ ${canvasPerfSnippet}
       onStarMove(ev);
       const r = resolveRenderer();
       if (r === 'holo-cone' && panelOpen && !isReducedMotion()) {
+        // 指针停留在交互按钮/切换标签上时冻结 3D 倾角，避免按钮表面微动造成指针抖动或漏点
+        if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-act-range], [data-td-qgroup]')) return;
         const rect = panel.getBoundingClientRect();
         if (rect.width > 40 && rect.height > 40) {
           const nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
@@ -1710,7 +1713,7 @@ ${canvasPerfSnippet}
     return topEdge < Infinity ? topEdge : 0;
   }
 
-  function positionMainPanel(panelEl) {
+  function positionMainPanel(panelEl, forceReposition = false) {
     const panel = panelEl || document.getElementById(PANEL_ID);
     if (!panel || !panelOpen) return;
     const safe = getSafeViewportRect();
@@ -1782,6 +1785,17 @@ ${canvasPerfSnippet}
       lastOriginRatio = 0.82;
     }
 
+    // 面板打开态期间忽略小猫呼吸弹跳或高度微动引发的 <=32px 上下微抖，彻底稳住投影板坐标
+    if (!forceReposition && lastPositionedGeom) {
+      const dTop = Math.abs(top - lastPositionedGeom.top);
+      const dLeft = Math.abs(left - lastPositionedGeom.left);
+      const dW = Math.abs(pw - lastPositionedGeom.pw);
+      if (dTop <= 32 && dLeft <= 24 && dW <= 12) {
+        return;
+      }
+    }
+
+    lastPositionedGeom = { left, top, pw, ph };
     panel.style.left = left + 'px';
     panel.style.top = top + 'px';
     panel.style.setProperty('--holo-origin-x', (lastOriginRatio * 100).toFixed(1) + '%');
@@ -2032,7 +2046,7 @@ ${canvasPerfSnippet}
         bodyHtml = renderHoloConeHtml(m, scheme, state, zh);
       }
       bodySlot.innerHTML = bodyHtml;
-      positionMainPanel(panel);
+      positionMainPanel(panel, true);
       if (modeKey === 'holo-cone') {
         const coneCanvas = bodySlot.querySelector('.gk-holo-cone-canvas');
         if (coneCanvas) {
@@ -2054,12 +2068,13 @@ ${canvasPerfSnippet}
     panelOpen = true;
     panelPinned = Boolean(pinned);
     lastPanelRenderSig = '';
+    lastPositionedGeom = null;
     const panel = ensureMainPanel();
     panel.classList.remove('is-closing');
     panel.classList.add('is-open');
     renderTriggerContent();
     renderMainPanel();
-    positionMainPanel(panel);
+    positionMainPanel(panel, true);
     void fetchOverview(false);
   }
 
@@ -2078,6 +2093,7 @@ ${canvasPerfSnippet}
     if (!panelOpen && !panelCloseTimer) return;
     panelOpen = false;
     panelPinned = false;
+    lastPositionedGeom = null;
     activeNebulaNode = null;
     lastBeamGeom = null;
     lastPanelRenderSig = '';
@@ -2223,8 +2239,15 @@ ${canvasPerfSnippet}
       }).catch(() => {});
     }
 
+    const isGeminekoFrame = (fr) => {
+      const src = String(fr?.getAttribute?.('src') || fr?.src || '').toLowerCase();
+      if (!src) return false;
+      if (serverOrigin && src.startsWith(serverOrigin.toLowerCase())) return true;
+      return /(?:gemineko|hive_board|swarm)/i.test(src);
+    };
+
     const notifyIframe = (fr) => {
-      if (!fr || !fr.contentWindow) return false;
+      if (!fr || !fr.contentWindow || !isGeminekoFrame(fr)) return false;
       const r = fr.getBoundingClientRect?.();
       if (!r || r.width < 80 || r.height < 80) return false;
       try {
@@ -2831,7 +2854,7 @@ ${canvasPerfSnippet}
     if (stopped || resolveRenderer() === 'native') return;
     if (panelOpen) {
       beamCanvasEngine.resize();
-      positionMainPanel();
+      positionMainPanel(null, true);
     }
     if (pinOpen) renderPinBeacon();
   }

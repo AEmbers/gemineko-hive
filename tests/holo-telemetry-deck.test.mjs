@@ -1465,6 +1465,23 @@ test('velocity sparkline chart, 5h/weekly forecast pills and hover-to-switch wee
     panel.dispatch('pointerover', { target: quarterTab, clientX: 140, clientY: 100 });
     assert.ok(terrainEl.querySelector('[data-act-view="quarter"]'), 'hovering 3-month tab must switch to 13-week matrix without clicking');
     assert.equal(terrainEl.querySelector('[data-td-act-range="quarter"]')?.classList.contains('is-on'), true);
+
+    // 4. 防抖动与防闪烁静态契约：档案按钮悬停无位移、三视图严格等高 118px、positionMainPanel 具备微抖死区
+    const cssText = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.doesNotMatch(cssText, /\.gk-holo-inline-link:hover\s*\{[^}]*transform\s*:/, 'inline archive link hover must not shift geometry');
+    assert.match(cssText, /\.gk-holo-week-bars\s*\{[^}]*height:\s*118px/);
+    assert.match(cssText, /\.gk-holo-month-stage\s*\{[^}]*height:\s*118px/);
+    assert.match(cssText, /\.gk-holo-terrain-stage\s*\{[^}]*height:\s*118px/);
+    const rtSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+    assert.match(rtSrc, /lastPositionedGeom/);
+    assert.match(rtSrc, /isGeminekoFrame/);
   } finally {
     harness.engine.unmount();
   }

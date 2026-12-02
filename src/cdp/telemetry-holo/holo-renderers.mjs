@@ -212,14 +212,13 @@ export function buildHoloRenderersSnippet() {
       };
     }
 
-    const etaHint = etaMs > 0
-      ? (zh ? (' · 用光需 ' + formatDurationShort(etaMs)) : (' · ~' + formatDurationShort(etaMs) + ' to empty'))
-      : (zh ? ('（余 ' + projRem + '%）') : (' (' + projRem + '% left)'));
     return {
       tone: 'safe',
-      text: (zh ? ('✓ 不会用光 · 预计用 ' + projUsed + '%') : ('✓ Safe · Est. ' + projUsed + '% used')) + etaHint,
+      text: zh
+        ? ('✓ 不会用光 · 预计用 ' + projUsed + '%（余 ' + projRem + '%）')
+        : ('✓ Safe · Est. ' + projUsed + '% (' + projRem + '% left)'),
       title: zh
-        ? ('按当前速率约 ' + rateLabel + '，本周期结束预计用掉 ' + projUsed + '%，剩余 ' + projRem + '%')
+        ? ('按当前速率约 ' + rateLabel + (etaMs > 0 ? ('，按此速用光需 ~' + formatDurationShort(etaMs)) : '') + '，本周期结束预计用掉 ' + projUsed + '%，剩余 ' + projRem + '%')
         : ('At ' + rateLabel + ', projected ' + projUsed + '% used, ' + projRem + '% left'),
     };
   }
@@ -259,7 +258,7 @@ export function buildHoloRenderersSnippet() {
 
     return \`
       <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '双池配额与预计' : 'Quota & Forecast'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '双池配额' : 'Dual-Pool Quota'}</span>
         <span class="gk-holo-gtabs">\${groupTabsHtml}</span>
       </div>
       <div class="gk-holo-ring-wrap">
@@ -582,6 +581,14 @@ export function buildHoloRenderersSnippet() {
 
     const maxTok = Math.max(1, peakTokens);
 
+    const formatBarCompact = (val) => {
+      const n = Math.max(0, Number(val) || 0);
+      if (n >= 1_000_000_000) return (n >= 10_000_000_000 ? Math.round(n / 1_000_000_000) : Number((n / 1_000_000_000).toFixed(1))) + 'B';
+      if (n >= 1_000_000) return (n >= 10_000_000 ? Math.round(n / 1_000_000) : Number((n / 1_000_000).toFixed(1))) + 'M';
+      if (n >= 1_000) return (n >= 10_000 ? Math.round(n / 1_000) : Number((n / 1_000).toFixed(1))) + 'K';
+      return String(Math.round(n));
+    };
+
     // 1. 周视图（近 7 天）：7 根高清能量柱 + 顶部数值 + 底部星期
     if (range === 'week') {
       const barsHtml = cells.map((c, idx) => {
@@ -592,7 +599,7 @@ export function buildHoloRenderersSnippet() {
         const col = colorForLevel(tk > 0 ? Math.max(1, lv) : 0);
         return \`
           <div class="gk-holo-wbar-col\${isToday ? ' is-today' : ''}" data-td-star-date="\${escapeHtml(c.date)}" data-td-star-tok="\${tk}" data-td-star-turns="\${c.turns}" data-td-star-cache="\${c.cacheHitPct}" data-td-star-lv="\${lv}">
-            <span class="gk-holo-wbar-val gk-holo-mono">\${tk > 0 ? formatCompactTokens(tk) : '—'}</span>
+            <span class="gk-holo-wbar-val gk-holo-mono">\${tk > 0 ? formatBarCompact(tk) : '—'}</span>
             <span class="gk-holo-wbar-track">
               <span class="gk-holo-wbar-fill\${tk > 0 ? ' is-lit' : ''}" style="height:\${pct}%;background:\${col};"></span>
             </span>
