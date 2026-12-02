@@ -780,31 +780,45 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   flex-shrink: 0;
 }
 .gk-holo-gtabs {
+  position: relative;
+  z-index: 8;
   display: inline-flex;
   align-items: center;
   flex-wrap: nowrap;
   flex-shrink: 0;
   gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid var(--holo-hairline);
+  transform: translateZ(18px);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-gtabs {
+  background: rgba(15, 23, 42, 0.06);
 }
 .gk-holo-gtab {
   appearance: none;
-  border: none;
-  border-bottom: 1.5px solid transparent;
+  position: relative;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--holo-ink-dim);
-  padding: 2px 5px;
+  padding: 4px 8px;
   font-family: var(--holo-font-sans);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease;
+  transition: color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease;
 }
 .gk-holo-gtab:hover,
 .gk-holo-gtab.is-on {
-  color: var(--holo-cyan);
-  border-bottom-color: var(--holo-cyan);
+  color: var(--holo-ink);
+  background: color-mix(in srgb, var(--holo-cyan) 22%, transparent);
+  border-color: color-mix(in srgb, var(--holo-cyan) 56%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--holo-cyan) 26%, transparent);
 }
 .gk-holo-num-xl {
   font-family: var(--holo-font-mono);

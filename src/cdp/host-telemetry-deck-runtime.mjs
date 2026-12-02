@@ -550,8 +550,8 @@ ${canvasPerfSnippet}
       };
     }
 
-    const selPool = groupsMap[activeGroup] || groupsMap.default || null;
     const isDefaultGroupSelected = activeGroup === defaultActiveGroup;
+    const selPool = groupsMap[activeGroup] || (isDefaultGroupSelected ? groupsMap.default : null) || null;
 
     let fiveHourPct = selPool ? selPool.fiveHourRemainingPct : null;
     let weeklyPct = selPool ? selPool.weeklyRemainingPct : null;
@@ -1460,10 +1460,7 @@ ${canvasPerfSnippet}
         }
         const grp = btn.getAttribute('data-td-qgroup');
         if (grp) {
-          panelPinned = true;
-          selectedQuotaGroup = grp;
-          buildNormalizedModel();
-          renderAllVisibleViews();
+          switchQuotaGroup(grp, { pin: true });
           return;
         }
         const actRange = btn.getAttribute('data-td-act-range');
@@ -1580,8 +1577,12 @@ ${canvasPerfSnippet}
       stepPrismFacet(delta > 0 ? 1 : -1);
     }, { passive: false });
 
-    // 星云节点 / 折线点悬停（激光牵引 + 260ms Tooltip）& 周/月/3月 鼠标放上去自动无缝切换
+    // 星云节点 / 折线点悬停（激光牵引 + 260ms Tooltip）& 配额分组 / 周月3月 鼠标放上去自动无缝切换
     panel.addEventListener('pointerover', (ev) => {
+      const qTab = ev.target?.closest?.('[data-td-qgroup]');
+      if (qTab) {
+        switchQuotaGroup(qTab.getAttribute('data-td-qgroup'), { pin: false });
+      }
       const rangeTab = ev.target?.closest?.('[data-td-act-range]');
       if (rangeTab) {
         switchActivityRange(rangeTab.getAttribute('data-td-act-range'));
@@ -1810,6 +1811,61 @@ ${canvasPerfSnippet}
       el.innerHTML = html;
       el.dataset.gkSig = html;
     }
+  }
+
+  function switchQuotaGroup(nextRaw, opts) {
+    const next = /^(gemini|claude_gpt|orchestrator)$/.test(String(nextRaw || '')) ? String(nextRaw) : '';
+    if (!next) return;
+    const shouldPin = Boolean(opts && opts.pin);
+    if (shouldPin) {
+      panelPinned = true;
+      cancelHoverClose();
+    }
+    const curGroup = normalizedModel?.quota?.activeGroup || selectedQuotaGroup || 'gemini';
+    if (next === curGroup && selectedQuotaGroup === next) {
+      if (shouldPin) renderTriggerContent();
+      return;
+    }
+    selectedQuotaGroup = next;
+    const m = buildNormalizedModel();
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel || !panelOpen) {
+      renderAllVisibleViews();
+      return;
+    }
+    const renderer = resolveRenderer();
+    const effectiveRenderer = (renderer === 'holo-prism' || renderer === 'holo-nebula') ? renderer : 'holo-cone';
+    const scheme = resolveScheme();
+    const zh = isZhUi();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    if (bodySlot) {
+      if (effectiveRenderer === 'holo-cone') {
+        const quotaEl = bodySlot.querySelector('[data-hc-slot="quota"]');
+        if (quotaEl) {
+          setSlotHtml(quotaEl, buildQuotaBlockHtml(m, scheme, zh, 110));
+          lastPanelRenderSig = '';
+          renderTriggerContent();
+          return;
+        }
+      } else if (effectiveRenderer === 'holo-nebula') {
+        const centerEl = bodySlot.querySelector('[data-hn-slot="center"]');
+        if (centerEl) {
+          setSlotHtml(centerEl, buildNebulaCenterHtml(m, scheme, zh));
+          lastPanelRenderSig = '';
+          renderTriggerContent();
+          return;
+        }
+      } else if (effectiveRenderer === 'holo-prism') {
+        const facet0 = bodySlot.querySelector('.gk-hp-facet[data-facet-idx="0"]');
+        if (facet0) {
+          setSlotHtml(facet0, buildQuotaBlockHtml(m, scheme, zh, 120));
+          lastPanelRenderSig = '';
+          renderTriggerContent();
+          return;
+        }
+      }
+    }
+    renderAllVisibleViews();
   }
 
   function switchActivityRange(nextRaw) {
