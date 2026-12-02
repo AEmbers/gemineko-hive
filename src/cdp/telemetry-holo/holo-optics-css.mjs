@@ -1592,12 +1592,13 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-aura {
   opacity: 0.28;
 }
+/* 星轨光雕·纯光学全息立绘：暗色滤色透背+角色双色激光色散 / 浅色高对比深色线雕 */
 .gk-holo-3d-pop {
   position: relative;
   z-index: 4;
-  width: 158px;
-  height: 236px;
-  margin-top: -32px;
+  width: 166px;
+  height: 248px;
+  margin-top: -38px;
   margin-right: -18px;
   margin-bottom: -14px;
   display: flex;
@@ -1609,17 +1610,35 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   transition: transform 170ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .gk-holo-3d-img {
-  width: 156px;
-  height: 230px;
+  width: 164px;
+  height: 244px;
   object-fit: contain;
   object-position: center bottom;
   display: block;
   user-select: none;
-  filter: drop-shadow(0 0 11px var(--holo-cyan-soft)) drop-shadow(0 14px 18px rgba(2, 6, 23, 0.48));
+  mix-blend-mode: screen;
+  opacity: 0.96;
+  filter: drop-shadow(-1px 0 6px var(--ha-c1, var(--holo-cyan))) drop-shadow(1px 0 10px var(--ha-c2, var(--holo-violet)));
   animation: gkHoloGhostFloat 4.8s ease-in-out infinite;
+  transition: opacity 220ms ease, filter 220ms ease;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-img {
-  filter: drop-shadow(0 0 9px var(--holo-cyan-soft)) drop-shadow(0 10px 14px rgba(15, 23, 42, 0.16));
+  mix-blend-mode: normal;
+  opacity: 0.92;
+  filter: brightness(0.62) contrast(1.32) drop-shadow(0 0 6px var(--ha-c1, rgba(79, 70, 229, 0.36)));
+}
+.gk-holo-3d-scanline {
+  position: absolute;
+  inset: 8px 10px 12px;
+  pointer-events: none;
+  opacity: 0.16;
+  border-radius: 999px;
+  background: repeating-linear-gradient(180deg, transparent 0px, transparent 3px, rgba(103, 232, 249, 0.24) 3px, rgba(103, 232, 249, 0.24) 4px);
+  mask-image: radial-gradient(ellipse 68% 82% at 50% 52%, #000 0%, rgba(0, 0, 0, 0.55) 60%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 82% at 50% 52%, #000 0%, rgba(0, 0, 0, 0.55) 60%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-scanline {
+  opacity: 0.08;
 }
 .gk-holo-3d-pedestal {
   position: relative;
@@ -1638,7 +1657,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--holo-cyan);
+  border: 1.5px solid var(--ha-c1, var(--holo-cyan));
   background: radial-gradient(ellipse 68% 68% at 50% 50%, var(--holo-cyan-soft) 0%, var(--holo-violet-soft) 48%, transparent 78%);
   box-shadow: 0 0 16px var(--holo-cyan-soft), inset 0 0 10px var(--holo-violet-soft);
   transform: rotateX(68deg);
@@ -1648,14 +1667,26 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: absolute;
   inset: -5px;
   border-radius: 50%;
-  border: 1px dashed var(--holo-violet);
+  border: 1px dashed var(--ha-c2, var(--holo-violet));
   opacity: 0.72;
   animation: gkHoloSpinSlow 16s linear infinite;
+}
+.gk-holo-3d-controls {
+  position: relative;
+  z-index: 5;
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+  transform: translateZ(20px);
 }
 .gk-holo-3d-badge {
   position: relative;
   z-index: 3;
-  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
@@ -1663,23 +1694,84 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   line-height: 1.25;
   letter-spacing: 0.02em;
   color: var(--holo-ink);
-  background: rgba(8, 14, 30, 0.62);
+  background: rgba(8, 14, 30, 0.66);
   border: 1px solid var(--holo-cyan-soft);
   white-space: nowrap;
-  transform: translateZ(20px);
+}
+.gk-holo-3d-hide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--holo-ink-sub);
+  background: rgba(8, 14, 30, 0.56);
+  border: 1px solid var(--holo-hairline);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+.gk-holo-3d-hide-btn:hover {
+  opacity: 1;
+  color: var(--holo-cyan);
+  border-color: var(--holo-cyan-soft);
+  transform: scale(1.06);
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-badge {
-  background: rgba(248, 251, 255, 0.84);
+  background: rgba(248, 251, 255, 0.88);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-hide-btn {
+  background: rgba(248, 251, 255, 0.82);
+}
+.gk-holo-3d-restore-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 4px;
+  z-index: 8;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--holo-ink-sub);
+  background: rgba(8, 14, 30, 0.56);
+  border: 1px solid var(--holo-hairline);
+  cursor: pointer;
+  opacity: 0.62;
+  transition: opacity 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+#${PANEL_ID}[data-gk-pure-optics="1"]:not([data-gk-td-compact="1"]) .gk-holo-3d-restore-btn {
+  display: inline-flex;
+}
+.gk-holo-3d-restore-btn:hover {
+  opacity: 1;
+  color: var(--holo-cyan);
+  border-color: var(--holo-cyan-soft);
+  transform: translateY(-1px);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-3d-restore-btn {
+  background: rgba(248, 251, 255, 0.86);
 }
 /* 兼容 holo-prism 四面晶棱锥内小虚影 */
 .gk-holo-ghost-img {
-  width: 104px;
-  height: 104px;
+  width: 66px;
+  height: 99px;
   object-fit: contain;
-  filter: hue-rotate(10deg) saturate(1.15) drop-shadow(0 0 8px rgba(56, 189, 248, 0.44));
-  mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.90) 0px, rgba(0, 0, 0, 0.90) 2px, rgba(0, 0, 0, 0.30) 2px, rgba(0, 0, 0, 0.30) 4px);
-  -webkit-mask-image: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.90) 0px, rgba(0, 0, 0, 0.90) 2px, rgba(0, 0, 0, 0.30) 2px, rgba(0, 0, 0, 0.30) 4px);
+  mix-blend-mode: screen;
+  filter: drop-shadow(-1px 0 5px rgba(56, 189, 248, 0.56)) drop-shadow(1px 0 7px rgba(168, 85, 247, 0.48));
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.84) 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.84) 84%, transparent 100%);
   animation: gkHoloGhostFloat 4.8s ease-in-out infinite;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-ghost-img {
+  mix-blend-mode: normal;
+  filter: brightness(0.64) contrast(1.28) drop-shadow(0 0 6px rgba(79, 70, 229, 0.34));
 }
 .gk-hc-pedestal {
   position: relative;
@@ -2184,6 +2276,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   .gk-holo-3d-aura,
   .gk-holo-3d-pop,
   .gk-holo-3d-pedestal,
+  .gk-holo-3d-controls,
   .gk-holo-3d-badge,
   .gk-hc-pedestal {
     transform: none !important;
@@ -2219,6 +2312,7 @@ html[data-gk-motion="off"] .gk-holo-3d-stage,
 html[data-gk-motion="off"] .gk-holo-3d-aura,
 html[data-gk-motion="off"] .gk-holo-3d-pop,
 html[data-gk-motion="off"] .gk-holo-3d-pedestal,
+html[data-gk-motion="off"] .gk-holo-3d-controls,
 html[data-gk-motion="off"] .gk-holo-3d-badge,
 html[data-gk-motion="off"] .gk-hc-pedestal {
   transform: none !important;

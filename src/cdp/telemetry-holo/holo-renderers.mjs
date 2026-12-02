@@ -116,9 +116,14 @@ export function buildHoloRenderersSnippet() {
   }
 
   /* ==================== 2. 共享高对比度数据组件（字号底线 >=11px） ==================== */
-  function buildInterferenceQuotaSvg(m, scheme, size) {
+  function isHoloNeko(zh) {
+    return Boolean(zh && typeof isNekoZh === 'function' && isNekoZh());
+  }
+
+  function buildInterferenceQuotaSvg(m, scheme, size, zh = true) {
     const sz = Number(size) || 118;
     const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
     const isOfflineMode = Boolean(m?.isOffline);
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
@@ -143,8 +148,10 @@ export function buildHoloRenderersSnippet() {
     const wkDash = wkPct !== null ? ((cOut * Math.max(0.03, wkPct / 100)).toFixed(1) + ' ' + cOut.toFixed(1)) : '5 6';
     const fhDash = fhPct !== null ? ((cIn * Math.max(0.03, fhPct / 100)).toFixed(1) + ' ' + cIn.toFixed(1)) : '4 5';
 
-    const centerVal = synced ? (q.effectiveRemainingPct + '%') : '待同步';
-    const centerSub = synced ? (q.planLabel || '双池余量') : '相位失锁';
+    const centerVal = synced ? (q.effectiveRemainingPct + '%') : (zh ? '待同步' : 'Sync');
+    const centerSub = synced
+      ? (q.planLabel || (neko ? '双池猫粮' : (zh ? '双池余量' : 'Quota')))
+      : (zh ? '相位失锁' : 'Unlocked');
 
     const ticks = [0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
       const rad = (deg * Math.PI) / 180;
@@ -224,6 +231,7 @@ export function buildHoloRenderersSnippet() {
   }
 
   function buildQuotaBlockHtml(m, scheme, zh, ringSize) {
+    const neko = isHoloNeko(zh);
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
     const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
@@ -233,7 +241,7 @@ export function buildHoloRenderersSnippet() {
     )).join('');
 
     const fhValText = synced
-      ? (q.fiveHourRemainingPct !== null ? (q.fiveHourRemainingPct + '%') : (q.weeklyRemainingPct !== null ? (zh ? '周单池' : 'Weekly') : (zh ? '待同步' : 'Unsynced')))
+      ? (q.fiveHourRemainingPct !== null ? (q.fiveHourRemainingPct + '%') : (q.weeklyRemainingPct !== null ? (neko ? '周单池' : (zh ? '周单池' : 'Weekly')) : (zh ? '待同步' : 'Unsynced')))
       : (zh ? '待同步' : 'Unsynced');
     const wkValText = synced
       ? (q.weeklyRemainingPct !== null ? (q.weeklyRemainingPct + '%') : (q.fiveHourRemainingPct !== null ? '—' : (zh ? '待同步' : 'Unsynced')))
@@ -242,33 +250,33 @@ export function buildHoloRenderersSnippet() {
     const fhFc = synced ? q.fiveHourForecast : null;
     const wkFc = synced ? q.weeklyForecast : null;
     const fhRateStr = fhFc && Number(fhFc.burnRatePctPerHour) > 0.01 ? (Number(fhFc.burnRatePctPerHour).toFixed(1) + '%/h') : '';
-    const wkRateStr = wkFc && Number(wkFc.burnRatePctPerHour) > 0.01 ? ((Number(wkFc.burnRatePctPerHour) * 24).toFixed(1) + '%/天') : '';
+    const wkRateStr = wkFc && Number(wkFc.burnRatePctPerHour) > 0.01 ? ((Number(wkFc.burnRatePctPerHour) * 24).toFixed(1) + (zh ? '%/天' : '%/d')) : '';
 
     const fhMeta = [
-      q.fiveHourResetInMs > 0 ? ('重置 ' + formatDurationShort(q.fiveHourResetInMs)) : '',
-      fhRateStr ? ('速 ' + fhRateStr) : '',
-    ].filter(Boolean).join(' · ') || (synced ? (zh ? '5h 滚动配额池' : '5h Rolling Pool') : (zh ? '相位失锁 · 尚未捕获' : 'Phase unlocked'));
+      q.fiveHourResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.fiveHourResetInMs)) : '',
+      fhRateStr ? ((zh ? '速 ' : 'Rate ') + fhRateStr) : '',
+    ].filter(Boolean).join(' · ') || (synced ? (neko ? '5h 滚动猫粮池' : (zh ? '5h 滚动配额池' : '5h Rolling Pool')) : (neko ? '相位失锁 · 还没嗅到喵' : (zh ? '相位失锁 · 尚未捕获' : 'Phase unlocked')));
 
     const wkMeta = [
-      q.weeklyResetInMs > 0 ? ('重置 ' + formatDurationShort(q.weeklyResetInMs)) : '',
-      wkRateStr ? ('速 ' + wkRateStr) : '',
-    ].filter(Boolean).join(' · ') || (synced ? (zh ? '周周期配额池' : 'Weekly Pool') : (zh ? '点击下方同步官方余量' : 'Click Sync below'));
+      q.weeklyResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.weeklyResetInMs)) : '',
+      wkRateStr ? ((zh ? '速 ' : 'Rate ') + wkRateStr) : '',
+    ].filter(Boolean).join(' · ') || (synced ? (neko ? '本周猫粮池' : (zh ? '周周期配额池' : 'Weekly Pool')) : (neko ? '点下方同步官方猫粮喵' : (zh ? '点击下方同步官方余量' : 'Click Sync below')));
 
     const fhChip = synced ? formatPoolForecastChip(fhFc, false, zh) : null;
     const wkChip = synced ? formatPoolForecastChip(wkFc, true, zh) : null;
 
     return \`
       <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '双池配额' : 'Dual-Pool Quota'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${neko ? '双池猫粮' : (zh ? '双池配额' : 'Dual-Pool Quota')}</span>
         <span class="gk-holo-gtabs">\${groupTabsHtml}</span>
       </div>
       <div class="gk-holo-ring-wrap">
-        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 110)}
+        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 110, zh)}
         <div class="gk-holo-pool-col">
           <div class="gk-holo-pool-line">
             <div class="gk-holo-pool-top">
               <div class="gk-holo-pool-head">
-                <span class="gk-holo-label">5h 滚动环</span>
+                <span class="gk-holo-label">\${neko ? '5h 猫粮环' : (zh ? '5h 滚动环' : '5h Rolling')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(fhMeta)}</span>
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhValText}</div>
@@ -278,7 +286,7 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-holo-pool-line is-week">
             <div class="gk-holo-pool-top">
               <div class="gk-holo-pool-head">
-                <span class="gk-holo-label">Weekly 周环</span>
+                <span class="gk-holo-label">\${neko ? '本周猫粮环' : (zh ? '周周期环' : 'Weekly Pool')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(wkMeta)}</span>
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkValText}</div>
@@ -287,7 +295,9 @@ export function buildHoloRenderersSnippet() {
           </div>
           \${!synced ? \`
             <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="align-self:flex-start;">
-              \${syncingQuota ? '⚡ 正在扫描官方配额…' : '⚡ 一键同步官方配额'}
+              \${syncingQuota
+                ? (neko ? '⚡ 正在嗅探官方猫粮…' : (zh ? '⚡ 正在扫描官方配额…' : '⚡ Syncing quota…'))
+                : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
             </button>
           \` : ''}
         </div>
@@ -297,12 +307,15 @@ export function buildHoloRenderersSnippet() {
 
   function buildVelocityChartHtml(m, scheme, zh) {
     const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
     const vel = m.velocity || {};
     const series = Array.isArray(vel.series) && vel.series.length >= 2 ? vel.series : [];
     const curRate = Math.max(0, Number(vel.currentTokPerMin) || 0);
     const peakRate = Math.max(0, Number(vel.peakTokPerMin) || 0);
     const winMin = Math.max(30, Number(vel.windowMinutes) || 120);
-    const winLabel = winMin >= 120 ? ('近' + Math.round(winMin / 60) + 'h') : ('近' + winMin + 'm');
+    const winLabel = zh
+      ? (winMin >= 120 ? ('近' + Math.round(winMin / 60) + 'h') : ('近' + winMin + 'm'))
+      : (winMin >= 120 ? (Math.round(winMin / 60) + 'h') : (winMin + 'm'));
 
     const roleKey = String(m?.current?.role || 'neon');
     const roleStroke = {
@@ -374,7 +387,7 @@ export function buildHoloRenderersSnippet() {
 
     return \`
       <div class="gk-holo-kicker" style="margin-bottom:4px;">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${zh ? '近期 Tok 速率' : 'Token Velocity'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${neko ? '吞吐猫速' : (zh ? '近期 Tok 速率' : 'Token Velocity')}</span>
         <span class="gk-holo-vel-stats gk-holo-mono">
           <strong style="color:\${pal[0]};">\${formatCompactTokens(curRate)}/m</strong>
           <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatCompactTokens(peakRate)}/m · \${winLabel}</span>
@@ -415,6 +428,7 @@ export function buildHoloRenderersSnippet() {
 
   function buildPrismBlockHtml(m, scheme, zh) {
     const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
     const isOfflineMode = Boolean(m?.isOffline);
     const ctxPct = Math.max(0, Math.min(100, Number(m.current.contextPct) || 0));
     const ctxScale = (Math.max(ctxPct > 0 ? 3 : 0, ctxPct) / 100).toFixed(4);
@@ -453,14 +467,18 @@ export function buildHoloRenderersSnippet() {
     }).join('');
 
     const headroomText = isNearCompact
-      ? (zh ? ('接近压缩线 · 已压 ' + m.current.checkpointSteps + ' 次') : ('Near compaction · ' + m.current.checkpointSteps + 'x'))
-      : (zh
+      ? (neko
+          ? ('快触及压缩线啦 · 已压 ' + m.current.checkpointSteps + ' 次喵')
+          : (zh ? ('接近压缩线 · 已压 ' + m.current.checkpointSteps + ' 次') : ('Near compaction · ' + m.current.checkpointSteps + 'x')))
+      : (neko
           ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 压 ' + m.current.checkpointSteps + ' 次')
-          : ('~' + formatCompactTokens(headroomTokens) + ' to 85% · ' + m.current.checkpointSteps + 'x'));
+          : (zh
+              ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 压 ' + m.current.checkpointSteps + ' 次')
+              : ('~' + formatCompactTokens(headroomTokens) + ' to 85% · ' + m.current.checkpointSteps + 'x')));
 
     return \`
       <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${cCtx};"></span>\${zh ? '上下文健康度' : 'Context Health'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${cCtx};"></span>\${neko ? '猫脑记忆槽' : (zh ? '上下文健康度' : 'Context Health')}</span>
         <span class="gk-holo-sub gk-holo-mono">\${formatCompactTokens(usedTokens)} / \${formatCompactTokens(contextLimit)}</span>
       </div>
       <div class="gk-holo-ctx-wrap">
@@ -474,14 +492,14 @@ export function buildHoloRenderersSnippet() {
         </div>
         <div class="gk-holo-ctx-grid">
           <div class="gk-holo-ctx-stat">
-            <span class="gk-holo-sub">\${zh ? '缓存命中率' : 'Cache Hit'}</span>
+            <span class="gk-holo-sub">\${neko ? '缓存折射率' : (zh ? '缓存命中率' : 'Cache Hit')}</span>
             <div class="gk-holo-ctx-stat-row">
               <span class="gk-holo-num-md" style="color:var(--holo-emerald);">\${cachePct}%</span>
-              <span class="gk-holo-sub gk-holo-mono">\${zh ? '省流 ' : 'Saved '}\${formatCompactTokens(m.today.savedTokens)}</span>
+              <span class="gk-holo-sub gk-holo-mono">\${neko ? '省粮 ' : (zh ? '省流 ' : 'Saved ')}\${formatCompactTokens(m.today.savedTokens)}</span>
             </div>
           </div>
           <div class="gk-holo-ctx-stat is-throughput">
-            <span class="gk-holo-sub">\${zh ? '今日吞吐' : 'Today Total'}</span>
+            <span class="gk-holo-sub">\${neko ? '今日干饭' : (zh ? '今日吞吐' : 'Today Total')}</span>
             <div class="gk-holo-ctx-stat-row">
               <span class="gk-holo-num-md" style="color:var(--holo-amber);">\${formatCompactTokens(m.today.totalTokens)}</span>
               <span class="gk-holo-sub gk-holo-mono">\${m.today.turns}\${zh ? '轮' : 't'} · +\${formatCompactTokens(m.current.lastTurnTokens)}</span>
@@ -494,6 +512,7 @@ export function buildHoloRenderersSnippet() {
 
   function buildRoleSpectrumHtml(m, scheme, zh) {
     const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
     const rolesHtml = (m.roles || []).map((r) => {
       const scale = Math.max(r.tokens > 0 || r.turns > 0 ? 0.08 : 0.02, Math.min(1, (Number(r.sharePct) || 0) / 100));
       const glow = isDark ? \`0 0 8px \${r.c1}88\` : \`0 1px 3px \${r.c1}55\`;
@@ -510,14 +529,14 @@ export function buildHoloRenderersSnippet() {
               <span class="gk-holo-spec-bead" style="background:\${r.c2};box-shadow:\${glow};"></span>
             </span>
           </div>
-          <div class="gk-holo-spec-val">\${r.turns}轮 · \${r.sharePct}%</div>
+          <div class="gk-holo-spec-val">\${r.turns}\${zh ? '轮' : 't'} · \${r.sharePct}%</div>
         </div>
       \`;
     }).join('');
 
     return \`
       <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-violet);"></span>\${zh ? '5 角色光谱' : '5-Role Spectrum'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-violet);"></span>\${neko ? '5 哈基米光谱' : (zh ? '5 角色光谱' : '5-Role Spectrum')}</span>
         \${m.mvpRole ? \`<span class="gk-holo-sub" style="color:var(--holo-amber);font-weight:700;">★ MVP \${escapeHtml(zh ? m.mvpRole.name : m.mvpRole.en)}</span>\` : ''}
       </div>
       <div class="gk-holo-spec-list">\${rolesHtml}</div>
@@ -574,9 +593,9 @@ export function buildHoloRenderersSnippet() {
       : (range === 'quarter' ? (zh ? '近3月' : '90d') : (zh ? '近30天' : '30d'));
     const summaryHtml = \`
       <div class="gk-holo-act-summary gk-holo-mono">
-        <span>\${rangeLabel}累计 <strong style="color:var(--holo-ink);">\${formatCompactTokens(sumTokens)}</strong></span>
-        <span>活跃 \${activeDays}/\${cells.length}\${zh ? '天' : 'd'}</span>
-        \${peakTokens > 0 ? \`<span>峰值 \${formatCompactTokens(peakTokens)}/\${zh ? '日' : 'd'}</span>\` : ''}
+        <span>\${rangeLabel}\${zh ? '累计 ' : ' Total '}<strong style="color:var(--holo-ink);">\${formatCompactTokens(sumTokens)}</strong></span>
+        <span>\${zh ? '活跃 ' : 'Active '}\${activeDays}/\${cells.length}\${zh ? '天' : 'd'}</span>
+        \${peakTokens > 0 ? \`<span>\${zh ? '峰值 ' : 'Peak '}\${formatCompactTokens(peakTokens)}/\${zh ? '日' : 'd'}</span>\` : ''}
       </div>
     \`;
 
@@ -726,6 +745,7 @@ export function buildHoloRenderersSnippet() {
   }
 
   function buildHoloLoadingHtml(scheme, zh) {
+    const neko = isHoloNeko(zh);
     const c1 = scheme === 'light' ? '#0284C7' : '#38BDF8';
     const c2 = scheme === 'light' ? '#6366F1' : '#A78BFA';
     return \`
@@ -736,7 +756,7 @@ export function buildHoloRenderersSnippet() {
           <ellipse cx="110" cy="44" rx="52" ry="15" fill="none" stroke="\${c2}" stroke-width="1.2" stroke-dasharray="6 4" opacity="0.72" />
           <circle cx="110" cy="102" r="3.5" fill="\${c1}" />
         </svg>
-        <div class="gk-holo-sub">\${zh ? '相干激光扫频显影中…' : 'Coherent laser frequency sweep…'}</div>
+        <div class="gk-holo-sub">\${neko ? '猫耳激光扫频显影中喵…' : (zh ? '相干激光扫频显影中…' : 'Coherent laser frequency sweep…')}</div>
       </div>
     \`;
   }
@@ -792,25 +812,33 @@ export function buildHoloRenderersSnippet() {
     if (state.pureOptics || !state.spriteUrl) return '';
     const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
     const roleLabel = zh ? curRoleMeta.name : curRoleMeta.en;
+    const hideTip = zh
+      ? '切换为纯光学模式（隐藏全息星轨像）'
+      : 'Switch to pure optics (hide holographic figure)';
     return \`
       <div class="gk-holo-3d-aura" aria-hidden="true"></div>
       <div class="gk-holo-3d-pop">
         <img class="gk-holo-3d-img" src="\${escapeHtml(state.spriteUrl)}" alt="" draggable="false" onerror="var s=this.closest('.gk-holo-3d-stage');if(s)s.classList.add('is-broken');var d=this.closest('.gk-hc-deck');if(d)d.classList.remove('has-3d-stage');" />
+        <span class="gk-holo-3d-scanline" aria-hidden="true"></span>
       </div>
       <div class="gk-holo-3d-pedestal" aria-hidden="true">
         <span class="gk-holo-3d-pedestal-ring"></span>
       </div>
-      <div class="gk-holo-3d-badge" style="color:\${curRoleMeta.c1};">✦ \${escapeHtml(roleLabel)} · \${escapeHtml(curRoleMeta.symbol)}</div>
+      <div class="gk-holo-3d-controls">
+        <span class="gk-holo-3d-badge" style="color:\${curRoleMeta.c1};">✦ \${escapeHtml(roleLabel)} · \${escapeHtml(curRoleMeta.symbol)}</span>
+        <button type="button" class="gk-holo-3d-hide-btn" data-td-pure-optics="1" title="\${hideTip}" aria-label="\${hideTip}">◌</button>
+      </div>
     \`;
   }
 
   function buildHoloConeTerrainZoneHtml(m, scheme, zh, activeRange) {
+    const neko = isHoloNeko(zh);
     return \`
       <div class="gk-holo-kicker" style="margin-bottom:5px;">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-cyan);"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-cyan);"></span>\${neko ? '每日猫爪活跃' : (zh ? '每日用量活跃' : 'Daily Usage')}</span>
         <span class="gk-holo-act-tools">
           \${buildActivityRangeTabsHtml(activeRange, zh)}
-          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1" title="\${zh ? '打开 Sidecar 完整星穹档案馆' : 'Open full Astral Archive in Sidecar'}">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1" title="\${zh ? '打开 Sidecar 完整星穹档案馆' : 'Open full Astral Archive in Sidecar'}">\${neko ? '星穹档案 ↗' : (zh ? '档案 ↗' : 'Archive ↗')}</button>
         </span>
       </div>
       \${buildNebulaTerrainHtml(m, scheme, 'cone', activeRange, zh)}
@@ -819,6 +847,7 @@ export function buildHoloRenderersSnippet() {
 
   function renderHoloConeHtml(m, scheme, state, zh) {
     const has3d = Boolean(!state.pureOptics && state.spriteUrl);
+    const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
     const actRange = normalizeActivityRange(state.activityRange);
     return \`
       <div class="gk-hc-stage">
@@ -836,9 +865,10 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
               <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
-            <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d">\${buildHolo3dStageHtml(m, state, zh)}</div>
+            <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" style="--ha-c1:\${curRoleMeta.c1};--ha-c2:\${curRoleMeta.c2};">\${buildHolo3dStageHtml(m, state, zh)}</div>
           </div>
           <div class="gk-hc-curve-arc-bot" data-hc-slot="arc-bot" aria-hidden="true">\${buildHoloCurveArcSvg('bot', m, scheme)}</div>
+          <button type="button" class="gk-holo-3d-restore-btn" data-td-pure-optics="1" title="\${zh ? '唤回星轨全息像' : 'Restore holographic figure'}">✦ \${zh ? '星轨全息' : 'Holo Figure'}</button>
         </div>
       </div>
     \`;
@@ -853,19 +883,20 @@ export function buildHoloRenderersSnippet() {
       return \`\${buildPrismBlockHtml(m, scheme, zh)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
     }
     if (idx === 2) {
+      const neko = isHoloNeko(zh);
       return \`
         <div class="gk-holo-kicker" style="margin-bottom:5px;">
-          <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span>
+          <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${neko ? '每日猫爪活跃' : (zh ? '每日用量活跃' : 'Daily Usage')}</span>
           <span class="gk-holo-act-tools">
             \${buildActivityRangeTabsHtml(actRange, zh)}
-            <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+            <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '星穹档案 ↗' : (zh ? '档案 ↗' : 'Archive ↗')}</button>
           </span>
         </div>
         \${buildNebulaTerrainHtml(m, scheme, 'prism', actRange, zh)}
       \`;
     }
     const ghostMini = (!state.pureOptics && state.spriteUrl)
-      ? \`<div class="gk-holo-ghost-wrap" style="position:absolute;right:10px;bottom:8px;pointer-events:none;opacity:0.20;"><img class="gk-holo-ghost-img" style="width:68px;height:68px;" src="\${escapeHtml(state.spriteUrl)}" alt="" draggable="false" onerror="this.style.display='none'" /></div>\`
+      ? \`<div class="gk-holo-ghost-wrap" style="position:absolute;right:8px;bottom:6px;pointer-events:none;opacity:0.42;"><img class="gk-holo-ghost-img" style="width:66px;height:99px;" src="\${escapeHtml(state.spriteUrl)}" alt="" draggable="false" onerror="this.style.display='none'" /></div>\`
       : '';
     return \`\${buildRoleSpectrumHtml(m, scheme, zh)}\${ghostMini}\`;
   }
@@ -878,9 +909,12 @@ export function buildHoloRenderersSnippet() {
     const cViolet = m.isOffline ? '#D97706' : (isDark ? '#A78BFA' : '#6366F1');
     const cAmber = isDark ? '#FBBF24' : '#D97706';
 
-    const facetLabels = zh
-      ? ['配额与速率', '上下文与缓存', '每日活跃', '5 角色光谱']
-      : ['Quota & Speed', 'Context & Cache', 'Daily Usage', '5-Role Spectrum'];
+    const neko = isHoloNeko(zh);
+    const facetLabels = neko
+      ? ['猫粮与猫速', '猫脑与缓存', '猫爪活跃', '5 哈基米光谱']
+      : (zh
+          ? ['配额与速率', '上下文与缓存', '每日活跃', '5 角色光谱']
+          : ['Quota & Speed', 'Context & Cache', 'Daily Usage', '5-Role Spectrum']);
 
     const dotsHtml = facetLabels.map((lbl, idx) => (
       \`<button type="button" class="gk-hp-dot\${idx === activeIdx ? ' is-active' : ''}" data-td-prism-facet="\${idx}">
@@ -921,6 +955,7 @@ export function buildHoloRenderersSnippet() {
 
   /* ==================== 6. 范式 ③ holo-nebula（激光干涉星云场） ==================== */
   function buildNebulaCenterHtml(m, scheme, zh) {
+    const neko = isHoloNeko(zh);
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
     const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
@@ -933,20 +968,23 @@ export function buildHoloRenderersSnippet() {
 
     return \`
       <div class="gk-holo-gtabs">\${groupTabsHtml}</div>
-      \${buildInterferenceQuotaSvg(m, scheme, 128)}
+      \${buildInterferenceQuotaSvg(m, scheme, 128, zh)}
       <div class="gk-holo-sub gk-holo-mono" style="display:flex;gap:12px;align-items:center;">
         <span>5h <strong style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhVal}</strong></span>
-        <span>Weekly <strong style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkVal}</strong></span>
+        <span>\${neko ? '本周' : (zh ? '周池' : 'Weekly')} <strong style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkVal}</strong></span>
       </div>
       \${!synced ? \`
         <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="padding:5px 10px;font-size:11px;">
-          \${syncingQuota ? '⚡ 扫描中…' : '⚡ 一键同步官方配额'}
+          \${syncingQuota
+            ? (neko ? '⚡ 嗅探中…' : (zh ? '⚡ 扫描中…' : '⚡ Syncing…'))
+            : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
         </button>
       \` : ''}
     \`;
   }
 
   function renderHoloNebulaHtml(m, scheme, state, zh) {
+    const neko = isHoloNeko(zh);
     const actRange = normalizeActivityRange(state.activityRange);
     return \`
       <div class="gk-hn-stage">
@@ -967,10 +1005,10 @@ export function buildHoloRenderersSnippet() {
         </div>
         <div class="gk-hn-field-wrap">
           <div class="gk-hn-field-head" data-hn-slot="cloud-head">
-            <span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span>
+            <span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${neko ? '每日猫爪活跃' : (zh ? '每日用量活跃' : 'Daily Usage')}</span></span>
             <span class="gk-holo-act-tools">
               \${buildActivityRangeTabsHtml(actRange, zh)}
-              <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+              <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '星穹档案 ↗' : (zh ? '档案 ↗' : 'Archive ↗')}</button>
             </span>
           </div>
           <div data-hn-slot="cloud">\${buildNebulaTerrainHtml(m, scheme, 'nebula', actRange, zh)}</div>
@@ -981,6 +1019,7 @@ export function buildHoloRenderersSnippet() {
 
   /* ==================== 7. 锁相微缩浮标 (Pin) 渲染 ==================== */
   function renderHoloPinBeaconHtml(m, scheme, zh) {
+    const neko = isHoloNeko(zh);
     const q = m.quota || {};
     const qSynced = Boolean(q.synced && q.effectiveRemainingPct !== null);
     const qStr = qSynced ? (q.effectiveRemainingPct + '%') : (zh ? '待同步' : 'Sync');
@@ -996,7 +1035,7 @@ export function buildHoloRenderersSnippet() {
           <span class="gk-pin-ray-fill" style="transform:scaleX(\${ctxScale});"></span>
         </div>
       </div>
-      <button type="button" class="gk-pin-close" data-td-pin-close="1" title="解除锁相">✕</button>
+      <button type="button" class="gk-pin-close" data-td-pin-close="1" title="\${neko ? '解除锁相喵' : (zh ? '解除锁相' : 'Unpin')}">✕</button>
     \`;
   }
 
@@ -1018,6 +1057,9 @@ export function buildHoloRenderersSnippet() {
     let active = false;
     let staticDrawn = false;
     let geom = null; // { sx, sy, ax, ay, bx, by, cx, cy }
+    let cachedGradSig = '';
+    let cachedGrads = null;
+    const FRAME_MIN_INTERVAL_MS = 32; // ~30fps 限帧，肉眼顺滑且将 GPU 合成开销减半
     const activePhotons = [];
 
     const photonPool = perf.createObjectPool(
@@ -1125,13 +1167,59 @@ export function buildHoloRenderersSnippet() {
       const mx = (ax + bx) * 0.5;
       const my = (ay + by) * 0.5;
       const pal = getPalette();
+      const coreAx = ax + (bx - ax) * 0.22;
+      const coreAy = ay + (by - ay) * 0.22;
+      const coreBx = ax + (bx - ax) * 0.78;
+      const coreBy = ay + (by - ay) * 0.78;
+
+      // 渐变对象按几何/角色/主题签名缓存，避免每帧重复 createLinearGradient/createRadialGradient
+      const gradSig = [Math.round(sx), Math.round(sy), Math.round(ax), Math.round(ay), Math.round(bx), Math.round(by), Math.round(cx), Math.round(cy), scheme, role, offline ? 1 : 0, streaming ? 1 : 0].join(':');
+      if (gradSig !== cachedGradSig || !cachedGrads) {
+        cachedGradSig = gradSig;
+        const makeLaserGrad = (tx, ty, col) => {
+          const lg = g.createLinearGradient(sx, sy, tx, ty);
+          lg.addColorStop(0, col);
+          lg.addColorStop(0.68, col);
+          lg.addColorStop(1, 'rgba(56,189,248,0)');
+          return lg;
+        };
+        const coneGrad = g.createLinearGradient(sx, sy, mx, my);
+        coneGrad.addColorStop(0, pal.c0);
+        coneGrad.addColorStop(0.45, pal.c1);
+        coneGrad.addColorStop(1, pal.c2);
+
+        const coreGrad = g.createLinearGradient(sx, sy, mx, my);
+        coreGrad.addColorStop(0, scheme === 'light' ? 'rgba(14,165,233,0.34)' : 'rgba(125,211,252,0.44)');
+        coreGrad.addColorStop(0.42, scheme === 'light' ? 'rgba(99,102,241,0.14)' : 'rgba(167,139,250,0.20)');
+        coreGrad.addColorStop(1, 'rgba(56,189,248,0)');
+
+        const bloom = g.createRadialGradient(sx, sy, 1, sx, sy, 30);
+        bloom.addColorStop(0, scheme === 'light' ? 'rgba(255,255,255,0.96)' : 'rgba(240,249,255,0.96)');
+        bloom.addColorStop(0.28, pal.c0);
+        bloom.addColorStop(1, 'rgba(56,189,248,0)');
+
+        const flareGrad = g.createLinearGradient(sx - 34, sy, sx + 34, sy);
+        flareGrad.addColorStop(0, 'rgba(56,189,248,0)');
+        flareGrad.addColorStop(0.5, scheme === 'light' ? 'rgba(14,165,233,0.62)' : 'rgba(224,242,254,0.78)');
+        flareGrad.addColorStop(1, 'rgba(167,139,250,0)');
+
+        cachedGrads = {
+          coneGrad,
+          coreGrad,
+          bloom,
+          flareGrad,
+          lasers: [
+            { tx: ax, ty: ay, grad: makeLaserGrad(ax, ay, pal.rayA), lw: 1.5 },
+            { tx: bx, ty: by, grad: makeLaserGrad(bx, by, pal.rayB), lw: 1.35 },
+            { tx: cx, ty: cy, grad: makeLaserGrad(cx, cy, pal.rayC), lw: 0.95 },
+            { tx: ax + (bx - ax) * 0.28, ty: ay + (by - ay) * 0.28, grad: makeLaserGrad(ax + (bx - ax) * 0.28, ay + (by - ay) * 0.28, pal.rayC), lw: 0.75 },
+            { tx: ax + (bx - ax) * 0.72, ty: ay + (by - ay) * 0.72, grad: makeLaserGrad(ax + (bx - ax) * 0.72, ay + (by - ay) * 0.72, pal.rayC), lw: 0.75 },
+          ],
+        };
+      }
 
       // 1. 双层离轴体积光雾锥（外层宽幅柔和体积雾 + 内层高亮聚束光核）
-      const coneGrad = g.createLinearGradient(sx, sy, mx, my);
-      coneGrad.addColorStop(0, pal.c0);
-      coneGrad.addColorStop(0.45, pal.c1);
-      coneGrad.addColorStop(1, pal.c2);
-      g.fillStyle = coneGrad;
+      g.fillStyle = cachedGrads.coneGrad;
       g.beginPath();
       g.moveTo(perf.snapPixel(sx), perf.snapPixel(sy));
       g.lineTo(perf.snapPixel(ax), perf.snapPixel(ay));
@@ -1139,15 +1227,7 @@ export function buildHoloRenderersSnippet() {
       g.closePath();
       g.fill();
 
-      const coreAx = ax + (bx - ax) * 0.22;
-      const coreAy = ay + (by - ay) * 0.22;
-      const coreBx = ax + (bx - ax) * 0.78;
-      const coreBy = ay + (by - ay) * 0.78;
-      const coreGrad = g.createLinearGradient(sx, sy, mx, my);
-      coreGrad.addColorStop(0, scheme === 'light' ? 'rgba(14,165,233,0.34)' : 'rgba(125,211,252,0.44)');
-      coreGrad.addColorStop(0.42, scheme === 'light' ? 'rgba(99,102,241,0.14)' : 'rgba(167,139,250,0.20)');
-      coreGrad.addColorStop(1, 'rgba(56,189,248,0)');
-      g.fillStyle = coreGrad;
+      g.fillStyle = cachedGrads.coreGrad;
       g.beginPath();
       g.moveTo(perf.snapPixel(sx), perf.snapPixel(sy));
       g.lineTo(perf.snapPixel(coreAx), perf.snapPixel(coreAy));
@@ -1156,23 +1236,15 @@ export function buildHoloRenderersSnippet() {
       g.fill();
 
       // 2. 5 道不等权相干激光干涉射线（边界主光束 + 3 道内部相位光丝）
-      const drawLaser = (tx, ty, col, lw) => {
-        const lg = g.createLinearGradient(sx, sy, tx, ty);
-        lg.addColorStop(0, col);
-        lg.addColorStop(0.68, col);
-        lg.addColorStop(1, 'rgba(56,189,248,0)');
-        g.strokeStyle = lg;
-        g.lineWidth = lw;
+      for (let i = 0; i < cachedGrads.lasers.length; i += 1) {
+        const l = cachedGrads.lasers[i];
+        g.strokeStyle = l.grad;
+        g.lineWidth = l.lw;
         g.beginPath();
         g.moveTo(perf.snapPixel(sx), perf.snapPixel(sy));
-        g.lineTo(perf.snapPixel(tx), perf.snapPixel(ty));
+        g.lineTo(perf.snapPixel(l.tx), perf.snapPixel(l.ty));
         g.stroke();
-      };
-      drawLaser(ax, ay, pal.rayA, 1.5);
-      drawLaser(bx, by, pal.rayB, 1.35);
-      drawLaser(cx, cy, pal.rayC, 0.95);
-      drawLaser(ax + (bx - ax) * 0.28, ay + (by - ay) * 0.28, pal.rayC, 0.75);
-      drawLaser(ax + (bx - ax) * 0.72, ay + (by - ay) * 0.72, pal.rayC, 0.75);
+      }
 
       // 3. 3 道沿离轴光束推进的弯曲衍射波前弧
       const wavePhase = (simTime * 0.36) % 1;
@@ -1228,21 +1300,13 @@ export function buildHoloRenderersSnippet() {
         g.fill();
       }
 
-      // 5. 星源发射点透镜眩光与变形星芒（纯 radialGradient + 细光刃，零 shadowBlur）
-      const bloom = g.createRadialGradient(sx, sy, 1, sx, sy, 30);
-      bloom.addColorStop(0, scheme === 'light' ? 'rgba(255,255,255,0.96)' : 'rgba(240,249,255,0.96)');
-      bloom.addColorStop(0.28, pal.c0);
-      bloom.addColorStop(1, 'rgba(56,189,248,0)');
-      g.fillStyle = bloom;
+      // 5. 星源发射点透镜眩光与变形星芒（复用缓存渐变，零 shadowBlur）
+      g.fillStyle = cachedGrads.bloom;
       g.beginPath();
       g.arc(perf.snapPixel(sx), perf.snapPixel(sy), 30, 0, Math.PI * 2);
       g.fill();
 
-      const flareGrad = g.createLinearGradient(sx - 34, sy, sx + 34, sy);
-      flareGrad.addColorStop(0, 'rgba(56,189,248,0)');
-      flareGrad.addColorStop(0.5, scheme === 'light' ? 'rgba(14,165,233,0.62)' : 'rgba(224,242,254,0.78)');
-      flareGrad.addColorStop(1, 'rgba(167,139,250,0)');
-      g.strokeStyle = flareGrad;
+      g.strokeStyle = cachedGrads.flareGrad;
       g.lineWidth = 1.4;
       g.beginPath();
       g.moveTo(perf.snapPixel(sx - 34), perf.snapPixel(sy));
@@ -1260,7 +1324,11 @@ export function buildHoloRenderersSnippet() {
         }
         return;
       }
-      const rawDt = lastTs ? (ts - lastTs) / 1000 : 0.016;
+      if (lastTs && (ts - lastTs) < FRAME_MIN_INTERVAL_MS) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+      const rawDt = lastTs ? (ts - lastTs) / 1000 : 0.033;
       const dt = perf.clampFrameDt(rawDt);
       lastTs = ts;
       simTime += dt;
@@ -1362,6 +1430,9 @@ export function buildHoloRenderersSnippet() {
     let offline = false;
     let active = false;
     let staticDrawn = false;
+    let cachedWashSig = '';
+    let cachedWash = null;
+    const FRAME_MIN_INTERVAL_MS = 32;
     const activePhotons = [];
 
     const photonPool = perf.createObjectPool(
@@ -1422,22 +1493,27 @@ export function buildHoloRenderersSnippet() {
       const ox = perf.snapPixel(width * originRatio);
       const oy = perf.snapPixel(height);
 
-      // 极淡的右下->左上对角内部光学晕染（不干扰前景文字对比度）
-      const wash = g.createLinearGradient(ox, oy, width * 0.15, 0);
-      if (offline) {
-        wash.addColorStop(0, isLight ? 'rgba(217,119,6,0.12)' : 'rgba(245,158,11,0.14)');
-        wash.addColorStop(0.55, 'rgba(245,158,11,0.04)');
-        wash.addColorStop(1, 'rgba(245,158,11,0)');
-      } else if (isLight) {
-        wash.addColorStop(0, 'rgba(2,132,199,0.10)');
-        wash.addColorStop(0.5, 'rgba(99,102,241,0.05)');
-        wash.addColorStop(1, 'rgba(255,255,255,0)');
-      } else {
-        wash.addColorStop(0, 'rgba(56,189,248,0.13)');
-        wash.addColorStop(0.5, 'rgba(139,92,246,0.06)');
-        wash.addColorStop(1, 'rgba(56,189,248,0)');
+      // 极淡的右下->左上对角内部光学晕染（缓存渐变，避免每帧分配）
+      const washSig = width + ':' + height + ':' + ox + ':' + (isLight ? 1 : 0) + ':' + (offline ? 1 : 0);
+      if (washSig !== cachedWashSig || !cachedWash) {
+        cachedWashSig = washSig;
+        const wash = g.createLinearGradient(ox, oy, width * 0.15, 0);
+        if (offline) {
+          wash.addColorStop(0, isLight ? 'rgba(217,119,6,0.12)' : 'rgba(245,158,11,0.14)');
+          wash.addColorStop(0.55, 'rgba(245,158,11,0.04)');
+          wash.addColorStop(1, 'rgba(245,158,11,0)');
+        } else if (isLight) {
+          wash.addColorStop(0, 'rgba(2,132,199,0.10)');
+          wash.addColorStop(0.5, 'rgba(99,102,241,0.05)');
+          wash.addColorStop(1, 'rgba(255,255,255,0)');
+        } else {
+          wash.addColorStop(0, 'rgba(56,189,248,0.13)');
+          wash.addColorStop(0.5, 'rgba(139,92,246,0.06)');
+          wash.addColorStop(1, 'rgba(56,189,248,0)');
+        }
+        cachedWash = wash;
       }
-      g.fillStyle = wash;
+      g.fillStyle = cachedWash;
       g.fillRect(0, 0, width, height);
 
       if (dt > 0) {
@@ -1483,7 +1559,11 @@ export function buildHoloRenderersSnippet() {
         }
         return;
       }
-      const rawDt = lastTs ? (ts - lastTs) / 1000 : 0.016;
+      if (lastTs && (ts - lastTs) < FRAME_MIN_INTERVAL_MS) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+      const rawDt = lastTs ? (ts - lastTs) / 1000 : 0.033;
       const dt = perf.clampFrameDt(rawDt);
       lastTs = ts;
       simTime += dt;

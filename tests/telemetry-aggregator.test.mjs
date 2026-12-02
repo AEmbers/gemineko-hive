@@ -372,11 +372,20 @@ test('5-role MVP squad leaderboard, tool normalization and 18-week starfield hea
     assert.equal(ov.heatmap18w.cells.filter((c) => c.level > 0).length, 5);
     assert.equal(ov.heatmap18w.cells[ov.heatmap18w.cells.length - 1].weekIndex, 17);
 
-    // Daily endpoint helper
+    // Daily endpoint helper + TTL 缓存命中与 clearCaches 失效回归
     const d7 = agg.getDaily({ days: 7 });
     assert.equal(d7.days, 7);
     assert.equal(d7.items.length, 7);
     assert.equal(d7.summary.activeDays, 4);
+    const d7Cached = agg.getDaily({ days: 7 });
+    assert.equal(d7Cached, d7, 'TTL 窗口内同 days 参数应直接命中 dailyCache');
+    const d30 = agg.getDaily({ days: 30 });
+    assert.equal(d30.days, 30);
+    assert.notEqual(d30, d7, '不同 days 参数应独立缓存');
+    agg.clearCaches();
+    const d7AfterClear = agg.getDaily({ days: 7 });
+    assert.notEqual(d7AfterClear, d7, 'clearCaches 后应重新聚合 daily 结果');
+    assert.equal(d7AfterClear.summary.activeDays, 4);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

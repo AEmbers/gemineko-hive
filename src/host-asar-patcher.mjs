@@ -390,9 +390,23 @@ export function buildMainHostLoaderBlock() {
                 return;
               }
               const sub = decodeURIComponent(pathname.slice(prefix.length));
+              const queryStr = rawUrl.includes('?') ? rawUrl.slice(rawUrl.indexOf('?') + 1) : '';
+              const queryParams = queryStr ? new URLSearchParams(queryStr) : null;
               let filePath = '';
               if (sub.startsWith('/gemineko-sprites/')) {
-                filePath = safeResolveUnder(spritesRoot, sub.slice('/gemineko-sprites/'.length));
+                const spriteSub = sub.slice('/gemineko-sprites/'.length);
+                const reqPack = queryParams ? String(queryParams.get('pack') || '').trim().toLowerCase() : '';
+                if (reqPack === 'holo') {
+                  const mRole = /^(neon|hydrogen|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(spriteSub);
+                  const roleKey = mRole ? mRole[1].toLowerCase() : 'neon';
+                  const cands = [
+                    safeResolveUnder(spritesRoot, 'holo/' + roleKey + '.png'),
+                    safeResolveUnder(spritesRoot, 'holo/neon.png'),
+                  ];
+                  filePath = cands.find((p) => p && fsMod.existsSync(p)) || '';
+                } else {
+                  filePath = safeResolveUnder(spritesRoot, spriteSub);
+                }
               } else if (sub.startsWith('/gemineko-audio/')) {
                 filePath = safeResolveUnder(audioRoot, sub.slice('/gemineko-audio/'.length));
               } else if (sub === '/api/startup/custom-video' && customVideoFile && fsMod.existsSync(customVideoFile)) {

@@ -658,6 +658,8 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
     catSize: 100,
     badgeScale: 120,
     sidecarAvatarSize: 64,
+    locked: false,
+    position: null,
   });
   assert.equal(formatDockToolDisplay('mcp_agy-dart_fast_batch_search'), 'batch_search');
   assert.equal(formatDockToolDisplay('mcp_gemini-api_gemini-api-docs_gemini_search_docs'), 'search_docs');
@@ -665,9 +667,74 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
   assert.equal(formatDockToolDisplay('edit_file'), 'edit_file');
   assert.deepEqual(
     sanitizeHostThemeConfig({ dock: { side: 'right', catSize: 200, badgeScale: 50, sidecarAvatarSize: 200 } }).dock,
-    { side: 'right', catSize: 140, badgeScale: 85, sidecarAvatarSize: 112 },
+    { side: 'right', catSize: 140, badgeScale: 85, sidecarAvatarSize: 112, locked: false, position: null },
   );
   assert.equal(sanitizeHostThemeConfig({ dock: { side: 'center' } }).dock.side, 'left');
+  // 验证 Dock 自定义拖动锚点与 locked 清洗、继承及显式归位 (position: null / anchor: 'default') 语义
+  const composerDocked = sanitizeHostThemeConfig({
+    dock: {
+      locked: true,
+      position: {
+        anchor: 'composer',
+        offsetX: -5200.4,
+        offsetY: -0,
+        edgeX: 'right',
+        edgeY: 'top',
+        marginX: -12,
+        marginY: 9999,
+      },
+    },
+  });
+  assert.deepEqual(composerDocked.dock, {
+    side: 'left',
+    catSize: 100,
+    badgeScale: 120,
+    sidecarAvatarSize: 64,
+    locked: true,
+    position: {
+      anchor: 'composer',
+      offsetX: -4000,
+      offsetY: 0,
+      edgeX: 'right',
+      edgeY: 'top',
+      marginX: 0,
+      marginY: 4000,
+    },
+  });
+  const viewportDocked = sanitizeHostThemeConfig({
+    dock: {
+      catSize: 108,
+      position: {
+        anchor: 'viewport',
+        offsetX: 12,
+        offsetY: 24,
+        edgeX: 'invalid',
+        edgeY: 'bottom',
+        marginX: 16.4,
+        marginY: 24.6,
+      },
+    },
+  }, composerDocked);
+  assert.equal(viewportDocked.dock.locked, true);
+  assert.deepEqual(viewportDocked.dock.position, {
+    anchor: 'viewport',
+    offsetX: 12,
+    offsetY: 24,
+    edgeX: 'left',
+    edgeY: 'bottom',
+    marginX: 16,
+    marginY: 25,
+  });
+  // patch 未传 position（undefined）时保留 base.position
+  const inheritedPos = sanitizeHostThemeConfig({ dock: { side: 'right' } }, viewportDocked);
+  assert.deepEqual(inheritedPos.dock.position, viewportDocked.dock.position);
+  assert.equal(inheritedPos.dock.locked, true);
+  // 显式传 position: null 或 anchor: 'default' 时必须彻底清空旧偏移
+  const resetByNull = sanitizeHostThemeConfig({ dock: { locked: false, position: null } }, viewportDocked);
+  assert.equal(resetByNull.dock.locked, false);
+  assert.equal(resetByNull.dock.position, null);
+  const resetByDefault = sanitizeHostThemeConfig({ dock: { position: { anchor: 'default', offsetX: 88 } } }, viewportDocked);
+  assert.equal(resetByDefault.dock.position, null);
   assert.equal(parseMemeCaptionFromText('[表情: 测试全绿通过]'), '测试全绿通过');
   assert.equal(parseMemeCaptionFromText('普通文本不含贴纸'), null);
   assert.equal(resolveSpriteFile('hydrogen', 'ponder'), 'hydrogen-ponder.png');
@@ -957,6 +1024,8 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
       catSize: 112,
       badgeScale: 130,
       sidecarAvatarSize: 72,
+      locked: false,
+      position: null,
     });
     const getDockRes = await srv.inject({ url: '/api/theme/config' });
     assert.equal(getDockRes.statusCode, 200);
@@ -966,6 +1035,8 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
       catSize: 112,
       badgeScale: 130,
       sidecarAvatarSize: 72,
+      locked: false,
+      position: null,
     });
 
     // 验证宿主明暗上报路由 (/api/theme/host-scheme) 与 /api/theme/config hostScheme 返回闭环
@@ -6646,6 +6717,42 @@ test('星穹飒影动态立绘（official-wm-heroic-live / heroic-live）：消�
         assert.equal(Buffer.compare(badRes.buf, cuteNeonThinking), 0);
       }
 
+      // 2e-2. 全息星轨光雕资产路由 ?pack=holo 精准命中、缺失角色回退 holo/neon.png（绝不退回伴侣台实色图）
+      const holoDir = path.join(spritesDir, 'holo');
+      fs.mkdirSync(holoDir, { recursive: true });
+      const holoNeon = createSolidRgbaPng(64, 96, [56, 189, 248, 255]);
+      const holoClaude = createSolidRgbaPng(64, 96, [249, 115, 22, 255]);
+      fs.writeFileSync(path.join(holoDir, 'neon.png'), holoNeon);
+      fs.writeFileSync(path.join(holoDir, 'claude.png'), holoClaude);
+
+      const holoHitDirect = await fetchBin('/gemineko-sprites/claude-holo.png?pack=holo&q=512');
+      assert.equal(holoHitDirect.statusCode, 200);
+      assert.equal(holoHitDirect.headers['x-gemineko-sprite-pack'], 'holo');
+      assert.equal(holoHitDirect.headers['x-gemineko-fallback'], undefined);
+      assert.equal(Buffer.compare(holoHitDirect.buf, holoClaude), 0);
+
+      const holoFallbackNeon = await fetchBin('/gemineko-sprites/gpt-holo.png?pack=holo&q=512');
+      assert.equal(holoFallbackNeon.statusCode, 200);
+      assert.equal(holoFallbackNeon.headers['x-gemineko-sprite-pack'], 'holo');
+      assert.equal(holoFallbackNeon.headers['x-gemineko-fallback'], '1');
+      assert.equal(Buffer.compare(holoFallbackNeon.buf, holoNeon), 0);
+
+      // 2e-3. 一级白名单直出路径 /gemineko-sprites/holo/<role>.png（兼容旧版冷启代理 + 路径穿越拦截）
+      const holoDirectPath = await fetchBin('/gemineko-sprites/holo/claude.png?v=1.0.3');
+      assert.equal(holoDirectPath.statusCode, 200);
+      assert.equal(holoDirectPath.headers['x-gemineko-sprite-pack'], 'holo');
+      assert.equal(holoDirectPath.headers['x-gemineko-fallback'], undefined);
+      assert.equal(Buffer.compare(holoDirectPath.buf, holoClaude), 0);
+
+      const holoDirectFallback = await fetchBin('/gemineko-sprites/holo/gpt.png?v=1.0.3');
+      assert.equal(holoDirectFallback.statusCode, 200);
+      assert.equal(holoDirectFallback.headers['x-gemineko-sprite-pack'], 'holo');
+      assert.equal(holoDirectFallback.headers['x-gemineko-fallback'], '1');
+      assert.equal(Buffer.compare(holoDirectFallback.buf, holoNeon), 0);
+
+      const holoTraversalRes = await fetchBin('/gemineko-sprites/holo/..%2Fsecret.png');
+      assert.equal(holoTraversalRes.statusCode, 400);
+
       // 2f. static startup 与 egg 资产不受 ?pack=heroic 劫持
       const eggRes = await fetchBin('/gemineko-sprites/egg-maodie-boss.png?pack=heroic');
       assert.equal(eggRes.statusCode, 200);
@@ -8757,6 +8864,40 @@ test('SSE 连接池防饿死回归：role=sidecar(<=1) 与 role=host(<=2) 硬上
     await srv.close();
     fs.rmSync(sb.root, { recursive: true, force: true });
   }
+});
+
+test('萌系喵语（neko-zh）扩充覆盖、大小写/省略号容错、新正则与全息控件隔离验证', () => {
+  // 1. 高频宿主 UI 词条萌系喵语覆盖
+  assert.equal(translateHostText('No background tasks', 'neko-zh'), '后台空空如也，没猫在加班喵');
+  assert.equal(translateHostText('No background tasks', 'zh'), '暂无后台任务');
+  assert.equal(translateHostText('Approve & Run', 'neko-zh'), '准奏并开跑喵');
+  assert.equal(translateHostText('Stop generating', 'neko-zh'), '快停爪喵');
+  assert.equal(translateHostText('Review Changes', 'neko-zh'), '检查改动爪印');
+  assert.equal(translateHostText('Swarm Board', 'neko-zh'), '蜂巢喵言板');
+  assert.equal(translateHostText('Context window', 'neko-zh'), '猫脑记忆槽');
+  assert.equal(translateHostText('No results found', 'neko-zh'), '翻遍猫窝也没找到喵');
+
+  // 2. 多词短语大小写无关 + Unicode 省略号容错
+  assert.equal(translateHostText('show more', 'neko-zh'), '展开更多喵');
+  assert.equal(translateHostText('LOADING…', 'neko-zh'), '哈基米搬运中…');
+  assert.equal(translateHostText('compacting context…', 'neko-zh'), '正在揉捏压缩记忆喵…');
+  assert.equal(translateHostText('open in editor', 'neko-zh'), '去编辑器瞧瞧');
+
+  // 3. 新增动态正则模板（工具条计数、步骤、配额倒计时、百分比）
+  assert.equal(translateHostText('Searched 12 files', 'neko-zh'), '嗅探了 12 个文件喵');
+  assert.equal(translateHostText('Used 4 tools', 'neko-zh'), '动用了 4 个小工具喵');
+  assert.equal(translateHostText('Step 2 of 5', 'neko-zh'), '第 2/5 爪步');
+  assert.equal(translateHostText('3 subagents', 'neko-zh'), '3 只蜂巢小猫');
+  assert.equal(translateHostText('82% remaining', 'neko-zh'), '还剩 82% 猫粮');
+  assert.equal(translateHostText('Refreshes in 2 hours, 15 minutes', 'neko-zh'), '2 小时 15 分钟 后补满猫粮喵');
+  assert.equal(translateHostText('Refreshes in 2 hours, 15 minutes', 'zh'), '将在 2 小时 15 分钟 后重置');
+
+  // 4. 运行时注入片段包含全息数据板与模型选择器隔离保护 + 扩展 agent-response 交互条白名单
+  const snippet = buildHostI18nRuntimeSnippet();
+  assert.match(snippet, /#gemineko-telemetry-deck-panel/);
+  assert.match(snippet, /#gemineko-telemetry-deck-trigger/);
+  assert.match(snippet, /#gemineko-model-selector-pop/);
+  assert.match(snippet, /\[data-testid="command-approval-card"\]/);
 });
 
 

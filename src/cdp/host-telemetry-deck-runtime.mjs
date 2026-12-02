@@ -263,6 +263,9 @@ ${canvasPerfSnippet}
   let lastActivity = ctx.getActivity?.() || {};
   let prevActiveStreaming = false;
   let copyFeedbackTimer = null;
+  let prismDragResetTimer = 0;
+  let pinDragResetTimer = 0;
+  let lastPersistedCacheSig = '';
 
   // holo-cone 3D 视差状态（±4.5deg 曲幕倾斜 + 4 层景深位移系数）
   let parallaxRaf = 0;
@@ -380,6 +383,20 @@ ${canvasPerfSnippet}
     return nav.startsWith('zh') || !nav;
   }
 
+  function isNekoZh() {
+    if (!isZhUi()) return false;
+    const mode = String(cfg?.i18n?.mode || 'auto');
+    if (mode === 'off' || mode === 'zh') return false;
+    if (mode === 'neko-zh') return true;
+    try {
+      const eff = window.__GEMINEKO_I18N_API__?.resolveEffectiveStyle?.();
+      if (eff === 'off' || eff === 'zh') return false;
+      if (eff === 'neko-zh') return true;
+    } catch {}
+    const autoStyle = String(cfg?.i18n?.autoChineseStyle || cfg?.i18n?.autoStyle || 'neko-zh');
+    return autoStyle !== 'zh';
+  }
+
   function resolveRenderer() {
     if (cfg && cfg.enabled === false) return 'native';
     const activePack = cfg?.activeWidgetPacks?.['telemetry-deck'];
@@ -416,7 +433,7 @@ ${canvasPerfSnippet}
 
   function getGroupLabel(g, zh) {
     if (g === 'claude_gpt') return 'Claude & GPT';
-    if (g === 'orchestrator') return zh ? '编排路由' : 'Orchestrator';
+    if (g === 'orchestrator') return zh ? (isNekoZh() ? '总管路由' : '编排路由') : 'Orchestrator';
     return 'Gemini';
   }
 
@@ -1434,6 +1451,7 @@ ${canvasPerfSnippet}
         }
         if (btn.getAttribute('data-td-pure-optics') === '1') {
           panelPinned = true;
+          cancelHoverClose();
           pureOptics = !pureOptics;
           try { localStorage.setItem(PURE_OPTICS_KEY, pureOptics ? '1' : '0'); } catch {}
           renderTriggerContent();
@@ -1502,7 +1520,9 @@ ${canvasPerfSnippet}
       if (r === 'holo-cone' && panelOpen && !isReducedMotion()) {
         // 指针停留在交互按钮/切换标签上时冻结 3D 倾角，避免按钮表面微动造成指针抖动或漏点
         if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-act-range], [data-td-qgroup]')) return;
-        const rect = panel.getBoundingClientRect();
+        const rect = (lastPositionedGeom && lastPositionedGeom.pw > 40 && lastPositionedGeom.ph > 40)
+          ? { left: lastPositionedGeom.left, top: lastPositionedGeom.top, width: lastPositionedGeom.pw, height: lastPositionedGeom.ph }
+          : panel.getBoundingClientRect();
         if (rect.width > 40 && rect.height > 40) {
           const nx = Math.max(-1, Math.min(1, ((ev.clientX - rect.left) / rect.width) * 2 - 1));
           const ny = Math.max(-1, Math.min(1, ((ev.clientY - rect.top) / rect.height) * 2 - 1));
@@ -1562,7 +1582,8 @@ ${canvasPerfSnippet}
       prismAngleDeg = Math.round(projected / 90) * 90;
       prismFacet = (((-Math.round(prismAngleDeg / 90)) % 4) + 4) % 4;
       applyPrismTransform(prismAngleDeg, prismFacet);
-      setTimeout(() => { prismDragMoved = false; }, 30);
+      if (prismDragResetTimer) clearTimeout(prismDragResetTimer);
+      prismDragResetTimer = setTimeout(() => { prismDragResetTimer = 0; prismDragMoved = false; }, 30);
     };
     panel.addEventListener('pointerup', endPrismDrag);
     panel.addEventListener('pointercancel', endPrismDrag);
@@ -1900,9 +1921,10 @@ ${canvasPerfSnippet}
       const headEl = bodySlot.querySelector('[data-hn-slot="cloud-head"]');
       const cloudEl = bodySlot.querySelector('[data-hn-slot="cloud"]');
       if (headEl && cloudEl) {
+        const neko = zh && isNekoZh();
         setSlotHtml(
           headEl,
-          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button></span>\`,
+          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${neko ? '每日猫爪活跃' : (zh ? '每日用量活跃' : 'Daily Usage')}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '星穹档案 ↗' : (zh ? '档案 ↗' : 'Archive ↗')}</button></span>\`,
         );
         setSlotHtml(cloudEl, buildNebulaTerrainHtml(m, scheme, 'nebula', activityRange, zh));
         lastPanelRenderSig = '';
@@ -1921,7 +1943,7 @@ ${canvasPerfSnippet}
     return [
       effectiveRenderer,
       scheme,
-      zh ? 1 : 0,
+      zh ? (isNekoZh() ? 2 : 1) : 0,
       state.pureOptics ? 1 : 0,
       state.pinOpen ? 1 : 0,
       state.panelPinned ? 1 : 0,
@@ -1991,7 +2013,9 @@ ${canvasPerfSnippet}
 
     const serverOrigin = resolveServerOrigin();
     const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
-    const spriteUrl = serverOrigin ? (serverOrigin + '/gemineko-sprites/' + curRoleMeta.sprite + '?q=384') : '';
+    const spriteUrl = (serverOrigin && !pureOptics)
+      ? (serverOrigin + '/gemineko-sprites/holo/' + curRoleMeta.id + '.png?v=1.0.3')
+      : '';
     const state = {
       pureOptics,
       pinOpen,
@@ -2034,6 +2058,8 @@ ${canvasPerfSnippet}
       if (stage3dEl) {
         stage3dEl.classList.toggle('is-empty', !has3d);
         stage3dEl.classList.remove('is-broken');
+        stage3dEl.style.setProperty('--ha-c1', curRoleMeta.c1);
+        stage3dEl.style.setProperty('--ha-c2', curRoleMeta.c2);
         setSlotHtml(stage3dEl, buildHolo3dStageHtml(m, state, zh));
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-top"]'), buildHoloCurveArcSvg('top', m, scheme));
@@ -2077,9 +2103,10 @@ ${canvasPerfSnippet}
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="center"]'), buildNebulaCenterHtml(m, scheme, zh));
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="right"]'), buildRoleSpectrumHtml(m, scheme, zh));
       if (!activeNebulaNode && !activeTooltipCell) {
+        const neko = zh && isNekoZh();
         setSlotHtml(
           bodySlot.querySelector('[data-hn-slot="cloud-head"]'),
-          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button></span>\`,
+          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${neko ? '每日猫爪活跃' : (zh ? '每日用量活跃' : 'Daily Usage')}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '星穹档案 ↗' : (zh ? '档案 ↗' : 'Archive ↗')}</button></span>\`,
         );
         setSlotHtml(bodySlot.querySelector('[data-hn-slot="cloud"]'), buildNebulaTerrainHtml(m, scheme, 'nebula', activityRange, zh));
         const reticle = bodySlot.querySelector('[data-hn-reticle="1"]');
@@ -2128,9 +2155,12 @@ ${canvasPerfSnippet}
     panelPinned = Boolean(pinned);
     lastPanelRenderSig = '';
     lastPositionedGeom = null;
+    buildNormalizedModel();
     const panel = ensureMainPanel();
     panel.classList.remove('is-closing');
     panel.classList.add('is-open');
+    const brokenStage = panel.querySelector('.gk-holo-3d-stage.is-broken');
+    if (brokenStage) brokenStage.classList.remove('is-broken');
     renderTriggerContent();
     renderMainPanel();
     positionMainPanel(panel, true);
@@ -2158,6 +2188,7 @@ ${canvasPerfSnippet}
     lastPanelRenderSig = '';
     hideTooltip();
     coneCanvasEngine.stop();
+    if (!pinOpen && pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     renderTriggerContent();
     const panel = document.getElementById(PANEL_ID);
     const beam = document.getElementById(BEAM_CANVAS_ID);
@@ -2246,7 +2277,8 @@ ${canvasPerfSnippet}
       if (pinPos) {
         try { localStorage.setItem(PIN_POS_KEY, JSON.stringify(pinPos)); } catch {}
       }
-      setTimeout(() => { pinDragMoved = false; }, 30);
+      if (pinDragResetTimer) clearTimeout(pinDragResetTimer);
+      pinDragResetTimer = setTimeout(() => { pinDragResetTimer = 0; pinDragMoved = false; }, 30);
     };
     pin.addEventListener('pointerup', endPinDrag);
     pin.addEventListener('pointercancel', endPinDrag);
@@ -2422,19 +2454,25 @@ ${canvasPerfSnippet}
   function showTooltipForCell(cell, x, y) {
     if (!cell || !cell.isConnected) return;
     const tip = ensureTooltip();
+    const zh = isZhUi();
+    const neko = zh && isNekoZh();
     tip.setAttribute('data-gk-td-scheme', resolveScheme());
     if (cell.hasAttribute('data-td-vel-label')) {
       const lbl = cell.getAttribute('data-td-vel-label') || '';
       const rate = Number(cell.getAttribute('data-td-vel-rate') || 0);
       const tok = Number(cell.getAttribute('data-td-vel-tok') || 0);
       const turns = Number(cell.getAttribute('data-td-vel-turns') || 0);
-      tip.textContent = lbl + ' · 速率 ' + formatCompactTokens(rate) + '/min · 消耗 ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮';
+      tip.textContent = zh
+        ? (lbl + (neko ? ' · 猫速 ' : ' · 速率 ') + formatCompactTokens(rate) + '/min · 消耗 ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮')
+        : (lbl + ' · Rate ' + formatCompactTokens(rate) + '/min · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' turns');
     } else {
       const date = cell.getAttribute('data-td-star-date') || '';
       const tok = Number(cell.getAttribute('data-td-star-tok') || 0);
       const turns = Number(cell.getAttribute('data-td-star-turns') || 0);
       const cache = Number(cell.getAttribute('data-td-star-cache') || 0);
-      tip.textContent = date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮 · 缓存 ' + cache + '%';
+      tip.textContent = zh
+        ? (date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮 · ' + (neko ? '缓存折射 ' : '缓存 ') + cache + '%')
+        : (date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' turns · Cache ' + cache + '%');
     }
     tip.style.visibility = 'hidden';
     tip.style.display = 'block';
@@ -2736,15 +2774,15 @@ ${canvasPerfSnippet}
     } catch {}
   }
 
-  /* ==================== 轻量数据拉取（隐藏自动暂停） ==================== */
+  /* ==================== 轻量数据拉取（仅展开/锁相时轮询，后台零空转） ==================== */
   function scheduleNextPoll() {
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (stopped || document.hidden || resolveRenderer() === 'native') return;
-    const intervalMs = (panelOpen || pinOpen) ? 12_000 : 25_000;
+    if (!panelOpen && !pinOpen) return;
     pollTimer = setTimeout(() => {
       pollTimer = null;
       void fetchOverview(false);
-    }, intervalMs);
+    }, 15_000);
   }
 
   async function fetchOverview(force = false) {
@@ -2792,20 +2830,24 @@ ${canvasPerfSnippet}
         loadState = 'ready';
         lastFetchAt = Date.now();
         try {
-          const rawHeatCells = Array.isArray(data.heatmap18w)
-            ? data.heatmap18w
-            : (Array.isArray(data.heatmap18w?.cells) ? data.heatmap18w.cells : (Array.isArray(data.heatmap18w?.days) ? data.heatmap18w.days : []));
-          const compactCache = {
-            ok: true,
-            generatedAt: data.generatedAt || Date.now(),
-            current: data.current || null,
-            quota: data.quota || null,
-            today: data.today || null,
-            roles: data.roles || null,
-            heatmap18w: rawHeatCells.slice(-126),
-            velocity: data.velocity || null,
-          };
-          localStorage.setItem(CACHE_KEY, JSON.stringify(compactCache));
+          const cacheSig = String(data.generatedAt || '') + '|' + String(data.today?.totalTokens || 0) + '|' + String(data.quota?.observedAtMs || 0);
+          if (cacheSig !== lastPersistedCacheSig) {
+            lastPersistedCacheSig = cacheSig;
+            const rawHeatCells = Array.isArray(data.heatmap18w)
+              ? data.heatmap18w
+              : (Array.isArray(data.heatmap18w?.cells) ? data.heatmap18w.cells : (Array.isArray(data.heatmap18w?.days) ? data.heatmap18w.days : []));
+            const compactCache = {
+              ok: true,
+              generatedAt: data.generatedAt || Date.now(),
+              current: data.current || null,
+              quota: data.quota || null,
+              today: data.today || null,
+              roles: data.roles || null,
+              heatmap18w: rawHeatCells.slice(-126),
+              velocity: data.velocity || null,
+            };
+            localStorage.setItem(CACHE_KEY, JSON.stringify(compactCache));
+          }
         } catch {}
       }
     } catch {
@@ -2984,11 +3026,35 @@ ${canvasPerfSnippet}
       if (stopped || !act) return;
       lastActivity = act;
       const nowStreaming = Boolean(act.active);
-      buildNormalizedModel();
       if (resolveRenderer() !== 'native') {
-        renderTriggerContent();
-        if (panelOpen) renderMainPanel();
-        if (pinOpen) renderPinBeacon();
+        if (!panelOpen && !pinOpen && normalizedModel && normalizedModel.current) {
+          // 面板与浮标均关闭时走轻量快速路径：只更新右上角百分比、角色与流式态，跳过全量热力图/角色排序重算
+          const nextRole = String(act.role || normalizedModel.current.role || 'neon').toLowerCase();
+          normalizedModel.current.role = ROLE_META[nextRole] ? nextRole : normalizedModel.current.role;
+          normalizedModel.current.streaming = nowStreaming;
+          const actUsed = Number(act.contextTokens ?? act.usedTokens);
+          const actLimit = Number(act.contextLimit);
+          if (Number.isFinite(actLimit) && actLimit > 0) normalizedModel.current.contextLimit = actLimit;
+          if (Number.isFinite(actUsed) && actUsed >= 0) normalizedModel.current.usedTokens = actUsed;
+          let ratio = Number(act.tokenRatio ?? act.contextRatio);
+          if (!Number.isFinite(ratio) || ratio < 0) {
+            ratio = normalizedModel.current.contextLimit > 0 ? (normalizedModel.current.usedTokens / normalizedModel.current.contextLimit) : 0;
+          }
+          ratio = Math.max(0, Math.min(1, ratio));
+          normalizedModel.current.contextRatio = ratio;
+          normalizedModel.current.contextPct = Math.round(ratio * 100);
+          const q = normalizedModel.quota || {};
+          normalizedModel.isAlert = Boolean(
+            normalizedModel.current.contextPct >= 85 ||
+            (q.synced && q.effectiveRemainingPct !== null && q.effectiveRemainingPct <= 20)
+          );
+          renderTriggerContent();
+        } else {
+          buildNormalizedModel();
+          renderTriggerContent();
+          if (panelOpen) renderMainPanel();
+          if (pinOpen) renderPinBeacon();
+        }
       }
       if (prevActiveStreaming && !nowStreaming) {
         if (turnDebounceTimer) clearTimeout(turnDebounceTimer);
@@ -3019,7 +3085,11 @@ ${canvasPerfSnippet}
       if (mountCheckTimer) { clearTimeout(mountCheckTimer); mountCheckTimer = null; }
       if (turnDebounceTimer) { clearTimeout(turnDebounceTimer); turnDebounceTimer = null; }
       if (copyFeedbackTimer) { clearTimeout(copyFeedbackTimer); copyFeedbackTimer = null; }
+      if (prismDragResetTimer) { clearTimeout(prismDragResetTimer); prismDragResetTimer = 0; }
+      if (pinDragResetTimer) { clearTimeout(pinDragResetTimer); pinDragResetTimer = 0; }
+      if (tooltipOpenTimer) { clearTimeout(tooltipOpenTimer); tooltipOpenTimer = 0; }
       if (panelCloseTimer) { clearTimeout(panelCloseTimer); panelCloseTimer = 0; }
+      lastPositionedGeom = null;
       cancelHoverOpen();
       cancelHoverClose();
       if (parallaxRaf) { cancelAnimationFrame(parallaxRaf); parallaxRaf = 0; }

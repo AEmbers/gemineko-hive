@@ -657,13 +657,25 @@ body:not([data-gemineko-minimal="1"]) .o2-tile {
 }
 
 /* ---------- 真正像「星空猫窝」的柔光星云 + 猫爪星芒美学（零六边形） ---------- */
-body:not([data-gemineko-minimal="1"]) .board {
+html {
+  min-height: 100%;
+}
+
+body:not([data-gemineko-minimal="1"]) {
+  min-height: 100vh;
+  background-color: var(--sw-bg, var(--background));
   background-image:
     var(--gn-catnest-pattern),
     radial-gradient(circle at 12% 10%, rgba(167, 139, 250, 0.16), transparent 40%),
     radial-gradient(circle at 88% 16%, rgba(244, 114, 182, 0.13), transparent 36%),
     radial-gradient(circle at 50% 92%, rgba(245, 158, 11, 0.10), transparent 42%);
   background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-attachment: fixed;
+}
+
+body:not([data-gemineko-minimal="1"]) .board {
+  background-color: transparent;
+  background-image: none;
 }
 
 body:not([data-gemineko-minimal="1"]) .o2-goal,

@@ -851,6 +851,7 @@ export function createMobileBridge(deps = {}) {
   }
 
   // ==================== 资产扫描与 mtime+size 缓存 ====================
+  const MAX_FILE_HASH_CACHE_ENTRIES = 1024;
   /** @type {Map<string, { size: number, mtimeMs: number, sha256: string }>} */
   const fileHashCache = new Map();
   let cachedManifestSignature = '';
@@ -863,6 +864,10 @@ export function createMobileBridge(deps = {}) {
       return hit.sha256;
     }
     const sha256 = sha256Hex(fs.readFileSync(absPath));
+    if (fileHashCache.size >= MAX_FILE_HASH_CACHE_ENTRIES) {
+      const oldestKey = fileHashCache.keys().next().value;
+      if (oldestKey !== undefined) fileHashCache.delete(oldestKey);
+    }
     fileHashCache.set(absPath, { size: statObj.size, mtimeMs: mtimeKey, sha256 });
     return sha256;
   }

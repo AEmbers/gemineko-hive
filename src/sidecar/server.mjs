@@ -163,7 +163,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Sidecar-Token, Authorization, Range',
 };
 
-const ALLOWED_SPRITE_PACKS = new Set(['heroic']);
+const ALLOWED_SPRITE_PACKS = new Set(['heroic', 'holo']);
 
 function safeTokenCompare(a, b) {
   const ba = Buffer.from(String(a || ''), 'utf8');
@@ -904,7 +904,11 @@ export async function createHiveSidecarServer(options = {}) {
       const memHit = getMemCachedSprite(memKey);
       if (memHit) return memHit.cache === 'master' ? memHit : { ...memHit, cache: 'hit' };
     }
-    if (q === '512' || fileName.startsWith('home-star-gem-') || (q === '1024' && rawSkinTag === 'pack:heroic')) {
+    if (
+      q === '512' ||
+      fileName.startsWith('home-star-gem-') ||
+      (q === '1024' && (rawSkinTag === 'pack:heroic' || rawSkinTag === 'pack:holo'))
+    ) {
       const entry = { buf: fs.readFileSync(absFile), quality: q === '1024' ? '1024' : '512', cache: 'master' };
       if (memKey) setMemCachedSprite(memKey, entry);
       return entry;
@@ -1479,6 +1483,32 @@ export async function createHiveSidecarServer(options = {}) {
     // 精灵 PNG 图片路由（支持成就皮肤热切换 ?skin=...，禁止路径穿越；缺失动作精灵自动回退默认精灵）
     if (req.method === 'GET' && pathname.startsWith('/gemineko-sprites/')) {
       const fileName = pathname.slice('/gemineko-sprites/'.length);
+      const holoDirectMatch = /^holo\/(neon|hydrogen|carbon|claude|gpt)\.png$/i.exec(fileName);
+      if (holoDirectMatch) {
+        const reqRole = holoDirectMatch[1].toLowerCase();
+        const holoDir = path.join(swarmPaths.spritesSourceDir, 'holo');
+        const directFile = path.join(holoDir, `${reqRole}.png`);
+        const fallbackFile = path.join(holoDir, 'neon.png');
+        const hitDirect = fs.existsSync(directFile);
+        const absHolo = hitDirect ? directFile : (fs.existsSync(fallbackFile) ? fallbackFile : '');
+        if (!absHolo) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Holo sprite not found');
+          return;
+        }
+        const resolved = await resolveTieredSpriteBuffer(absHolo, path.basename(absHolo), '512', 'pack:holo');
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'image/png',
+          'Cache-Control': hitDirect ? 'public, max-age=300' : 'no-cache',
+          'X-Gemineko-Sprite-Quality': resolved.quality,
+          'X-Gemineko-Sprite-Cache': resolved.cache,
+          'X-Gemineko-Sprite-Pack': 'holo',
+          ...(!hitDirect ? { 'X-Gemineko-Fallback': '1' } : {}),
+        });
+        res.end(resolved.buf);
+        return;
+      }
       if (!/^[a-z0-9_-]+\.png$/i.test(fileName)) {
         res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Invalid sprite name');
@@ -1519,29 +1549,45 @@ export async function createHiveSidecarServer(options = {}) {
       let isFallback = false;
 
       if (requestedPack && !isEggAsset) {
-        const packDir = path.join(swarmPaths.spritesSourceDir, requestedPack);
-        const roleActMatch = /^(neon|hydrogen|carbon|claude|gpt)-([a-z0-9_-]+)\.png$/i.exec(fileName);
-        const reqRole = roleActMatch ? roleActMatch[1].toLowerCase() : '';
-        const reqAct = roleActMatch ? roleActMatch[2].toLowerCase() : '';
-        const directPackFile = path.join(packDir, fileName);
-        const roleHeroicFile = reqRole ? path.join(packDir, `${reqRole}-heroic.png`) : '';
-        const neonActFile = reqAct ? path.join(packDir, `neon-${reqAct}.png`) : '';
-        const neonIdleFile = path.join(packDir, 'neon-idle.png');
-        if (fs.existsSync(directPackFile)) {
-          absFile = directPackFile;
-          packHit = requestedPack;
-        } else if (roleHeroicFile && fs.existsSync(roleHeroicFile)) {
-          absFile = roleHeroicFile;
-          packHit = requestedPack;
-          isFallback = true;
-        } else if (neonActFile && fs.existsSync(neonActFile)) {
-          absFile = neonActFile;
-          packHit = requestedPack;
-          isFallback = true;
-        } else if (fs.existsSync(neonIdleFile)) {
-          absFile = neonIdleFile;
-          packHit = requestedPack;
-          isFallback = true;
+        if (requestedPack === 'holo') {
+          const holoDir = path.join(swarmPaths.spritesSourceDir, 'holo');
+          const roleMatch = /^(neon|hydrogen|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(fileName);
+          const reqRole = roleMatch ? roleMatch[1].toLowerCase() : 'neon';
+          const directRoleFile = path.join(holoDir, `${reqRole}.png`);
+          const fallbackNeonFile = path.join(holoDir, 'neon.png');
+          if (fs.existsSync(directRoleFile)) {
+            absFile = directRoleFile;
+            packHit = 'holo';
+          } else if (fs.existsSync(fallbackNeonFile)) {
+            absFile = fallbackNeonFile;
+            packHit = 'holo';
+            isFallback = true;
+          }
+        } else {
+          const packDir = path.join(swarmPaths.spritesSourceDir, requestedPack);
+          const roleActMatch = /^(neon|hydrogen|carbon|claude|gpt)-([a-z0-9_-]+)\.png$/i.exec(fileName);
+          const reqRole = roleActMatch ? roleActMatch[1].toLowerCase() : '';
+          const reqAct = roleActMatch ? roleActMatch[2].toLowerCase() : '';
+          const directPackFile = path.join(packDir, fileName);
+          const roleHeroicFile = reqRole ? path.join(packDir, `${reqRole}-heroic.png`) : '';
+          const neonActFile = reqAct ? path.join(packDir, `neon-${reqAct}.png`) : '';
+          const neonIdleFile = path.join(packDir, 'neon-idle.png');
+          if (fs.existsSync(directPackFile)) {
+            absFile = directPackFile;
+            packHit = requestedPack;
+          } else if (roleHeroicFile && fs.existsSync(roleHeroicFile)) {
+            absFile = roleHeroicFile;
+            packHit = requestedPack;
+            isFallback = true;
+          } else if (neonActFile && fs.existsSync(neonActFile)) {
+            absFile = neonActFile;
+            packHit = requestedPack;
+            isFallback = true;
+          } else if (fs.existsSync(neonIdleFile)) {
+            absFile = neonIdleFile;
+            packHit = requestedPack;
+            isFallback = true;
+          }
         }
       }
 

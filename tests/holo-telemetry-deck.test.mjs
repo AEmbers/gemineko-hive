@@ -1251,7 +1251,7 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     assert.ok(stage3d.querySelector('.gk-holo-3d-pedestal-ring'));
     const spriteImg = stage3d.querySelector('.gk-holo-3d-img');
     assert.ok(spriteImg, 'popout 3D sprite image must render');
-    assert.match(spriteImg.getAttribute('src') || '', /gemineko-sprites\/neon-idle\.png/i);
+    assert.match(spriteImg.getAttribute('src') || '', /gemineko-sprites\/holo\/neon\.png/i);
     assert.match(stage3d.querySelector('.gk-holo-3d-badge')?.textContent || '', /氖基米/);
 
     const widthWith3d = parseFloat(panel.style.width);
@@ -1482,6 +1482,181 @@ test('velocity sparkline chart, 5h/weekly forecast pills and hover-to-switch wee
     const rtSrc = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
     assert.match(rtSrc, /lastPositionedGeom/);
     assert.match(rtSrc, /isGeminekoFrame/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('5-role wireframe holographic figures: assets exist, /holo/<role>.png URL per role, hide/restore pure optics and prism sync', () => {
+  // Verify all 5 shipped wireframe RGBA assets exist on disk
+  for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+    const abs = path.join(REPO_ROOT, 'assets', 'sprites', 'holo', `${role}.png`);
+    assert.equal(fs.existsSync(abs), true, `missing holo wireframe asset: ${role}.png`);
+    assert.ok(fs.statSync(abs).size > 1024, `asset too small: ${role}.png`);
+  }
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 26 },
+      quota: { synced: true, fiveHourRemainingPct: 86, weeklyRemainingPct: 81 },
+    },
+    activity: { active: false, contextTokens: 130_000, contextLimit: 500_000, tokenRatio: 0.26, role: 'neon' },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    const getImgSrc = () => bodySlot.querySelector('.gk-holo-3d-img')?.getAttribute('src') || '';
+
+    for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+      harness.setActivity({ active: false, contextTokens: 130_000, contextLimit: 500_000, tokenRatio: 0.26, role });
+      assert.match(getImgSrc(), new RegExp(`gemineko-sprites/holo/${role}\\.png`));
+    }
+
+    // Hide to pure optics via badge-adjacent hide button, then restore via corner restore button
+    const hideBtn = bodySlot.querySelector('.gk-holo-3d-hide-btn');
+    assert.ok(hideBtn, 'pure optics hide button must render');
+    panel.dispatch('click', { target: hideBtn });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '1');
+    assert.equal(bodySlot.querySelector('.gk-holo-3d-img'), null);
+
+    const restoreBtn = bodySlot.querySelector('.gk-holo-3d-restore-btn');
+    assert.ok(restoreBtn, 'restore button must render in pure optics mode');
+    panel.dispatch('click', { target: restoreBtn });
+    assert.equal(panel.getAttribute('data-gk-pure-optics'), '0');
+    assert.match(getImgSrc(), /gemineko-sprites\/holo\/gpt\.png/);
+
+    // Verify holo-prism mini ghost also uses /holo/<role>.png wireframe asset
+    harness.engine.applyConfig({
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-prism' },
+      activeWidgetPacks: {
+        'telemetry-deck': { id: 'official-td-holo-prism', slot: 'telemetry-deck', renderer: 'holo-prism' },
+      },
+    });
+    const ghostImg = bodySlot.querySelector('.gk-holo-ghost-img');
+    assert.ok(ghostImg, 'holo-prism ghost image must render');
+    assert.match(ghostImg.getAttribute('src') || '', /gemineko-sprites\/holo\/gpt\.png/);
+
+    // Verify pure-optical wireframe screen blend & light-mode contrast CSS rules
+    const css = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.match(css, /\.gk-holo-3d-img\s*\{[\s\S]*?mix-blend-mode\s*:\s*screen/);
+    assert.match(css, /\[data-gk-td-scheme="light"\]\s+\.gk-holo-3d-img\s*\{[\s\S]*?mix-blend-mode\s*:\s*normal/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('telemetry-deck 全息数据板支持 neko-zh / zh / off 三态即时切换文案', () => {
+  const harness = createTelemetryRuntimeHarness({
+    initialConfig: {
+      i18n: { mode: 'neko-zh', autoChineseStyle: 'neko-zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    },
+    cachedOverview: {
+      current: { contextPct: 38, usedTokens: 190_000, contextLimit: 500_000 },
+      today: { totalTokens: 420_000, cacheHitPct: 72, savedTokens: 180_000, turns: 12 },
+      quota: { synced: true, fiveHourRemainingPct: 84, weeklyRemainingPct: 76 },
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    const readAllSlotsHtml = () => ['quota', 'velocity', 'prism', 'roles', 'terrain']
+      .map((name) => bodySlot.querySelector(`[data-hc-slot="${name}"]`)?.innerHTML || '')
+      .join('\n');
+
+    // 1. neko-zh 哈基米萌系模式
+    const nekoHtml = readAllSlotsHtml();
+    assert.match(nekoHtml, /双池猫粮/);
+    assert.match(nekoHtml, /5h 猫粮环/);
+    assert.match(nekoHtml, /本周猫粮环/);
+    assert.match(nekoHtml, /猫脑记忆槽/);
+    assert.match(nekoHtml, /吞吐猫速/);
+    assert.match(nekoHtml, /5 哈基米光谱/);
+    assert.match(nekoHtml, /每日猫爪活跃/);
+
+    // 2. 切换至 zh 标准中文模式，应即时刷新为标准专业中文
+    harness.engine.applyConfig({
+      i18n: { mode: 'zh', autoChineseStyle: 'zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    });
+    const zhHtml = readAllSlotsHtml();
+    assert.match(zhHtml, /双池配额/);
+    assert.match(zhHtml, /上下文健康度/);
+    assert.match(zhHtml, /5 角色光谱/);
+    assert.match(zhHtml, /每日用量活跃/);
+
+    // 3. 切换至 off 英文模式，无硬编码中文残留
+    harness.engine.applyConfig({
+      i18n: { mode: 'off' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    });
+    const enHtml = readAllSlotsHtml();
+    assert.match(enHtml, /Dual-Pool Quota/);
+    assert.match(enHtml, /Context Health/);
+    assert.match(enHtml, /5-Role Spectrum/);
+    assert.match(enHtml, /Daily Usage/);
+    assert.doesNotMatch(enHtml, /双池猫粮|双池配额|每日用量活跃/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('性能与稳定性回归：面板关闭走轻量快径、打开自愈断图、30fps 渐变缓存与宿主清理守卫', () => {
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 24, role: 'neon' },
+      quota: { synced: true, fiveHourRemainingPct: 88, weeklyRemainingPct: 80 },
+    },
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    // 1. 面板未打开时收到高频 onActivity，仍能轻量刷新触发器上下文百分比与警示态
+    harness.setActivity({ active: true, contextTokens: 430_000, contextLimit: 500_000, tokenRatio: 0.86, role: 'gpt' });
+    const trig = harness.getTrigger();
+    assert.ok(trig.classList.contains('is-alert'), '高占用下轻量快径应立即点亮触发器警示态');
+    assert.match(trig.innerHTML, /86%/);
+
+    // 2. 打开面板 -> 模拟立绘裂图标记 is-broken -> 关闭再打开应自动移除 is-broken 恢复全息像
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const stage3d = panel.querySelector('.gk-holo-3d-stage');
+    assert.ok(stage3d, '全息 3D 舞台应存在');
+    stage3d.classList.add('is-broken');
+    assert.equal(stage3d.classList.contains('is-broken'), true);
+
+    trig.dispatch('click'); // 关闭
+    trig.dispatch('click'); // 再次打开，自愈清除 is-broken
+    const stageAfterReopen = panel.querySelector('.gk-holo-3d-stage');
+    assert.ok(stageAfterReopen);
+    assert.equal(stageAfterReopen.classList.contains('is-broken'), false, '重开面板应自愈清除 is-broken 裂图状态');
+
+    // 3. 核验 Canvas 引擎 30fps 限帧与渐变缓存、拖拽 rAF 合批及主题卸载属性清理均就位
+    const renderersSnippet = buildHoloRenderersSnippet();
+    assert.match(renderersSnippet, /FRAME_MIN_INTERVAL_MS\s*=\s*32/);
+    assert.match(renderersSnippet, /cachedGradSig/);
+    assert.match(renderersSnippet, /cachedWashSig/);
+
+    const hostInjectorSrc = readRepoFile('src/cdp/host-injector.mjs');
+    assert.match(hostInjectorSrc, /let dragMoveRaf = 0;/);
+
+    const themeLifecycleSrc = readRepoFile('src/cdp/theme/theme-lifecycle-entry.mjs');
+    assert.match(themeLifecycleSrc, /'data-gk-telemetry-deck'/);
+    assert.match(themeLifecycleSrc, /'data-gk-slot-telemetry-deck'/);
   } finally {
     harness.engine.unmount();
   }

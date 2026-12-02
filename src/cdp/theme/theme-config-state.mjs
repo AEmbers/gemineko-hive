@@ -57,6 +57,7 @@ export function getThemeConfigStateSnippet({
     const CTX_MENU_ID = 'gemineko-context-menu';
     const MINI_BAR_ID = 'gemineko-dock-minibar';
     const PRIVACY_WS_BTN_ID = 'gemineko-privacy-ws-toggle';
+    const PRIVACY_WS_SHOWCASE_ID = 'gemineko-privacy-ws-showcase';
     const PRIVACY_WS_KEY = 'gemineko_privacy_hide_workspaces_v1';
     const SIDECAR_GUIDE_ID = 'gemineko-sidecar-guide';
     const HOME_WORKSHOP_ID = 'gemineko-home-workshop';
@@ -204,22 +205,51 @@ export function getThemeConfigStateSnippet({
     }
 
     const HOST_DOCK_KEY = 'gemineko_host_dock_v1';
-    function normDockCfg(raw, base) {
-      const d = raw && typeof raw === 'object' ? raw : {};
-      const b = base && typeof base === 'object' ? base : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64 };
+    function normDockPos(rawPos) {
+      if (!rawPos || typeof rawPos !== 'object' || Array.isArray(rawPos)) return null;
+      const anchor = rawPos.anchor === 'composer'
+        ? 'composer'
+        : (rawPos.anchor === 'viewport' ? 'viewport' : 'default');
+      if (anchor === 'default') return null;
       const clampInt = (v, min, max, fb) => {
         const n = Number(v);
         if (!Number.isFinite(n)) return fb;
-        return Math.min(max, Math.max(min, Math.round(n)));
+        const r = Math.min(max, Math.max(min, Math.round(n)));
+        return r === 0 ? 0 : r;
+      };
+      return {
+        anchor,
+        offsetX: clampInt(rawPos.offsetX, -4000, 4000, 0),
+        offsetY: clampInt(rawPos.offsetY, -4000, 4000, 0),
+        edgeX: rawPos.edgeX === 'right' ? 'right' : 'left',
+        edgeY: rawPos.edgeY === 'top' ? 'top' : 'bottom',
+        marginX: clampInt(rawPos.marginX, 0, 4000, 0),
+        marginY: clampInt(rawPos.marginY, 0, 4000, 0),
+      };
+    }
+    function normDockCfg(raw, base) {
+      const d = raw && typeof raw === 'object' ? raw : {};
+      const b = base && typeof base === 'object'
+        ? base
+        : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64, locked: false, position: null };
+      const clampInt = (v, min, max, fb) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return fb;
+        const r = Math.min(max, Math.max(min, Math.round(n)));
+        return r === 0 ? 0 : r;
       };
       const side = d.side === 'right' || d.side === 'left'
         ? d.side
         : (b.side === 'right' ? 'right' : 'left');
+      const locked = typeof d.locked === 'boolean' ? d.locked : Boolean(b.locked);
+      const position = d.position !== undefined ? normDockPos(d.position) : normDockPos(b.position);
       return {
         side,
-        catSize: clampInt(d.catSize, 52, 140, b.catSize ?? 100),
-        badgeScale: clampInt(d.badgeScale, 85, 150, b.badgeScale ?? 120),
-        sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, b.sidecarAvatarSize ?? 64),
+        catSize: clampInt(d.catSize, 52, 140, clampInt(b.catSize, 52, 140, 100)),
+        badgeScale: clampInt(d.badgeScale, 85, 150, clampInt(b.badgeScale, 85, 150, 120)),
+        sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, clampInt(b.sidecarAvatarSize, 44, 112, 64)),
+        locked,
+        position,
       };
     }
     function readHostDockCfg() {

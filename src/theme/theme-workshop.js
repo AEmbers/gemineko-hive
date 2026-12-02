@@ -1377,21 +1377,52 @@ export function createThemeWorkshopController(deps) {
   const SPRITE_Q_KEY = 'gemineko_sprite_quality_v1';
   const DOCK_STORAGE_KEY = 'gemineko_dock_prefs_v1';
 
-  function normDockPrefs(val, base) {
-    const d = val && typeof val === 'object' ? val : {};
-    const b = base && typeof base === 'object' ? base : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64 };
+  function normDockPos(rawPos) {
+    if (!rawPos || typeof rawPos !== 'object' || Array.isArray(rawPos)) return null;
+    const anchor = rawPos.anchor === 'composer'
+      ? 'composer'
+      : (rawPos.anchor === 'viewport' ? 'viewport' : 'default');
+    if (anchor === 'default') return null;
     const clampInt = (v, min, max, fb) => {
       const n = Number(v);
-      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
+      if (!Number.isFinite(n)) return fb;
+      const r = Math.min(max, Math.max(min, Math.round(n)));
+      return r === 0 ? 0 : r;
+    };
+    return {
+      anchor,
+      offsetX: clampInt(rawPos.offsetX, -4000, 4000, 0),
+      offsetY: clampInt(rawPos.offsetY, -4000, 4000, 0),
+      edgeX: rawPos.edgeX === 'right' ? 'right' : 'left',
+      edgeY: rawPos.edgeY === 'top' ? 'top' : 'bottom',
+      marginX: clampInt(rawPos.marginX, 0, 4000, 0),
+      marginY: clampInt(rawPos.marginY, 0, 4000, 0),
+    };
+  }
+
+  function normDockPrefs(val, base) {
+    const d = val && typeof val === 'object' ? val : {};
+    const b = base && typeof base === 'object'
+      ? base
+      : { side: 'left', catSize: 100, badgeScale: 120, sidecarAvatarSize: 64, locked: false, position: null };
+    const clampInt = (v, min, max, fb) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fb;
+      const r = Math.min(max, Math.max(min, Math.round(n)));
+      return r === 0 ? 0 : r;
     };
     const side = d.side === 'right' || d.side === 'left'
       ? d.side
       : (b.side === 'right' ? 'right' : 'left');
+    const locked = typeof d.locked === 'boolean' ? d.locked : Boolean(b.locked);
+    const position = d.position !== undefined ? normDockPos(d.position) : normDockPos(b.position);
     return {
       side,
-      catSize: clampInt(d.catSize, 52, 140, b.catSize ?? 100),
-      badgeScale: clampInt(d.badgeScale, 85, 150, b.badgeScale ?? 120),
-      sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, b.sidecarAvatarSize ?? 64),
+      catSize: clampInt(d.catSize, 52, 140, clampInt(b.catSize, 52, 140, 100)),
+      badgeScale: clampInt(d.badgeScale, 85, 150, clampInt(b.badgeScale, 85, 150, 120)),
+      sidecarAvatarSize: clampInt(d.sidecarAvatarSize, 44, 112, clampInt(b.sidecarAvatarSize, 44, 112, 64)),
+      locked,
+      position,
     };
   }
 
@@ -2678,10 +2709,12 @@ export function createThemeWorkshopController(deps) {
     const curScale = Math.round(Number(c.typography?.hostFontScale) || 100);
     const curFontKey = curScale <= 96 ? 'compact' : (curScale >= 118 ? 'large' : (curScale >= 107 ? 'comfort' : 'normal'));
     const curQ = String(c.spriteQuality || readLocalSpriteQ() || '512');
-    const curDock = c.dock || readLocalDock();
+    const curDock = normDockPrefs(c.dock || readLocalDock());
     const curDockSide = curDock.side === 'right' ? 'right' : 'left';
-    const curCatSize = Math.max(52, Math.min(140, Math.round(Number(curDock.catSize) || 100)));
-    const curBadgeScale = Math.max(85, Math.min(150, Math.round(Number(curDock.badgeScale) || 120)));
+    const curCatSize = curDock.catSize;
+    const curBadgeScale = curDock.badgeScale;
+    const curDockLocked = Boolean(curDock.locked);
+    const curDockPos = curDock.position;
 
     const staleBannerHtml = state.backendStale
       ? `
@@ -2747,7 +2780,10 @@ export function createThemeWorkshopController(deps) {
             <div style="display:flex;flex-wrap:wrap;gap:5px;">
               <button type="button" class="gn-pill ${curDockSide === 'left' ? 'is-primary' : ''}" data-ws-dock-side="left" ${pendingAttr}>⬅ 输入框左侧</button>
               <button type="button" class="gn-pill ${curDockSide === 'right' ? 'is-primary' : ''}" data-ws-dock-side="right" ${pendingAttr}>输入框右侧 ➡</button>
+              <button type="button" class="gn-pill ${curDockLocked ? 'is-primary' : ''}" data-ws-dock-lock="1" aria-pressed="${curDockLocked ? 'true' : 'false'}" ${pendingAttr}>${curDockLocked ? '🔒 锁定位置' : '🔓 已解锁'}</button>
+              <button type="button" class="gn-pill" data-ws-dock-reset="1" title="${curDockPos ? '清除自定义拖动偏移并归位到默认停靠' : '当前已处于默认停靠位置（点击可重新对齐）'}" ${pendingAttr}>↺ 归位默认</button>
             </div>
+            <div style="font-size:11px;opacity:0.68;line-height:1.35;">支持在主窗口直接拖动并自动网格吸附${curDockPos ? (curDockPos.anchor === 'viewport' ? ' · 视口自由定位' : ' · 输入框自定义偏移') : ''}</div>
             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;">
               <span>小猫立绘 <strong data-ws-dock-val="catSize">${curCatSize}px</strong></span>
               <input type="range" min="52" max="140" step="4" value="${curCatSize}" data-ws-dock-range="catSize" style="flex:1;max-width:160px;" />
@@ -3050,7 +3086,10 @@ export function createThemeWorkshopController(deps) {
             <div class="gn-font-presets">
               <button type="button" class="gn-pill ${(c.dock?.side || 'left') === 'left' ? 'is-primary' : ''}" data-ws-dock-side="left">⬅ 输入框左侧</button>
               <button type="button" class="gn-pill ${c.dock?.side === 'right' ? 'is-primary' : ''}" data-ws-dock-side="right">输入框右侧 ➡</button>
+              <button type="button" class="gn-pill ${c.dock?.locked ? 'is-primary' : ''}" data-ws-dock-lock="1" aria-pressed="${c.dock?.locked ? 'true' : 'false'}">${c.dock?.locked ? '🔒 锁定位置' : '🔓 已解锁'}</button>
+              <button type="button" class="gn-pill" data-ws-dock-reset="1">↺ 归位默认</button>
             </div>
+            <div style="font-size:11px;opacity:0.68;line-height:1.35;">支持在主窗口直接拖动并自动网格吸附</div>
             <label class="gn-range-label">
               <span>主窗口小猫大小 <strong data-ws-dock-val="catSize">${c.dock?.catSize ?? 100}px</strong></span>
               <input type="range" min="52" max="140" step="4" value="${c.dock?.catSize ?? 100}" data-ws-dock-range="catSize" />
@@ -3928,7 +3967,7 @@ export function createThemeWorkshopController(deps) {
           </div>
           <button type="button" class="gn-pill" data-ws-act="toggle-enabled" ${pendingAttr}>${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
           <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus" ${pendingAttr}>🧘 专注</button>
-          <button type="button" class="gn-pill ${c.privacyHideWorkspaces ? 'is-primary' : ''}" data-ws-act="toggle-privacy-ws" title="一键隐藏侧边栏所有工作区与对话列表，方便脱敏录屏（快捷键 Alt+Shift+H）" ${pendingAttr}>🙈 隐工作区</button>
+          <button type="button" class="gn-pill ${c.privacyHideWorkspaces ? 'is-primary' : ''}" data-ws-act="toggle-privacy-ws" title="一键替换为演示工作区与假会话，方便脱敏截图晒主题（快捷键 Alt+Shift+H）" ${pendingAttr}>🎭 脱敏演示</button>
           <button type="button" class="gn-pill" data-ws-act="reset" title="${confirmReset ? '再次点击确认恢复默认配置' : '恢复默认配置'}" style="${confirmReset ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${pendingAttr}>${confirmReset ? '⚠️ 确认重置？' : '↺'}</button>
           <button type="button" class="gn-pill" data-ws-act="close" title="收起面板返回蜂巢实况">${isEmbedWorkshop ? '✕' : '✕ 返回蜂巢'}</button>
         </div>
@@ -4407,7 +4446,21 @@ export function createThemeWorkshopController(deps) {
       const dockSideBtn = e.target.closest('[data-ws-dock-side]');
       if (dockSideBtn) {
         const side = dockSideBtn.getAttribute('data-ws-dock-side') === 'right' ? 'right' : 'left';
-        const nextDock = writeLocalDock({ ...(c.dock || readLocalDock()), side });
+        const nextDock = writeLocalDock({ ...(c.dock || readLocalDock()), side, position: null });
+        void savePatch({ dock: nextDock });
+        return;
+      }
+      const dockLockBtn = e.target.closest('[data-ws-dock-lock]');
+      if (dockLockBtn) {
+        const curDock = normDockPrefs(c.dock || readLocalDock());
+        const nextDock = writeLocalDock({ ...curDock, locked: !curDock.locked });
+        void savePatch({ dock: nextDock });
+        return;
+      }
+      const dockResetBtn = e.target.closest('[data-ws-dock-reset]');
+      if (dockResetBtn) {
+        const curDock = normDockPrefs(c.dock || readLocalDock());
+        const nextDock = writeLocalDock({ ...curDock, position: null });
         void savePatch({ dock: nextDock });
         return;
       }

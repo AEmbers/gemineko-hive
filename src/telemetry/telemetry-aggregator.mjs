@@ -951,6 +951,8 @@ export function createTelemetryAggregator(options = {}) {
   let quotaVersion = 0;
 
   let overviewCache = null;
+  /** @type {Map<number, { cachedAtMs: number, data: any }>} */
+  const dailyCache = new Map();
 
   function resolveBrainDirectories() {
     if (typeof options.resolveBrainDirs === 'function') {
@@ -1194,6 +1196,7 @@ export function createTelemetryAggregator(options = {}) {
     persistedQuotaCache = doc;
     quotaVersion += 1;
     overviewCache = null;
+    dailyCache.clear();
 
     return {
       ok: true,
@@ -2118,6 +2121,14 @@ export function createTelemetryAggregator(options = {}) {
     const nowMs = Number.isFinite(Number(params.nowMs)) ? Number(params.nowMs) : nowFn();
     const rawDays = Number(params.days);
     const days = Number.isFinite(rawDays) && rawDays > 0 ? Math.min(180, Math.max(1, Math.round(rawDays))) : 30;
+    const forceRefresh = params.forceRefresh === true;
+
+    if (!forceRefresh && cacheTtlMs > 0) {
+      const hit = dailyCache.get(days);
+      if (hit && nowMs - hit.cachedAtMs < cacheTtlMs) {
+        return hit.data;
+      }
+    }
 
     const sessions = scanSessions();
     const agg = aggregateSessions(sessions, nowMs, '');
@@ -2145,7 +2156,7 @@ export function createTelemetryAggregator(options = {}) {
     const cacheHitRate = roundRatio(totalCacheRead, totalAllInput, 4);
     const savedRatio = roundRatio(totalCacheRead, totalTokens, 4);
 
-    return {
+    const result = {
       ok: true,
       generatedAt: new Date(nowMs).toISOString(),
       days,
@@ -2164,11 +2175,18 @@ export function createTelemetryAggregator(options = {}) {
       daily: items,
       items,
     };
+    if (dailyCache.size >= 16) {
+      const firstKey = dailyCache.keys().next().value;
+      if (firstKey !== undefined) dailyCache.delete(firstKey);
+    }
+    dailyCache.set(days, { cachedAtMs: nowMs, data: result });
+    return result;
   }
 
   function clearCaches() {
     fileCache.clear();
     overviewCache = null;
+    dailyCache.clear();
     persistedQuotaCache = null;
     persistedQuotaMtimeMs = -1;
   }

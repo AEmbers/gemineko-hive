@@ -324,6 +324,29 @@ export function getThemeLifecycleSnippet() {
     }
 
     let pendingFullWorkbenchSync = false;
+    let privacyGeoRaf = 0;
+    let privacySbResizeObs = null;
+    let observedPrivacySb = null;
+    function runPrivacyGeoSync() {
+      privacyGeoRaf = 0;
+      if (stopped) return;
+      const sb = document.querySelector('aside.bg-sidebar, div.h-full.bg-sidebar');
+      if (typeof ResizeObserver === 'function' && sb && sb !== observedPrivacySb) {
+        try { privacySbResizeObs?.disconnect?.(); } catch {}
+        privacySbResizeObs = new ResizeObserver(() => schedulePrivacyGeoSync());
+        privacySbResizeObs.observe(sb);
+        observedPrivacySb = sb;
+      }
+      syncPrivacyWsHoverButton(sb);
+    }
+    function schedulePrivacyGeoSync() {
+      if (stopped || privacyGeoRaf) return;
+      if (typeof requestAnimationFrame === 'function') {
+        privacyGeoRaf = requestAnimationFrame(runPrivacyGeoSync);
+      } else {
+        runPrivacyGeoSync();
+      }
+    }
 
     function runWorkbenchSync(convOnly = false) {
       if (stopped) return;
@@ -336,6 +359,7 @@ export function getThemeLifecycleSnippet() {
       syncBrowserHoleFlag();
       syncHostMarkerClasses();
       decorateLongCodeBlocks();
+      schedulePrivacyGeoSync();
       if (cfg.enabled) {
         const act = ctx.getActivity();
         syncConvAurora();
@@ -412,14 +436,8 @@ export function getThemeLifecycleSnippet() {
     window.addEventListener('focus', onVisibilityOrFocus);
     window.addEventListener('blur', onVisibilityOrFocus);
     document.addEventListener('pointermove', onRimPointerMove, { passive: true });
-    const onPrivacyPeekMove = (ev) => {
-      const btn = document.getElementById(PRIVACY_WS_BTN_ID);
-      if (!btn || btn.style.display === 'none') return;
-      const r = btn.getBoundingClientRect();
-      const near = ev.clientX >= Math.max(0, r.left - 180) && ev.clientX <= r.right + 20 && ev.clientY >= r.top - 18 && ev.clientY <= r.bottom + 18;
-      btn.classList.toggle('is-peek', near);
-    };
-    document.addEventListener('pointermove', onPrivacyPeekMove, { passive: true });
+    window.addEventListener('resize', schedulePrivacyGeoSync, { passive: true });
+    schedulePrivacyGeoSync();
     document.documentElement?.addEventListener('pointerleave', onRimPointerLeave, { passive: true });
     document.addEventListener('contextmenu', onDocumentContextMenu);
     document.addEventListener('click', onGlobalClickCloseMenus, true);
@@ -487,7 +505,12 @@ export function getThemeLifecycleSnippet() {
       window.removeEventListener('focus', onVisibilityOrFocus);
       window.removeEventListener('blur', onVisibilityOrFocus);
       document.removeEventListener('pointermove', onRimPointerMove);
-      document.removeEventListener('pointermove', onPrivacyPeekMove);
+      window.removeEventListener('resize', schedulePrivacyGeoSync);
+      if (privacyGeoRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(privacyGeoRaf); }
+      privacyGeoRaf = 0;
+      try { privacySbResizeObs?.disconnect?.(); } catch {}
+      privacySbResizeObs = null;
+      observedPrivacySb = null;
       document.documentElement?.removeEventListener('pointerleave', onRimPointerLeave);
       document.removeEventListener('contextmenu', onDocumentContextMenu);
       document.removeEventListener('click', onGlobalClickCloseMenus, true);
@@ -495,7 +518,7 @@ export function getThemeLifecycleSnippet() {
       window.removeEventListener('keydown', onHomeWorkshopKeyDown, true);
       window.removeEventListener('message', onHostWindowMessage);
 
-      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, 'gemineko-paw-outline-fab', 'gemineko-paw-outline-pop', CTX_MENU_ID, MINI_BAR_ID, PRIVACY_WS_BTN_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID]) {
+      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, 'gemineko-paw-outline-fab', 'gemineko-paw-outline-pop', CTX_MENU_ID, MINI_BAR_ID, PRIVACY_WS_BTN_ID, PRIVACY_WS_SHOWCASE_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID]) {
         const el = document.getElementById(id);
         if (el) el.remove();
       }
@@ -517,7 +540,7 @@ export function getThemeLifecycleSnippet() {
       }
       const root = document.documentElement;
       if (root) {
-        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-model-style','data-gk-model-selector','data-gk-thinking-card','data-gk-home-emblem','data-gk-chrome-controls','data-gk-composer-dock','data-gk-inline-cat','data-gk-home-stage','data-gk-corner-watermark','data-gk-ask-stage-pack','data-gk-startup-stage','data-gk-voice-pack','data-gk-slot-model-selector','data-gk-slot-reasoning-control','data-gk-slot-turn-navigator','data-gk-slot-thinking-card','data-gk-slot-home-emblem','data-gk-slot-chrome-controls','data-gk-slot-composer-dock','data-gk-slot-inline-cat','data-gk-slot-home-stage','data-gk-slot-corner-watermark','data-gk-slot-ask-stage','data-gk-slot-startup-stage','data-gk-slot-voice-pack','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-privacy-workspaces','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled','data-gk-light-lab','data-gk-has-browser-hole','data-gk-overview-open']) {
+        for (const attr of ['data-gk-theme','data-gk-scheme','data-gk-role','data-gk-intensity','data-gk-spinner','data-gk-nav','data-gk-model-style','data-gk-model-selector','data-gk-thinking-card','data-gk-home-emblem','data-gk-chrome-controls','data-gk-composer-dock','data-gk-inline-cat','data-gk-home-stage','data-gk-corner-watermark','data-gk-ask-stage-pack','data-gk-startup-stage','data-gk-voice-pack','data-gk-telemetry-deck','data-gk-slot-model-selector','data-gk-slot-reasoning-control','data-gk-slot-turn-navigator','data-gk-slot-thinking-card','data-gk-slot-home-emblem','data-gk-slot-chrome-controls','data-gk-slot-composer-dock','data-gk-slot-inline-cat','data-gk-slot-home-stage','data-gk-slot-corner-watermark','data-gk-slot-ask-stage','data-gk-slot-startup-stage','data-gk-slot-voice-pack','data-gk-slot-telemetry-deck','data-gk-radius','data-gk-motion','data-gk-focus','data-gk-privacy-workspaces','data-gk-active','data-gk-smooth','data-gk-accent-on','data-gk-wallpaper','data-gk-pack','data-gk-font-scaled','data-gk-light-lab','data-gk-has-browser-hole','data-gk-overview-open']) {
           root.removeAttribute(attr);
         }
         for (const prop of ['--gk-role-primary','--gk-role-accent2','--gk-role-accent3','--gk-role-glow','--gk-role-gradient','--gk-role-spark','--gk-role-tint','--gk-catnest-pattern','--gk-spinner-role-svg','--gk-spinner-paw-svg','--gk-aurora-1','--gk-aurora-2','--gk-aurora-3','--gk-ambient-alpha','--gk-watermark-opacity','--gk-host-font-scale','--gk-dock-cat-size','--gk-dock-badge-scale']) {
