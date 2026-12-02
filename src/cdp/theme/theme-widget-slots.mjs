@@ -109,12 +109,19 @@ export function getThemeWidgetSlotsSnippet() {
         if (rawId === 'official-vp-subtitle-only') return 'subtitle-only';
         if (rawId === 'official-vp-full-cast') return 'full-cast';
       } else if (slotKey === 'telemetry-deck') {
-        if (rawId === 'official-td-astral-orrery') return 'astral-orrery';
-        if (rawId === 'official-td-neko-bridge') return 'neko-bridge';
-        if (rawId === 'official-td-chronograph-hud') return 'chronograph-hud';
-        if (rawId === 'official-td-archive-console') return 'archive-console';
+        if (rawId === 'official-td-holo-cone' || rawId === 'official-td-astral-orrery' || rawId === 'astral-orrery' || rawId === 'holo-cone') return 'holo-cone';
+        if (rawId === 'official-td-holo-prism' || rawId === 'official-td-neko-bridge' || rawId === 'neko-bridge' || rawId === 'holo-prism') return 'holo-prism';
+        if (rawId === 'official-td-holo-nebula' || rawId === 'official-td-chronograph-hud' || rawId === 'chronograph-hud' || rawId === 'holo-nebula') return 'holo-nebula';
+        if (rawId === 'official-td-archive-console' || rawId === 'archive-console') return 'archive-console';
       }
-      if (pack && typeof pack.renderer === 'string' && pack.renderer) return pack.renderer;
+      if (pack && typeof pack.renderer === 'string' && pack.renderer) {
+        if (slotKey === 'telemetry-deck') {
+          if (pack.renderer === 'astral-orrery') return 'holo-cone';
+          if (pack.renderer === 'neko-bridge') return 'holo-prism';
+          if (pack.renderer === 'chronograph-hud') return 'holo-nebula';
+        }
+        return pack.renderer;
+      }
       return fallbackRenderer;
     }
 
@@ -167,7 +174,7 @@ export function getThemeWidgetSlotsSnippet() {
       const askStageRenderer = resolveWidgetSlotRenderer('ask-stage', 'ponder-stage');
       const startupStageRenderer = resolveWidgetSlotRenderer('startup-stage', 'starlight-sketch');
       const voicePackRenderer = resolveWidgetSlotRenderer('voice-pack', 'full-cast');
-      const telemetryDeckRenderer = resolveWidgetSlotRenderer('telemetry-deck', 'astral-orrery');
+      const telemetryDeckRenderer = resolveWidgetSlotRenderer('telemetry-deck', 'holo-cone');
       if (root) {
         setAttrIfChanged(root, 'data-gk-model-selector', msRenderer);
         setAttrIfChanged(root, 'data-gk-thinking-card', tcRenderer);

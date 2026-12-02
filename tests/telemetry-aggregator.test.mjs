@@ -502,29 +502,31 @@ test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry H
   assert.ok(tdSlot);
   assert.equal(tdSlot.icon, '📊');
   assert.equal(tdSlot.label, '数据观测台');
-  assert.equal(tdSlot.defaultPackId, 'official-td-astral-orrery');
+  assert.equal(tdSlot.defaultPackId, 'official-td-holo-cone');
   assert.deepEqual([...tdSlot.allowedRenderers], [
-    'astral-orrery',
-    'neko-bridge',
-    'chronograph-hud',
+    'holo-cone',
+    'holo-prism',
+    'holo-nebula',
     'archive-console',
     'custom-css',
     'native',
   ]);
 
   const expectedPackIds = [
-    'official-td-astral-orrery',
-    'official-td-neko-bridge',
-    'official-td-chronograph-hud',
+    'official-td-holo-cone',
+    'official-td-holo-prism',
+    'official-td-holo-nebula',
     'official-td-archive-console',
   ];
   for (const id of expectedPackIds) {
     assert.equal(OFFICIAL_BUILTIN_WIDGET_IDS.has(id), true, `missing builtin id ${id}`);
   }
 
-  assert.equal(DEFAULT_HOST_THEME_CONFIG.widgetSlots['telemetry-deck'], 'official-td-astral-orrery');
-  const sanitized = sanitizeHostThemeConfig({ widgetSlots: { 'telemetry-deck': 'official-td-chronograph-hud' } });
-  assert.equal(sanitized.widgetSlots['telemetry-deck'], 'official-td-chronograph-hud');
+  assert.equal(DEFAULT_HOST_THEME_CONFIG.widgetSlots['telemetry-deck'], 'official-td-holo-cone');
+  const sanitized = sanitizeHostThemeConfig({ widgetSlots: { 'telemetry-deck': 'official-td-holo-nebula' } });
+  assert.equal(sanitized.widgetSlots['telemetry-deck'], 'official-td-holo-nebula');
+  const sanitizedLegacy = sanitizeHostThemeConfig({ widgetSlots: { 'telemetry-deck': 'official-td-chronograph-hud' } });
+  assert.equal(sanitizedLegacy.widgetSlots['telemetry-deck'], 'official-td-holo-nebula');
   const sanitizedNative = sanitizeHostThemeConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
   assert.equal(sanitizedNative.widgetSlots['telemetry-deck'], 'native');
 
@@ -543,7 +545,7 @@ test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry H
       [...expectedPackIds].sort(),
     );
 
-    // 2. MCP Theme Studio supports slot 14
+    // 2. MCP Theme Studio supports slot 14 + legacy alias compatibility
     const mcp = createThemeStudioHandler({
       endpointPath: path.join(tmp, 'no-live-endpoint.json'),
       themeConfigPath: path.join(tmp, 'theme-config.json'),
@@ -557,10 +559,16 @@ test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry H
     assert.equal(listRes.widgets.length, 4);
     const switchRes = await mcp.callTool('theme_studio_set_widget_slot', {
       slot: 'telemetry-deck',
-      widgetId: 'official-td-neko-bridge',
+      widgetId: 'official-td-holo-prism',
     });
     assert.equal(switchRes.ok, true);
-    assert.equal(switchRes.widgetSlots['telemetry-deck'], 'official-td-neko-bridge');
+    assert.equal(switchRes.widgetSlots['telemetry-deck'], 'official-td-holo-prism');
+    const legacySwitchRes = await mcp.callTool('theme_studio_set_widget_slot', {
+      slot: 'telemetry-deck',
+      widgetId: 'official-td-neko-bridge',
+    });
+    assert.equal(legacySwitchRes.ok, true);
+    assert.equal(legacySwitchRes.widgetSlots['telemetry-deck'], 'official-td-holo-prism');
 
     // 3. Sidecar HTTP routes: GET /api/telemetry/overview, GET /api/telemetry/daily, POST /api/telemetry/quota-snapshot
     const brainDir = path.join(tmp, 'brain');

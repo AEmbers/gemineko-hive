@@ -42,6 +42,7 @@ import {
   createWidgetPackManager,
   decodeWidgetShareCode,
   encodeWidgetShareCode,
+  normalizeTelemetryDeckPackId,
   sanitizeWidgetPack,
 } from '../theme/widget-store.mjs';
 
@@ -130,7 +131,7 @@ const THEME_STUDIO_TOOLS = [
         widgetSlots: {
           type: 'object',
           additionalProperties: { type: ['string', 'null'] },
-          description: '可选，同步切换控件商店 14 大交互槽位（如 { "model-selector": "official-ms-galaxy-map", "telemetry-deck": "official-td-neko-bridge", "composer-dock": "native" }；传 null 可重置为该槽位官方默认）',
+          description: '可选，同步切换控件商店 14 大交互槽位（如 { "model-selector": "official-ms-galaxy-map", "telemetry-deck": "official-td-holo-prism", "composer-dock": "native" }；传 null 可重置为该槽位官方默认）',
         },
         activate: { type: 'boolean', default: true, description: '保存后是否立即激活并热预览（默认 true）' },
       },
@@ -421,21 +422,29 @@ export function createThemeStudioHandler(options = {}) {
   async function loadWidgetRegistryState({ refresh = false } = {}) {
     const liveWidgetReg = await callLiveSidecar(`/api/widgets/registry${refresh ? '?refresh=1' : ''}`);
     if (liveWidgetReg.ok && Array.isArray(liveWidgetReg.data?.registry)) {
+      const liveSlots = { ...DEFAULT_WIDGET_SLOTS, ...(liveWidgetReg.data.widgetSlots || {}) };
+      if (liveSlots['telemetry-deck']) {
+        liveSlots['telemetry-deck'] = normalizeTelemetryDeckPackId(liveSlots['telemetry-deck']);
+      }
       return {
         live: true,
         source: liveWidgetReg.data.source || 'sidecar',
         registry: liveWidgetReg.data.registry,
-        widgetSlots: { ...DEFAULT_WIDGET_SLOTS, ...(liveWidgetReg.data.widgetSlots || {}) },
+        widgetSlots: liveSlots,
       };
     }
     const { configStore, widgetPackManager } = getLocalFallbackStores();
     const cfg = configStore.get();
     const reg = await widgetPackManager.getWidgetRegistry({ forceRefresh: false });
+    const cfgSlots = { ...DEFAULT_WIDGET_SLOTS, ...(cfg.widgetSlots || {}) };
+    if (cfgSlots['telemetry-deck']) {
+      cfgSlots['telemetry-deck'] = normalizeTelemetryDeckPackId(cfgSlots['telemetry-deck']);
+    }
     return {
       live: false,
       source: reg.source || 'bundled',
       registry: Array.isArray(reg.registry) ? reg.registry : [],
-      widgetSlots: { ...DEFAULT_WIDGET_SLOTS, ...(cfg.widgetSlots || {}) },
+      widgetSlots: cfgSlots,
     };
   }
 
@@ -467,7 +476,10 @@ export function createThemeStudioHandler(options = {}) {
     }
 
     const rawIdStr = rawWidgetId === null || rawWidgetId === undefined ? '' : String(rawWidgetId).trim().toLowerCase();
-    const widgetId = rawIdStr || slotMeta.defaultPackId;
+    const normalizedId = slot === 'telemetry-deck' && rawIdStr
+      ? normalizeTelemetryDeckPackId(rawIdStr)
+      : rawIdStr;
+    const widgetId = normalizedId || slotMeta.defaultPackId;
     if (widgetId === 'native') {
       return { ok: true, slot, slotMeta, widgetId: 'native', pack: null, availableForSlot };
     }
@@ -541,6 +553,9 @@ export function createThemeStudioHandler(options = {}) {
     const cur = await loadCurrentState();
     const pack = cur.config?.activeThemePack || null;
     const widgetSlots = { ...DEFAULT_WIDGET_SLOTS, ...(cur.config?.widgetSlots || {}) };
+    if (widgetSlots['telemetry-deck']) {
+      widgetSlots['telemetry-deck'] = normalizeTelemetryDeckPackId(widgetSlots['telemetry-deck']);
+    }
     const { widgetPackManager } = getLocalFallbackStores();
     const fallbackResolved = widgetPackManager.resolveActiveWidgetPacks(widgetSlots);
     const activeWidgetPacks = isPlainObject(cur.config?.activeWidgetPacks)
@@ -1329,7 +1344,17 @@ export function createThemeStudioHandler(options = {}) {
       ? args.widgetId.trim().toLowerCase()
       : (typeof args.packId === 'string' ? args.packId.trim().toLowerCase() : '');
 
+    const { widgetPackManager } = getLocalFallbackStores();
     const widgetState = await loadWidgetRegistryState();
+
+    if (
+      targetWidgetId
+      && !widgetPackManager.listInstalled().some((p) => p.id === targetWidgetId)
+      && !widgetState.registry.some((item) => item && item.id === targetWidgetId)
+    ) {
+      const normalizedTd = normalizeTelemetryDeckPackId(targetWidgetId);
+      if (normalizedTd !== targetWidgetId) targetWidgetId = normalizedTd;
+    }
 
     if (!targetWidgetId && args.slot !== undefined && args.slot !== null && String(args.slot).trim() !== '') {
       if (typeof args.slot !== 'string') {
@@ -1344,7 +1369,8 @@ export function createThemeStudioHandler(options = {}) {
           allowedSlots: [...ALLOWED_WIDGET_SLOTS],
         };
       }
-      targetWidgetId = widgetState.widgetSlots[slot] || slotMeta.defaultPackId;
+      const rawSlotTarget = widgetState.widgetSlots[slot] || slotMeta.defaultPackId;
+      targetWidgetId = slot === 'telemetry-deck' ? normalizeTelemetryDeckPackId(rawSlotTarget) : rawSlotTarget;
     }
 
     if (!targetWidgetId) {
@@ -1360,7 +1386,6 @@ export function createThemeStudioHandler(options = {}) {
       };
     }
 
-    const { widgetPackManager } = getLocalFallbackStores();
     const found = widgetPackManager.getPackById(targetWidgetId)
       || widgetState.registry.find((item) => item && item.id === targetWidgetId)
       || null;

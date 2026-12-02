@@ -189,7 +189,12 @@ test('host-model-reasoning-runtime.mjs eliminates transition: all, uses --gk-z-p
 });
 
 test('host-telemetry-deck-runtime.mjs enforces overscroll-behavior: contain and --gk-z-* tokens', () => {
-  const src = readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs');
+  const parts = [readRepoFile('src/cdp/host-telemetry-deck-runtime.mjs')];
+  const holoCssPath = path.join(REPO_ROOT, 'src/cdp/telemetry-holo/holo-optics-css.mjs');
+  if (fs.existsSync(holoCssPath)) {
+    parts.push(fs.readFileSync(holoCssPath, 'utf8'));
+  }
+  const src = parts.join('\n');
   assert.match(src, /overscroll-behavior\s*:\s*contain/i);
   assert.match(src, /--gk-z-(drawer|popover|tooltip)/);
 });

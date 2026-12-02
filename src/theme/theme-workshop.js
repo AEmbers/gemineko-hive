@@ -1351,10 +1351,26 @@ export function createThemeWorkshopController(deps) {
     'official-vp-full-cast': 'full-cast',
     'official-vp-interactive-only': 'interactive-only',
     'official-vp-subtitle-only': 'subtitle-only',
-    'official-td-astral-orrery': 'astral-orrery',
-    'official-td-neko-bridge': 'neko-bridge',
-    'official-td-chronograph-hud': 'chronograph-hud',
+    'official-td-holo-cone': 'holo-cone',
+    'official-td-holo-prism': 'holo-prism',
+    'official-td-holo-nebula': 'holo-nebula',
     'official-td-archive-console': 'archive-console',
+    'official-td-astral-orrery': 'holo-cone',
+    'official-td-neko-bridge': 'holo-prism',
+    'official-td-chronograph-hud': 'holo-nebula',
+  };
+
+  const TELEMETRY_DECK_LEGACY_PACK_ALIAS = {
+    'official-td-astral-orrery': 'official-td-holo-cone',
+    'astral-orrery': 'official-td-holo-cone',
+    'holo-cone': 'official-td-holo-cone',
+    'official-td-neko-bridge': 'official-td-holo-prism',
+    'neko-bridge': 'official-td-holo-prism',
+    'holo-prism': 'official-td-holo-prism',
+    'official-td-chronograph-hud': 'official-td-holo-nebula',
+    'chronograph-hud': 'official-td-holo-nebula',
+    'holo-nebula': 'official-td-holo-nebula',
+    'archive-console': 'official-td-archive-console',
   };
 
   const TYPO_STORAGE_KEY = 'gemineko_typography_v1';
@@ -2412,14 +2428,14 @@ export function createThemeWorkshopController(deps) {
       scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c1}" stroke-opacity="0.5"/><circle cx="52" cy="43" r="16" fill="${c1}" fill-opacity="0.18" stroke="${c1}"/><text x="52" y="47" text-anchor="middle" font-size="14">🔔</text><path d="M84 43 Q96 30 108 43 T132 43" fill="none" stroke="url(#${gid}g)" stroke-width="2.2" stroke-linecap="round"/><rect x="144" y="26" width="68" height="15" rx="7.5" fill="${c2}" fill-opacity="0.20" stroke="${c2}"/><text x="178" y="36" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">仅主动互动</text><rect x="144" y="46" width="68" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="178" y="56" text-anchor="middle" font-size="7" fill="${inkSub}">零被动打扰</text>`;
     } else if (renderer === 'subtitle-only' || slot === 'voice-pack') {
       scene = `<rect x="16" y="14" width="208" height="58" rx="12" fill="${surf}" stroke="${c2}" stroke-opacity="0.45"/><circle cx="48" cy="43" r="14" fill="${surfSoft}" stroke="${c2}" stroke-opacity="0.55"/><line x1="39" y1="34" x2="57" y2="52" stroke="#EF4444" stroke-width="2" stroke-linecap="round"/><rect x="74" y="24" width="136" height="18" rx="9" fill="${c2}" fill-opacity="0.14" stroke="${c2}" stroke-opacity="0.65"/><text x="142" y="36" text-anchor="middle" font-size="8" font-weight="700" fill="${ink}">“主人，任务顺利搞定喵~”</text><rect x="90" y="47" width="104" height="14" rx="7" fill="${surfSoft}" stroke="${strokeSub}"/><text x="142" y="57" text-anchor="middle" font-size="7" fill="${inkSub}">0 声音 · 仅双语字幕</text>`;
-    } else if (renderer === 'astral-orrery') {
-      scene = `<circle cx="56" cy="45" r="25" fill="none" stroke="${c1}" stroke-opacity="0.30" stroke-width="1.5" stroke-dasharray="4 3"/><path d="M56 20 A25 25 0 1 1 34 57" fill="none" stroke="url(#${gid}g)" stroke-width="3.2" stroke-linecap="round"/><circle cx="56" cy="45" r="15" fill="${c2}" fill-opacity="0.18" stroke="${c2}" stroke-width="1.4"/><path d="M52 36 A10 10 0 1 0 65 51 A8 8 0 1 1 52 36 Z" fill="${c3}" opacity="0.92"/><circle cx="76" cy="28" r="2.2" fill="#FFFFFF"/><rect x="98" y="14" width="128" height="58" rx="9" fill="${surf}" stroke="${c1}" stroke-opacity="0.55"/><text x="108" y="27" font-size="7.5" font-weight="800" fill="${ink}">✦ 星穹全息观测台</text><rect x="108" y="34" width="106" height="6" rx="3" fill="${strokeSub}"/><rect x="108" y="34" width="76" height="6" rx="3" fill="url(#${gid}g)"/><rect x="108" y="45" width="106" height="6" rx="3" fill="${strokeSub}"/><rect x="108" y="45" width="54" height="6" rx="3" fill="${c2}"/><text x="108" y="63" font-family="ui-monospace,monospace" font-size="7" fill="${inkSub}">5h · WK · CTX · 5猫榜</text>`;
-    } else if (renderer === 'neko-bridge') {
-      scene = `<polygon points="54,20 76,44 54,70 32,44" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c1}" stroke-width="1.4"/><path d="M40 31 L44 17 L51 26 M68 31 L64 17 L57 26" fill="${c3}" stroke="#FFFFFF" stroke-width="0.9"/><rect x="44" y="41" width="20" height="8" rx="4" fill="${c2}"/><rect x="92" y="14" width="134" height="58" rx="9" fill="${surf}" stroke="${c3}" stroke-opacity="0.52"/><rect x="102" y="22" width="114" height="16" rx="8" fill="${c3}" fill-opacity="0.16" stroke="${c3}" stroke-opacity="0.55"/><text x="159" y="33" text-anchor="middle" font-size="7.5" font-weight="700" fill="${ink}">“指挥官，算力充沛喵~”</text><circle cx="110" cy="52" r="5" fill="#38BDF8"/><circle cx="128" cy="52" r="5" fill="#A78BFA"/><circle cx="146" cy="52" r="5" fill="#F59E0B"/><circle cx="164" cy="52" r="5" fill="#F472B6"/><circle cx="182" cy="52" r="5" fill="#10B981"/><text x="104" y="66" font-size="6.8" fill="${inkSub}">首页大舰桥 × 对话微徽章</text>`;
-    } else if (renderer === 'chronograph-hud') {
-      scene = `<rect x="16" y="13" width="208" height="18" rx="9" fill="${surf}" stroke="url(#${gid}g)" stroke-opacity="0.72"/><rect x="26" y="19" width="44" height="6" rx="3" fill="${c1}"/><rect x="76" y="19" width="52" height="6" rx="3" fill="${c2}" opacity="0.85"/><rect x="134" y="19" width="38" height="6" rx="3" fill="${c3}" opacity="0.85"/><circle cx="212" cy="22" r="4" fill="${c2}"/><circle cx="64" cy="57" r="21" fill="${surf}" stroke="${c1}" stroke-width="1.5"/><circle cx="64" cy="57" r="15" fill="none" stroke="${c2}" stroke-opacity="0.45" stroke-dasharray="2 2"/><line x1="64" y1="57" x2="64" y2="43" stroke="${c2}" stroke-width="1.8" stroke-linecap="round"/><line x1="64" y1="57" x2="75" y2="59" stroke="${c3}" stroke-width="2.2" stroke-linecap="round"/><circle cx="64" cy="57" r="2.6" fill="#FFFFFF" stroke="${c1}" stroke-width="1"/><rect x="100" y="38" width="122" height="36" rx="8" fill="${surfSoft}" stroke="${strokeSub}"/><text x="110" y="52" font-family="ui-monospace,monospace" font-size="7.5" font-weight="700" fill="${ink}">◎ 天文陀飞轮 HUD</text><text x="110" y="65" font-family="ui-monospace,monospace" font-size="7" fill="${inkSub}">贴顶 / 贴侧光学遥测带</text>`;
+    } else if (renderer === 'holo-cone' || renderer === 'astral-orrery') {
+      scene = `<polygon points="108,76 132,76 196,10 44,10" fill="url(#${gid}g)" opacity="0.16"/><line x1="112" y1="76" x2="54" y2="12" stroke="${c1}" stroke-opacity="0.45" stroke-width="1"/><line x1="128" y1="76" x2="186" y2="12" stroke="${c2}" stroke-opacity="0.45" stroke-width="1"/><polygon points="104,76 120,71 136,76 120,81" fill="url(#${gid}g)" stroke="#FFFFFF" stroke-width="0.7" opacity="0.95"/><ellipse cx="86" cy="40" rx="20" ry="15" fill="none" stroke="${c1}" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="3 2.5"/><path d="M86 25 A20 15 0 1 1 68 46" fill="none" stroke="url(#${gid}g)" stroke-width="2.4" stroke-linecap="round"/><ellipse cx="86" cy="40" rx="10" ry="7.5" fill="none" stroke="${c3}" stroke-opacity="0.78" stroke-width="1.4"/><text x="86" y="42.5" text-anchor="middle" font-family="ui-monospace,monospace" font-size="6.8" font-weight="800" fill="${ink}">5H · WK</text><path d="M126 30 L176 22 M126 36 L184 36 M126 42 L168 48" stroke="url(#${gid}g)" stroke-width="2" stroke-linecap="round" opacity="0.88"/><circle cx="144" cy="56" r="1.8" fill="${c1}"/><circle cx="156" cy="53" r="2.2" fill="${c2}"/><circle cx="168" cy="57" r="1.6" fill="${c3}"/><text x="155" y="67" text-anchor="middle" font-size="6.5" font-weight="700" fill="${inkSub}">△ 光锥视差投影</text>`;
+    } else if (renderer === 'holo-prism' || renderer === 'neko-bridge') {
+      scene = `<ellipse cx="120" cy="70" rx="34" ry="5.5" fill="url(#${gid}g)" opacity="0.22" stroke="${c1}" stroke-opacity="0.48" stroke-width="0.9"/><polygon points="120,10 82,48 120,62" fill="${c1}" fill-opacity="0.18" stroke="${c1}" stroke-width="1.3"/><polygon points="120,10 158,48 120,62" fill="${c2}" fill-opacity="0.20" stroke="${c2}" stroke-width="1.3"/><polygon points="82,48 120,36 158,48 120,62" fill="none" stroke="${c3}" stroke-opacity="0.72" stroke-width="1" stroke-dasharray="2.5 2"/><line x1="120" y1="10" x2="120" y2="62" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1"/><circle cx="52" cy="34" r="11" fill="none" stroke="${c1}" stroke-opacity="0.48" stroke-width="1.4" stroke-dasharray="3 2"/><circle cx="52" cy="34" r="5" fill="${c3}" opacity="0.85"/><line x1="172" y1="24" x2="206" y2="24" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/><line x1="176" y1="33" x2="212" y2="33" stroke="#A78BFA" stroke-width="2" stroke-linecap="round"/><line x1="174" y1="42" x2="200" y2="42" stroke="#F472B6" stroke-width="2" stroke-linecap="round"/><circle cx="105" cy="79" r="2" fill="${c1}"/><circle cx="115" cy="79" r="2.6" fill="#FFFFFF" stroke="${c2}" stroke-width="0.9"/><circle cx="125" cy="79" r="2" fill="${c3}"/><circle cx="135" cy="79" r="2" fill="${c2}"/>`;
+    } else if (renderer === 'holo-nebula' || renderer === 'chronograph-hud') {
+      scene = `<circle cx="120" cy="43" r="23" fill="none" stroke="${c1}" stroke-opacity="0.32" stroke-width="1.2" stroke-dasharray="3 3"/><path d="M120 20 A23 23 0 1 1 100 55" fill="none" stroke="url(#${gid}g)" stroke-width="2.6" stroke-linecap="round"/><circle cx="120" cy="43" r="14" fill="none" stroke="${c3}" stroke-opacity="0.75" stroke-width="1.4"/><text x="120" y="46" text-anchor="middle" font-family="ui-monospace,monospace" font-size="7.2" font-weight="800" fill="${ink}">88%</text><path d="M24 38 L58 26 M24 43 L62 43 M24 48 L56 58" stroke="url(#${gid}g)" stroke-width="1.8" stroke-linecap="round" opacity="0.85"/><circle cx="34" cy="24" r="2" fill="${c1}"/><circle cx="48" cy="60" r="2.2" fill="${c2}"/><circle cx="168" cy="24" r="2.4" fill="${c1}"/><circle cx="184" cy="30" r="3" fill="${c2}"/><circle cx="176" cy="48" r="2.2" fill="${c3}"/><circle cx="198" cy="40" r="2.5" fill="${c1}"/><circle cx="192" cy="58" r="2" fill="${c3}"/><polyline points="184,30 198,17 224,17" fill="none" stroke="${c2}" stroke-width="1" stroke-opacity="0.85"/><text x="211" y="14.5" text-anchor="middle" font-family="ui-monospace,monospace" font-size="6.5" font-weight="700" fill="${ink}">42.8K</text><text x="120" y="76" text-anchor="middle" font-size="6.5" font-weight="700" fill="${inkSub}">✦ 无框星云激光场</text>`;
     } else if (renderer === 'archive-console' || slot === 'telemetry-deck') {
-      scene = `<rect x="16" y="28" width="66" height="28" rx="14" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.78"/><polygon points="32,35 34,40 39,42 34,44 32,49 30,44 25,42 30,40" fill="#FFFFFF" stroke="${c2}" stroke-width="0.9"/><text x="44" y="45" font-size="7.5" font-weight="800" fill="${ink}">档案馆↗</text><rect x="92" y="12" width="134" height="62" rx="9" fill="${surf}" stroke="${c2}" stroke-opacity="0.58"/><polyline points="102,42 122,34 142,38 164,24 186,28 214,18" fill="none" stroke="url(#${gid}g)" stroke-width="1.8" stroke-linecap="round"/><g opacity="0.9"><circle cx="106" cy="54" r="2.2" fill="${c1}"/><circle cx="118" cy="54" r="2.6" fill="${c2}"/><circle cx="130" cy="54" r="2" fill="${inkFade}"/><circle cx="142" cy="54" r="3" fill="${c3}"/><circle cx="154" cy="54" r="2.4" fill="${c1}"/><circle cx="106" cy="64" r="2.4" fill="${c2}"/><circle cx="118" cy="64" r="3" fill="#FBBF24"/><circle cx="130" cy="64" r="2.2" fill="${c1}"/><circle cx="142" cy="64" r="2" fill="${inkFade}"/><circle cx="154" cy="64" r="2.6" fill="${c3}"/></g><rect x="168" y="48" width="48" height="19" rx="5" fill="${c1}" fill-opacity="0.16" stroke="${c1}" stroke-opacity="0.45"/><text x="192" y="60" text-anchor="middle" font-size="6.8" font-weight="700" fill="${ink}">30d+星海</text>`;
+      scene = `<polygon points="36,30 48,42 36,54 24,42" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c1}" stroke-width="1.4"/><circle cx="36" cy="42" r="3.5" fill="#FFFFFF" stroke="${c2}" stroke-width="0.9"/><text x="58" y="45" font-size="7.5" font-weight="800" fill="${ink}">档案馆↗</text><line x1="36" y1="58" x2="36" y2="20" stroke="${c1}" stroke-opacity="0.32" stroke-dasharray="2 2"/><polyline points="104,42 124,33 144,37 166,22 188,27 216,16" fill="none" stroke="url(#${gid}g)" stroke-width="1.9" stroke-linecap="round"/><g opacity="0.9"><circle cx="108" cy="54" r="2.2" fill="${c1}"/><circle cx="120" cy="54" r="2.6" fill="${c2}"/><circle cx="132" cy="54" r="2" fill="${inkFade}"/><circle cx="144" cy="54" r="3" fill="${c3}"/><circle cx="156" cy="54" r="2.4" fill="${c1}"/><circle cx="108" cy="64" r="2.4" fill="${c2}"/><circle cx="120" cy="64" r="3" fill="#FBBF24"/><circle cx="132" cy="64" r="2.2" fill="${c1}"/><circle cx="144" cy="64" r="2" fill="${inkFade}"/><circle cx="156" cy="64" r="2.6" fill="${c3}"/></g><text x="194" y="61" text-anchor="middle" font-size="6.8" font-weight="700" fill="${inkSub}">30d+星海</text>`;
     } else {
       scene = `<rect x="34" y="18" width="172" height="50" rx="12" fill="url(#${gid}g)" fill-opacity="0.22" stroke="${c1}" stroke-opacity="0.65"/><circle cx="62" cy="43" r="12" fill="${c2}" fill-opacity="0.82"/><rect x="84" y="34" width="96" height="6" rx="3" fill="${ink}" opacity="0.88"/><rect x="84" y="46" width="66" height="4.5" rx="2.25" fill="${c3}" opacity="0.78"/>`;
     }
@@ -2465,7 +2481,7 @@ export function createThemeWorkshopController(deps) {
     { id: 'ask-stage', label: '提问沉思舞台', icon: '❓', desc: '多选提问左侧抱臂沉思立绘与轮盘气泡' },
     { id: 'startup-stage', label: '开屏启动立绘', icon: '🌌', desc: '星穹双子星座觉醒与双子立绘开屏动画' },
     { id: 'voice-pack', label: '哈基米语音包', icon: '🎙️', desc: '5 角色语音、防打扰轻声、纯字幕与社区音频源' },
-    { id: 'telemetry-deck', label: '数据观测台', icon: '📊', desc: '星穹双轨配额、上下文压缩预警、18周星海图与5哈基米算力战报' },
+    { id: 'telemetry-deck', label: '数据观测台', icon: '📊', desc: '全息光锥 / 棱锥 / 星云场观测台、双池配额干涉仪、18 周星海与 5 角色光谱' },
   ];
 
   function resolveWidgetStoreCatalogData() {
@@ -2553,7 +2569,11 @@ export function createThemeWorkshopController(deps) {
 
     return items.map((p, idx) => {
       const slotMeta = slotMap.get(p.slot);
-      const isCurrent = activeSlots[p.slot] === p.id;
+      const rawActiveSlotId = String(activeSlots[p.slot] || '').trim().toLowerCase();
+      const activeSlotId = p.slot === 'telemetry-deck'
+        ? (TELEMETRY_DECK_LEGACY_PACK_ALIAS[rawActiveSlotId] || rawActiveSlotId)
+        : rawActiveSlotId;
+      const isCurrent = activeSlotId === p.id;
       const isOfficial = Boolean(p.official || p.builtin);
       const isInstalledLocal = !isOfficial && Boolean(p.installed);
       const authorName = escWorkshopHtml(p.author?.name || (isOfficial ? 'AEmbers' : 'Community'));
@@ -3706,10 +3726,10 @@ export function createThemeWorkshopController(deps) {
         <div class="gn-ws-card gn-tm-head">
           <div class="gn-tm-head-info">
             <div class="gn-tm-title">📊 星穹观测台 · 算力档案馆 ${statusBadge}</div>
-            <div class="gn-ws-sub">纯本地只读扫描 transcript.jsonl + 持久化配额快照 · 当前激活控件：<code>${escWorkshopHtml(c.widgetSlots?.['telemetry-deck'] || 'official-td-astral-orrery')}</code></div>
+            <div class="gn-ws-sub">纯本地只读扫描 transcript.jsonl + 持久化配额快照 · 当前激活控件：<code>${escWorkshopHtml(TELEMETRY_DECK_LEGACY_PACK_ALIAS[String(c.widgetSlots?.['telemetry-deck'] || '').trim().toLowerCase()] || c.widgetSlots?.['telemetry-deck'] || 'official-td-holo-cone')}</code></div>
           </div>
           <div class="gn-tm-head-actions">
-            <button type="button" class="gn-pill" data-ws-act="tm-open-slot" title="在控件商店切换主窗口观测台 4 套形态">🧩 切换控件形态</button>
+            <button type="button" class="gn-pill" data-ws-act="tm-open-slot" title="在控件商店切换主窗口观测台全息形态">🧩 切换控件形态</button>
             <button type="button" class="gn-pill" data-ws-act="tm-refresh" ${state.telemetryLoading ? 'disabled' : ''}>${state.telemetryLoading ? '⏳ 刷新中...' : '🔄 手动刷新'}</button>
             <button type="button" class="gn-pill is-primary" data-ws-act="tm-gen-card" ${state.telemetryCardGenerating ? 'disabled' : ''}>${state.telemetryCardGenerating ? '⏳ 绘制中...' : '📸 下载战报 PNG'}</button>
           </div>

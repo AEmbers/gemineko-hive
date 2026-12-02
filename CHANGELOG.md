@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **新一代无框全息光学数据观测台（#29，[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[holo-telemetry-deck.test.mjs](tests/holo-telemetry-deck.test.mjs)）**：
+  - **彻底告别矩形卡片看板，打造 3 套无框光学全息范式**：新增并默认启用 `official-td-holo-cone`（光锥悬浮投影仪：底栏晶座向上投射 Canvas 2D 体积光锥与对象池上浮光子 + 3 层 Z 轴鼠标 3D 视差全息层 + 可选扫描线猫娘虚影）、`official-td-holo-prism`（佩珀尔全息棱锥：四面透明折射晶锥 + 水平拖拽惯性/滚轮切换 4 维切面与背面防重影消隐）、`official-td-holo-nebula`（激光干涉星云场：无框双层干涉波纹环 + 棱镜分光折射束 + 5 角色光谱射线 + 18 周星云悬停 SVG 激光牵引读数），另保留 `official-td-archive-console` 档案馆直达与 `native` 原生还原；
+  - **反胶囊底栏发射晶座、纯光学切换与锁相驻留（Pin）**：取消实心胶囊框，底栏收敛为 26px 随范式变形的微缩发射晶座与单上下文读数，悬停发射向上预览微光束；支持一键切换「纯光学模式」（持久隐藏角色虚影）与「锁相微缩」拖拽驻留角落，同步升级全息无框 PNG 战报导出与流式期持久骨架零闪烁刷新；
+  - **双明暗光学物理、四态映射与旧版无损兼容**：暗色采用相干激光与羽化光场，浅色采用雪泉棱镜与彩虹衍射箔；配额未同步呈现相位失锁虚线干涉环且绝不假报 `0%`，加载呈激光扫频骨架，离线切琥珀低功耗光束，并完整覆盖 `prefers-reduced-motion`；旧版 `astral-orrery` / `neko-bridge` / `chronograph-hud` 及对应 `official-td-*` 在本地配置、`GWIDGET1:` 分享码与 MCP 接口均自动无损归一化至新范式，全仓单测升级至 `116/116 PASS`。
 - **音频池防炸麦、Canvas 渲染优化与无打扰新手引导（#28，[audio-engine-helpers.mjs](src/cdp/theme/audio-engine-helpers.mjs)、[canvas-perf-helpers.mjs](src/cdp/theme/canvas-perf-helpers.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)）**：
   - **统一音频池与混音协同**：新增 `createAudioPool`（并发上限 4、50ms 冷却防连点炸麦、`'pause'`/`'ended'`/`'error'` 幂等释放）、`computeSfxPlaybackRate`（短 UI/彩蛋 SFX `±8%` 随机微变调，人声台词锁定 `1.0` 原调）、首次 `pointerdown` 自动唤醒 `AudioContext`、`visibilitychange` 切后台暂停以及语音播报触发 `-6dB` Ducking；彩蛋震动动效严格隔离在舞台层且首尾帧归零；
   - **Canvas 渲染性能优化与窄侧栏防晃动**：星穹开屏、晶面实验室与像素精灵统一落实 `DPR <= 2` 封顶、`dt <= 0.05s` 帧间隔钳位、切后台暂停 `rAF`、预分配 `Float32Array`/环形对象池复用、以及 32px 像素猫娘 `Math.round` 像素整数对齐；Sidecar 窄侧栏补齐 `overflow-x: clip`、单列安全断点与触摸窄屏输入字号防缩放保护；
