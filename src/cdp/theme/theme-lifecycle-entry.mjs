@@ -518,7 +518,7 @@ export function getThemeLifecycleSnippet() {
       window.removeEventListener('keydown', onHomeWorkshopKeyDown, true);
       window.removeEventListener('message', onHostWindowMessage);
 
-      for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, 'gemineko-paw-outline-fab', 'gemineko-paw-outline-pop', CTX_MENU_ID, MINI_BAR_ID, PRIVACY_WS_BTN_ID, PRIVACY_WS_SHOWCASE_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID]) {
+      for (const id of [THEME_STYLE_ID, 'gemineko-cold-theme-preview', COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, WP_LAYER_ID, AURORA_HOST_ID, WATERMARK_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, NIGHT_LAYER_ID, AURORA_SWEEP_ID, 'gemineko-paw-outline-fab', 'gemineko-paw-outline-pop', CTX_MENU_ID, MINI_BAR_ID, PRIVACY_WS_BTN_ID, PRIVACY_WS_SHOWCASE_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID]) {
         const el = document.getElementById(id);
         if (el) el.remove();
       }

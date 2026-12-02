@@ -8900,4 +8900,95 @@ test('萌系喵语（neko-zh）扩充覆盖、大小写/省略号容错、新正
   assert.match(snippet, /\[data-testid="command-approval-card"\]/);
 });
 
+test('冷启动秒级覆盖回归：host-asar PID 判活/离线主题快照、bootstrap 缓存与 CDP 快速指数退避', async () => {
+  // 1. 主进程引导脚本包含 PID 零耗时判活、旧请求中断抢占与离线主题快照预覆盖，且语法通过 vm.Script 校验
+  const loaderBlock = buildMainHostLoaderBlock();
+  assert.doesNotThrow(() => new vm.Script(loaderBlock));
+  assert.match(loaderBlock, /isPidAlive/);
+  assert.match(loaderBlock, /process\.kill\(pid,\s*0\)/);
+  assert.match(loaderBlock, /cold-theme-cache\.json/);
+  assert.match(loaderBlock, /gemineko-cold-theme-preview/);
+  assert.match(loaderBlock, /inFlightAbort/);
+
+  // 2. Sidecar 启动自动落盘 cold-theme-cache.json，且 /api/host-bootstrap.js 命中内存缓存并在主题切换后失效更新
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gk-cold-boot-'));
+  const endpointPath = path.join(tmpDir, 'runtime-endpoint.json');
+  const themeConfigPath = path.join(tmpDir, 'theme-config.json');
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    enableCdp: false,
+    autoHealNativePatch: false,
+    disableNetwork: true,
+    runtimeEndpointPath: endpointPath,
+    themeConfigPath,
+    themePacksDir: path.join(tmpDir, 'packs'),
+    widgetPacksDir: path.join(tmpDir, 'widgets'),
+    sideToken: 'cold-boot-test-token',
+  });
+  try {
+    const coldThemePath = path.join(tmpDir, 'cold-theme-cache.json');
+    assert.equal(fs.existsSync(coldThemePath), true, 'Sidecar 应同步落盘 cold-theme-cache.json');
+    const cachedAuto = JSON.parse(fs.readFileSync(coldThemePath, 'utf8'));
+    assert.equal(cachedAuto.enabled, true);
+    assert.match(cachedAuto.earlyCss, /--background:/);
+    assert.match(cachedAuto.css, /--sidebar/);
+
+    const r1 = await srv.inject({
+      method: 'GET',
+      url: '/api/host-bootstrap.js?token=cold-boot-test-token',
+    });
+    const r2 = await srv.inject({
+      method: 'GET',
+      url: '/api/host-bootstrap.js?token=cold-boot-test-token',
+    });
+    assert.equal(r1.statusCode, 200);
+    assert.equal(r2.statusCode, 200);
+    assert.equal(r1.text, r2.text);
+    assert.ok(Number(r1.headers['content-length']) > 10000);
+
+    // 切换为深色 starry-nest，应同步刷新 cold-theme-cache.json 并使 bootstrap 缓存失效
+    const upd = await srv.inject({
+      method: 'POST',
+      url: '/api/theme/config',
+      headers: { 'x-sidecar-token': 'cold-boot-test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ preset: 'starry-nest' }),
+    });
+    assert.equal(upd.statusCode, 200);
+    const cachedDark = JSON.parse(fs.readFileSync(coldThemePath, 'utf8'));
+    assert.equal(cachedDark.enabled, true);
+    assert.equal(cachedDark.preset, 'starry-nest');
+    assert.equal(cachedDark.htmlAttrs['data-gk-theme'], 'starry-nest');
+    assert.equal(cachedDark.htmlAttrs['data-gk-scheme'], 'dark');
+    assert.match(cachedDark.bgColor, /^#[0-9a-f]{6}$/i);
+
+    const r3 = await srv.inject({
+      method: 'GET',
+      url: '/api/host-bootstrap.js?token=cold-boot-test-token',
+    });
+    assert.equal(r3.statusCode, 200);
+    assert.notEqual(r3.text, r1.text, '主题配置变更后 /api/host-bootstrap.js 缓存必须自动失效');
+
+    // 关闭主题时 cold-theme-cache.json 应标记 enabled: false，避免冷启误闪主题
+    await srv.inject({
+      method: 'POST',
+      url: '/api/theme/config',
+      headers: { 'x-sidecar-token': 'cold-boot-test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    });
+    const cachedOff = JSON.parse(fs.readFileSync(coldThemePath, 'utf8'));
+    assert.equal(cachedOff.enabled, false);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. CDP 兜底通道使用快速指数退避，且主题运行时接管与卸载均清理冷启预览 style 标签
+  const injectorSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-injector.mjs'), 'utf8');
+  assert.match(injectorSrc, /scheduleAttachRetry\s*\(\)/);
+  assert.match(injectorSrc, /\[400,\s*700,\s*1000,\s*1500/);
+  const domSyncSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-dom-sync.mjs'), 'utf8');
+  assert.match(domSyncSrc, /gemineko-cold-theme-preview/);
+});
+
+
 
