@@ -25,13 +25,23 @@ export function buildHoloRenderersSnippet() {
     const qRatio = qSynced ? Math.max(0, Math.min(1, Number(m.quota.effectiveRemainingPct) / 100)) : 0.65;
     const isAlert = Boolean(m?.isAlert);
 
+    const roleKey = String(m?.current?.role || 'neon');
+    const roleColors = {
+      neon: isDark ? ['#A855F7', '#38BDF8', '#F472B6'] : ['#7C3AED', '#0284C7', '#DB2777'],
+      hydrogen: isDark ? ['#38BDF8', '#67E8F9', '#818CF8'] : ['#0284C7', '#0891B2', '#6366F1'],
+      carbon: isDark ? ['#60A5FA', '#818CF8', '#38BDF8'] : ['#2563EB', '#4F46E5', '#0284C7'],
+      claude: isDark ? ['#FB923C', '#FBBF24', '#F472B6'] : ['#EA580C', '#D97706', '#E11D48'],
+      gpt: isDark ? ['#34D399', '#2DD4BF', '#38BDF8'] : ['#059669', '#0D9488', '#0284C7'],
+    };
+    const rc = roleColors[roleKey] || roleColors.neon;
+
     const cPrimary = isAlert
       ? '#FB7185'
-      : (isOfflineMode ? '#F59E0B' : (isDark ? '#38BDF8' : '#0284C7'));
+      : (isOfflineMode ? '#F59E0B' : rc[0]);
     const cAccent = isAlert
       ? '#F59E0B'
-      : (isOfflineMode ? '#FBBF24' : (isDark ? '#A78BFA' : '#6366F1'));
-    const cWarm = isDark ? '#F472B6' : '#D97706';
+      : (isOfflineMode ? '#FBBF24' : rc[1]);
+    const cWarm = rc[2];
     const cTrack = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)';
 
     const rArc = 9.8;
@@ -625,6 +635,8 @@ export function buildHoloRenderersSnippet() {
     let dpr = 1;
     let scheme = 'dark';
     let paradigm = 'holo-cone';
+    let role = 'neon';
+    let streaming = false;
     let offline = false;
     let active = false;
     let staticDrawn = false;
@@ -690,79 +702,41 @@ export function buildHoloRenderersSnippet() {
           p2: '253,224,71',
         };
       }
-      if (paradigm === 'holo-prism') {
-        return isLight
-          ? {
-              c0: 'rgba(2,132,199,0.28)',
-              c1: 'rgba(139,92,246,0.13)',
-              c2: 'rgba(217,119,6,0)',
-              rayA: 'rgba(2,132,199,0.64)',
-              rayB: 'rgba(124,58,237,0.52)',
-              rayC: 'rgba(217,119,6,0.42)',
-              p0: '2,132,199',
-              p1: '124,58,237',
-              p2: '217,119,6',
-            }
-          : {
-              c0: 'rgba(56,189,248,0.38)',
-              c1: 'rgba(167,139,250,0.18)',
-              c2: 'rgba(244,114,182,0)',
-              rayA: 'rgba(56,189,248,0.78)',
-              rayB: 'rgba(192,132,252,0.68)',
-              rayC: 'rgba(251,191,36,0.46)',
-              p0: '125,211,252',
-              p1: '196,181,253',
-              p2: '251,191,36',
-            };
-      }
-      if (paradigm === 'holo-nebula') {
-        return isLight
-          ? {
-              c0: 'rgba(79,70,229,0.26)',
-              c1: 'rgba(2,132,199,0.12)',
-              c2: 'rgba(192,38,211,0)',
-              rayA: 'rgba(79,70,229,0.60)',
-              rayB: 'rgba(2,132,199,0.52)',
-              rayC: 'rgba(192,38,211,0.36)',
-              p0: '79,70,229',
-              p1: '2,132,199',
-              p2: '192,38,211',
-            }
-          : {
-              c0: 'rgba(129,140,248,0.38)',
-              c1: 'rgba(56,189,248,0.16)',
-              c2: 'rgba(244,114,182,0)',
-              rayA: 'rgba(167,139,250,0.78)',
-              rayB: 'rgba(56,189,248,0.70)',
-              rayC: 'rgba(244,114,182,0.44)',
-              p0: '165,180,252',
-              p1: '125,211,252',
-              p2: '244,114,182',
-            };
-      }
-      return isLight
-        ? {
-            c0: 'rgba(2,132,199,0.28)',
-            c1: 'rgba(99,102,241,0.12)',
-            c2: 'rgba(2,132,199,0)',
-            rayA: 'rgba(2,132,199,0.64)',
-            rayB: 'rgba(99,102,241,0.50)',
-            rayC: 'rgba(14,165,233,0.36)',
-            p0: '2,132,199',
-            p1: '99,102,241',
-            p2: '217,119,6',
-          }
-        : {
-            c0: 'rgba(56,189,248,0.40)',
-            c1: 'rgba(139,92,246,0.16)',
-            c2: 'rgba(56,189,248,0)',
-            rayA: 'rgba(56,189,248,0.82)',
-            rayB: 'rgba(167,139,250,0.68)',
-            rayC: 'rgba(186,230,253,0.46)',
-            p0: '125,211,252',
-            p1: '196,181,253',
-            p2: '244,114,182',
-          };
+      const byRole = {
+        neon: isLight
+          ? { p0: '124,58,237', p1: '2,132,199', p2: '219,39,119' }
+          : { p0: '168,85,247', p1: '56,189,248', p2: '244,114,182' },
+        hydrogen: isLight
+          ? { p0: '2,132,199', p1: '8,145,178', p2: '99,102,241' }
+          : { p0: '56,189,248', p1: '103,232,249', p2: '129,140,248' },
+        carbon: isLight
+          ? { p0: '37,99,235', p1: '79,70,229', p2: '2,132,199' }
+          : { p0: '96,165,250', p1: '129,140,248', p2: '56,189,248' },
+        claude: isLight
+          ? { p0: '234,88,12', p1: '217,119,6', p2: '225,29,72' }
+          : { p0: '251,146,60', p1: '251,191,36', p2: '244,114,182' },
+        gpt: isLight
+          ? { p0: '5,150,105', p1: '13,148,136', p2: '2,132,199' }
+          : { p0: '52,211,153', p1: '45,212,191', p2: '56,189,248' },
+      };
+      const base = byRole[role] || byRole.neon;
+      const boost = streaming ? (0.14 + 0.12 * Math.sin(simTime * 3.4)) : 0;
+      const a0 = Math.min(0.62, (isLight ? 0.28 : 0.40) + boost);
+      const a1 = Math.min(0.32, (isLight ? 0.13 : 0.18) + boost * 0.45);
+      const rA = Math.min(0.95, (isLight ? 0.64 : 0.82) + boost * 0.5);
+      const rB = Math.min(0.88, (isLight ? 0.52 : 0.70) + boost * 0.45);
+      const rC = Math.min(0.68, (isLight ? 0.38 : 0.48) + boost * 0.35);
+      return {
+        c0: 'rgba(' + base.p0 + ',' + a0.toFixed(3) + ')',
+        c1: 'rgba(' + base.p1 + ',' + a1.toFixed(3) + ')',
+        c2: 'rgba(' + base.p0 + ',0)',
+        rayA: 'rgba(' + base.p0 + ',' + rA.toFixed(3) + ')',
+        rayB: 'rgba(' + base.p1 + ',' + rB.toFixed(3) + ')',
+        rayC: 'rgba(' + base.p2 + ',' + rC.toFixed(3) + ')',
+        p0: base.p0,
+        p1: base.p1,
+        p2: base.p2,
+      };
     }
 
     function drawFrame(dt) {
@@ -842,14 +816,16 @@ export function buildHoloRenderersSnippet() {
         g.stroke();
       }
 
-      // 4. 沿斜角光束向面板飘升的对象池微光子（O(1) swap-pop，无 .splice）
+      // 4. 沿斜角光束向面板飘升的对象池微光子（O(1) swap-pop，无 .splice；流式思考期自动提速）
       if (dt > 0) {
-        if (activePhotons.length < 34 && Math.random() < 0.52) {
+        const speedMul = streaming ? 1.55 : 1;
+        const spawnChance = streaming ? 0.68 : 0.52;
+        if (activePhotons.length < 34 && Math.random() < spawnChance) {
           spawnBeamPhoton();
         }
         for (let i = activePhotons.length - 1; i >= 0; i -= 1) {
           const p = activePhotons[i];
-          p.t += p.speed * dt;
+          p.t += p.speed * speedMul * dt;
           if (p.t >= 0.98) {
             const lastIdx = activePhotons.length - 1;
             if (i !== lastIdx) activePhotons[i] = activePhotons[lastIdx];
@@ -936,6 +912,8 @@ export function buildHoloRenderersSnippet() {
         const o = opts || {};
         scheme = o.scheme || 'dark';
         paradigm = o.paradigm || 'holo-cone';
+        role = o.role || 'neon';
+        streaming = Boolean(o.streaming);
         offline = Boolean(o.offline);
         geom = nextGeom;
         if (canvas !== nextCanvas) {
@@ -956,6 +934,8 @@ export function buildHoloRenderersSnippet() {
         const o = opts || {};
         if (o.scheme) scheme = o.scheme;
         if (o.paradigm) paradigm = o.paradigm;
+        if (o.role) role = o.role;
+        if (typeof o.streaming === 'boolean') streaming = o.streaming;
         if (typeof o.offline === 'boolean') offline = o.offline;
         staticDrawn = false;
         if (active && isMotionReduced()) {

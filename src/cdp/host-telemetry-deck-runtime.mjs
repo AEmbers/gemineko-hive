@@ -1166,6 +1166,7 @@ ${canvasPerfSnippet}
 
     trigger.setAttribute('data-gk-td-renderer', renderer);
     trigger.setAttribute('data-gk-td-scheme', scheme);
+    trigger.setAttribute('data-gk-td-role', String(m.current.role || 'neon'));
     trigger.classList.toggle('is-alert', Boolean(m.isAlert));
     trigger.classList.toggle('is-streaming', Boolean(m.current.streaming));
     trigger.classList.toggle('is-open', Boolean(panelOpen));
@@ -1534,9 +1535,12 @@ ${canvasPerfSnippet}
     beamCanvas.classList.add('is-open');
     const r = resolveRenderer();
     const effectiveParadigm = (r === 'holo-prism' || r === 'holo-nebula') ? r : 'holo-cone';
+    const curM = normalizedModel || buildNormalizedModel();
     beamCanvasEngine.start(beamCanvas, lastBeamGeom, {
       scheme: resolveScheme(),
       paradigm: effectiveParadigm,
+      role: String(curM?.current?.role || 'neon'),
+      streaming: Boolean(curM?.current?.streaming),
       offline: isOffline,
     });
   }
@@ -1707,6 +1711,7 @@ ${canvasPerfSnippet}
 
     panel.setAttribute('data-gk-td-scheme', scheme);
     panel.setAttribute('data-gk-td-renderer', effectiveRenderer);
+    panel.setAttribute('data-gk-td-role', String(m.current.role || 'neon'));
     panel.setAttribute('data-gk-pure-optics', pureOptics ? '1' : '0');
     panel.setAttribute('data-gk-td-offline', isOffline ? '1' : '0');
 
@@ -1729,7 +1734,13 @@ ${canvasPerfSnippet}
 
     // 关键展示状态与数据摘要无变化时直接跳过 DOM 重绘，杜绝流式刷新抖动
     if (lastPanelModeKey === modeKey && lastPanelRenderSig === renderSig) {
-      beamCanvasEngine.update(lastBeamGeom, { scheme, paradigm: effectiveRenderer, offline: isOffline });
+      beamCanvasEngine.update(lastBeamGeom, {
+        scheme,
+        paradigm: effectiveRenderer,
+        role: String(m.current.role || 'neon'),
+        streaming: Boolean(m.current.streaming),
+        offline: isOffline,
+      });
       if (modeKey === 'holo-cone') {
         coneCanvasEngine.updateOpts({ originRatio: lastOriginRatio, scheme, offline: isOffline });
       }
@@ -1950,6 +1961,7 @@ ${canvasPerfSnippet}
     const safe = getSafeViewportRect();
 
     pin.setAttribute('data-gk-td-scheme', scheme);
+    pin.setAttribute('data-gk-td-role', String(m.current.role || 'neon'));
     pin.setAttribute('data-gk-td-offline', isOffline ? '1' : '0');
     pin.innerHTML = renderHoloPinBeaconHtml(m, scheme, zh);
     pin.classList.add('is-open');

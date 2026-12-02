@@ -354,6 +354,69 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   --holo-prism-edge: rgba(2, 132, 199, 0.48);
   --holo-prism-chroma: inset 1px 0 0 rgba(14, 165, 233, 0.42), inset -1px 0 0 rgba(139, 92, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 14px 30px -14px rgba(15, 23, 42, 0.16);
 }
+#${PANEL_ID}[data-gk-td-role="neon"],
+#${PIN_ID}[data-gk-td-role="neon"],
+#${TRIGGER_ID}[data-gk-td-role="neon"] {
+  --holo-cyan: #A855F7;
+  --holo-cyan-soft: rgba(168, 85, 247, 0.36);
+  --holo-violet: #38BDF8;
+  --holo-violet-soft: rgba(56, 189, 248, 0.32);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(168, 85, 247, 0.78) 24%, rgba(56, 189, 248, 0.82) 56%, rgba(244, 114, 182, 0.56) 84%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-role="hydrogen"],
+#${PIN_ID}[data-gk-td-role="hydrogen"],
+#${TRIGGER_ID}[data-gk-td-role="hydrogen"] {
+  --holo-cyan: #38BDF8;
+  --holo-cyan-soft: rgba(56, 189, 248, 0.38);
+  --holo-violet: #67E8F9;
+  --holo-violet-soft: rgba(103, 232, 249, 0.30);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(14, 165, 233, 0.78) 24%, rgba(103, 232, 249, 0.84) 56%, rgba(56, 189, 248, 0.52) 84%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-role="carbon"],
+#${PIN_ID}[data-gk-td-role="carbon"],
+#${TRIGGER_ID}[data-gk-td-role="carbon"] {
+  --holo-cyan: #60A5FA;
+  --holo-cyan-soft: rgba(96, 165, 250, 0.36);
+  --holo-violet: #818CF8;
+  --holo-violet-soft: rgba(129, 140, 248, 0.32);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(59, 130, 246, 0.78) 24%, rgba(129, 140, 248, 0.82) 56%, rgba(96, 165, 250, 0.52) 84%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-role="claude"],
+#${PIN_ID}[data-gk-td-role="claude"],
+#${TRIGGER_ID}[data-gk-td-role="claude"] {
+  --holo-cyan: #FB923C;
+  --holo-cyan-soft: rgba(251, 146, 60, 0.36);
+  --holo-violet: #FBBF24;
+  --holo-violet-soft: rgba(251, 191, 36, 0.32);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(249, 115, 22, 0.78) 24%, rgba(251, 191, 36, 0.84) 56%, rgba(251, 146, 60, 0.52) 84%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-role="gpt"],
+#${PIN_ID}[data-gk-td-role="gpt"],
+#${TRIGGER_ID}[data-gk-td-role="gpt"] {
+  --holo-cyan: #34D399;
+  --holo-cyan-soft: rgba(52, 211, 153, 0.36);
+  --holo-violet: #2DD4BF;
+  --holo-violet-soft: rgba(45, 212, 191, 0.32);
+  --holo-rail: linear-gradient(90deg, transparent 0%, rgba(16, 185, 129, 0.78) 24%, rgba(45, 212, 191, 0.82) 56%, rgba(52, 211, 153, 0.52) 84%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"][data-gk-td-role="neon"],
+#${PIN_ID}[data-gk-td-scheme="light"][data-gk-td-role="neon"],
+#${TRIGGER_ID}[data-gk-td-scheme="light"][data-gk-td-role="neon"] {
+  --holo-cyan: #7C3AED;
+  --holo-violet: #0284C7;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"][data-gk-td-role="claude"],
+#${PIN_ID}[data-gk-td-scheme="light"][data-gk-td-role="claude"],
+#${TRIGGER_ID}[data-gk-td-scheme="light"][data-gk-td-role="claude"] {
+  --holo-cyan: #EA580C;
+  --holo-violet: #D97706;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"][data-gk-td-role="gpt"],
+#${PIN_ID}[data-gk-td-scheme="light"][data-gk-td-role="gpt"],
+#${TRIGGER_ID}[data-gk-td-scheme="light"][data-gk-td-role="gpt"] {
+  --holo-cyan: #059669;
+  --holo-violet: #0D9488;
+}
 #${PANEL_ID}[data-gk-td-offline="1"],
 #${PIN_ID}[data-gk-td-offline="1"] {
   --holo-cyan: #F59E0B;
