@@ -132,6 +132,18 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   height: 22px;
   padding: 0 3px;
 }
+/* 宽大隐形感应热区（覆盖输入框右上角附近约 102x56px，鼠标顺手一划即触达，不遮挡左侧输入区） */
+#${TRIGGER_ID}[data-gk-td-mount="corner-star"]::before {
+  content: "";
+  position: absolute;
+  top: -18px;
+  right: -16px;
+  bottom: -16px;
+  left: -34px;
+  border-radius: 14px;
+  background: transparent;
+  pointer-events: auto;
+}
 #${TRIGGER_ID}[data-gk-td-mount="fallback"] {
   margin: 0 4px;
 }
@@ -351,44 +363,79 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   --holo-rail: linear-gradient(90deg, transparent 0%, rgba(245, 158, 11, 0.72) 28%, rgba(253, 224, 71, 0.76) 54%, rgba(217, 119, 6, 0.55) 78%, transparent 100%);
 }
 
-/* ---------- 4. 空中正面全息成像主视界 (#${PANEL_ID}) ---------- */
+/* ---------- 4. 空中无框羽化全息成像主视界 (#${PANEL_ID}) ---------- */
 #${PANEL_ID} {
   --holo-origin-x: 86%;
   --holo-rx: 0deg;
   --holo-ry: 0deg;
   position: fixed;
   z-index: var(--gk-z-popover, 2147483610);
-  width: min(740px, calc(100vw - 24px));
+  width: min(748px, calc(100vw - 24px));
   max-height: calc(100vh - 64px);
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  background: var(--holo-surface);
-  backdrop-filter: blur(24px) saturate(165%);
-  -webkit-backdrop-filter: blur(24px) saturate(165%);
-  border: 1px solid var(--holo-surface-border);
-  border-radius: 16px;
-  box-shadow: var(--holo-surface-shadow);
-  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 10px 10px;
   display: none;
   pointer-events: auto;
   transform-origin: var(--holo-origin-x) calc(100% + 22px);
 }
-#${PANEL_ID}[data-gk-td-scheme="light"] {
-  backdrop-filter: blur(24px) saturate(185%);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
-}
+/* 四周径向羽化光学暗室柔焦场：中心压死底字穿透，四周自然消融无矩形容器边 */
 #${PANEL_ID}::before {
   content: "";
   position: absolute;
-  left: 16px;
-  right: 16px;
-  top: 0;
-  height: 1.5px;
-  border-radius: 999px;
-  background: var(--holo-rail);
+  inset: 0;
   pointer-events: none;
-  z-index: 6;
+  z-index: 0;
+  background: radial-gradient(ellipse 78% 76% at 50% 50%, rgba(6, 12, 28, 0.90) 0%, rgba(9, 17, 38, 0.82) 56%, rgba(8, 15, 34, 0.42) 80%, transparent 100%);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.78) 78%, transparent 100%);
+  mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.78) 78%, transparent 100%);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"]::before {
+  background: radial-gradient(ellipse 78% 76% at 50% 50%, rgba(248, 251, 255, 0.94) 0%, rgba(240, 247, 255, 0.86) 58%, rgba(240, 247, 255, 0.44) 82%, transparent 100%);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+}
+/* 全息相干扫描光栅 + 四隅悬空 L 形光学准星（四边完全敞开，绝非封闭方框） */
+#${PANEL_ID}::after {
+  content: "";
+  position: absolute;
+  inset: 6px 8px;
+  pointer-events: none;
+  z-index: 1;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.042) 0px, rgba(56, 189, 248, 0.042) 1px, transparent 1px, transparent 4px),
+    linear-gradient(90deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
+    linear-gradient(180deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
+    linear-gradient(270deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
+    linear-gradient(180deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
+    linear-gradient(90deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
+    linear-gradient(0deg, var(--holo-violet) 0, var(--holo-violet) 18px, transparent 18px),
+    linear-gradient(270deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px),
+    linear-gradient(0deg, var(--holo-cyan) 0, var(--holo-cyan) 18px, transparent 18px);
+  background-size:
+    100% 100%,
+    18px 1.5px, 1.5px 18px,
+    18px 1.5px, 1.5px 18px,
+    18px 1.5px, 1.5px 18px,
+    18px 1.5px, 1.5px 18px;
+  background-position:
+    0 0,
+    left top, left top,
+    right top, right top,
+    left bottom, left bottom,
+    right bottom, right bottom;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  opacity: 0.82;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"]::after {
+  opacity: 0.56;
 }
 #${PANEL_ID}.is-open {
   display: block;
@@ -435,9 +482,13 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-holo-title {
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.03em;
   color: var(--holo-ink);
   white-space: nowrap;
+  text-shadow: -0.7px 0 rgba(56, 189, 248, 0.45), 0.7px 0 rgba(244, 114, 182, 0.32), 0 0 10px rgba(56, 189, 248, 0.24);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-title {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 .gk-holo-tag {
   display: inline-flex;
@@ -667,6 +718,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   line-height: 1.05;
   letter-spacing: -0.02em;
   color: var(--holo-ink);
+  text-shadow: -0.9px 0 rgba(56, 189, 248, 0.52), 0.9px 0 rgba(244, 114, 182, 0.38), 0 0 16px rgba(56, 189, 248, 0.34);
 }
 .gk-holo-num-md {
   font-family: var(--holo-font-mono);
@@ -675,6 +727,11 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
   color: var(--holo-ink);
+  text-shadow: -0.5px 0 rgba(56, 189, 248, 0.34), 0.5px 0 rgba(167, 139, 250, 0.28);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-num-xl,
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-num-md {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 .gk-holo-label {
   font-size: 12px;
@@ -754,32 +811,43 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-holo-ctx-headroom.is-warn {
   color: var(--holo-rose);
 }
-.gk-holo-ctx-rail {
+/* 离散激光脉冲分光刻度光带（替代普通横向进度条） */
+.gk-holo-ctx-segs {
   position: relative;
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--holo-hairline);
-  overflow: visible;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+  height: 12px;
+  padding: 2px 0;
 }
-.gk-holo-ctx-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 100%;
-  border-radius: 999px;
-  transform-origin: left center;
-  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+.gk-holo-ctx-seg {
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--holo-hairline);
+  opacity: 0.42;
+  transform: skewX(-16deg);
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-ctx-seg.is-lit {
+  opacity: 0.96;
+  box-shadow: 0 0 8px var(--holo-cyan-soft);
+}
+.gk-holo-ctx-seg.is-mid {
+  box-shadow: 0 0 8px var(--holo-violet-soft);
+}
+.gk-holo-ctx-seg.is-hot {
+  box-shadow: 0 0 9px rgba(251, 113, 133, 0.56);
 }
 .gk-holo-ctx-mark {
   position: absolute;
   left: 85%;
-  top: -3px;
-  bottom: -3px;
+  top: -2px;
+  bottom: -2px;
   width: 1.5px;
   background: var(--holo-rose);
-  opacity: 0.72;
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.72);
+  opacity: 0.86;
   pointer-events: none;
 }
 .gk-holo-ctx-grid {

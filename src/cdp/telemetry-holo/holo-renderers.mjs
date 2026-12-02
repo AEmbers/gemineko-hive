@@ -228,11 +228,29 @@ export function buildHoloRenderersSnippet() {
     const cCtx = isNearCompact
       ? '#FB7185'
       : (isOfflineMode ? '#F59E0B' : (isDark ? '#38BDF8' : '#0284C7'));
-    const barGrad = isNearCompact
-      ? 'linear-gradient(90deg, #F59E0B, #FB7185)'
-      : (isOfflineMode
-          ? 'linear-gradient(90deg, #F59E0B, #FBBF24)'
-          : 'linear-gradient(90deg, var(--holo-cyan), var(--holo-violet))');
+    const segCount = 24;
+    const litCount = ctxPct <= 0 ? 0 : Math.max(1, Math.round((ctxPct / 100) * segCount));
+    const segsHtml = Array.from({ length: segCount }, (_, i) => {
+      const lit = i < litCount;
+      const ratio = (i + 1) / segCount;
+      let col = '';
+      let cls = 'gk-holo-ctx-seg';
+      if (lit) {
+        cls += ' is-lit';
+        if (isOfflineMode) {
+          col = ratio > 0.7 ? '#FBBF24' : '#F59E0B';
+        } else if (ratio >= 0.85 || isNearCompact) {
+          cls += ' is-hot';
+          col = '#FB7185';
+        } else if (ratio >= 0.55) {
+          cls += ' is-mid';
+          col = isDark ? '#A78BFA' : '#6366F1';
+        } else {
+          col = isDark ? '#38BDF8' : '#0284C7';
+        }
+      }
+      return \`<span class="\${cls}"\${col ? \` style="background:\${col};"\` : ''}></span>\`;
+    }).join('');
 
     const headroomText = isNearCompact
       ? (zh ? ('接近压缩线 · 已压 ' + m.current.checkpointSteps + ' 次') : ('Near compaction · ' + m.current.checkpointSteps + 'x'))
@@ -250,8 +268,8 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-holo-num-xl" style="color:\${cCtx};">\${ctxPct}%</div>
           <div class="gk-holo-ctx-headroom\${isNearCompact ? ' is-warn' : ''}">\${escapeHtml(headroomText)}</div>
         </div>
-        <div class="gk-holo-ctx-rail" title="\${zh ? '红线标示 85% 自动压缩警戒区' : '85% compaction mark'}">
-          <span class="gk-holo-ctx-fill" style="transform:scaleX(\${ctxScale});background:\${barGrad};"></span>
+        <div class="gk-holo-ctx-segs" title="\${zh ? '激光脉冲分光刻度 · 红线标示 85% 自动压缩警戒区' : 'Optical pulse scale · 85% compaction mark'}">
+          \${segsHtml}
           <span class="gk-holo-ctx-mark" aria-hidden="true"></span>
         </div>
         <div class="gk-holo-ctx-grid">
@@ -757,10 +775,10 @@ export function buildHoloRenderersSnippet() {
       const my = (ay + by) * 0.5;
       const pal = getPalette();
 
-      // 1. 离轴主体积光锥（从右下角星源向左上斜角发散）
+      // 1. 双层离轴体积光雾锥（外层宽幅柔和体积雾 + 内层高亮聚束光核）
       const coneGrad = g.createLinearGradient(sx, sy, mx, my);
       coneGrad.addColorStop(0, pal.c0);
-      coneGrad.addColorStop(0.52, pal.c1);
+      coneGrad.addColorStop(0.45, pal.c1);
       coneGrad.addColorStop(1, pal.c2);
       g.fillStyle = coneGrad;
       g.beginPath();
@@ -770,11 +788,27 @@ export function buildHoloRenderersSnippet() {
       g.closePath();
       g.fill();
 
-      // 2. 3 道锐利高光相干激光线（左右边线 + 主轴折射丝）
+      const coreAx = ax + (bx - ax) * 0.22;
+      const coreAy = ay + (by - ay) * 0.22;
+      const coreBx = ax + (bx - ax) * 0.78;
+      const coreBy = ay + (by - ay) * 0.78;
+      const coreGrad = g.createLinearGradient(sx, sy, mx, my);
+      coreGrad.addColorStop(0, scheme === 'light' ? 'rgba(14,165,233,0.34)' : 'rgba(125,211,252,0.44)');
+      coreGrad.addColorStop(0.42, scheme === 'light' ? 'rgba(99,102,241,0.14)' : 'rgba(167,139,250,0.20)');
+      coreGrad.addColorStop(1, 'rgba(56,189,248,0)');
+      g.fillStyle = coreGrad;
+      g.beginPath();
+      g.moveTo(perf.snapPixel(sx), perf.snapPixel(sy));
+      g.lineTo(perf.snapPixel(coreAx), perf.snapPixel(coreAy));
+      g.lineTo(perf.snapPixel(coreBx), perf.snapPixel(coreBy));
+      g.closePath();
+      g.fill();
+
+      // 2. 5 道不等权相干激光干涉射线（边界主光束 + 3 道内部相位光丝）
       const drawLaser = (tx, ty, col, lw) => {
         const lg = g.createLinearGradient(sx, sy, tx, ty);
         lg.addColorStop(0, col);
-        lg.addColorStop(0.72, col);
+        lg.addColorStop(0.68, col);
         lg.addColorStop(1, 'rgba(56,189,248,0)');
         g.strokeStyle = lg;
         g.lineWidth = lw;
@@ -783,30 +817,34 @@ export function buildHoloRenderersSnippet() {
         g.lineTo(perf.snapPixel(tx), perf.snapPixel(ty));
         g.stroke();
       };
-      drawLaser(ax, ay, pal.rayA, 1.35);
-      drawLaser(bx, by, pal.rayB, 1.25);
-      drawLaser(cx, cy, pal.rayC, 0.9);
+      drawLaser(ax, ay, pal.rayA, 1.5);
+      drawLaser(bx, by, pal.rayB, 1.35);
+      drawLaser(cx, cy, pal.rayC, 0.95);
+      drawLaser(ax + (bx - ax) * 0.28, ay + (by - ay) * 0.28, pal.rayC, 0.75);
+      drawLaser(ax + (bx - ax) * 0.72, ay + (by - ay) * 0.72, pal.rayC, 0.75);
 
-      // 3. 2 道沿离轴光束推进的相干波前微弧
-      const wavePhase = (simTime * 0.34) % 1;
-      for (let i = 0; i < 2; i += 1) {
-        const f = (wavePhase + i * 0.5) % 1;
+      // 3. 3 道沿离轴光束推进的弯曲衍射波前弧
+      const wavePhase = (simTime * 0.36) % 1;
+      for (let i = 0; i < 3; i += 1) {
+        const f = (wavePhase + i / 3) % 1;
         const p1x = sx + (ax - sx) * f;
         const p1y = sy + (ay - sy) * f;
         const p2x = sx + (bx - sx) * f;
         const p2y = sy + (by - sy) * f;
-        const alpha = Math.sin(Math.PI * f) * (scheme === 'light' ? 0.24 : 0.30);
-        g.strokeStyle = 'rgba(' + (i === 0 ? pal.p0 : pal.p1) + ',' + alpha.toFixed(3) + ')';
-        g.lineWidth = 1;
+        const midX = (p1x + p2x) * 0.5 + (mx - sx) * 0.045;
+        const midY = (p1y + p2y) * 0.5 + (my - sy) * 0.045;
+        const alpha = Math.sin(Math.PI * f) * (scheme === 'light' ? 0.26 : 0.34);
+        g.strokeStyle = 'rgba(' + (i % 2 === 0 ? pal.p0 : pal.p1) + ',' + alpha.toFixed(3) + ')';
+        g.lineWidth = 1.05;
         g.beginPath();
         g.moveTo(perf.snapPixel(p1x), perf.snapPixel(p1y));
-        g.lineTo(perf.snapPixel(p2x), perf.snapPixel(p2y));
+        g.quadraticCurveTo(perf.snapPixel(midX), perf.snapPixel(midY), perf.snapPixel(p2x), perf.snapPixel(p2y));
         g.stroke();
       }
 
       // 4. 沿斜角光束向面板飘升的对象池微光子（O(1) swap-pop，无 .splice）
       if (dt > 0) {
-        if (activePhotons.length < 22 && Math.random() < 0.38) {
+        if (activePhotons.length < 34 && Math.random() < 0.52) {
           spawnBeamPhoton();
         }
         for (let i = activePhotons.length - 1; i >= 0; i -= 1) {
@@ -828,23 +866,35 @@ export function buildHoloRenderersSnippet() {
         const px = perf.snapPixel(sx + (tx - sx) * p.t + p.drift * p.t);
         const py = perf.snapPixel(sy + (ty - sy) * p.t);
         const env = Math.sin(Math.PI * Math.min(1, p.t));
-        const alpha = Math.max(0.06, env * (scheme === 'light' ? 0.65 : 0.84));
+        const alpha = Math.max(0.08, env * (scheme === 'light' ? 0.70 : 0.90));
         const rgb = p.tint === 0 ? pal.p0 : (p.tint === 1 ? pal.p1 : pal.p2);
+        const pr = p.r * (0.72 + p.t * 0.52);
         g.fillStyle = 'rgba(' + rgb + ',' + alpha.toFixed(3) + ')';
         g.beginPath();
-        g.arc(px, py, p.r, 0, Math.PI * 2);
+        g.arc(px, py, pr, 0, Math.PI * 2);
         g.fill();
       }
 
-      // 5. 星源发射点柔和径向微光（纯 radialGradient，零 shadowBlur）
-      const bloom = g.createRadialGradient(sx, sy, 1, sx, sy, 22);
-      bloom.addColorStop(0, scheme === 'light' ? 'rgba(255,255,255,0.92)' : 'rgba(224,242,254,0.92)');
-      bloom.addColorStop(0.35, pal.c0);
+      // 5. 星源发射点透镜眩光与变形星芒（纯 radialGradient + 细光刃，零 shadowBlur）
+      const bloom = g.createRadialGradient(sx, sy, 1, sx, sy, 30);
+      bloom.addColorStop(0, scheme === 'light' ? 'rgba(255,255,255,0.96)' : 'rgba(240,249,255,0.96)');
+      bloom.addColorStop(0.28, pal.c0);
       bloom.addColorStop(1, 'rgba(56,189,248,0)');
       g.fillStyle = bloom;
       g.beginPath();
-      g.arc(perf.snapPixel(sx), perf.snapPixel(sy), 22, 0, Math.PI * 2);
+      g.arc(perf.snapPixel(sx), perf.snapPixel(sy), 30, 0, Math.PI * 2);
       g.fill();
+
+      const flareGrad = g.createLinearGradient(sx - 34, sy, sx + 34, sy);
+      flareGrad.addColorStop(0, 'rgba(56,189,248,0)');
+      flareGrad.addColorStop(0.5, scheme === 'light' ? 'rgba(14,165,233,0.62)' : 'rgba(224,242,254,0.78)');
+      flareGrad.addColorStop(1, 'rgba(167,139,250,0)');
+      g.strokeStyle = flareGrad;
+      g.lineWidth = 1.4;
+      g.beginPath();
+      g.moveTo(perf.snapPixel(sx - 34), perf.snapPixel(sy));
+      g.lineTo(perf.snapPixel(sx + 34), perf.snapPixel(sy));
+      g.stroke();
     }
 
     function loop(ts) {
