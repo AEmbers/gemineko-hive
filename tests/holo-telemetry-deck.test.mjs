@@ -1367,3 +1367,105 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
   assert.match(renderersSrc, /gk-holo-3d-stage/);
   assert.match(renderersSrc, /gk-holo-3d-pedestal-ring/);
 });
+
+test('velocity sparkline chart, 5h/weekly forecast pills and hover-to-switch week/month/3-month activity explorer', () => {
+  const nowMs = Date.now();
+  const sampleSeries = Array.from({ length: 24 }, (_, idx) => ({
+    ts: nowMs - (23 - idx) * 300_000,
+    label: String(13 + Math.floor(idx / 12)).padStart(2, '0') + ':' + String((idx % 12) * 5).padStart(2, '0'),
+    tokens: (idx + 1) * 15_000,
+    turns: idx % 3 + 1,
+    tokPerMin: (idx + 1) * 3_000,
+  }));
+  const sampleHeatmap = Array.from({ length: 126 }, (_, idx) => {
+    const d = new Date(nowMs - (125 - idx) * 86_400_000);
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return { date: key, tokens: (idx % 7) * 50_000, turns: idx % 10, cacheHitPct: 80, level: idx % 5 };
+  });
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: { contextPct: 49, usedTokens: 245_000, contextLimit: 500_000 },
+      quota: {
+        synced: true,
+        planTier: 'ultra',
+        fiveHourRemainingPct: 86,
+        weeklyRemainingPct: 81,
+        fiveHourResetAtMs: nowMs + 3 * 3_600_000,
+        weeklyResetAtMs: nowMs + 5 * 86_400_000,
+        fiveHourForecast: {
+          remainingPct: 86,
+          usedPct: 14,
+          burnRatePctPerHour: 7,
+          etaToEmptyMs: 12 * 3_600_000,
+          willExhaust: false,
+          projectedTotalUsedPct: 35,
+          projectedRemainingPct: 65,
+          projectedOverPct: 0,
+          basis: 'window-avg',
+        },
+        weeklyForecast: {
+          remainingPct: 81,
+          usedPct: 19,
+          burnRatePctPerHour: 0.9,
+          etaToEmptyMs: 90 * 3_600_000,
+          willExhaust: true,
+          projectedTotalUsedPct: 127,
+          projectedRemainingPct: 0,
+          projectedOverPct: 27,
+          basis: 'window-avg',
+        },
+      },
+      velocity: {
+        bucketMinutes: 5,
+        windowMinutes: 120,
+        currentTokPerMin: 66_000,
+        peakTokPerMin: 72_000,
+        avgTokPerMin: 36_000,
+        tokensLast1h: 2_500_000,
+        tokensLast5h: 6_000_000,
+        series: sampleSeries,
+      },
+      heatmap18w: sampleHeatmap,
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+
+    // 1. 双池配额预测胶囊：5h 显示不会用光+预计用35%，Weekly 显示约多久用光+超+27%
+    const pills = bodySlot.querySelectorAll('.gk-holo-forecast-pill').map((n) => n.textContent || '');
+    assert.equal(pills.length, 2, 'should render forecast pills for both 5h and weekly pools');
+    assert.match(pills[0], /不会用光[\s\S]*35%/);
+    assert.match(pills[1], /超 \+27%/);
+
+    // 2. 近期 Tok 速率科技感折线图渲染（含 SVG 路径与 24 个悬停采样列）
+    const velEl = bodySlot.querySelector('[data-hc-slot="velocity"]');
+    assert.ok(velEl, 'velocity chart slot must render');
+    assert.ok(velEl.querySelector('.gk-holo-vel-svg'), 'velocity SVG sparkline must exist');
+    assert.equal(velEl.querySelectorAll('.gk-vel-hit-col').length, 24, 'should render 24 interactive hover columns');
+
+    // 3. 活跃区默认选中「月」(30 天频谱柱)，鼠标悬停「周」和「3月」自动无缝切换无需点击
+    const terrainEl = bodySlot.querySelector('[data-hc-slot="terrain"]');
+    assert.ok(terrainEl.querySelector('[data-act-view="month"]'), 'default activity view must be month (30d)');
+    assert.equal(terrainEl.querySelectorAll('.gk-holo-mbar-col').length, 30);
+
+    const weekTab = terrainEl.querySelector('[data-td-act-range="week"]');
+    assert.ok(weekTab, 'week range tab must exist');
+    panel.dispatch('pointerover', { target: weekTab, clientX: 100, clientY: 100 });
+    assert.ok(terrainEl.querySelector('[data-act-view="week"]'), 'hovering week tab must switch to 7-day bars without clicking');
+    assert.equal(terrainEl.querySelectorAll('.gk-holo-wbar-col').length, 7);
+    assert.equal(terrainEl.querySelector('[data-td-act-range="week"]')?.classList.contains('is-on'), true);
+
+    const quarterTab = terrainEl.querySelector('[data-td-act-range="quarter"]');
+    assert.ok(quarterTab, 'quarter range tab must exist');
+    panel.dispatch('pointerover', { target: quarterTab, clientX: 140, clientY: 100 });
+    assert.ok(terrainEl.querySelector('[data-act-view="quarter"]'), 'hovering 3-month tab must switch to 13-week matrix without clicking');
+    assert.equal(terrainEl.querySelector('[data-td-act-range="quarter"]')?.classList.contains('is-on'), true);
+  } finally {
+    harness.engine.unmount();
+  }
+});

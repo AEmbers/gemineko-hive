@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   computeLinearDepletionEta,
+  computePoolUsageForecast,
   createTelemetryAggregator,
   extractRowTokenUsage,
 } from '../src/telemetry/telemetry-aggregator.mjs';
@@ -671,6 +672,85 @@ test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry H
     assert.equal(ovPreserved.json().quota.fiveHourRemainingPct, 88);
   } finally {
     if (sidecar) await sidecar.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('recent token velocity series and 5h/weekly usage forecast predict exhaustion, projected usage and overage accurately', () => {
+  const nowMs = Date.parse('2026-12-02T15:30:00+08:00');
+
+  // 1. 5h 池：已过 1h（剩余重置 4h），已消耗 30%（剩余 70%）-> 速率 30%/h，约 2h20m 用光，周期末预计总耗 150%（超 +50%）
+  const fhOver = computePoolUsageForecast({
+    remainingPct: 70,
+    resetAtMs: nowMs + 4 * 3_600_000,
+    windowDurationMs: 5 * 3_600_000,
+    nowMs,
+  });
+  assert.equal(fhOver.willExhaust, true);
+  assert.equal(fhOver.projectedTotalUsedPct, 150);
+  assert.equal(fhOver.projectedOverPct, 50);
+  assert.equal(fhOver.projectedRemainingPct, 0);
+  assert.ok(fhOver.etaToEmptyMs > 2 * 3_600_000 && fhOver.etaToEmptyMs < 2.5 * 3_600_000);
+
+  // 2. Weekly 池：已过 2 天（剩余重置 5 天），已消耗 20%（剩余 80%）-> 预计周结束共耗 70%（不会用光，余 30%）
+  const wkSafe = computePoolUsageForecast({
+    remainingPct: 80,
+    resetAtMs: nowMs + 5 * 86_400_000,
+    windowDurationMs: 7 * 86_400_000,
+    nowMs,
+  });
+  assert.equal(wkSafe.willExhaust, false);
+  assert.equal(wkSafe.projectedTotalUsedPct, 70);
+  assert.equal(wkSafe.projectedRemainingPct, 30);
+  assert.equal(wkSafe.projectedOverPct, 0);
+  assert.ok(wkSafe.etaToEmptyMs > 7 * 86_400_000);
+
+  // 3. 聚合器端到端：生成 24 点近期 Tok 速率序列并把 fiveHourForecast/weeklyForecast 透传到 overview
+  const tmp = makeTmpDir('gemineko-vel-test-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    writeJsonl(path.join(brainDir, 'conv-vel-1', '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        created_at: new Date(nowMs - 40 * 60_000).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 40_000,
+        cache_read_tokens: 160_000,
+        output_tokens: 5_000,
+      },
+      {
+        created_at: new Date(nowMs - 8 * 60_000).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 60_000,
+        cache_read_tokens: 240_000,
+        output_tokens: 10_000,
+      },
+    ]);
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => nowMs,
+    });
+    agg.saveQuotaSnapshot({
+      observedAtMs: nowMs,
+      planTier: 'ultra',
+      groups: {
+        gemini: {
+          fiveHourRemainingPct: 86,
+          weeklyRemainingPct: 81,
+          weeklyResetAtMs: nowMs + (5 * 24 + 21) * 3_600_000,
+        },
+      },
+    });
+    const ov = agg.getOverview({ nowMs, forceRefresh: true });
+    assert.ok(ov.velocity && Array.isArray(ov.velocity.series));
+    assert.equal(ov.velocity.series.length, 24);
+    assert.ok(ov.velocity.currentTokPerMin > 0, 'recent 15m tokens should yield positive currentTokPerMin');
+    assert.ok(ov.velocity.peakTokPerMin >= ov.velocity.currentTokPerMin);
+    assert.equal(ov.velocity.tokensLast1h, 515_000);
+    assert.ok(ov.quota.fiveHourForecast, 'fiveHourForecast must be populated even without 5h reset timer via token-pace fallback');
+    assert.ok(ov.quota.weeklyForecast, 'weeklyForecast must be populated via window-avg');
+    assert.equal(ov.quota.weeklyForecast.willExhaust, true);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

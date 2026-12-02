@@ -166,6 +166,64 @@ export function buildHoloRenderersSnippet() {
     </svg>\`;
   }
 
+  function formatPoolForecastChip(forecast, isWeekly, zh) {
+    if (!forecast || typeof forecast !== 'object') return null;
+    const rem = Number(forecast.remainingPct);
+    if (Number.isFinite(rem) && rem <= 0) {
+      return {
+        tone: 'over',
+        text: zh ? '⚠ 已用光 · 等待周期重置' : '⚠ Exhausted · Awaiting reset',
+        title: zh ? '当前配额已耗尽' : 'Quota exhausted',
+      };
+    }
+    const basis = String(forecast.basis || 'unknown');
+    const projUsed = Math.max(0, Math.round(Number(forecast.projectedTotalUsedPct) || 0));
+    const projRem = Math.max(0, Math.round(Number(forecast.projectedRemainingPct) || 0));
+    const projOver = Math.max(0, Math.round(Number(forecast.projectedOverPct) || 0));
+    const etaMs = Number(forecast.etaToEmptyMs) || 0;
+    const rate = Number(forecast.burnRatePctPerHour) || 0;
+    const rateLabel = rate > 0
+      ? (isWeekly ? (Number((rate * 24).toFixed(1)) + '%/天') : (Number(rate.toFixed(1)) + '%/h'))
+      : '';
+
+    if (basis === 'idle' || rate <= 0.01) {
+      return {
+        tone: 'safe',
+        text: zh
+          ? ('✓ 不会用光 · 预计用 ' + projUsed + '%（余 ' + (100 - Math.min(100, projUsed)) + '%）')
+          : ('✓ Safe · Est. ' + projUsed + '% used'),
+        title: zh ? '当前消耗极低，按此节奏不会触及上限' : 'Minimal burn rate',
+      };
+    }
+
+    if (forecast.willExhaust) {
+      const etaPart = etaMs > 0
+        ? (zh ? ('约 ' + formatDurationShort(etaMs) + ' 用光') : ('Empty in ~' + formatDurationShort(etaMs)))
+        : (zh ? '预计会用光' : 'Will exhaust');
+      const overPart = projOver > 0
+        ? (zh ? (' · 超 +' + projOver + '%') : (' · +' + projOver + '% over'))
+        : (zh ? ' · 将触顶 100%' : ' · hits 100%');
+      return {
+        tone: 'over',
+        text: '⚠ ' + etaPart + overPart,
+        title: zh
+          ? ('按当前速率约 ' + rateLabel + '，周期末预计总耗 ' + projUsed + '%（超出 +' + projOver + '%）')
+          : ('At ' + rateLabel + ', projected ' + projUsed + '% total usage'),
+      };
+    }
+
+    const etaHint = etaMs > 0
+      ? (zh ? (' · 用光需 ' + formatDurationShort(etaMs)) : (' · ~' + formatDurationShort(etaMs) + ' to empty'))
+      : (zh ? ('（余 ' + projRem + '%）') : (' (' + projRem + '% left)'));
+    return {
+      tone: 'safe',
+      text: (zh ? ('✓ 不会用光 · 预计用 ' + projUsed + '%') : ('✓ Safe · Est. ' + projUsed + '% used')) + etaHint,
+      title: zh
+        ? ('按当前速率约 ' + rateLabel + '，本周期结束预计用掉 ' + projUsed + '%，剩余 ' + projRem + '%')
+        : ('At ' + rateLabel + ', projected ' + projUsed + '% used, ' + projRem + '% left'),
+    };
+  }
+
   function buildQuotaBlockHtml(m, scheme, zh, ringSize) {
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
@@ -181,37 +239,51 @@ export function buildHoloRenderersSnippet() {
       ? (q.weeklyRemainingPct !== null ? (q.weeklyRemainingPct + '%') : (q.fiveHourRemainingPct !== null ? '—' : (zh ? '待同步' : 'Unsynced')))
       : (zh ? '待同步' : 'Unsynced');
 
+    const fhFc = synced ? q.fiveHourForecast : null;
+    const wkFc = synced ? q.weeklyForecast : null;
+    const fhRateStr = fhFc && Number(fhFc.burnRatePctPerHour) > 0.01 ? (Number(fhFc.burnRatePctPerHour).toFixed(1) + '%/h') : '';
+    const wkRateStr = wkFc && Number(wkFc.burnRatePctPerHour) > 0.01 ? ((Number(wkFc.burnRatePctPerHour) * 24).toFixed(1) + '%/天') : '';
+
     const fhMeta = [
       q.fiveHourResetInMs > 0 ? ('重置 ' + formatDurationShort(q.fiveHourResetInMs)) : '',
-      q.fiveHourEtaMs ? ('ETA ~' + formatDurationShort(q.fiveHourEtaMs)) : '',
+      fhRateStr ? ('速 ' + fhRateStr) : '',
     ].filter(Boolean).join(' · ') || (synced ? (zh ? '5h 滚动配额池' : '5h Rolling Pool') : (zh ? '相位失锁 · 尚未捕获' : 'Phase unlocked'));
 
     const wkMeta = [
       q.weeklyResetInMs > 0 ? ('重置 ' + formatDurationShort(q.weeklyResetInMs)) : '',
-      q.weeklyEtaMs ? ('ETA ~' + formatDurationShort(q.weeklyEtaMs)) : '',
+      wkRateStr ? ('速 ' + wkRateStr) : '',
     ].filter(Boolean).join(' · ') || (synced ? (zh ? '周周期配额池' : 'Weekly Pool') : (zh ? '点击下方同步官方余量' : 'Click Sync below'));
+
+    const fhChip = synced ? formatPoolForecastChip(fhFc, false, zh) : null;
+    const wkChip = synced ? formatPoolForecastChip(wkFc, true, zh) : null;
 
     return \`
       <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '双池配额' : 'Dual-Pool Quota'}</span>
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '双池配额与预计' : 'Quota & Forecast'}</span>
         <span class="gk-holo-gtabs">\${groupTabsHtml}</span>
       </div>
       <div class="gk-holo-ring-wrap">
-        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 118)}
+        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 110)}
         <div class="gk-holo-pool-col">
           <div class="gk-holo-pool-line">
-            <div>
-              <div class="gk-holo-label">5h 滚动环</div>
-              <div class="gk-holo-sub">\${escapeHtml(fhMeta)}</div>
+            <div class="gk-holo-pool-top">
+              <div class="gk-holo-pool-head">
+                <span class="gk-holo-label">5h 滚动环</span>
+                <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(fhMeta)}</span>
+              </div>
+              <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhValText}</div>
             </div>
-            <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhValText}</div>
+            \${fhChip ? \`<div class="gk-holo-forecast-pill is-\${fhChip.tone}" title="\${escapeHtml(fhChip.title)}">\${escapeHtml(fhChip.text)}</div>\` : ''}
           </div>
           <div class="gk-holo-pool-line is-week">
-            <div>
-              <div class="gk-holo-label">Weekly 周环</div>
-              <div class="gk-holo-sub">\${escapeHtml(wkMeta)}</div>
+            <div class="gk-holo-pool-top">
+              <div class="gk-holo-pool-head">
+                <span class="gk-holo-label">Weekly 周环</span>
+                <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(wkMeta)}</span>
+              </div>
+              <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkValText}</div>
             </div>
-            <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkValText}</div>
+            \${wkChip ? \`<div class="gk-holo-forecast-pill is-\${wkChip.tone}" title="\${escapeHtml(wkChip.title)}">\${escapeHtml(wkChip.text)}</div>\` : ''}
           </div>
           \${!synced ? \`
             <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="align-self:flex-start;">
@@ -219,6 +291,124 @@ export function buildHoloRenderersSnippet() {
             </button>
           \` : ''}
         </div>
+      </div>
+    \`;
+  }
+
+  function buildVelocityChartHtml(m, scheme, zh) {
+    const isDark = scheme !== 'light';
+    const vel = m.velocity || {};
+    const series = Array.isArray(vel.series) && vel.series.length >= 2 ? vel.series : [];
+    const curRate = Math.max(0, Number(vel.currentTokPerMin) || 0);
+    const peakRate = Math.max(0, Number(vel.peakTokPerMin) || 0);
+    const winMin = Math.max(30, Number(vel.windowMinutes) || 120);
+    const winLabel = winMin >= 120 ? ('近' + Math.round(winMin / 60) + 'h') : ('近' + winMin + 'm');
+
+    const roleKey = String(m?.current?.role || 'neon');
+    const roleStroke = {
+      neon: isDark ? ['#38BDF8', '#C084FC'] : ['#0284C7', '#7C3AED'],
+      hydrogen: isDark ? ['#38BDF8', '#67E8F9'] : ['#0284C7', '#0891B2'],
+      carbon: isDark ? ['#60A5FA', '#818CF8'] : ['#2563EB', '#4F46E5'],
+      claude: isDark ? ['#FB923C', '#F472B6'] : ['#EA580C', '#DB2777'],
+      gpt: isDark ? ['#34D399', '#38BDF8'] : ['#059669', '#0284C7'],
+    };
+    const pal = m.isOffline
+      ? ['#F59E0B', '#FBBF24']
+      : (roleStroke[roleKey] || roleStroke.neon);
+
+    const W = 320;
+    const H = 56;
+    const padX = 4;
+    const padTop = 7;
+    const padBot = 5;
+    const plotW = W - padX * 2;
+    const plotH = H - padTop - padBot;
+    const maxVal = Math.max(1, peakRate, ...series.map((p) => Number(p.tokPerMin) || 0));
+
+    const pts = series.map((p, idx) => {
+      const ratio = series.length > 1 ? idx / (series.length - 1) : 1;
+      const x = padX + ratio * plotW;
+      const val = Math.max(0, Number(p.tokPerMin) || 0);
+      const y = padTop + plotH - (val / maxVal) * plotH;
+      return { x, y, val, raw: p };
+    });
+
+    // 平滑二次中点曲线，避免尖锐锯齿同时不产生过冲失真
+    let lineD = '';
+    let areaD = '';
+    if (pts.length >= 2) {
+      lineD = 'M ' + pts[0].x.toFixed(1) + ' ' + pts[0].y.toFixed(1);
+      for (let i = 1; i < pts.length; i += 1) {
+        const prev = pts[i - 1];
+        const cur = pts[i];
+        const midX = ((prev.x + cur.x) / 2).toFixed(1);
+        const midY = ((prev.y + cur.y) / 2).toFixed(1);
+        lineD += ' Q ' + prev.x.toFixed(1) + ' ' + prev.y.toFixed(1) + ' ' + midX + ' ' + midY;
+      }
+      const last = pts[pts.length - 1];
+      lineD += ' L ' + last.x.toFixed(1) + ' ' + last.y.toFixed(1);
+      areaD = lineD + ' L ' + last.x.toFixed(1) + ' ' + (H - padBot).toFixed(1) + ' L ' + pts[0].x.toFixed(1) + ' ' + (H - padBot).toFixed(1) + ' Z';
+    } else {
+      lineD = 'M ' + padX + ' ' + (H - padBot) + ' L ' + (W - padX) + ' ' + (H - padBot);
+      areaD = '';
+    }
+
+    let peakPt = null;
+    for (let i = 0; i < pts.length; i += 1) {
+      if (pts[i].val > 0 && (!peakPt || pts[i].val >= peakPt.val)) peakPt = pts[i];
+    }
+    const lastPt = pts.length > 0 ? pts[pts.length - 1] : { x: W - padX, y: H - padBot, val: 0 };
+    const gidLine = 'gk-vel-line-' + INSTANCE_ID;
+    const gidFill = 'gk-vel-fill-' + INSTANCE_ID;
+    const gridCol = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.11)';
+
+    const hitColsHtml = pts.map((pt, idx) => {
+      const colW = (100 / Math.max(1, pts.length)).toFixed(3);
+      const r = pt.raw || {};
+      return \`<span class="gk-vel-hit-col" style="width:\${colW}%;" data-td-vel-label="\${escapeHtml(r.label || '')}" data-td-vel-rate="\${pt.val}" data-td-vel-tok="\${Number(r.tokens) || 0}" data-td-vel-turns="\${Number(r.turns) || 0}" data-td-vel-idx="\${idx}"></span>\`;
+    }).join('');
+
+    const startLbl = series[0]?.label || '';
+    const midLbl = series[Math.floor(series.length / 2)]?.label || '';
+    const endLbl = series[series.length - 1]?.label || (zh ? '现在' : 'Now');
+
+    return \`
+      <div class="gk-holo-kicker" style="margin-bottom:4px;">
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${zh ? '近期 Tok 速率' : 'Token Velocity'}</span>
+        <span class="gk-holo-vel-stats gk-holo-mono">
+          <strong style="color:\${pal[0]};">\${formatCompactTokens(curRate)}/m</strong>
+          <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatCompactTokens(peakRate)}/m · \${winLabel}</span>
+        </span>
+      </div>
+      <div class="gk-holo-vel-stage">
+        <svg class="gk-holo-vel-svg" viewBox="0 0 \${W} \${H}" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="\${gidLine}" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="\${pal[0]}" />
+              <stop offset="100%" stop-color="\${pal[1]}" />
+            </linearGradient>
+            <linearGradient id="\${gidFill}" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="\${pal[0]}" stop-opacity="\${isDark ? '0.36' : '0.24'}" />
+              <stop offset="68%" stop-color="\${pal[1]}" stop-opacity="\${isDark ? '0.09' : '0.06'}" />
+              <stop offset="100%" stop-color="\${pal[1]}" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <line x1="\${padX}" y1="\${padTop}" x2="\${W - padX}" y2="\${padTop}" stroke="\${gridCol}" stroke-width="0.8" stroke-dasharray="3 4" />
+          <line x1="\${padX}" y1="\${(padTop + plotH * 0.5).toFixed(1)}" x2="\${W - padX}" y2="\${(padTop + plotH * 0.5).toFixed(1)}" stroke="\${gridCol}" stroke-width="0.8" stroke-dasharray="2 4" />
+          <line x1="\${padX}" y1="\${H - padBot}" x2="\${W - padX}" y2="\${H - padBot}" stroke="\${gridCol}" stroke-width="1" />
+          \${areaD ? \`<path d="\${areaD}" fill="url(#\${gidFill})" />\` : ''}
+          <path d="\${lineD}" fill="none" stroke="url(#\${gidLine})" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" opacity="\${isDark ? '0.24' : '0.16'}" />
+          <path d="\${lineD}" fill="none" stroke="url(#\${gidLine})" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          \${peakPt ? \`<circle cx="\${peakPt.x.toFixed(1)}" cy="\${peakPt.y.toFixed(1)}" r="2.6" fill="#FDE047" />\` : ''}
+          <circle class="gk-holo-vel-pulse" cx="\${lastPt.x.toFixed(1)}" cy="\${lastPt.y.toFixed(1)}" r="4.8" fill="\${pal[1]}" opacity="0.28" />
+          <circle cx="\${lastPt.x.toFixed(1)}" cy="\${lastPt.y.toFixed(1)}" r="2.4" fill="#FFFFFF" stroke="\${pal[1]}" stroke-width="1.4" />
+        </svg>
+        <div class="gk-vel-hit-layer">\${hitColsHtml}</div>
+      </div>
+      <div class="gk-holo-vel-axis gk-holo-mono">
+        <span>\${escapeHtml(startLbl)}</span>
+        <span>\${escapeHtml(midLbl)}</span>
+        <span>\${escapeHtml(endLbl)}</span>
       </div>
     \`;
   }
@@ -334,28 +524,136 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  function buildNebulaTerrainHtml(m, scheme, mode) {
+  function normalizeActivityRange(rawRange) {
+    return rawRange === 'week' || rawRange === 'quarter' ? rawRange : 'month';
+  }
+
+  function formatShortMd(dateStr) {
+    const parts = String(dateStr || '').split('-');
+    if (parts.length === 3) return Number(parts[1]) + '/' + Number(parts[2]);
+    return String(dateStr || '');
+  }
+
+  function formatWeekdayLabel(dateStr, isToday, zh) {
+    if (isToday) return zh ? '今' : 'Now';
+    const d = new Date(String(dateStr || '') + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return '';
+    const mapZh = ['日', '一', '二', '三', '四', '五', '六'];
+    const mapEn = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+    return (zh ? mapZh : mapEn)[d.getDay()] || '';
+  }
+
+  function buildNebulaTerrainHtml(m, scheme, mode, rangeInput, zh) {
     const isDark = scheme !== 'light';
     const isOfflineMode = Boolean(m?.isOffline);
-    const cells = m.heatmap18w || [];
+    const range = normalizeActivityRange(rangeInput);
+    const allCells = Array.isArray(m.heatmap18w) ? m.heatmap18w : [];
+    const dayCount = range === 'week' ? 7 : (range === 'quarter' ? 91 : 30);
+    const cells = allCells.slice(-dayCount);
+
+    let sumTokens = 0;
+    let activeDays = 0;
+    let peakTokens = 0;
+    for (let i = 0; i < cells.length; i += 1) {
+      const tk = Math.max(0, Number(cells[i]?.tokens) || 0);
+      sumTokens += tk;
+      if (tk > peakTokens) peakTokens = tk;
+      if (tk > 0 || (Number(cells[i]?.turns) || 0) > 0) activeDays += 1;
+    }
+
+    const colorForLevel = (lv) => {
+      if (lv <= 0) return isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.13)';
+      if (isOfflineMode) return ['#FCD34D', '#FBBF24', '#F59E0B', '#D97706'][lv - 1];
+      return isDark
+        ? ['#38BDF8', '#818CF8', '#C084FC', '#FDE047'][lv - 1]
+        : ['#0284C7', '#4F46E5', '#9333EA', '#D97706'][lv - 1];
+    };
+
+    const rangeLabel = range === 'week'
+      ? (zh ? '近7天' : '7d')
+      : (range === 'quarter' ? (zh ? '近3月' : '90d') : (zh ? '近30天' : '30d'));
+    const summaryHtml = \`
+      <div class="gk-holo-act-summary gk-holo-mono">
+        <span>\${rangeLabel}累计 <strong style="color:var(--holo-ink);">\${formatCompactTokens(sumTokens)}</strong></span>
+        <span>活跃 \${activeDays}/\${cells.length}\${zh ? '天' : 'd'}</span>
+        \${peakTokens > 0 ? \`<span>峰值 \${formatCompactTokens(peakTokens)}/\${zh ? '日' : 'd'}</span>\` : ''}
+      </div>
+    \`;
+
+    const maxTok = Math.max(1, peakTokens);
+
+    // 1. 周视图（近 7 天）：7 根高清能量柱 + 顶部数值 + 底部星期
+    if (range === 'week') {
+      const barsHtml = cells.map((c, idx) => {
+        const tk = Math.max(0, Number(c.tokens) || 0);
+        const lv = Math.max(0, Math.min(4, Number(c.level) || 0));
+        const pct = tk > 0 ? Math.max(16, Math.round((tk / maxTok) * 100)) : 6;
+        const isToday = idx === cells.length - 1;
+        const col = colorForLevel(tk > 0 ? Math.max(1, lv) : 0);
+        return \`
+          <div class="gk-holo-wbar-col\${isToday ? ' is-today' : ''}" data-td-star-date="\${escapeHtml(c.date)}" data-td-star-tok="\${tk}" data-td-star-turns="\${c.turns}" data-td-star-cache="\${c.cacheHitPct}" data-td-star-lv="\${lv}">
+            <span class="gk-holo-wbar-val gk-holo-mono">\${tk > 0 ? formatCompactTokens(tk) : '—'}</span>
+            <span class="gk-holo-wbar-track">
+              <span class="gk-holo-wbar-fill\${tk > 0 ? ' is-lit' : ''}" style="height:\${pct}%;background:\${col};"></span>
+            </span>
+            <span class="gk-holo-wbar-day">\${escapeHtml(formatWeekdayLabel(c.date, isToday, zh))}</span>
+          </div>
+        \`;
+      }).join('');
+      return \`\${summaryHtml}<div class="gk-holo-week-bars" data-act-view="week">\${barsHtml}</div>\`;
+    }
+
+    // 2. 月视图（近 30 天 · 默认）：30 根紧凑全息频谱能量柱 + 首/中/今日期标尺 + 热度图例
+    if (range === 'month') {
+      const barsHtml = cells.map((c, idx) => {
+        const tk = Math.max(0, Number(c.tokens) || 0);
+        const lv = Math.max(0, Math.min(4, Number(c.level) || 0));
+        const pct = tk > 0 ? Math.max(15, Math.round((tk / maxTok) * 100)) : 6;
+        const isToday = idx === cells.length - 1;
+        const col = colorForLevel(tk > 0 ? Math.max(1, lv) : 0);
+        return \`
+          <span class="gk-holo-mbar-col\${isToday ? ' is-today' : ''}" data-td-star-date="\${escapeHtml(c.date)}" data-td-star-tok="\${tk}" data-td-star-turns="\${c.turns}" data-td-star-cache="\${c.cacheHitPct}" data-td-star-lv="\${lv}">
+            <span class="gk-holo-mbar-fill\${tk > 0 ? ' is-lit' : ''}" style="height:\${pct}%;background:\${col};"></span>
+          </span>
+        \`;
+      }).join('');
+      const firstDate = formatShortMd(cells[0]?.date || '');
+      const midDate = formatShortMd(cells[Math.floor(cells.length / 2)]?.date || '');
+      return \`
+        \${summaryHtml}
+        <div class="gk-holo-month-stage" data-act-view="month">
+          <div class="gk-holo-month-bars">\${barsHtml}</div>
+          <div class="gk-holo-act-axis gk-holo-mono">
+            <span>\${escapeHtml(firstDate)}</span>
+            <span>\${escapeHtml(midDate)}</span>
+            <span>\${zh ? '今日' : 'Today'}</span>
+            <span class="gk-holo-act-legend">\${zh ? '低' : 'Lo'}<i style="background:\${colorForLevel(1)};"></i><i style="background:\${colorForLevel(2)};"></i><i style="background:\${colorForLevel(3)};"></i><i style="background:\${colorForLevel(4)};"></i>\${zh ? '高' : 'Hi'}</span>
+          </div>
+        </div>
+      \`;
+    }
+
+    // 3. 3 月视图（近 91 天 = 13 周）：13 列 × 7 行紧凑星阵热力图 + 月份标尺 + 热度图例
     const cols = [];
     const isCloud = mode === 'nebula';
-
-    for (let w = 0; w < 18; w += 1) {
+    const weekCols = Math.ceil(cells.length / 7);
+    const monthMarks = [];
+    let lastMonthTag = '';
+    for (let w = 0; w < weekCols; w += 1) {
       const slice = cells.slice(w * 7, w * 7 + 7);
+      const firstInCol = slice[0]?.date || '';
+      const mParts = firstInCol.split('-');
+      const mTag = mParts.length >= 2 ? (Number(mParts[1]) + (zh ? '月' : 'm')) : '';
+      if (mTag && mTag !== lastMonthTag) {
+        monthMarks.push(mTag);
+        lastMonthTag = mTag;
+      }
       const colNodes = slice.map((c) => {
         const lv = Math.max(0, Math.min(4, Number(c.level) || 0));
-        const sz = [3.2, 5, 7, 8.8, 11][lv];
-        const col = lv === 0
-          ? (isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)')
-          : isOfflineMode
-            ? ['#FCD34D', '#FBBF24', '#F59E0B', '#D97706'][lv - 1]
-            : (isDark
-                ? ['#38BDF8', '#818CF8', '#C084FC', '#FDE047'][lv - 1]
-                : ['#0284C7', '#4F46E5', '#9333EA', '#D97706'][lv - 1]);
-
+        const sz = [3.6, 5.2, 7, 8.8, 10.6][lv];
+        const col = colorForLevel(lv);
         const starSvg = lv >= 2
-          ? \`<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 \${(7 - sz / 2).toFixed(1)} L\${(7 + sz * 0.18).toFixed(1)} \${(7 - sz * 0.18).toFixed(1)} L\${(7 + sz / 2).toFixed(1)} 7 L\${(7 + sz * 0.18).toFixed(1)} \${(7 + sz * 0.18).toFixed(1)} L7 \${(7 + sz / 2).toFixed(1)} L\${(7 - sz * 0.18).toFixed(1)} \${(7 + sz * 0.18).toFixed(1)} L\${(7 - sz / 2).toFixed(1)} 7 L\${(7 - sz * 0.18).toFixed(1)} \${(7 - sz * 0.18).toFixed(1)} Z" fill="\${col}" /></svg>\`
+          ? \`<svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 \${(7 - sz / 2).toFixed(1)} L\${(7 + sz * 0.18).toFixed(1)} \${(7 - sz * 0.18).toFixed(1)} L\${(7 + sz / 2).toFixed(1)} 7 L\${(7 + sz * 0.18).toFixed(1)} \${(7 + sz * 0.18).toFixed(1)} L7 \${(7 + sz / 2).toFixed(1)} L\${(7 - sz * 0.18).toFixed(1)} \${(7 + sz * 0.18).toFixed(1)} L\${(7 - sz / 2).toFixed(1)} 7 L\${(7 - sz * 0.18).toFixed(1)} \${(7 - sz * 0.18).toFixed(1)} Z" fill="\${col}" /></svg>\`
           : \`<span style="width:\${sz}px;height:\${sz}px;border-radius:999px;background:\${col};display:block;"></span>\`;
 
         if (isCloud) {
@@ -366,10 +664,29 @@ export function buildHoloRenderersSnippet() {
       cols.push(\`<div class="\${isCloud ? 'gk-hn-cloud-col' : 'gk-holo-terrain-col'}">\${colNodes}</div>\`);
     }
 
+    const axisHtml = \`
+      <div class="gk-holo-act-axis gk-holo-mono">
+        <span>\${escapeHtml(monthMarks.slice(0, 4).join(' · '))}</span>
+        <span class="gk-holo-act-legend">\${zh ? '低' : 'Lo'}<i style="background:\${colorForLevel(1)};"></i><i style="background:\${colorForLevel(2)};"></i><i style="background:\${colorForLevel(3)};"></i><i style="background:\${colorForLevel(4)};"></i>\${zh ? '高' : 'Hi'}</span>
+      </div>
+    \`;
+
     if (isCloud) {
-      return \`<div class="gk-hn-cloud">\${cols.join('')}</div>\`;
+      return \`\${summaryHtml}<div class="gk-hn-cloud" data-act-view="quarter">\${cols.join('')}</div>\${axisHtml}\`;
     }
-    return \`<div class="gk-holo-terrain-stage"><div class="gk-holo-terrain-plane">\${cols.join('')}</div></div>\`;
+    return \`\${summaryHtml}<div class="gk-holo-terrain-stage" data-act-view="quarter"><div class="gk-holo-terrain-plane is-quarter">\${cols.join('')}</div>\${axisHtml}</div>\`;
+  }
+
+  function buildActivityRangeTabsHtml(activeRange, zh) {
+    const cur = normalizeActivityRange(activeRange);
+    const items = [
+      { id: 'week', label: zh ? '周' : '7D', title: zh ? '悬停切换：近 7 天每日能量柱' : 'Hover: 7-day bars' },
+      { id: 'month', label: zh ? '月' : '30D', title: zh ? '悬停切换：近 30 天用量频谱' : 'Hover: 30-day spectrum' },
+      { id: 'quarter', label: zh ? '3月' : '3M', title: zh ? '悬停切换：近 3 个月活跃星阵' : 'Hover: 3-month starfield' },
+    ];
+    return \`<span class="gk-holo-range-tabs" role="tablist" aria-label="\${zh ? '活跃周期切换' : 'Activity range'}">\${items.map((it) => (
+      \`<button type="button" role="tab" aria-selected="\${cur === it.id ? 'true' : 'false'}" class="gk-holo-rtab\${cur === it.id ? ' is-on' : ''}" data-td-act-range="\${it.id}" title="\${escapeHtml(it.title)}">\${it.label}</button>\`
+    )).join('')}</span>\`;
   }
 
   /* ==================== 3. 顶部极简去噪光束工具栏 ==================== */
@@ -479,18 +796,22 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  function buildHoloConeTerrainZoneHtml(m, scheme, zh) {
+  function buildHoloConeTerrainZoneHtml(m, scheme, zh, activeRange) {
     return \`
-      <div class="gk-holo-kicker">
-        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-cyan);"></span>\${zh ? '18 周活跃星云' : '18-Week Activity'}</span>
-        <button type="button" class="gk-holo-inline-link" data-td-open-archive="1" title="\${zh ? '打开 Sidecar 完整星穹档案馆' : 'Open full Astral Archive in Sidecar'}">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
+      <div class="gk-holo-kicker" style="margin-bottom:5px;">
+        <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:var(--holo-cyan);"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span>
+        <span class="gk-holo-act-tools">
+          \${buildActivityRangeTabsHtml(activeRange, zh)}
+          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1" title="\${zh ? '打开 Sidecar 完整星穹档案馆' : 'Open full Astral Archive in Sidecar'}">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+        </span>
       </div>
-      \${buildNebulaTerrainHtml(m, scheme, 'cone')}
+      \${buildNebulaTerrainHtml(m, scheme, 'cone', activeRange, zh)}
     \`;
   }
 
   function renderHoloConeHtml(m, scheme, state, zh) {
     const has3d = Boolean(!state.pureOptics && state.spriteUrl);
+    const actRange = normalizeActivityRange(state.activityRange);
     return \`
       <div class="gk-hc-stage">
         <canvas class="gk-holo-cone-canvas" aria-hidden="true"></canvas>
@@ -499,8 +820,9 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-hc-curve-arc-top" data-hc-slot="arc-top" aria-hidden="true">\${buildHoloCurveArcSvg('top', m, scheme)}</div>
           <div class="gk-hc-deck\${has3d ? ' has-3d-stage' : ''}" data-hc-deck="1">
             <div class="gk-hc-wing-left">
-              <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 118)}</div>
-              <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 110)}</div>
+              <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
             </div>
             <div class="gk-hc-wing-right">
               <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
@@ -517,17 +839,21 @@ export function buildHoloRenderersSnippet() {
   /* ==================== 5. 范式 ② holo-prism（佩珀尔全息四面晶棱锥） ==================== */
   function buildPrismFacetHtml(idx, m, scheme, state, zh) {
     const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
-    if (idx === 0) return buildQuotaBlockHtml(m, scheme, zh, 120);
+    const actRange = normalizeActivityRange(state.activityRange);
+    if (idx === 0) return \`\${buildQuotaBlockHtml(m, scheme, zh, 112)}<div style="margin-top:8px;">\${buildVelocityChartHtml(m, scheme, zh)}</div>\`;
     if (idx === 1) {
       return \`\${buildPrismBlockHtml(m, scheme, zh)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
     }
     if (idx === 2) {
       return \`
-        <div class="gk-holo-kicker">
-          <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '18 周星云矩阵' : '18-Week Nebula'}</span>
-          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
+        <div class="gk-holo-kicker" style="margin-bottom:5px;">
+          <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span>
+          <span class="gk-holo-act-tools">
+            \${buildActivityRangeTabsHtml(actRange, zh)}
+            <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+          </span>
         </div>
-        \${buildNebulaTerrainHtml(m, scheme, 'prism')}
+        \${buildNebulaTerrainHtml(m, scheme, 'prism', actRange, zh)}
       \`;
     }
     const ghostMini = (!state.pureOptics && state.spriteUrl)
@@ -545,8 +871,8 @@ export function buildHoloRenderersSnippet() {
     const cAmber = isDark ? '#FBBF24' : '#D97706';
 
     const facetLabels = zh
-      ? ['双池配额', '上下文与缓存', '18 周星云', '5 角色光谱']
-      : ['Quota', 'Context & Cache', '18w Nebula', '5-Role Spectrum'];
+      ? ['配额与速率', '上下文与缓存', '每日活跃', '5 角色光谱']
+      : ['Quota & Speed', 'Context & Cache', 'Daily Usage', '5-Role Spectrum'];
 
     const dotsHtml = facetLabels.map((lbl, idx) => (
       \`<button type="button" class="gk-hp-dot\${idx === activeIdx ? ' is-active' : ''}" data-td-prism-facet="\${idx}">
@@ -612,7 +938,7 @@ export function buildHoloRenderersSnippet() {
   }
 
   function renderHoloNebulaHtml(m, scheme, state, zh) {
-    const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
+    const actRange = normalizeActivityRange(state.activityRange);
     return \`
       <div class="gk-hn-stage">
         <svg class="gk-hn-tether-svg" aria-hidden="true">
@@ -631,11 +957,14 @@ export function buildHoloRenderersSnippet() {
           </div>
         </div>
         <div class="gk-hn-field-wrap">
-          <div class="gk-hn-field-head">
-            <span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '18 周星云点阵 · 悬停牵引读数' : '18-Week Nebula · Hover Tether'}</span></span>
-            <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '星穹档案 ↗' : 'Archive ↗'}</button>
+          <div class="gk-hn-field-head" data-hn-slot="cloud-head">
+            <span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span>
+            <span class="gk-holo-act-tools">
+              \${buildActivityRangeTabsHtml(actRange, zh)}
+              <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button>
+            </span>
           </div>
-          <div data-hn-slot="cloud">\${buildNebulaTerrainHtml(m, scheme, 'nebula')}</div>
+          <div data-hn-slot="cloud">\${buildNebulaTerrainHtml(m, scheme, 'nebula', actRange, zh)}</div>
         </div>
       </div>
     \`;

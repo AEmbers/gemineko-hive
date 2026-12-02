@@ -861,20 +861,132 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-holo-pool-col {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
 }
 .gk-holo-pool-line {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
   padding-left: 10px;
   border-left: 2px solid var(--holo-cyan);
 }
 .gk-holo-pool-line.is-week {
   border-left-color: var(--holo-violet);
+}
+.gk-holo-pool-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gk-holo-pool-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.gk-holo-forecast-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.32;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gk-holo-forecast-pill.is-safe {
+  color: var(--holo-emerald);
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+}
+.gk-holo-forecast-pill.is-over {
+  color: var(--holo-amber);
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.36);
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.18);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-forecast-pill.is-safe {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.10);
+  border-color: rgba(16, 185, 129, 0.30);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-forecast-pill.is-over {
+  color: #BE123C;
+  background: rgba(244, 63, 94, 0.10);
+  border-color: rgba(244, 63, 94, 0.32);
+}
+
+/* 科技感近期 Tok 速率折线图 */
+.gk-holo-vel-stats {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.gk-holo-vel-stage {
+  position: relative;
+  height: 58px;
+  border-top: 1px solid var(--holo-hairline);
+  border-bottom: 1px solid var(--holo-hairline);
+  background: radial-gradient(78% 85% at 50% 65%, var(--holo-cyan-soft), transparent 82%);
+  overflow: hidden;
+}
+.gk-holo-vel-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gk-holo-vel-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gkHoloVelPulse 2.1s ease-in-out infinite;
+}
+@keyframes gkHoloVelPulse {
+  0%, 100% { transform: scale(0.88); opacity: 0.22; }
+  50% { transform: scale(1.42); opacity: 0.56; }
+}
+.gk-vel-hit-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+}
+.gk-vel-hit-col {
+  height: 100%;
+  position: relative;
+  cursor: crosshair;
+  transition: background-color var(--gk-dur-fast, 160ms) ease;
+}
+.gk-vel-hit-col:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(56, 189, 248, 0.14));
+}
+.gk-vel-hit-col:hover::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--holo-cyan);
+  opacity: 0.72;
+  pointer-events: none;
+}
+.gk-holo-vel-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--holo-ink-dim);
 }
 
 /* 上下文健康度 + 离压缩余量 + 缓存省流（高清晰排版，零微缩糊字） */
@@ -1022,29 +1134,213 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   white-space: nowrap;
 }
 
-/* 18 周星云活跃点阵 */
+/* 每日用量活跃（周 / 月 / 3月 悬停光效无缝切换） */
+.gk-holo-act-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.gk-holo-range-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid var(--holo-hairline);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-range-tabs {
+  background: rgba(15, 23, 42, 0.06);
+}
+.gk-holo-rtab {
+  position: relative;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--holo-ink-dim);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-rtab:hover {
+  color: var(--holo-ink);
+}
+.gk-holo-rtab.is-on {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--holo-cyan), var(--holo-violet));
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 0 12px var(--holo-cyan-soft), 0 0 18px var(--holo-violet-soft), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  text-shadow: 0 1px 4px rgba(15, 23, 42, 0.42);
+}
+.gk-holo-rtab.is-on::after {
+  content: '';
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  box-shadow: 0 0 8px var(--holo-cyan), 0 0 12px var(--holo-violet);
+}
+.gk-holo-act-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--holo-ink-dim);
+  margin-bottom: 5px;
+}
+/* 周视图：7 根发光能量柱 */
+.gk-holo-week-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  padding: 6px 6px 4px;
+  border-top: 1px solid var(--holo-hairline);
+  border-bottom: 1px solid var(--holo-hairline);
+  background: radial-gradient(75% 75% at 50% 60%, var(--holo-cyan-soft), transparent 84%);
+}
+.gk-holo-wbar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-holo-wbar-col:hover {
+  transform: translateY(-2px);
+}
+.gk-holo-wbar-val {
+  font-size: 11px;
+  color: var(--holo-ink-sub);
+  white-space: nowrap;
+}
+.gk-holo-wbar-col.is-today .gk-holo-wbar-val {
+  color: var(--holo-ink);
+  font-weight: 700;
+}
+.gk-holo-wbar-track {
+  width: 100%;
+  max-width: 24px;
+  height: 52px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.10);
+  padding: 2px;
+}
+.gk-holo-wbar-fill {
+  width: 100%;
+  border-radius: 3px;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-wbar-fill.is-lit {
+  box-shadow: 0 0 10px var(--holo-cyan-soft), inset 0 1.5px 0 rgba(255, 255, 255, 0.72);
+}
+.gk-holo-wbar-col.is-today .gk-holo-wbar-fill.is-lit {
+  box-shadow: 0 0 14px var(--holo-violet-soft), 0 0 8px var(--holo-cyan-soft), inset 0 2px 0 #FFFFFF;
+}
+.gk-holo-wbar-day {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--holo-ink-dim);
+}
+.gk-holo-wbar-col.is-today .gk-holo-wbar-day {
+  color: var(--holo-cyan);
+}
+/* 月视图（默认）：30 根高清频谱能量柱 */
+.gk-holo-month-stage {
+  padding: 2px 0;
+}
+.gk-holo-month-bars {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  gap: 3px;
+  height: 66px;
+  padding: 8px 6px 4px;
+  align-items: end;
+  border-top: 1px solid var(--holo-hairline);
+  border-bottom: 1px solid var(--holo-hairline);
+  background: radial-gradient(75% 70% at 50% 60%, var(--holo-cyan-soft), transparent 82%);
+}
+.gk-holo-mbar-col {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.gk-holo-mbar-col:hover {
+  transform: scaleY(1.08);
+  transform-origin: bottom center;
+}
+.gk-holo-mbar-fill {
+  width: 100%;
+  border-radius: 2px 2px 1px 1px;
+  min-height: 3px;
+}
+.gk-holo-mbar-fill.is-lit {
+  box-shadow: 0 0 8px var(--holo-cyan-soft), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+.gk-holo-mbar-col.is-today .gk-holo-mbar-fill {
+  box-shadow: 0 0 12px var(--holo-violet-soft), inset 0 2px 0 #FFFFFF;
+}
+.gk-holo-act-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--holo-ink-dim);
+}
+.gk-holo-act-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
+.gk-holo-act-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: inline-block;
+}
+/* 3月视图（13 周紧凑星阵） */
 .gk-holo-terrain-stage {
-  padding: 4px 0 2px;
+  padding: 2px 0;
 }
 .gk-holo-terrain-plane {
   display: grid;
   grid-template-columns: repeat(18, minmax(0, 1fr));
   gap: 3px;
-  padding: 8px 6px;
+  padding: 7px 6px;
   border-top: 1px solid var(--holo-hairline);
   border-bottom: 1px solid var(--holo-hairline);
   background: radial-gradient(75% 70% at 50% 50%, rgba(56, 189, 248, 0.08), transparent 82%);
 }
+.gk-holo-terrain-plane.is-quarter {
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  gap: 4px;
+}
 .gk-holo-terrain-col {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   align-items: center;
 }
 .gk-holo-star-node {
   position: relative;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1144,7 +1440,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   transform-style: preserve-3d;
   transform-origin: right center;
   transform: rotateY(5deg) translateZ(8px);

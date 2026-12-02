@@ -218,6 +218,7 @@ ${canvasPerfSnippet}
   const PURE_OPTICS_KEY = 'gemineko_telemetry_pure_optics_v1';
   const PIN_OPEN_KEY = 'gemineko_telemetry_pin_open_v1';
   const PIN_POS_KEY = 'gemineko_telemetry_pin_pos_v1';
+  const ACTIVITY_RANGE_KEY = 'gemineko_telemetry_act_range_v1';
 
   const PACK_META = ${packMetaJson};
   const ROLE_META = ${roleMetaJson};
@@ -251,6 +252,7 @@ ${canvasPerfSnippet}
   let pinOpen = false;
   let pinPos = null; // { left, top } | null
   let selectedQuotaGroup = ''; // '' -> follow active model group
+  let activityRange = 'month'; // 'week' | 'month' | 'quarter'（默认 1 月）
   let syncingQuota = false;
   let pollTimer = null;
   let fetchAbortCtrl = null;
@@ -299,6 +301,10 @@ ${canvasPerfSnippet}
   try {
     pureOptics = localStorage.getItem(PURE_OPTICS_KEY) === '1';
     pinOpen = localStorage.getItem(PIN_OPEN_KEY) === '1';
+    const savedActRange = String(localStorage.getItem(ACTIVITY_RANGE_KEY) || '');
+    if (savedActRange === 'week' || savedActRange === 'month' || savedActRange === 'quarter') {
+      activityRange = savedActRange;
+    }
     const rawPos = localStorage.getItem(PIN_POS_KEY);
     if (rawPos) {
       const parsedPos = JSON.parse(rawPos);
@@ -537,6 +543,8 @@ ${canvasPerfSnippet}
         weeklyEtaMs: Number.isFinite(Number(g.weeklyEtaMs ?? g.weekly?.etaMs)) && (g.weeklyEtaMs ?? g.weekly?.etaMs) !== null
           ? Number(g.weeklyEtaMs ?? g.weekly?.etaMs) : null,
         etaMs: Number.isFinite(Number(g.etaMs)) && g.etaMs !== null ? Number(g.etaMs) : null,
+        fiveHourForecast: g.fiveHourForecast && typeof g.fiveHourForecast === 'object' ? g.fiveHourForecast : null,
+        weeklyForecast: g.weeklyForecast && typeof g.weeklyForecast === 'object' ? g.weeklyForecast : null,
         bottleneck: String(g.bottleneck || 'unknown'),
       };
     }
@@ -625,6 +633,82 @@ ${canvasPerfSnippet}
             : ((rawQ.state && rawQ.state !== 'unsynced' ? rawQ.state : '') || (voiceQ?.quotaState && voiceQ.quotaState !== 'unsynced' ? voiceQ.quotaState : '') || 'ok')
         );
 
+    const rawVel = raw.velocity && typeof raw.velocity === 'object' ? raw.velocity : {};
+    const velSeries = Array.isArray(rawVel.series)
+      ? rawVel.series.slice(-24).map((p) => ({
+          ts: Number(p?.ts) || 0,
+          label: String(p?.label || ''),
+          tokens: Math.max(0, Number(p?.tokens) || 0),
+          turns: Math.max(0, Number(p?.turns) || 0),
+          tokPerMin: Math.max(0, Math.round(Number(p?.tokPerMin) || 0)),
+        }))
+      : [];
+    const velocity = {
+      bucketMinutes: Math.max(1, Number(rawVel.bucketMinutes) || 5),
+      windowMinutes: Math.max(30, Number(rawVel.windowMinutes) || 120),
+      currentTokPerMin: Math.max(0, Math.round(Number(rawVel.currentTokPerMin) || 0)),
+      peakTokPerMin: Math.max(0, Math.round(Number(rawVel.peakTokPerMin) || 0)),
+      avgTokPerMin: Math.max(0, Math.round(Number(rawVel.avgTokPerMin) || 0)),
+      tokensLast1h: Math.max(0, Number(rawVel.tokensLast1h) || 0),
+      tokensLast5h: Math.max(0, Number(rawVel.tokensLast5h) || 0),
+      tokensLast24h: Math.max(0, Number(rawVel.tokensLast24h) || 0),
+      tokensLast7d: Math.max(0, Number(rawVel.tokensLast7d) || 0),
+      series: velSeries,
+    };
+
+    const buildFallbackForecast = (remPct, resetInMs, windowMs, etaMs, winTok, tok1h) => {
+      if (remPct === null || remPct === undefined) return null;
+      const usedPct = Math.max(0, Math.min(100, 100 - remPct));
+      if (remPct <= 0) {
+        return { remainingPct: 0, usedPct: 100, burnRatePctPerHour: null, etaToEmptyMs: 0, remainingWindowMs: resetInMs > 0 ? resetInMs : null, willExhaust: true, projectedTotalUsedPct: 100, projectedRemainingPct: 0, projectedOverPct: 0, basis: 'exhausted' };
+      }
+      if (usedPct <= 0) {
+        return { remainingPct: remPct, usedPct: 0, burnRatePctPerHour: 0, etaToEmptyMs: null, remainingWindowMs: resetInMs > 0 ? resetInMs : null, willExhaust: false, projectedTotalUsedPct: 0, projectedRemainingPct: 100, projectedOverPct: 0, basis: 'idle' };
+      }
+      let rate = null;
+      let basis = 'unknown';
+      if (etaMs && etaMs > 0) {
+        rate = remPct / (etaMs / 3_600_000);
+        basis = 'samples';
+      } else if (resetInMs > 0 && resetInMs < windowMs) {
+        const elapsedMs = windowMs - resetInMs;
+        if (elapsedMs >= (windowMs >= 86_400_000 ? 30 * 60_000 : 10 * 60_000)) {
+          rate = usedPct / (elapsedMs / 3_600_000);
+          basis = 'window-avg';
+        }
+      }
+      if (rate === null && tok1h > 0 && winTok > 0) {
+        rate = usedPct * Math.max(0.05, Math.min(1, tok1h / Math.max(tok1h, winTok)));
+        basis = 'token-pace';
+      }
+      if (rate === null || !(rate > 0.01)) {
+        return { remainingPct: remPct, usedPct, burnRatePctPerHour: null, etaToEmptyMs: null, remainingWindowMs: resetInMs > 0 ? resetInMs : null, willExhaust: false, projectedTotalUsedPct: Math.round(usedPct), projectedRemainingPct: Math.round(remPct), projectedOverPct: 0, basis: 'idle' };
+      }
+      const effEta = etaMs && etaMs > 0 ? etaMs : Math.round((remPct / rate) * 3_600_000);
+      const evalMs = resetInMs > 0 ? resetInMs : (windowMs <= 6 * 3_600_000 ? Math.max(2 * 3_600_000, windowMs - 3_600_000) : windowMs * 0.5);
+      const projUsed = Math.min(999, Math.round(usedPct + rate * (evalMs / 3_600_000)));
+      const willExhaust = projUsed > 100 || (resetInMs > 0 && effEta < resetInMs);
+      return {
+        remainingPct: remPct,
+        usedPct,
+        burnRatePctPerHour: Number(rate.toFixed(2)),
+        etaToEmptyMs: effEta <= 30 * 86_400_000 ? effEta : null,
+        remainingWindowMs: resetInMs > 0 ? resetInMs : null,
+        willExhaust,
+        projectedTotalUsedPct: projUsed,
+        projectedRemainingPct: willExhaust ? 0 : Math.max(0, 100 - projUsed),
+        projectedOverPct: willExhaust ? Math.max(1, projUsed - 100) : 0,
+        basis,
+      };
+    };
+
+    const fhResetInMs = fhResetMs > nowMs ? (fhResetMs - nowMs) : (anyResetMs > nowMs && selPool?.bottleneck === '5h' ? anyResetMs - nowMs : 0);
+    const wkResetInMs = wkResetMs > nowMs ? (wkResetMs - nowMs) : (anyResetMs > nowMs && selPool?.bottleneck === 'weekly' ? anyResetMs - nowMs : 0);
+    const fhEtaFinal = fhEtaRaw !== null && fhEtaRaw !== undefined && Number.isFinite(Number(fhEtaRaw)) && Number(fhEtaRaw) > 0 ? Number(fhEtaRaw) : null;
+    const wkEtaFinal = wkEtaRaw !== null && wkEtaRaw !== undefined && Number.isFinite(Number(wkEtaRaw)) && Number(wkEtaRaw) > 0 ? Number(wkEtaRaw) : null;
+    const rawFhFc = selPool?.fiveHourForecast || (isDefaultGroupSelected && rawQ.fiveHourForecast && typeof rawQ.fiveHourForecast === 'object' ? rawQ.fiveHourForecast : null);
+    const rawWkFc = selPool?.weeklyForecast || (isDefaultGroupSelected && rawQ.weeklyForecast && typeof rawQ.weeklyForecast === 'object' ? rawQ.weeklyForecast : null);
+
     const quota = {
       synced,
       planTier,
@@ -635,10 +719,12 @@ ${canvasPerfSnippet}
       fiveHourRemainingPct: synced ? fiveHourPct : null,
       weeklyRemainingPct: synced ? weeklyPct : null,
       effectiveRemainingPct: synced ? effectivePct : null,
-      fiveHourResetInMs: fhResetMs > nowMs ? (fhResetMs - nowMs) : (anyResetMs > nowMs && selPool?.bottleneck === '5h' ? anyResetMs - nowMs : 0),
-      weeklyResetInMs: wkResetMs > nowMs ? (wkResetMs - nowMs) : (anyResetMs > nowMs && selPool?.bottleneck === 'weekly' ? anyResetMs - nowMs : 0),
-      fiveHourEtaMs: fhEtaRaw !== null && fhEtaRaw !== undefined && Number.isFinite(Number(fhEtaRaw)) && Number(fhEtaRaw) > 0 ? Number(fhEtaRaw) : null,
-      weeklyEtaMs: wkEtaRaw !== null && wkEtaRaw !== undefined && Number.isFinite(Number(wkEtaRaw)) && Number(wkEtaRaw) > 0 ? Number(wkEtaRaw) : null,
+      fiveHourResetInMs: fhResetInMs,
+      weeklyResetInMs: wkResetInMs,
+      fiveHourEtaMs: fhEtaFinal,
+      weeklyEtaMs: wkEtaFinal,
+      fiveHourForecast: synced ? (rawFhFc || buildFallbackForecast(fiveHourPct, fhResetInMs, 5 * 3_600_000, fhEtaFinal, velocity.tokensLast5h, velocity.tokensLast1h)) : null,
+      weeklyForecast: synced ? (rawWkFc || buildFallbackForecast(weeklyPct, wkResetInMs, 7 * 86_400_000, wkEtaFinal, velocity.tokensLast7d, velocity.tokensLast1h)) : null,
       state: quotaState,
       groups: groupsMap,
       observedAtMs: Number(rawQ.observedAtMs || voiceQ?.observedAtMs || 0),
@@ -785,6 +871,7 @@ ${canvasPerfSnippet}
       heatmap18w,
       daily30d: Array.isArray(raw.daily30d) ? raw.daily30d : [],
       topSessions: Array.isArray(raw.topSessions) ? raw.topSessions : [],
+      velocity,
       isAlert,
       isOffline,
       loadState,
@@ -1378,6 +1465,11 @@ ${canvasPerfSnippet}
           renderAllVisibleViews();
           return;
         }
+        const actRange = btn.getAttribute('data-td-act-range');
+        if (actRange) {
+          switchActivityRange(actRange);
+          return;
+        }
         if (btn.getAttribute('data-td-png-download') === '1') {
           void exportBattleReportPng(ev.shiftKey ? 'copy' : 'download', btn);
           return;
@@ -1485,8 +1577,12 @@ ${canvasPerfSnippet}
       stepPrismFacet(delta > 0 ? 1 : -1);
     }, { passive: false });
 
-    // 星云节点悬停（激光牵引 + 260ms Tooltip）
+    // 星云节点 / 折线点悬停（激光牵引 + 260ms Tooltip）& 周/月/3月 鼠标放上去自动无缝切换
     panel.addEventListener('pointerover', (ev) => {
+      const rangeTab = ev.target?.closest?.('[data-td-act-range]');
+      if (rangeTab) {
+        switchActivityRange(rangeTab.getAttribute('data-td-act-range'));
+      }
       const node = ev.target?.closest?.('[data-td-star-date]');
       if (node && resolveRenderer() === 'holo-nebula') {
         updateNebulaTether(node);
@@ -1702,10 +1798,52 @@ ${canvasPerfSnippet}
     }
   }
 
+  function switchActivityRange(nextRaw) {
+    const next = nextRaw === 'week' || nextRaw === 'quarter' ? nextRaw : 'month';
+    if (next === activityRange) return;
+    activityRange = next;
+    try { localStorage.setItem(ACTIVITY_RANGE_KEY, activityRange); } catch {}
+    hideTooltip();
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel || !panelOpen) return;
+    const renderer = resolveRenderer();
+    const effectiveRenderer = (renderer === 'holo-prism' || renderer === 'holo-nebula') ? renderer : 'holo-cone';
+    const scheme = resolveScheme();
+    const zh = isZhUi();
+    const m = normalizedModel || buildNormalizedModel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    if (!bodySlot) {
+      renderMainPanel();
+      return;
+    }
+    if (effectiveRenderer === 'holo-cone') {
+      const terrainEl = bodySlot.querySelector('[data-hc-slot="terrain"]');
+      if (terrainEl) {
+        setSlotHtml(terrainEl, buildHoloConeTerrainZoneHtml(m, scheme, zh, activityRange));
+        lastPanelRenderSig = '';
+        return;
+      }
+    } else if (effectiveRenderer === 'holo-nebula') {
+      const headEl = bodySlot.querySelector('[data-hn-slot="cloud-head"]');
+      const cloudEl = bodySlot.querySelector('[data-hn-slot="cloud"]');
+      if (headEl && cloudEl) {
+        setSlotHtml(
+          headEl,
+          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button></span>\`,
+        );
+        setSlotHtml(cloudEl, buildNebulaTerrainHtml(m, scheme, 'nebula', activityRange, zh));
+        lastPanelRenderSig = '';
+        return;
+      }
+    }
+    renderMainPanel();
+  }
+
   function buildPanelRenderSig(effectiveRenderer, scheme, m, state, zh) {
     const q = m.quota || {};
     const hm = m.heatmap18w || [];
     const lastDay = hm.length > 0 ? hm[hm.length - 1] : null;
+    const vel = m.velocity || {};
     const roleSig = (m.roles || []).map((r) => r.id + ':' + r.turns + ':' + r.sharePct + ':' + (r.isMvp ? 1 : 0)).join(',');
     return [
       effectiveRenderer,
@@ -1714,6 +1852,7 @@ ${canvasPerfSnippet}
       state.pureOptics ? 1 : 0,
       state.pinOpen ? 1 : 0,
       state.panelPinned ? 1 : 0,
+      state.activityRange || 'month',
       isOffline ? 1 : 0,
       loadState,
       syncingQuota ? 1 : 0,
@@ -1735,8 +1874,13 @@ ${canvasPerfSnippet}
       q.fiveHourRemainingPct ?? '',
       q.weeklyRemainingPct ?? '',
       q.effectiveRemainingPct ?? '',
+      q.fiveHourForecast?.projectedTotalUsedPct ?? '',
+      q.weeklyForecast?.projectedTotalUsedPct ?? '',
       Math.floor((q.fiveHourResetInMs || 0) / 60000),
       Math.floor((q.weeklyResetInMs || 0) / 60000),
+      vel.currentTokPerMin || 0,
+      vel.peakTokPerMin || 0,
+      vel.series ? vel.series.length : 0,
       roleSig,
       hm.length,
       lastDay ? (lastDay.date + ':' + lastDay.tokens + ':' + lastDay.level) : '',
@@ -1782,6 +1926,7 @@ ${canvasPerfSnippet}
       spriteUrl,
       prismFacet,
       prismAngleDeg,
+      activityRange,
     };
 
     const isLoadingInitial = loadState === 'loading' && !overviewRaw;
@@ -1820,10 +1965,11 @@ ${canvasPerfSnippet}
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-top"]'), buildHoloCurveArcSvg('top', m, scheme));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-bot"]'), buildHoloCurveArcSvg('bot', m, scheme));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 118));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 110));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="velocity"]'), buildVelocityChartHtml(m, scheme, zh));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="prism"]'), buildPrismBlockHtml(m, scheme, zh));
       if (!activeTooltipCell) {
-        setSlotHtml(bodySlot.querySelector('[data-hc-slot="terrain"]'), buildHoloConeTerrainZoneHtml(m, scheme, zh));
+        setSlotHtml(bodySlot.querySelector('[data-hc-slot="terrain"]'), buildHoloConeTerrainZoneHtml(m, scheme, zh, activityRange));
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="roles"]'), buildRoleSpectrumHtml(m, scheme, zh));
       const coneCanvas = bodySlot.querySelector('.gk-holo-cone-canvas');
@@ -1858,7 +2004,11 @@ ${canvasPerfSnippet}
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="center"]'), buildNebulaCenterHtml(m, scheme, zh));
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="right"]'), buildRoleSpectrumHtml(m, scheme, zh));
       if (!activeNebulaNode && !activeTooltipCell) {
-        setSlotHtml(bodySlot.querySelector('[data-hn-slot="cloud"]'), buildNebulaTerrainHtml(m, scheme, 'nebula'));
+        setSlotHtml(
+          bodySlot.querySelector('[data-hn-slot="cloud-head"]'),
+          \`<span class="gk-holo-kicker" style="margin:0;"><span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot"></span>\${zh ? '每日用量活跃' : 'Daily Usage'}</span></span><span class="gk-holo-act-tools">\${buildActivityRangeTabsHtml(activityRange, zh)}<button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${zh ? '档案 ↗' : 'Archive ↗'}</button></span>\`,
+        );
+        setSlotHtml(bodySlot.querySelector('[data-hn-slot="cloud"]'), buildNebulaTerrainHtml(m, scheme, 'nebula', activityRange, zh));
         const reticle = bodySlot.querySelector('[data-hn-reticle="1"]');
         if (reticle) reticle.textContent = curRoleMeta.name + ' · ' + m.commentary.slice(0, 40);
       }
@@ -2191,11 +2341,19 @@ ${canvasPerfSnippet}
     if (!cell || !cell.isConnected) return;
     const tip = ensureTooltip();
     tip.setAttribute('data-gk-td-scheme', resolveScheme());
-    const date = cell.getAttribute('data-td-star-date') || '';
-    const tok = Number(cell.getAttribute('data-td-star-tok') || 0);
-    const turns = Number(cell.getAttribute('data-td-star-turns') || 0);
-    const cache = Number(cell.getAttribute('data-td-star-cache') || 0);
-    tip.textContent = date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮 · 缓存 ' + cache + '%';
+    if (cell.hasAttribute('data-td-vel-label')) {
+      const lbl = cell.getAttribute('data-td-vel-label') || '';
+      const rate = Number(cell.getAttribute('data-td-vel-rate') || 0);
+      const tok = Number(cell.getAttribute('data-td-vel-tok') || 0);
+      const turns = Number(cell.getAttribute('data-td-vel-turns') || 0);
+      tip.textContent = lbl + ' · 速率 ' + formatCompactTokens(rate) + '/min · 消耗 ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮';
+    } else {
+      const date = cell.getAttribute('data-td-star-date') || '';
+      const tok = Number(cell.getAttribute('data-td-star-tok') || 0);
+      const turns = Number(cell.getAttribute('data-td-star-turns') || 0);
+      const cache = Number(cell.getAttribute('data-td-star-cache') || 0);
+      tip.textContent = date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮 · 缓存 ' + cache + '%';
+    }
     tip.style.visibility = 'hidden';
     tip.style.display = 'block';
     positionTooltip(x, y, tip, cell);
@@ -2203,7 +2361,7 @@ ${canvasPerfSnippet}
   }
 
   function onStarHover(ev) {
-    const cell = ev.target?.closest?.('[data-td-star-date]');
+    const cell = ev.target?.closest?.('[data-td-star-date], [data-td-vel-label]');
     if (!cell) return;
     if (activeTooltipCell === cell && ev.relatedTarget && cell.contains(ev.relatedTarget)) return;
     if (tooltipOpenTimer) {
@@ -2212,11 +2370,12 @@ ${canvasPerfSnippet}
     }
     activeTooltipCell = cell;
     lastTooltipPointer = { x: ev.clientX, y: ev.clientY };
+    const delayMs = cell.hasAttribute('data-td-vel-label') ? 80 : TOOLTIP_OPEN_DELAY_MS;
     tooltipOpenTimer = setTimeout(() => {
       tooltipOpenTimer = 0;
       if (activeTooltipCell !== cell || !cell.isConnected) return;
       showTooltipForCell(cell, lastTooltipPointer.x, lastTooltipPointer.y);
-    }, TOOLTIP_OPEN_DELAY_MS);
+    }, delayMs);
   }
 
   function onStarMove(ev) {
@@ -2227,7 +2386,7 @@ ${canvasPerfSnippet}
   }
 
   function onStarLeave(ev) {
-    const cell = ev.target?.closest?.('[data-td-star-date]');
+    const cell = ev.target?.closest?.('[data-td-star-date], [data-td-vel-label]');
     if (!cell) return;
     if (ev.relatedTarget && cell.contains(ev.relatedTarget)) return;
     hideTooltip();
@@ -2562,6 +2721,7 @@ ${canvasPerfSnippet}
             today: data.today || null,
             roles: data.roles || null,
             heatmap18w: rawHeatCells.slice(-126),
+            velocity: data.velocity || null,
           };
           localStorage.setItem(CACHE_KEY, JSON.stringify(compactCache));
         } catch {}
