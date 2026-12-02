@@ -173,32 +173,55 @@ function safeTokenCompare(a, b) {
 }
 
 /**
- * 查找所有可能包含 brain/ 的 appData 目录（优先使用 ANTIGRAVITY_EXECUTABLE_DATA_DIR）。
+ * 查找所有可能包含 appData（如 bin/、brain/）的候选目录。
  * @param {string[]} [overrideAppDataDirs]
  */
-function findAppDataDirs(overrideAppDataDirs) {
+function findCandidateAppDataDirs(overrideAppDataDirs) {
   if (Array.isArray(overrideAppDataDirs) && overrideAppDataDirs.length) {
-    return overrideAppDataDirs.map((d) => path.resolve(d)).filter((d) => fs.existsSync(path.join(d, 'brain')));
+    return overrideAppDataDirs.map((d) => path.resolve(d));
   }
+  const envAppData = typeof process.env.ANTIGRAVITY_APP_DATA_DIR === 'string' ? process.env.ANTIGRAVITY_APP_DATA_DIR.trim() : '';
+  const out = [];
+  const seen = new Set();
+  const pushDir = (dir) => {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    out.push(resolved);
+  };
+
   const envData = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
   if (envData) {
     for (let d = path.resolve(envData); d !== path.dirname(d); d = path.dirname(d)) {
       if (path.basename(d) === 'sidecar_data') {
-        const appData = path.dirname(d);
-        if (fs.existsSync(path.join(appData, 'brain'))) return [appData];
+        pushDir(path.dirname(d));
         break;
       }
     }
   }
+  if (envAppData) {
+    pushDir(envAppData);
+  }
   const root = path.join(os.homedir(), '.gemini');
-  if (!fs.existsSync(root)) return [];
-  const out = [];
-  for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!ent.isDirectory()) continue;
-    const candidate = path.join(root, ent.name);
-    if (fs.existsSync(path.join(candidate, 'brain'))) out.push(candidate);
+  if (fs.existsSync(root)) {
+    for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const candidate = path.join(root, ent.name);
+      if (fs.existsSync(path.join(candidate, 'brain')) || fs.existsSync(path.join(candidate, 'bin'))) {
+        pushDir(candidate);
+      }
+    }
   }
   return out;
+}
+
+/**
+ * 查找所有可能包含 brain/ 的 appData 目录（优先使用 ANTIGRAVITY_EXECUTABLE_DATA_DIR）。
+ * @param {string[]} [overrideAppDataDirs]
+ */
+function findAppDataDirs(overrideAppDataDirs) {
+  return findCandidateAppDataDirs(overrideAppDataDirs).filter((d) => fs.existsSync(path.join(d, 'brain')));
 }
 
 /**
@@ -570,6 +593,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'sidecar', 'asset-pack-manager.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'dev-hot-reload.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'desktop-live.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-bridge.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'self-updater.mjs'),
     path.join(REPO_ROOT, 'src', 'activity-tracker.mjs'),
@@ -847,6 +871,12 @@ export async function createHiveSidecarServer(options = {}) {
     broadcastThemeConfig,
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
     getSwarmSnapshot: () => readReadOnlySwarmSnapshot('', options.appDataDirs),
+    getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
+    getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
+    getActiveConversationId: () => options.activeConversationId || '',
+    fetchImpl: options.fetchImpl,
+    disableNetwork: options.disableNetwork === true,
+    desktopLiveOptions: options.desktopLiveOptions,
     getPort: () => actualPort,
     isLanBound: () => lanBound,
     serverVersion: options.currentVersion || BRAND_META.version,

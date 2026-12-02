@@ -31,6 +31,7 @@ import {
   decodeWidgetShareCode,
   encodeWidgetShareCode,
 } from '../theme/widget-store.mjs';
+import { createDesktopLiveService } from './desktop-live.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -656,6 +657,13 @@ export function createMobileBridge(deps = {}) {
     maxAcpTunnels = MAX_ACP_TUNNELS,
     resolveAgyBinary: resolveAgyBinaryFn = resolveAgyBinary,
     spawnAgyProcess: customSpawnAgyProcess = null,
+    getAppDataDirs = null,
+    getCandidateAppDataDirs = null,
+    getActiveConversationId = null,
+    fetchImpl = null,
+    disableNetwork = false,
+    desktopLiveOptions = null,
+    desktopLive: injectedDesktopLive = null,
   } = deps;
 
   const resolvedAssetsDir = assetsDir ? path.resolve(assetsDir) : '';
@@ -764,7 +772,7 @@ export function createMobileBridge(deps = {}) {
   }
 
   // ==================== 独立移动 SSE 池（上限 16、20s 心跳） ====================
-  /** @type {Map<import('node:http').ServerResponse, { deviceId: string, connectedAt: number }>} */
+  /** @type {Map<import('node:http').ServerResponse, { deviceId: string, connectedAt: number, kind?: string, closeStream?: () => void }>} */
   const mobileSseClients = new Map();
   let mobileEventSeq = 0;
 
@@ -773,12 +781,14 @@ export function createMobileBridge(deps = {}) {
       if (filterFn && !filterFn(meta)) continue;
       if (client.destroyed || client.writableEnded) {
         mobileSseClients.delete(client);
+        try { meta?.closeStream?.(); } catch {}
         continue;
       }
       try {
         client.write(frame);
       } catch {
         mobileSseClients.delete(client);
+        try { meta?.closeStream?.(); } catch {}
       }
     }
   }
@@ -792,7 +802,7 @@ export function createMobileBridge(deps = {}) {
       ...(payload && typeof payload === 'object' ? payload : { value: payload }),
     };
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(envelope)}\n\n`;
-    writeMobileSseRaw(frame);
+    writeMobileSseRaw(frame, (meta) => meta?.kind !== 'desktop-stream');
   }
 
   function disconnectMobileSseByDeviceIds(deviceIdSet) {
@@ -805,6 +815,7 @@ export function createMobileBridge(deps = {}) {
           client.end();
         }
       } catch {}
+      try { meta?.closeStream?.(); } catch {}
     }
   }
 
@@ -812,6 +823,7 @@ export function createMobileBridge(deps = {}) {
     while (mobileSseClients.size >= MAX_MOBILE_SSE_CLIENTS) {
       const oldest = mobileSseClients.keys().next().value;
       if (!oldest) break;
+      const meta = mobileSseClients.get(oldest);
       mobileSseClients.delete(oldest);
       try {
         if (!oldest.destroyed && !oldest.writableEnded) {
@@ -819,7 +831,23 @@ export function createMobileBridge(deps = {}) {
           oldest.end();
         }
       } catch {}
+      try { meta?.closeStream?.(); } catch {}
     }
+  }
+
+  function attachDesktopSseStream(res, deviceId, onStreamClose) {
+    evictExcessMobileSseClients();
+    mobileSseClients.set(res, {
+      deviceId,
+      connectedAt: nowFn(),
+      kind: 'desktop-stream',
+      closeStream: onStreamClose,
+    });
+    const detach = () => {
+      mobileSseClients.delete(res);
+    };
+    res.on('close', detach);
+    res.on('error', detach);
   }
 
   const mobileHeartbeatTimer = setInterval(() => {
@@ -1230,7 +1258,7 @@ export function createMobileBridge(deps = {}) {
     };
   }
 
-  function buildSanitizedStatus() {
+  function buildSanitizedStatus(desktopLiveSummary = null) {
     const cfg = getEnrichedThemeConfig();
     let live = null;
     try {
@@ -1305,6 +1333,7 @@ export function createMobileBridge(deps = {}) {
       activePreset: String(cfg?.preset || 'auto'),
       widgetSlotCount: Object.keys(cfg?.widgetSlots || {}).length || WIDGET_SLOT_CATALOG.length,
       activeSessions,
+      ...(desktopLiveSummary ? { desktopLive: desktopLiveSummary } : {}),
     };
   }
 
@@ -1341,6 +1370,23 @@ export function createMobileBridge(deps = {}) {
   async function readBodyCapped(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES) {
     return readJsonBody(req, maxBytes);
   }
+
+  const desktopLive = injectedDesktopLive || createDesktopLiveService({
+    getAppDataDirs,
+    getCandidateAppDataDirs,
+    getActiveConversationId,
+    getLiveActivity,
+    fetchImpl,
+    disableNetwork,
+    sendJson,
+    readJsonBody: readBodyCapped,
+    corsHeaders: MOBILE_CORS_HEADERS,
+    attachSseStream: attachDesktopSseStream,
+    isStreamCapacityFull: () => mobileSseClients.size >= MAX_MOBILE_SSE_CLIENTS,
+    heartbeatMs,
+    nowFn,
+    ...(desktopLiveOptions && typeof desktopLiveOptions === 'object' ? desktopLiveOptions : {}),
+  });
 
   // ==================== 路由总分发（/api/mobile/*） ====================
   async function handleRequest(req, res, urlObj) {
@@ -1638,8 +1684,16 @@ export function createMobileBridge(deps = {}) {
 
     // 5. GET /api/mobile/status
     if (req.method === 'GET' && pathname === '/api/mobile/status') {
-      sendJson(res, 200, buildSanitizedStatus());
+      const desktopLiveSummary = await desktopLive.getStatusSummary();
+      sendJson(res, 200, buildSanitizedStatus(desktopLiveSummary));
       return true;
+    }
+
+    // 5b. L1 桌面原生会话直连 API（/api/mobile/desktop/*，复用 Bearer Token 鉴权）
+    if (pathname.startsWith('/api/mobile/desktop/')) {
+      return desktopLive.handleDesktopRequest(req, res, urlObj, {
+        deviceId: authedDevice.deviceId,
+      });
     }
 
     // 6. GET /api/mobile/events（独立移动 SSE 池，上限 16，与桌面 sseClients 彻底隔离）
@@ -2567,7 +2621,9 @@ export function createMobileBridge(deps = {}) {
 
   function close() {
     clearInterval(mobileHeartbeatTimer);
-    for (const client of Array.from(mobileSseClients.keys())) {
+    try { desktopLive.close(); } catch {}
+    for (const [client, meta] of Array.from(mobileSseClients.entries())) {
+      try { meta?.closeStream?.(); } catch {}
       try { client.end(); } catch {}
     }
     mobileSseClients.clear();
@@ -2583,6 +2639,7 @@ export function createMobileBridge(deps = {}) {
     broadcast,
     notifyDesktopConfigChange,
     notifyDesktopEvent,
+    desktopLive,
     getSseClientCount: () => mobileSseClients.size,
     getActiveAcpTunnelCount: () => activeAcpTunnels.size,
     getPairedDeviceCount: () => persisted.devices.length,

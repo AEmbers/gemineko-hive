@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.1.1] - 2026-12-03
+
+### Added
+- **电脑端移动桥 L1 桌面原生会话直连（#31，[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - 新增 6 个受 256-bit Bearer Token 强制鉴权的 L1 桌面主进程原生会话端点，配合 Gemineko App 实现「L1 桌面直连 → L2 `agy acp` 自动降级 → L3 官方 Remote Control 兜底」三层协同架构：
+    - `GET /api/mobile/desktop/capabilities`（及 `/api/mobile/status` 中的向后兼容 `desktopLive` 摘要）：自动探测官方 `agentapi`、`ConversationService` 与当前桌面活跃会话 `activeConversationId`；
+    - `GET /api/mobile/desktop/sessions`：经官方 `ConversationService/ListConversations` 返回原生桌面会话列表并置顶当前桌面活跃会话；
+    - `GET /api/mobile/desktop/sessions/:id/transcript` 与 `GET /api/mobile/desktop/sessions/:id/stream`（SSE）：增量解析 `transcript.jsonl`（过滤内部 `SYSTEM_SDK` / `sender=system` / `[quota]` 噪声、全量脱敏 `ANTIGRAVITY_CSRF_TOKEN`、纳入移动 SSE 池上限与断连/吊销句柄清理）；
+    - `POST /api/mobile/desktop/sessions/:id/message` 与 `POST /api/mobile/desktop/sessions/new`：原生 `shell: false` + `--` 选项终止符调用 `language_server.exe agentapi`（68 KiB 流层请求体上限返回 `413`、严禁暴露 `ANTIGRAVITY_CSRF_TOKEN`）。
+  - 全仓自动化测试扩展至 **11 套套件 146 项全部通过**（跨模型终审 **97/100 PASS**）。
+
 ## [1.1.0] - 2026-12-02
 
 ### Added
