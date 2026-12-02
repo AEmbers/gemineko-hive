@@ -1074,11 +1074,18 @@ export function createMobileBridge(deps = {}) {
       });
     }
 
+    const listenPort = Number(getPort() || 0);
+    const lanUrls =
+      listenPort > 0 && isLanBound()
+        ? discoverLanIpv4Addresses(getNetworkInterfaces).map((ip) => `http://${ip}:${listenPort}`)
+        : [];
+
     return {
       ok: true,
       version: String(serverVersion),
       hostName: String(hostName),
       lanBound: Boolean(isLanBound()),
+      lanUrls,
       bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
       acpTunnelSupported: true,
       activeCharacter,
