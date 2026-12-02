@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="116" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v1.0.4</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.1.0</h1>
 
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -16,7 +16,7 @@
 
 <p align="center">
   面向 <strong>Google Antigravity</strong> 的开源主题引擎与交互控件插件。<br />
-  将配色主题与 <strong>14 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供 5 角色动态立绘、本地配额与上下文观测台、情境语音、插件内一键自动更新与随时可逆的无损还原。
+  将配色主题与 <strong>14 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供无框全息数据观测台（含 5 角色星轨光雕立绘）、伴侣台自由拖拽与隐私脱敏、电脑端移动桥、5 角色动态立绘与情境语音、插件内一键自动更新以及随时可逆的无损还原。
 </p>
 
 <p align="center">
@@ -57,8 +57,8 @@
       <sub><strong>基米窝 × Swarm 多代理看板</strong>（总览 → 猫耳软垫关系图谱 · Hydrogen 立绘）</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/showcase/08-static-widget-store-13-slots.webp" alt="控件商店 13 大交互槽位与 34 款内置控件" /><br />
-      <sub><strong>控件商店（Widget Store）</strong>（13 槽位 × 34 款内置控件与 <code>GWIDGET1</code> 口令）</sub>
+      <img src="docs/showcase/08-static-widget-store-13-slots.webp" alt="控件商店交互槽位与内置控件" /><br />
+      <sub><strong>控件商店（Widget Store）</strong>（现已扩展至 14 槽位 × 38 款内置控件与 <code>GWIDGET1</code> 口令）</sub>
     </td>
   </tr>
 </table>
@@ -97,26 +97,29 @@
    - **控件商店（Widget Store）** 将界面拆为 **14 个独立槽位、38 款内置控件**，可跨主题自由混搭或单槽位一键还原原生：
      - `model-selector`（4 套面板：猫娘点将编队台 / 元素晶格舱 / 星系跃迁图 / 棱镜光卡扇）
      - `reasoning-control`（北斗星穹 / 星盘弧 / 引力共振环 / 算力晶簇阵，支持悬停滚轮切档）
-     - `telemetry-deck`（4 套本地数据观测台：星穹天体观测台 / 哈基米舰桥战报 / 星象天文钟 HUD / 猫窝星穹档案馆，支持 5h/周配额与 ETA、上下文与缓存命中率、18 周活跃星海、5 角色出勤榜及本地战报图导出）
+     - `telemetry-deck`（无框全息光学数据观测台：光锥悬浮投影仪 `holo-cone` 含 5 角色星轨光雕破框立绘 / 佩珀尔全息棱锥 `holo-prism` / 激光干涉星云场 `holo-nebula` / 猫窝星穹档案馆 `archive-console`；支持 5h/周双池配额与用量预测、Tok 速率折线图、上下文与缓存命中率、18 周热力图、5 角色出勤榜及本地战报 PNG 导出）
      - `turn-navigator`（轮次导航栏）、`thinking-card`（思考折叠卡）、`home-emblem`（首页星钻）、`chrome-controls`（外框微控件，默认原生）
-     - `composer-dock`（输入栏小猫）、`inline-cat`（行内活跃小猫）、`home-stage`（首页舞台）、`ask-stage`（提问舞台）、`corner-watermark`（角落立绘含 `heroic-live` 全身动态立绘）、`startup-stage`（开屏动画 / 自定义本地 MP4/WebM 视频）、`voice-pack`（语音包总控）
+     - `composer-dock`（输入栏小猫，支持全屏自由拖拽、磁吸网格对齐与位置持久化）、`inline-cat`（行内活跃小猫）、`home-stage`（首页舞台）、`ask-stage`（提问舞台）、`corner-watermark`（角落立绘含 `heroic-live` 全身动态立绘）、`startup-stage`（开屏动画 / 自定义本地 MP4/WebM 视频）、`voice-pack`（语音包总控）
    - 支持 `GHIVE1:...` / `GWIDGET1:...` 口令码与本地 JSON 拖入安装，详见 [主题创作与上架指南](docs/THEME_AUTHORING.md)。
 
 2. **对话式定制：Theme Studio MCP（11 工具）**
    - 内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
    - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 14 个交互槽位，并自动生成分享口令或投稿内容。
 
-3. **5 角色动态立绘、摸头语音、17 成就与 12 彩蛋**
-   - 覆盖 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位角色（含 25 态 4 帧透明 APNG 与星穹飒影全身动态立绘），实时跟随 `transcript.jsonl` 与底栏模型切换动作与强调色；
-   - 点击角色触发专属摸头语音（15 条内置音频不连重轮播）；内置 17 项成长成就（解锁 3 套换装皮肤）与 12 控件互动彩蛋，支持静音、仅字幕或关闭动效（专注模式）。
+3. **5 角色动态立绘、摸头语音、17 成就、12 彩蛋与隐私脱敏**
+   - 覆盖 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位角色（含 25 态 4 帧透明 APNG、星穹飒影全身动态立绘与全息观测台专属 5 角色「星轨光雕」独立动作立绘），实时跟随 `transcript.jsonl` 与底栏模型切换动作与强调色；
+   - 点击角色触发专属摸头语音（15 条内置音频不连重轮播，内置并发音频池防炸麦与人声压低闪避）；内置 17 项成长成就（解锁 3 套换装皮肤）与 12 控件互动彩蛋，支持静音、仅字幕或关闭动效（专注模式）；
+   - 新增 **隐私工作区一键脱敏**，可隐藏侧栏敏感项目名与会话上下文，便于录屏与展示。
 
-4. **双通道挂载、可选汉化与插件内一键自动更新**
+4. **双通道挂载、可选汉化、电脑端移动桥与插件内一键自动更新**
    - **双通道注入**：默认支持本地 CDP 免改包运行；也提供可选极薄 `app.asar` 主进程引导钩子（仅在 `dist/main.js` 追加独立标记块，不覆写 `.bak`，可与汉化/表情包等补丁共存，摆脱 `19222` 端口依赖并消除冷启闪白）；
    - **可选界面汉化与原生 Swarm 美化**：支持哈基米中文 / 标准中文 / 英文切换，以及原生 `swarm_board` 面板与入口图标无损替换；
+   - **电脑端移动桥（`/api/mobile/*`）**：默认严格绑定 `127.0.0.1`；按需开启 `GEMINEKO_MOBILE_LAN=1` 后支持一次性 6 位配对码交换 256-bit Bearer Token、独立移动 SSE、ACP 隧道、断点续传高清资产及受鉴权只读远程文件/图片查看（强制路径穿越与敏感凭据拦截）；
    - **插件内一键自动更新（Self-Updater）**：检测 GitHub 新版本后支持一键原子升级（支持多源回退、完整性与符号链接校验、失败自动回滚，完整保留用户配置/壁纸/已装皮肤），亦可在「精细工坊 → 9. 自动更新」按需开启后台静默自动更新。
 
-5. **安全边界设计**
+5. **安全边界与工程规范**
    - 第三方主题/控件强制执行 CSS 消毒（拦截 `@import`、`javascript:`、`expression(`、`</style` 与非 HTTPS 外链）、Token 白名单、体积上限与域名白名单（仅放行 GitHub / Gist Raw）；
+   - 统一浮层层级（`--gk-z-*`）与动效体系（[docs/overlay-motion-guide.md](docs/overlay-motion-guide.md)），覆盖 `prefers-reduced-motion` 降级、Toast 悬停暂停、Modal 焦点闭环与 30fps 限帧/渐变缓存；
    - ASAR 与插件文件更新均采用临时副本 + 备份原子替换与失败自动回滚；损坏的配置文件自动备份为 `.corrupt-*` 并恢复默认值；GUI 触发 ASAR 补丁时默认绝不强杀正在运行的 IDE 进程。
 
 ---
@@ -124,7 +127,7 @@
 ## 📦 安装方式
 
 ### 方式一：Windows 一键可视化安装器（零命令行，新手推荐）
-前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.0.4-x64.exe`（约 `1.3 MB`，原生单文件免运行库），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
+前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.1.0-x64.exe`（约 `1.3 MB`，原生单文件免运行库），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
 
 ### 方式二：通过 AGY Market（零命令行）
 打开 **AGY Market** 侧边栏 → 点击右上角 **「链接添加」** → 粘贴仓库地址安装：

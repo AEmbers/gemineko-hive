@@ -1,42 +1,36 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.0] - 2026-12-02
 
 ### Added
-- **受鉴权只读远程文件与图片查看接口（#30，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
-  - 在 `/api/mobile/*` 256-bit Bearer Token 强制鉴权门禁之后新增 `GET /api/mobile/fs/read`（UTF-8 文本/代码/Markdown 读取、1-based `startLine`/`endLine` 切片、2 MiB 上限与 512 KiB 截断保护、前 8 KiB NUL 二进制探测）与 `GET / HEAD /api/mobile/fs/raw`（PNG/JPEG/WebP/GIF/BMP 流式图片输出、15 MiB 体积上限、`ETag 304` 缓存协商，`.svg` 归回源码文本预览防脚本风险）；
-  - 双重安全门禁：`normalizeReadableFilePath` 拦截 NUL/换行、混合斜杠与 URL 编码 UNC（`\\` / `//` / `/\` / `\/` / `\\?\` / `\\.\`）并在 Windows 强制本地盘符根；`isSensitiveReadablePath` 经 `realpathSync` 消解前后双检，硬拦截 `.env*`、`.ssh/`、`.gnupg/`、`.aws/`、`.kube/`、`*.pem`/`*.key`、`runtime-endpoint.json`、`mobile-bridge-state.json`、`antigravity-oauth-token*`、`auth.json`、`oauth_creds.json`、`state.vscdb*` 及系统目录；全仓单测 `139/139 PASS`。
-- **新一代无框全息光学数据观测台（#29，[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[holo-telemetry-deck.test.mjs](tests/holo-telemetry-deck.test.mjs)）**：
-  - **彻底告别矩形卡片看板，打造 3 套无框光学全息范式**：新增并默认启用 `official-td-holo-cone`（光锥悬浮投影仪：底栏晶座向上投射 Canvas 2D 体积光锥与对象池上浮光子 + 3 层 Z 轴鼠标 3D 视差全息层 + 可选扫描线猫娘虚影）、`official-td-holo-prism`（佩珀尔全息棱锥：四面透明折射晶锥 + 水平拖拽惯性/滚轮切换 4 维切面与背面防重影消隐）、`official-td-holo-nebula`（激光干涉星云场：无框双层干涉波纹环 + 棱镜分光折射束 + 5 角色光谱射线 + 18 周星云悬停 SVG 激光牵引读数），另保留 `official-td-archive-console` 档案馆直达与 `native` 原生还原；
-  - **反胶囊底栏发射晶座、纯光学切换与锁相驻留（Pin）**：将 `.surface-composer-card` 右上角原静态 `✦` 装饰星接管升级为全息发射星源（腾空底栏输入操作区），3 套范式统一由右上角星源向左上斜角投射 Canvas 2D 离轴体积光束与微光子并在空中端正展开正面成像（自动避让右侧角色立绘）；采用与推理条一致的零摩擦交互（110ms 悬停即弹、320ms 离场宽限与斜角光束走廊不断连、悬停态点击立即常驻锁定绝不反关、再点关闭、星标滚轮切范式），同时支持「纯光学模式」与「锁相微缩」拖拽驻留；
-  - **曲面环幕全息屏、4 层裸眼 3D 破框立绘与 5 角色光色联动**：`holo-cone` 升级为 `perspective: 1200px` 下的左右翼 `±5°` 微曲环抱全息幕 + 上下凹面 SVG 激光弧轨 + 4 层 `translateZ`（`-16px / 6px / 24px / 46px`）鼠标视差纵深；独立右列 `.gk-holo-3d-stage` 支持角色立绘破框探出顶弧（脚踩倾斜发光全息基座环，绝不挡数据文字，纯光学模式可一键隐藏）；自动探测 `#gemineko-cdp-composer-dock` 抬高面板避让输入栏小猫立绘与状态胶囊并拉大离轴光锥仰角；整套光锥/星源/四隅准星随 5 角色光色实时切换并在思考流式期柔和呼吸加速；全仓单测升级至 `120/120 PASS`。
-  - **高可读暗室光学滤光膜、现代排版与 `0%` 假警报根治**：暗色与浅色模式分别采用 `blur(24px)` 高对比暗室/雪泉光学滤光膜彻底隔绝底层聊天文字穿透（顶栏全覆盖、四周自然羽化无硬框），字体统一 `Inter / PingFang SC / Microsoft YaHei UI` + 等宽 `JetBrains Mono`（`tabular-nums`，全量字号 `>=11px`）并精简顶栏；配额双池同为 `null` 时即便上游附带残余 `0` 也严格判为未同步相位失锁（绝不假报 `0%` 或低余量预警），旧版 `astral-orrery` / `neko-bridge` / `chronograph-hud` 自动无损归一化至新范式。
-- **音频池防炸麦、Canvas 渲染优化与无打扰新手引导（#28，[audio-engine-helpers.mjs](src/cdp/theme/audio-engine-helpers.mjs)、[canvas-perf-helpers.mjs](src/cdp/theme/canvas-perf-helpers.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)）**：
-  - **统一音频池与混音协同**：新增 `createAudioPool`（并发上限 4、50ms 冷却防连点炸麦、`'pause'`/`'ended'`/`'error'` 幂等释放）、`computeSfxPlaybackRate`（短 UI/彩蛋 SFX `±8%` 随机微变调，人声台词锁定 `1.0` 原调）、首次 `pointerdown` 自动唤醒 `AudioContext`、`visibilitychange` 切后台暂停以及语音播报触发 `-6dB` Ducking；彩蛋震动动效严格隔离在舞台层且首尾帧归零；
-  - **Canvas 渲染性能优化与窄侧栏防晃动**：星穹开屏、晶面实验室与像素精灵统一落实 `DPR <= 2` 封顶、`dt <= 0.05s` 帧间隔钳位、切后台暂停 `rAF`、预分配 `Float32Array`/环形对象池复用、以及 32px 像素猫娘 `Math.round` 像素整数对齐；Sidecar 窄侧栏补齐 `overflow-x: clip`、单列安全断点与触摸窄屏输入字号防缩放保护；
-  - **Theme Workshop 无打扰新手引导状态机**：通过 `build-bundle.mjs` 内联单一真源 `onboarding-fsm.mjs`，首次打开提供单次 `Spotlight`（70% 压暗高亮 + 随时跳过持久化）、停顿 5 秒 `Contextual Hint` 轻提醒（避让引导卡片防重叠）与目标缺失时即时清理遮罩；新增 3 套单测并串行接入 `npm test`（全仓 `109/109 PASS`）。
-- **统一浮层与动效系统及工程规范（#27，[overlay-motion-tokens.mjs](src/cdp/theme/overlay-motion-tokens.mjs)、[overlay-motion-guide.md](docs/overlay-motion-guide.md)、[AGENTS.md](AGENTS.md)、[overlay-motion-system.test.mjs](tests/overlay-motion-system.test.mjs)）**：
-  - **统一层级与动效 Token 底座**：在宿主注入基线与侧边栏样式表中收口 `--gk-z-drawer/popover/tooltip/toast/modal/stage` 与 `--gk-dur-fast/base/slow`、`--gk-ease-out/spring`、`--gk-stagger-step`，清理多处裸写 `z-index: 99999` 与无序 `214748364*` 冲突，并补齐 `@media (prefers-reduced-motion: reduce)` 降级覆盖；
-  - **浮层交互与动效体验升级**：解锁 Toast 与收工贴纸气泡补齐 `pauseOnHover` 与 Web Animations API 退场过渡；数据观测台面板/抽屉补齐 `overscroll-behavior: contain`，自定义 Tooltip 增加 `260ms` 悬停延迟与视口边界自动 `flip/shift`；模型选择器清理全部 9 处 `transition: all` 与重排过渡；Theme Workshop 模态/抽屉补齐 `trapFocus` / `restoreFocus` 焦点闭环、背景滚动锁定、`scale(0.95 -> 1)` 入退场、卡片交错入场（Stagger）与配置分组 `grid-template-rows: 0fr -> 1fr` 折叠过渡；
-  - **规范文档与自动化门禁**：沉淀 [docs/overlay-motion-guide.md](docs/overlay-motion-guide.md) 与 [AGENTS.md](AGENTS.md) 第 3 节浮层动效工程红线，新增 11 项单元测试与源码回归门禁并串行接入 `npm test`（总计 `87/87 PASS`）。
-- **电脑端移动桥 `/api/mobile/*`（#26，适配 Gemineko App M2，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
-  - **安全配对与严格局域网隔离**：默认仍严格绑定 `127.0.0.1`；开启 `GEMINEKO_MOBILE_LAN=1` 监听局域网时，除 `/api/mobile/*` 与 `/healthz` 外所有桌面管理路由强制校验回环来源（非回环返回 `403`，零 `__SIDECAR_TOKEN__` 泄露）；本机配对接口（`/api/mobile/pair/start|devices|revoke`）强制校验回环 `Host` + `Origin` 且无 `CORS *`；一次性 6 位配对码（5 分钟有效、5 次失败自动作废）交换 256-bit Bearer Token（磁盘仅存 SHA-256 哈希、恒定时间比对）；请求体硬上限防 OOM（配对接口 `16 KiB` / 常规 `1 MiB`，超限 `413`）；
-  - **独立移动 SSE 池与双向同步**：新增 `/api/mobile/events`（上限 16 连接、与桌面 SSE 池隔离、吊销即断）、`/api/mobile/status`（只读脱敏快照）及 `/api/mobile/sync/{theme,widgets,achievements}`（严禁暴露任何 OAuth Token / Keyring）；
-  - **局域网高清资产按需分发**：新增 `/api/mobile/assets/manifest` 与 `/api/mobile/assets/file`（白名单扩展名 + 路径穿越拦截 + RFC 9110 `206 Partial Content` / `416` / `ETag 304` 断点续传）；全套测试 `76/76 PASS`。
-- **第 14 号开放控件槽位「📊 数据观测台 (`telemetry-deck`)」与 4 套内置控件包（[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[widgets/registry.json](widgets/registry.json)、[server.mjs](src/sidecar/server.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
-  - **4 套独立空间形态内置控件包**：默认激活 `official-td-astral-orrery`（星穹天体观测台：双轨星核微仪 + 居中数据看板），可选热切 `official-td-neko-bridge`（哈基米舰桥战报：首页战报 + 对话底栏棱镜微仪）、`official-td-chronograph-hud`（星象天文钟 HUD：双指针微仪 + 贴顶/贴侧常驻条）、`official-td-archive-console`（猫窝星穹档案馆：极简入口直达侧栏「📊 观测台」），并支持切回 `native` 无损恢复宿主原生指示器；
-  - **本地只读遥测聚合引擎与鉴权 API**：新增 `GET /api/telemetry/overview`、`GET /api/telemetry/daily?days=30` 与 `POST /api/telemetry/quota-snapshot`（均校验 `X-Sidecar-Token`），只读扫描本地会话 `transcript.jsonl`（带 `mtime+size` 增量缓存、后台分批预热与 3s 聚合缓存），输出 5h/周双池配额与线性耗尽 ETA、上下文占用与缓存命中率、18 周星海热力图、30 天明细及 5 角色出勤 MVP 榜；官方配额未同步时保持 `synced: false` 与 `null` 百分比，不伪报 `0%` 且拦截空快照覆写；
-  - **Sidecar「📊 观测台」独立页签与纯前端战报卡导出**：Sidecar 顶栏接入观测台档案馆视图，支持 30 天趋势图、18 周星海、Top 会话排行与本地 Canvas 导出算力战报 PNG；Theme Studio MCP 规范同步扩展至 14 大控件商店槽位。
+- **第 14 号开放控件槽位「无框全息光学数据观测台 (`telemetry-deck`)」与 5 角色专属「星轨光雕」立绘（#25、#29，[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[assets/sprites/holo/](assets/sprites/holo/)）**：
+  - **3 套无框光学全息范式 + 档案馆直达**：默认启用 `official-td-holo-cone`（光锥悬浮投影仪：右上角星源离轴体积光锥 + 左右翼微曲环幕全息屏 + 4 层 Z 轴鼠标视差 + 破框裸眼 3D 角色舞台），并内置 `official-td-holo-prism`（佩珀尔全息棱锥，4 维切面惯性旋转）、`official-td-holo-nebula`（激光干涉星云场）、`official-td-archive-console`（猫窝星穹档案馆直达）与 `native` 原生还原；自动无损兼容旧版 `astral-orrery` / `neko-bridge` / `chronograph-hud` 配置；
+  - **5 角色专属「星轨光雕」纯光学全息像**：在 `assets/sprites/holo/` 内置 5 位角色独立招牌动作 RGBA 透明底全息像（Neon 托四芒星轨、Hydrogen 太刀居合拔刀、Carbon 双手碳晶巨剑侧举、Claude 自动翻页魔法书与剑指施法、GPT 龙翼大张与激光龙爪），全息光锥与准星自动联动当前角色光色与流式呼吸，并支持一键切入纯光学模式；
+  - **本地只读遥测聚合与双池用量预测**：新增鉴权路由 `GET /api/telemetry/overview`、`GET /api/telemetry/daily`、`POST /api/telemetry/quota-snapshot`，只读增量扫描本地 `transcript.jsonl`，呈现 5h/周双池配额与用量预测、Tok 速率折线图、上下文健康度与缓存命中率、18 周热力图、5 角色出勤榜及 Sidecar「📊 观测台」本地战报 PNG 导出；支持 `neko-zh` / `zh` / `off` 三态文案即时切换；Theme Studio MCP 同步扩展至 14 槽位。
+- **伴侣台全屏自由拖拽磁吸与隐私工作区一键脱敏（[dock-drag-geometry.mjs](src/cdp/dock-drag-geometry.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[dock-drag-snap.test.mjs](tests/dock-drag-snap.test.mjs)、[privacy-showcase.test.mjs](tests/privacy-showcase.test.mjs)）**：
+  - 输入栏小猫伴侣台支持自由拖动到屏幕任意位置、边界与参考线磁吸对齐、锁定/复位与关联浮层同步跟随；
+  - 新增隐私工作区脱敏开关，可在录屏或演示时一键遮蔽侧栏真实工作区名称并跟随宿主布局动态重算遮罩几何。
+- **电脑端移动桥 `/api/mobile/*` 与受鉴权只读远程文件查看（#26、#30，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
+  - 默认严格绑定 `127.0.0.1`；开启 `GEMINEKO_MOBILE_LAN=1` 时强制校验回环来源隔离桌面管理路由（非回环返回 `403`），支持 6 位一次性配对码交换 256-bit Bearer Token（磁盘仅存 SHA-256 哈希）、独立移动 SSE 连接池（上限 16）、`lanUrls` 双端回退、`/api/mobile/acp/tunnel` 桌面 ACP 升级隧道、RFC 9110 `206 Partial Content` 资产断点续传及主题/控件/成就同步；
+  - 新增 `GET /api/mobile/fs/read`（UTF-8 行切片、2 MiB 上限、NUL 二进制探测）与 `GET / HEAD /api/mobile/fs/raw`（15 MiB 常见位图流式输出、`ETag 304`，`.svg` 归回文本防脚本风险），经 `realpathSync` 前后双检硬拦截 UNC、路径穿越、`.env*`、`.ssh/`、密钥与 OAuth 凭据文件。
+- **统一浮层与动效系统、音频池防炸麦、Canvas 性能工具与无打扰新手引导（#27、#28，[overlay-motion-tokens.mjs](src/cdp/theme/overlay-motion-tokens.mjs)、[audio-engine-helpers.mjs](src/cdp/theme/audio-engine-helpers.mjs)、[canvas-perf-helpers.mjs](src/cdp/theme/canvas-perf-helpers.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)、[docs/overlay-motion-guide.md](docs/overlay-motion-guide.md)）**：
+  - 统一 `--gk-z-*` 层级 Token、`--gk-dur-*` 时长与 `prefers-reduced-motion` 降级，补齐 Toast `pauseOnHover` + WAAPI 退场、Tooltip 延迟与边界避让、抽屉 `overscroll-behavior: contain` 及 Modal 焦点闭环；
+  - 新增统一音频池（并发上限 4、50ms 冷却防连点炸麦、人声播报 `-6dB` Ducking）、Canvas `DPR <= 2` 与对象池/切后台停帧助手、以及 Theme Workshop 首次单次引导状态机。
+
+### Performance
+- **全息观测台、拖拽与后端缓存降载优化（[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)）**：
+  - 全息面板与浮标均关闭时停止后台 25s 空转轮询；高频 `onActivity()` 走轻量快径仅更新右上角星芒触发器；`localStorage` 缓存按内容签名去重写入；视差 `pointermove` 复用缓存矩形减少同步 Reflow；
+  - 体积光束与星尘底光 Canvas 引擎均加 `32ms`（约 30fps）限帧，并按几何/角色/主题签名缓存渐变对象；
+  - 伴侣台拖拽 `pointermove` 改为 `requestAnimationFrame` 合批；`getDaily()` 增加按 `days` 隔离的 3s TTL 缓存（上限 16 项）；`mobile-bridge` `fileHashCache` 增加 1024 项 FIFO 上限。
 
 ### Fixed
+- **全息立绘直出路由兼容与裂图自愈（[server.mjs](src/sidecar/server.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)）**：新增白名单路径 `/gemineko-sprites/holo/<role>.png`（拦截路径穿越，缺失回退 `holo/neon.png`，保留 `?pack=holo` 兼容）以兼容旧版冷启静态代理；重开面板时主动清理残留 `.gk-holo-3d-stage.is-broken` 实现断图自愈，并补全卸载时的定时器句柄与 `data-gk-telemetry-deck` 属性清理。
+- **Windows 高频配置持久化 `EPERM` 容错（[host-theme-config.mjs](src/theme/host-theme-config.mjs)）**：为原子写入临时文件补充自增序号及 `EPERM`/`EBUSY` 重试覆盖兜底，避免连续保存或杀毒扫描锁文件时抛出异常；完整工作台同步补调隐私脱敏几何重算。
 - **修复 SSE 长连接堆积打满 Chromium 同源 6 连接池导致全屏立绘/图标裂图与状态卡死的问题（#24，[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-visual-stages.mjs](src/cdp/theme/theme-visual-stages.mjs)）**：
-  - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 永久预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；
-  - 侧栏与主窗口客户端在收到 `superseded` 后停止重连，并在页面隐藏（`document.hidden`）或卸载（`pagehide`）时立即释放 SSE 连接；
-  - 主窗口恢复连接或切回前台时自动重试已裂图的立绘元素（`recoverBrokenSprites`）。
+  - 服务端 `/api/host-events` 新增并发槽位硬上限（`role=host <= 2`、`role=sidecar <= 1`，总计 `<= 3`，为图片与 API 预留至少 3 个 HTTP/1.1 并发槽位），超限时发送 `event: superseded` 并主动断开最老连接；
+  - 侧栏与主窗口客户端在收到 `superseded` 后停止重连，并在页面隐藏（`document.hidden`）或卸载（`pagehide`）时立即释放 SSE 连接；主窗口恢复连接或切回前台时自动重试已裂图的立绘元素（`recoverBrokenSprites`）。
 - **修复模型配额面板将设置页静态说明误判为 `余 0%` 且缓存永久黏死的问题（#23，[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)）**：
-  - 过滤 `Models & Usage` 设置页「启用 AI 额度超额抵扣」的静态说明文案（`once you're out of model quota` / `当模型配额耗尽时`），避免污染默认分组为 `0%`；
-  - 采集面板文案改用 `el.innerText` 保留块级换行，修复 `0% used` 被耗尽正则覆写为 `0%` 及窗口名 `5 小时剩余` 被误判为倒计时的问题；
-  - 持久化键升级至 `v2` 自动清理旧版脏缓存，增加无倒计时面板快照 6 小时过期与正常回复自愈机制，并将底部配额进度条方向统一为剩余比例显示。
+  - 过滤 `Models & Usage` 设置页超额抵扣静态说明文案，改用 `el.innerText` 保留块级换行，修复 `0% used` 与窗口名误判；持久化键升级至 `v2` 自动清理旧脏缓存并增加过期自愈；全仓自动化测试扩展至 **10 套套件 142 项全部通过**。
 
 ## [1.0.4] - 2026-12-01
 
