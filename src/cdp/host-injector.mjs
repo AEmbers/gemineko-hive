@@ -17,6 +17,7 @@ import { buildHostStartupRuntimeSnippet } from './host-startup-runtime.mjs';
 import { buildHostTelemetryDeckRuntimeSnippet } from './host-telemetry-deck-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from './host-theme-runtime.mjs';
 import { buildHostVoiceRuntimeSnippet } from './host-voice-runtime.mjs';
+import { buildHostOverlayHelpersSnippet } from './theme/overlay-motion-tokens.mjs';
 
 const DEFAULT_DEBUG_PORT = 19222;
 const POLL_INTERVAL_MS = 1600;
@@ -276,6 +277,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const voiceSnippet = buildHostVoiceRuntimeSnippet();
   const modelReasoningSnippet = buildHostModelReasoningRuntimeSnippet();
   const telemetryDeckSnippet = buildHostTelemetryDeckRuntimeSnippet();
+  const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -291,6 +293,10 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   if (typeof window.__GEMINEKO_CDP_UNMOUNT__ === 'function') {
     try { window.__GEMINEKO_CDP_UNMOUNT__(); } catch {}
   }
+
+${overlayHelpersSnippet}
+  const gkOverlayHelpers = createGkOverlayHelpers();
+  window.__GEMINEKO_OVERLAY_HELPERS__ = gkOverlayHelpers;
 
   function cleanupLegacyNodes() {
     const oldCapsule = document.getElementById(LEGACY_CAPSULE_ID);
@@ -461,8 +467,14 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       @media (prefers-reduced-motion: reduce) {
         #\${DOCK_ID} .gk-dock-cat.gk-headpat-squish img.gk-dock-sprite,
-        .gk-headpat-squish {
+        .gk-headpat-squish,
+        .\${INLINE_CLASS} .gk-inline-spark,
+        .gk-heart-pop {
           animation: none !important;
+        }
+        #\${DOCK_ID},
+        #\${DOCK_ID} img.gk-dock-sprite {
+          transition: none !important;
         }
       }
       #\${DOCK_ID} .gk-dock-badge {
@@ -692,7 +704,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
       }
       .gk-heart-pop {
         position: fixed;
-        z-index: 99999;
+        z-index: var(--gk-z-popover, 2147483610);
         pointer-events: none;
         font-size: 16px !important;
         animation: gkFloatUp 0.85s ease-out forwards;
@@ -2213,6 +2225,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
     if (st) st.remove();
     window.__GEMINEKO_HOST_TRANSPORT__ = '';
     window.__GEMINEKO_HOST_SERVER__ = '';
+    window.__GEMINEKO_OVERLAY_HELPERS__ = null;
     window.__GEMINEKO_HOST_VISUAL_READY__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V2__ = false;
     window.__GEMINEKO_CDP_OVERLAY_V3__ = false;

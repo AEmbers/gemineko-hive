@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **统一浮层与动效系统及工程规范（#27，[overlay-motion-tokens.mjs](src/cdp/theme/overlay-motion-tokens.mjs)、[overlay-motion-guide.md](docs/overlay-motion-guide.md)、[AGENTS.md](AGENTS.md)、[overlay-motion-system.test.mjs](tests/overlay-motion-system.test.mjs)）**：
+  - **统一层级与动效 Token 底座**：在宿主注入基线与侧边栏样式表中收口 `--gk-z-drawer/popover/tooltip/toast/modal/stage` 与 `--gk-dur-fast/base/slow`、`--gk-ease-out/spring`、`--gk-stagger-step`，清理多处裸写 `z-index: 99999` 与无序 `214748364*` 冲突，并补齐 `@media (prefers-reduced-motion: reduce)` 降级覆盖；
+  - **浮层交互与动效体验升级**：解锁 Toast 与收工贴纸气泡补齐 `pauseOnHover` 与 Web Animations API 退场过渡；数据观测台面板/抽屉补齐 `overscroll-behavior: contain`，自定义 Tooltip 增加 `260ms` 悬停延迟与视口边界自动 `flip/shift`；模型选择器清理全部 9 处 `transition: all` 与重排过渡；Theme Workshop 模态/抽屉补齐 `trapFocus` / `restoreFocus` 焦点闭环、背景滚动锁定、`scale(0.95 -> 1)` 入退场、卡片交错入场（Stagger）与配置分组 `grid-template-rows: 0fr -> 1fr` 折叠过渡；
+  - **规范文档与自动化门禁**：沉淀 [docs/overlay-motion-guide.md](docs/overlay-motion-guide.md) 与 [AGENTS.md](AGENTS.md) 第 3 节浮层动效工程红线，新增 11 项单元测试与源码回归门禁并串行接入 `npm test`（总计 `87/87 PASS`）。
 - **电脑端移动桥 `/api/mobile/*`（#26，适配 Gemineko App M2，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
   - **安全配对与严格局域网隔离**：默认仍严格绑定 `127.0.0.1`；开启 `GEMINEKO_MOBILE_LAN=1` 监听局域网时，除 `/api/mobile/*` 与 `/healthz` 外所有桌面管理路由强制校验回环来源（非回环返回 `403`，零 `__SIDECAR_TOKEN__` 泄露）；本机配对接口（`/api/mobile/pair/start|devices|revoke`）强制校验回环 `Host` + `Origin` 且无 `CORS *`；一次性 6 位配对码（5 分钟有效、5 次失败自动作废）交换 256-bit Bearer Token（磁盘仅存 SHA-256 哈希、恒定时间比对）；请求体硬上限防 OOM（配对接口 `16 KiB` / 常规 `1 MiB`，超限 `413`）；
   - **独立移动 SSE 池与双向同步**：新增 `/api/mobile/events`（上限 16 连接、与桌面 SSE 池隔离、吊销即断）、`/api/mobile/status`（只读脱敏快照）及 `/api/mobile/sync/{theme,widgets,achievements}`（严禁暴露任何 OAuth Token / Keyring）；

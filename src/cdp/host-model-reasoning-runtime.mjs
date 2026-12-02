@@ -802,7 +802,7 @@ function initHostModelReasoningEngine(options) {
   const ctx = options || {};
   const INSTANCE_ID = 'mr-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   const STYLE_ID = 'gemineko-host-model-reasoning-style';
-  const STYLE_VER = '0.9.12-widget-packs-model-selector-v6';
+  const STYLE_VER = '0.9.13-overlay-motion-tokens';
   const LOCAL_STYLE_KEY = 'gemineko_model_reasoning_style_v2';
   const LOCAL_ALWAYS_ON_KEY = 'gemineko_model_reasoning_always_on_v1';
   const LOCAL_MS_RENDERER_KEY = 'gemineko_model_selector_renderer_v1';
@@ -1234,7 +1234,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] [data-testid="model-
   flex-shrink: 0 !important;
   user-select: none !important;
   overflow: visible !important;
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, color var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${PILL_TRIGGER_ID}:hover,
 #\${PILL_TRIGGER_ID}.is-open {
@@ -1454,7 +1454,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
 /* ---------- 2. 向上/左侧展开的「0 背板凌空全息 4 范式推理仪」(#gemineko-reasoning-slider-pop) ---------- */
 #\${SLIDER_POP_ID} {
   position: fixed !important;
-  z-index: 2147482800 !important;
+  z-index: var(--gk-z-popover, 2147483610) !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif !important;
   user-select: none !important;
   color: #F1F5F9 !important;
@@ -1467,7 +1467,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   opacity: 0;
   transform: translateY(6px) scale(0.96);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID}.is-open {
   opacity: 1 !important;
@@ -1511,7 +1511,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   line-height: 1 !important;
   font-weight: 700 !important;
   cursor: pointer !important;
-  transition: all 0.16s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-rn-switcher button:hover {
   color: #fff !important;
@@ -1712,7 +1712,7 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-const-dot {
   box-shadow: none !important;
   opacity: 0.58 !important;
   filter: saturate(0.28) brightness(0.84) !important;
-  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease !important;
+  transition: opacity var(--gk-dur-base, 220ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-base, 220ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-core::before {
   content: "";
@@ -1906,7 +1906,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   align-items: center !important;
   justify-content: center !important;
   opacity: 0.84 !important;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-slow, 280ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star .gk-const-gem {
   position: relative !important;
@@ -1915,7 +1915,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   height: 26px !important;
   object-fit: contain !important;
   filter: brightness(0.92) saturate(1.08) contrast(1.08) drop-shadow(0 0 5px rgba(99, 102, 241, 0.44)) !important;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s ease !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), filter var(--gk-dur-slow, 280ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-primary-flare {
   display: block !important;
@@ -1931,14 +1931,14 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   pointer-events: none !important;
   will-change: transform, opacity;
   animation: gkMrStarTwinkle 3.85s ease-in-out -1.5s infinite;
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.28s ease !important;
+  transition: opacity var(--gk-dur-slow, 280ms) ease, background var(--gk-dur-slow, 280ms) ease, box-shadow var(--gk-dur-slow, 280ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem-wrap {
   opacity: 1 !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-anchor-star.is-hover-target:not(.is-primary-ascended) .gk-const-gem {
-  width: 32px !important;
-  height: 32px !important;
+  animation: none !important;
+  transform: scale(1.23) !important;
   filter: brightness(1.02) saturate(1.22) contrast(1.08) drop-shadow(0 0 8px rgba(167, 139, 250, 0.65)) !important;
 }
 #\${SLIDER_POP_ID} .gk-const-star-btn.is-primary-ascended .gk-const-gem-wrap {
@@ -2117,7 +2117,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   border-radius: 999px !important;
   background: rgba(148, 163, 184, 0.32) !important;
   border: 1.4px solid rgba(203, 213, 225, 0.45) !important;
-  transition: all 0.18s ease !important;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-astro-star-btn.is-passed .gk-astro-dot {
   background: #818CF8 !important;
@@ -2125,8 +2125,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   box-shadow: 0 0 8px rgba(129, 140, 248, 0.65) !important;
 }
 #\${SLIDER_POP_ID} .gk-astro-star-btn.is-active .gk-astro-dot {
-  width: 12.5px !important;
-  height: 12.5px !important;
+  transform: scale(1.32) !important;
   background: radial-gradient(circle, #FFFFFF 24%, #A78BFA 66%, #38BDF8 100%) !important;
   border-color: #F8FAFC !important;
   box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.22), 0 0 12px rgba(167, 139, 250, 0.82) !important;
@@ -2193,7 +2192,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   border: 1.25px dashed rgba(148, 163, 184, 0.24) !important;
   background: transparent !important;
   pointer-events: none !important;
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--gk-dur-base, 220ms) ease, box-shadow var(--gk-dur-base, 220ms) ease !important;
 }
 #\${SLIDER_POP_ID} .gk-grav-ring.is-lit {
   border-style: solid !important;
@@ -2273,13 +2272,15 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   pointer-events: none !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-bridge-fill {
+  width: 100% !important;
   height: 100% !important;
   border-radius: 999px !important;
   background: linear-gradient(90deg, #38BDF8, #818CF8, #C084FC, #F472B6) !important;
   background-size: 200% 100% !important;
   animation: gkMrPrismFlow 3.6s linear infinite !important;
   box-shadow: 0 0 8px rgba(129, 140, 248, 0.68) !important;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transform-origin: left center !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-node {
   appearance: none !important;
@@ -2308,7 +2309,7 @@ html[data-gk-motion="off"] #\${SLIDER_POP_ID} .gk-const-primary-flare {
   object-fit: contain !important;
   opacity: 0.22;
   filter: grayscale(0.72) brightness(0.62);
-  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-base, 220ms) ease, filter var(--gk-dur-base, 220ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${SLIDER_POP_ID} .gk-crys-node.is-lit .gk-crys-gem {
   opacity: 0.94 !important;
@@ -2530,9 +2531,11 @@ html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS} .
   background: color-mix(in srgb, var(--foreground) 12%, transparent) !important;
 }
 html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS} .gk-mr-um-fill {
+  width: 100% !important;
   height: 100% !important; border-radius: 999px !important;
   background: var(--gk-role-gradient, linear-gradient(90deg, #38BDF8, #8B5CF6, #EC4899)) !important;
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transform-origin: left center !important;
+  transition: transform var(--gk-dur-slow, 280ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 html[data-gk-theme]:not([data-gk-model-style="native"]) .\${USAGE_METER_CLASS}[data-quota="low"] .gk-mr-um-fill {
   background: linear-gradient(90deg, #F59E0B, #EF4444) !important;
@@ -2603,14 +2606,14 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
 }
 #\${MODEL_POP_ID} {
   position: fixed !important;
-  z-index: 2147482850 !important;
+  z-index: var(--gk-z-popover, 2147483610) !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
   user-select: none !important;
   color: #E2E8F0 !important;
   opacity: 0;
   transform: translateY(8px) scale(0.97);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: opacity var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${MODEL_POP_ID}.is-open {
   opacity: 1 !important;
@@ -2668,7 +2671,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   display: inline-flex !important;
   align-items: center !important;
   gap: 3px !important;
-  transition: all 0.16s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-mini-btn {
   background: rgba(255, 255, 255, 0.84) !important;
@@ -2700,7 +2703,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   background: rgba(15, 23, 42, 0.56) !important;
   color: rgba(148, 163, 184, 0.82) !important;
   cursor: pointer !important;
-  transition: all 0.15s ease !important;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-eff-pill {
   background: rgba(241, 245, 249, 0.90) !important;
@@ -2857,7 +2860,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   border-radius: 9px !important;
   border: 1px solid transparent !important;
   cursor: pointer !important;
-  transition: all 0.14s ease !important;
+  transition: background var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID} .gk-ms-roster-row:hover {
   background: rgba(30, 41, 59, 0.56) !important;
@@ -2906,7 +2909,7 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   background: linear-gradient(145deg, rgba(24, 31, 56, 0.68), rgba(15, 20, 38, 0.74)) !important;
   border: 1px solid rgba(148, 163, 184, 0.15) !important;
   cursor: pointer !important;
-  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease !important;
 }
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-elem-tile {
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(245, 247, 255, 0.86)) !important;
@@ -3027,6 +3030,22 @@ html[data-gk-motion="off"] #\${PILL_TRIGGER_ID} .gk-mt-orb::after,
 html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-sprite-img,
 html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #\${PILL_TRIGGER_ID},
+  #\${PILL_TRIGGER_ID} *,
+  #\${SLIDER_POP_ID},
+  #\${SLIDER_POP_ID} *,
+  #\${SLIDER_POP_ID} *::before,
+  #\${SLIDER_POP_ID} *::after,
+  #\${MODEL_POP_ID},
+  #\${MODEL_POP_ID} *,
+  .\${USAGE_METER_CLASS} *,
+  [data-testid="model-selector-trigger"],
+  [data-testid="thinking-collapsible-trigger"]::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 \`;
   }
@@ -3765,7 +3784,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     }).join('');
     return \`
       <div class="gk-crys-stage" data-stage="crystal" data-scheme="\${isDark ? 'dark' : 'light'}">
-        <div class="gk-crys-bridge"><div class="gk-crys-bridge-fill" style="width:\${bridgePct.toFixed(1)}%"></div></div>
+        <div class="gk-crys-bridge"><div class="gk-crys-bridge-fill" style="transform:scaleX(\${(Math.max(0, Math.min(100, bridgePct)) / 100).toFixed(4)})"></div></div>
         \${nodesHtml}
       </div>
     \`;
@@ -5879,8 +5898,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       stateEl.className = 'gk-mr-um-state' + (stateClass ? ' ' + stateClass : '');
     }
     if (fillEl) {
-      const w = fillWidth + '%';
-      if (fillEl.style.width !== w) fillEl.style.width = w;
+      const ratio = Math.max(0, Math.min(100, Number(fillWidth) || 0)) / 100;
+      const tf = 'scaleX(' + ratio.toFixed(4) + ')';
+      if (fillEl.style.transform !== tf) fillEl.style.transform = tf;
     }
   }
 

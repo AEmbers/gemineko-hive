@@ -217,6 +217,10 @@ function initHostTelemetryDeckEngine(options) {
   let lastActivity = ctx.getActivity?.() || {};
   let prevActiveStreaming = false;
   let copyFeedbackTimer = null;
+  const TOOLTIP_OPEN_DELAY_MS = 260;
+  let tooltipOpenTimer = 0;
+  let activeTooltipCell = null;
+  let lastTooltipPointer = { x: 0, y: 0 };
 
   try {
     const savedDock = localStorage.getItem(CHRONO_DOCK_KEY);
@@ -721,6 +725,14 @@ function initHostTelemetryDeckEngine(options) {
   0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.36); }
   50% { box-shadow: 0 0 0 5px rgba(56, 189, 248, 0); }
 }
+@keyframes gkTdOverlayEnter {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes gkTdTipIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
 
 html[data-gk-hidden="1"] #gemineko-telemetry-deck-trigger *,
 html[data-gk-hidden="1"] #gemineko-telemetry-deck-panel *,
@@ -730,9 +742,13 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
 }
 @media (prefers-reduced-motion: reduce) {
   #gemineko-telemetry-deck-trigger *,
+  #gemineko-telemetry-deck-panel,
   #gemineko-telemetry-deck-panel *,
   #gemineko-telemetry-home-bridge *,
-  #gemineko-telemetry-chrono-hud * {
+  #gemineko-telemetry-chrono-hud *,
+  #gemineko-telemetry-archive-drawer,
+  #gemineko-telemetry-archive-drawer *,
+  #gemineko-telemetry-tooltip {
     animation: none !important;
     transition: none !important;
   }
@@ -770,7 +786,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   backdrop-filter: blur(12px) saturate(145%);
   -webkit-backdrop-filter: blur(12px) saturate(145%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 12px -6px rgba(56, 189, 248, 0.45);
-  transition: transform 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  transition: transform var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease;
 }
 #\${TRIGGER_ID}[data-gk-td-scheme="light"] {
   --td-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(238, 244, 255, 0.90));
@@ -879,11 +895,12 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
 /* ---------- 3. 居中星穹全息大看板浮层 ---------- */
 #\${PANEL_ID} {
   position: fixed;
-  z-index: 2147483580;
+  z-index: var(--gk-z-popover, 2147483610);
   width: min(860px, calc(100vw - 32px));
   max-height: calc(100vh - 56px);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   border-radius: 20px;
   background: var(--td-surface);
   border: 1px solid var(--td-border);
@@ -895,6 +912,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
 }
 #\${PANEL_ID}.is-open {
   display: block;
+  animation: gkTdOverlayEnter var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 #\${PANEL_ID}::before {
   content: "";
@@ -1090,10 +1108,12 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   margin: 6px 0;
 }
 .gk-td-prism-fill {
+  width: 100%;
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, #38BDF8, #8B5CF6, #EC4899);
-  transition: width 0.3s ease;
+  transform-origin: left center;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .gk-td-prism-fill.is-warn {
   background: linear-gradient(90deg, #F59E0B, #FB7185);
@@ -1140,8 +1160,11 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   overflow: hidden;
 }
 .gk-td-role-bar-fg {
+  width: 100%;
   height: 100%;
   border-radius: 999px;
+  transform-origin: left center;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 /* 猫娘战报点评 + 晒图 */
@@ -1241,7 +1264,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
 /* ---------- 5. 星象天文钟 HUD（贴顶 / 贴侧） ---------- */
 #\${CHRONO_HUD_ID} {
   position: fixed;
-  z-index: 2147483560;
+  z-index: var(--gk-z-drawer, 2147483600);
   background: var(--td-surface);
   border: 1px solid var(--td-border-strong);
   box-shadow: var(--td-shadow);
@@ -1287,9 +1310,13 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   display: inline-block;
 }
 .gk-td-vernier-fill {
+  width: 100%;
   height: 100%;
+  display: block;
   border-radius: 999px;
   background: linear-gradient(90deg, #38BDF8, #8B5CF6);
+  transform-origin: left center;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 /* ---------- 6. 档案馆兜底抽屉 ---------- */
@@ -1299,7 +1326,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   right: 12px;
   bottom: 12px;
   width: min(560px, calc(100vw - 48px));
-  z-index: 2147483575;
+  z-index: var(--gk-z-drawer, 2147483600);
   border-radius: 16px;
   background: var(--td-surface);
   border: 1px solid var(--td-border-strong);
@@ -1307,9 +1334,11 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   display: none;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 #\${ARCHIVE_DRAWER_ID}.is-open {
   display: flex;
+  animation: gkTdOverlayEnter var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 .gk-td-drawer-bar {
   display: flex;
@@ -1326,12 +1355,13 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   width: 100%;
   border: none;
   background: transparent;
+  overscroll-behavior: contain;
 }
 
 /* ---------- 7. 悬浮星图 Tooltip ---------- */
 #\${TOOLTIP_ID} {
   position: fixed;
-  z-index: 2147483620;
+  z-index: var(--gk-z-tooltip, 2147483620);
   pointer-events: none;
   padding: 6px 10px;
   border-radius: 9px;
@@ -1343,7 +1373,10 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
   line-height: 1.4;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
   display: none;
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  white-space: normal;
+  animation: gkTdTipIn var(--gk-dur-fast, 160ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 \`;
     document.head?.appendChild(st);
@@ -1788,7 +1821,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
           \${r.isMvp ? '<span title="本周劳模 MVP">👑</span>' : ''}
         </div>
         <div class="gk-td-role-bar-bg">
-          <div class="gk-td-role-bar-fg" style="width:\${Math.max(r.tokens > 0 || r.turns > 0 ? 6 : 0, Math.min(100, r.sharePct))}%;background:linear-gradient(90deg,\${r.c1},\${r.c2});"></div>
+          <div class="gk-td-role-bar-fg" style="transform:scaleX(\${(Math.max(r.tokens > 0 || r.turns > 0 ? 6 : 0, Math.min(100, Number(r.sharePct) || 0)) / 100).toFixed(4)});background:linear-gradient(90deg,\${r.c1},\${r.c2});"></div>
         </div>
         <div style="text-align:right;font-variant-numeric:tabular-nums;color:var(--td-sub);">\${r.turns}轮 · \${r.sharePct}%</div>
       </div>
@@ -1863,7 +1896,7 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
               <div style="font-size:11px;color:var(--td-sub);">自动压缩 <strong>\${m.current.checkpointSteps}</strong> 次 · 本轮 +\${formatCompactTokens(m.current.lastTurnTokens)}</div>
             </div>
             <div class="gk-td-prism-track">
-              <div class="gk-td-prism-fill\${m.current.contextPct >= 85 ? ' is-warn' : ''}" style="width:\${Math.min(100, m.current.contextPct)}%;"></div>
+              <div class="gk-td-prism-fill\${m.current.contextPct >= 85 ? ' is-warn' : ''}" style="transform:scaleX(\${(Math.max(0, Math.min(100, Number(m.current.contextPct) || 0)) / 100).toFixed(4)});"></div>
             </div>
             <div class="gk-td-kv-grid">
               <div class="gk-td-kv">
@@ -2117,11 +2150,11 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
           \${buildTriggerSvg('chronograph-hud', m, scheme)}
           <span class="gk-td-vernier-item" title="5h 滚动配额">
             <span style="color:var(--td-sub);">5h</span>
-            \${q.synced ? \`<span class="gk-td-vernier-bar"><span class="gk-td-vernier-fill" style="width:\${fhW}%;"></span></span><strong>\${fhText}</strong>\` : '<button type="button" class="gk-td-btn is-sync-pulse" data-td-sync-quota="1" style="padding:2px 6px;font-size:10px;">待同步·拉取</button>'}
+            \${q.synced ? \`<span class="gk-td-vernier-bar"><span class="gk-td-vernier-fill" style="transform:scaleX(\${(Math.max(0, Math.min(100, Number(fhW) || 0)) / 100).toFixed(4)});"></span></span><strong>\${fhText}</strong>\` : '<button type="button" class="gk-td-btn is-sync-pulse" data-td-sync-quota="1" style="padding:2px 6px;font-size:10px;">待同步·拉取</button>'}
           </span>
           <span class="gk-td-vernier-item" title="周配额">
             <span style="color:var(--td-sub);">周</span>
-            <span class="gk-td-vernier-bar"><span class="gk-td-vernier-fill" style="width:\${wkW}%;"></span></span>
+            <span class="gk-td-vernier-bar"><span class="gk-td-vernier-fill" style="transform:scaleX(\${(Math.max(0, Math.min(100, Number(wkW) || 0)) / 100).toFixed(4)});"></span></span>
             <strong>\${wkText}</strong>
           </span>
           <span class="gk-td-vernier-item" style="color:\${m.current.contextPct >= 85 ? 'var(--td-rose)' : 'var(--td-text)'};">
@@ -2303,39 +2336,102 @@ html[data-gk-hidden="1"] #gemineko-telemetry-chrono-hud * {
     return tip;
   }
 
-  function onStarHover(ev) {
-    const cell = ev.target?.closest?.('[data-td-star-date]');
-    if (!cell) return;
+  function showTooltipForCell(cell, x, y) {
+    if (!cell || !cell.isConnected) return;
     const tip = ensureTooltip();
     const date = cell.getAttribute('data-td-star-date') || '';
     const tok = Number(cell.getAttribute('data-td-star-tok') || 0);
     const turns = Number(cell.getAttribute('data-td-star-turns') || 0);
     const cache = Number(cell.getAttribute('data-td-star-cache') || 0);
     tip.textContent = date + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮 · 缓存 ' + cache + '%';
+    tip.style.visibility = 'hidden';
     tip.style.display = 'block';
-    positionTooltip(ev.clientX, ev.clientY, tip);
+    positionTooltip(x, y, tip, cell);
+    tip.style.visibility = 'visible';
+  }
+
+  function onStarHover(ev) {
+    const cell = ev.target?.closest?.('[data-td-star-date]');
+    if (!cell) return;
+    if (activeTooltipCell === cell && ev.relatedTarget && cell.contains(ev.relatedTarget)) return;
+    if (tooltipOpenTimer) {
+      clearTimeout(tooltipOpenTimer);
+      tooltipOpenTimer = 0;
+    }
+    activeTooltipCell = cell;
+    lastTooltipPointer = { x: ev.clientX, y: ev.clientY };
+    tooltipOpenTimer = setTimeout(() => {
+      tooltipOpenTimer = 0;
+      if (activeTooltipCell !== cell || !cell.isConnected) return;
+      showTooltipForCell(cell, lastTooltipPointer.x, lastTooltipPointer.y);
+    }, TOOLTIP_OPEN_DELAY_MS);
   }
 
   function onStarMove(ev) {
+    lastTooltipPointer = { x: ev.clientX, y: ev.clientY };
     const tip = document.getElementById(TOOLTIP_ID);
     if (!tip || tip.style.display === 'none') return;
-    positionTooltip(ev.clientX, ev.clientY, tip);
+    positionTooltip(ev.clientX, ev.clientY, tip, activeTooltipCell);
   }
 
   function onStarLeave(ev) {
-    if (ev.target?.closest?.('[data-td-star-date]')) hideTooltip();
+    const cell = ev.target?.closest?.('[data-td-star-date]');
+    if (!cell) return;
+    if (ev.relatedTarget && cell.contains(ev.relatedTarget)) return;
+    hideTooltip();
   }
 
-  function positionTooltip(x, y, tip) {
-    const tw = tip.offsetWidth || 180;
-    const th = tip.offsetHeight || 28;
-    const left = Math.max(8, Math.min((window.innerWidth || 1280) - tw - 8, x + 12));
-    const top = Math.max(8, y - th - 10);
+  function positionTooltip(x, y, tip, anchorEl) {
+    const tipRect = tip.getBoundingClientRect ? tip.getBoundingClientRect() : null;
+    const tw = (tipRect && tipRect.width) || tip.offsetWidth || 180;
+    const th = (tipRect && tipRect.height) || tip.offsetHeight || 28;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 720;
+    const pad = 8;
+    const gap = 8;
+    const anchorRect = anchorEl && typeof anchorEl.getBoundingClientRect === 'function'
+      ? anchorEl.getBoundingClientRect()
+      : null;
+
+    let left;
+    let top;
+    if (anchorRect && anchorRect.width > 0) {
+      left = Math.round(anchorRect.left + anchorRect.width / 2 - tw / 2);
+      top = Math.round(anchorRect.top - th - gap);
+      // 顶部贴边自动翻面到底部
+      if (top < pad) {
+        const flippedTop = Math.round(anchorRect.bottom + gap);
+        top = flippedTop + th <= vh - pad ? flippedTop : Math.max(pad, vh - th - pad);
+      }
+      // 底部溢出兜底钳制
+      if (top + th > vh - pad) {
+        top = Math.max(pad, vh - th - pad);
+      }
+    } else {
+      left = Math.round(x + 12);
+      if (left + tw > vw - pad) {
+        left = Math.round(x - tw - 12);
+      }
+      top = Math.round(y - th - 10);
+      if (top < pad) {
+        top = Math.round(y + 16);
+      }
+      if (top + th > vh - pad) {
+        top = Math.max(pad, vh - th - pad);
+      }
+    }
+    // 左右边界自动 shift 回视口安全区
+    left = Math.max(pad, Math.min(vw - tw - pad, left));
     tip.style.left = left + 'px';
     tip.style.top = top + 'px';
   }
 
   function hideTooltip() {
+    if (tooltipOpenTimer) {
+      clearTimeout(tooltipOpenTimer);
+      tooltipOpenTimer = 0;
+    }
+    activeTooltipCell = null;
     const tip = document.getElementById(TOOLTIP_ID);
     if (tip) tip.style.display = 'none';
   }

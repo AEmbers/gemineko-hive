@@ -8422,12 +8422,13 @@ test('发布纪律与对外化门禁：四方版本号强一致、无硬编码�
   assert.match(ciYaml, /dist\/gemineko-hive\.js/);
 });
 
-test('host-theme-runtime 模块化拆分结构门禁：顶层门面 <= 250 行且 11 个子模块完整均衡', () => {
+test('host-theme-runtime 模块化拆分结构门禁：顶层门面 <= 250 行且 12 个子模块完整均衡', () => {
   const facadePath = path.join(REPO_ROOT, 'src/cdp/host-theme-runtime.mjs');
   const facadeLines = fs.readFileSync(facadePath, 'utf8').split(/\r?\n/).length;
   assert.ok(facadeLines <= 250, `src/cdp/host-theme-runtime.mjs 行数应 <= 250，当前为 ${facadeLines}`);
 
   const expectedModules = [
+    'overlay-motion-tokens.mjs',
     'theme-svg-assets.mjs',
     'theme-config-state.mjs',
     'theme-css-base.mjs',
@@ -8442,7 +8443,7 @@ test('host-theme-runtime 模块化拆分结构门禁：顶层门面 <= 250 行�
   ];
   const themeDir = path.join(REPO_ROOT, 'src/cdp/theme');
   const actualModules = fs.readdirSync(themeDir).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(actualModules, [...expectedModules].sort(), 'src/cdp/theme/ 应精确包含 11 个约定子模块');
+  assert.deepEqual(actualModules, [...expectedModules].sort(), 'src/cdp/theme/ 应精确包含 12 个约定子模块');
 
   for (const modName of expectedModules) {
     const modPath = path.join(themeDir, modName);

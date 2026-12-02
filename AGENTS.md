@@ -23,3 +23,18 @@
    - 赞助码、交流群与定制信息统一收纳至折叠区或次级位置，不抢占首屏，且明确标注开源与非商用素材边界。
 3. **发布前硬门禁**：
    - 任何版本发布前必须确保 `package.json`、`plugin.json`、`agy-market.json`、`BRAND_META.version` 四方版本号严格一致，且 GitHub Actions CI（构建、`dist/` 同步与全量单测）全部绿灯。
+
+## 3. 浮层交互与动效工程红线
+
+> 完整规范、Token 表与原生代码范例见 [docs/overlay-motion-guide.md](docs/overlay-motion-guide.md)。
+
+1. **层级必须走 `--gk-z-*` 语义 Token**：
+   - 宿主注入与侧边栏浮层统一引用 `--gk-z-drawer` / `--gk-z-popover` / `--gk-z-tooltip` / `--gk-z-toast` / `--gk-z-modal` / `--gk-z-stage`（允许附带对应默认数值作为 `var(..., fallback)`），严禁裸写 `99999` 或 `2147483647`。
+2. **交互动效只动合成友好属性，禁裸 `transition: all`**：
+   - 常规交互动画仅作用于 `transform` 与 `opacity`（可配合颜色/阴影微调），禁止裸写 `transition: all` 或对 `width`/`height` 做高频布局过渡；时长控制在 `160~280ms`（上限 `500ms`），折叠区优先使用 `grid-template-rows: 0fr -> 1fr`。
+3. **Toast 须支持 `pauseOnHover` 与退场过渡**：
+   - 自动关闭通知必须支持鼠标悬停暂停倒计时、离开恢复剩余时长，并在退场过渡（如 WAAPI `animate`）结束后再移除 DOM；Tooltip 须配 `250~300ms` 的 `openDelay` 与视口避让。
+4. **滚动隔离与 Modal 焦点闭环**：
+   - 抽屉（Drawer）与可滚浮层必配 `overscroll-behavior: contain` 防止滚动穿透；模态框（Modal）仅用于高危确认或强阻断交互，必配 `Esc` 关闭、打开时 `trapFocus` 锁定焦点与关闭时 `restoreFocus` 还原焦点。
+5. **减弱动态降级强制覆盖**：
+   - 所有新增 CSS 动效与 JS/WAAPI 动画必须配套 `@media (prefers-reduced-motion: reduce)` 降级逻辑。

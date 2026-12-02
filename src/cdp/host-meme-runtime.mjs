@@ -6,6 +6,12 @@
  * 4. 提供带分类与搜索的快捷表情拾取浮层，支持一键插入到输入框（不抢占 Ctrl+Shift+M）。
  */
 
+import {
+  MOTION_TOKENS,
+  OVERLAY_Z_TOKENS,
+  buildHostOverlayHelpersSnippet,
+} from './theme/overlay-motion-tokens.mjs';
+
 const MEME_MARKER_LINE_RE = /^\[(?:表情|贴纸|meme)\s*[:：]\s*([^\]\r\n]{1,80})\]$/i;
 const MEME_MARKER_GLOBAL_RE = /\[(?:表情|贴纸|meme)\s*[:：]\s*([^\[\]\r\n]{1,80})\]/gi;
 
@@ -56,6 +62,7 @@ export function extractMemeMatchesFromSegments(segments) {
  * @returns {string}
  */
 export function buildHostMemeRuntimeSnippet() {
+  const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
   return `
   function initHostMemeEngine(ctx) {
     const STYLE_ID = 'gemineko-host-meme-style';
@@ -78,6 +85,9 @@ export function buildHostMemeRuntimeSnippet() {
     const SCAN_DEBOUNCE_MS = 160;
     const SCAN_MAX_WAIT_MS = 320;
 
+${overlayHelpersSnippet}
+    const overlayHelpers = window.__GEMINEKO_OVERLAY_HELPERS__ || createGkOverlayHelpers();
+
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
     let stopped = false;
     let catalog = [];
@@ -87,6 +97,7 @@ export function buildHostMemeRuntimeSnippet() {
     let firstPendingAt = 0;
     let activeTag = 'all';
     let toastTimer = null;
+    let activeToastCleanup = null;
     const activeGroups = new Set();
     const dirtyBubbles = new Set();
     let needFullScan = false;
@@ -116,13 +127,30 @@ export function buildHostMemeRuntimeSnippet() {
       return false;
     }
 
-    function dismissFinishSticker() {
+    function dismissFinishSticker(immediate = false) {
       if (toastTimer) {
-        clearTimeout(toastTimer);
+        if (typeof toastTimer.cancel === 'function') toastTimer.cancel();
+        else clearTimeout(toastTimer);
         toastTimer = null;
       }
+      if (typeof activeToastCleanup === 'function') {
+        try { activeToastCleanup(); } catch {}
+        activeToastCleanup = null;
+      }
       const old = document.getElementById(TOAST_ID);
-      if (old) old.remove();
+      if (!old) return;
+      if (immediate || stopped) {
+        old.remove();
+        return;
+      }
+      overlayHelpers.removeWithExitAnimation(old, {
+        duration: 180,
+        easing: '${MOTION_TOKENS.easeOut}',
+        keyframes: [
+          { opacity: 1, transform: 'scale(1)' },
+          { opacity: 0, transform: 'translateY(6px) scale(0.95)' },
+        ],
+      });
     }
 
     function isMemeEnabled() {
@@ -150,7 +178,7 @@ export function buildHostMemeRuntimeSnippet() {
   background: color-mix(in srgb, var(--card, rgba(255,255,255,0.88)) 72%, var(--gk-role-primary, #8b5cf6) 8%);
   border: 1px solid color-mix(in srgb, var(--gk-role-primary, #8b5cf6) 24%, var(--glass-border, rgba(139,92,246,0.22)));
   box-shadow: 0 10px 26px -14px var(--gk-role-glow, rgba(139,92,246,0.32)), inset 0 1px 0 var(--gk-specular, rgba(255,255,255,0.85));
-  transition: transform 0.2s cubic-bezier(.34,1.4,.64,1);
+  transition: transform var(--gk-dur-base, ${MOTION_TOKENS.durBase}) var(--gk-ease-spring, ${MOTION_TOKENS.easeSpring});
 }
 .\${INLINE_CARD_CLS}[data-gk-meme-standalone="1"] {
   display: inline-flex;
@@ -176,7 +204,7 @@ export function buildHostMemeRuntimeSnippet() {
 }
 #\${TOAST_ID} {
   position: fixed;
-  z-index: 2147483643;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -188,7 +216,7 @@ export function buildHostMemeRuntimeSnippet() {
   box-shadow: 0 16px 36px -12px var(--gk-role-glow, rgba(139,92,246,0.36)), var(--glass-shadow);
   backdrop-filter: blur(14px);
   cursor: pointer;
-  animation: gkBubblePop 0.24s cubic-bezier(.34,1.4,.64,1);
+  animation: gkBubblePop var(--gk-dur-base, ${MOTION_TOKENS.durBase}) var(--gk-ease-spring, ${MOTION_TOKENS.easeSpring});
 }
 #\${TOAST_ID} img {
   width: 88px;
@@ -203,7 +231,7 @@ export function buildHostMemeRuntimeSnippet() {
 }
 #\${PICKER_ID} {
   position: fixed;
-  z-index: 2147483645;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   width: min(calc(340px * var(--gk-host-font-scale, 1)), calc(100vw - 24px));
   max-height: 390px;
   display: none;
@@ -230,12 +258,12 @@ export function buildHostMemeRuntimeSnippet() {
 }
 #\${PICKER_ID} .gk-mp-grid {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
-  overflow-y: auto; max-height: 256px; padding-right: 2px;
+  overflow-y: auto; overscroll-behavior: contain; max-height: 256px; padding-right: 2px;
 }
 #\${PICKER_ID} button.gk-mp-item {
   border: 1px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--secondary) 68%, transparent);
   padding: 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  transition: transform 0.16s cubic-bezier(.34,1.4,.64,1), border-color 0.15s ease;
+  transition: transform var(--gk-dur-fast, ${MOTION_TOKENS.durFast}) var(--gk-ease-spring, ${MOTION_TOKENS.easeSpring}), border-color var(--gk-dur-fast, ${MOTION_TOKENS.durFast}) ease;
 }
 #\${PICKER_ID} button.gk-mp-item:hover {
   transform: scale(1.06);
@@ -243,6 +271,15 @@ export function buildHostMemeRuntimeSnippet() {
 }
 #\${PICKER_ID} button.gk-mp-item img { width: calc(56px * var(--gk-host-font-scale, 1)); height: calc(56px * var(--gk-host-font-scale, 1)); object-fit: contain; image-rendering: auto; }
 #\${PICKER_ID} button.gk-mp-item span { font-size: calc(9.5px * var(--gk-host-font-scale, 1)) !important; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
+@media (prefers-reduced-motion: reduce) {
+  .\${INLINE_CARD_CLS},
+  #\${TOAST_ID},
+  #\${PICKER_ID},
+  #\${PICKER_ID} button.gk-mp-item {
+    animation: none !important;
+    transition: none !important;
+  }
+}
       \`;
       document.head?.appendChild(st);
     }
@@ -546,7 +583,7 @@ export function buildHostMemeRuntimeSnippet() {
       if (lastResp && lastResp.querySelector('.' + INLINE_CARD_CLS + ', img[src*="meme"]')) return;
 
       ensureStyle();
-      dismissFinishSticker();
+      dismissFinishSticker(true);
       const pool = catalog.filter((m) => m.tag === 'happy');
       const picked = (pool.length ? pool : catalog)[Math.floor(Math.random() * (pool.length ? pool.length : catalog.length))];
       if (!picked) return;
@@ -588,7 +625,19 @@ export function buildHostMemeRuntimeSnippet() {
       toast.style.left = left + 'px';
       toast.style.top = top + 'px';
       toast.style.visibility = '';
-      toastTimer = setTimeout(() => { dismissFinishSticker(); }, 5500);
+      const finishTimer = overlayHelpers.createPausableTimer(() => {
+        dismissFinishSticker(false);
+      }, 5500);
+      const onEnter = () => finishTimer.pause();
+      const onLeave = () => finishTimer.resume();
+      toast.addEventListener('mouseenter', onEnter);
+      toast.addEventListener('mouseleave', onLeave);
+      activeToastCleanup = () => {
+        try { toast.removeEventListener('mouseenter', onEnter); } catch {}
+        try { toast.removeEventListener('mouseleave', onLeave); } catch {}
+      };
+      toastTimer = finishTimer;
+      finishTimer.start();
     }
 
     function insertMemeToComposer(caption) {
@@ -839,7 +888,7 @@ export function buildHostMemeRuntimeSnippet() {
     function unmount() {
       stopped = true;
       if (scanTimer) clearTimeout(scanTimer);
-      dismissFinishSticker();
+      dismissFinishSticker(true);
       firstPendingAt = 0;
       needFullScan = false;
       dirtyBubbles.clear();

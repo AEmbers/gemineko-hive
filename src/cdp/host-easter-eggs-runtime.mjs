@@ -10,6 +10,11 @@ import {
   CRYSTAL_STORY_CURRENT_CHAPTER,
   EASTER_EGG_CATALOG,
 } from '../theme/host-theme-config.mjs';
+import {
+  MOTION_TOKENS,
+  OVERLAY_Z_TOKENS,
+  buildHostOverlayHelpersSnippet,
+} from './theme/overlay-motion-tokens.mjs';
 
 /**
  * 构造注入宿主 Renderer 的彩蛋引擎源码片段（定义 initHostEasterEggs）。
@@ -19,10 +24,11 @@ export function buildHostEasterEggsRuntimeSnippet() {
   const catalogJson = JSON.stringify(EASTER_EGG_CATALOG);
   const storyChaptersJson = JSON.stringify(CRYSTAL_STORY_CHAPTERS);
   const currentStoryChapterJson = JSON.stringify(CRYSTAL_STORY_CURRENT_CHAPTER);
+  const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
   return `
   function initHostEasterEggs(ctx) {
     const STYLE_ID = 'gemineko-host-eggs-style-v1';
-    const STYLE_VERSION = '0.8.5-nav-liquid-cat';
+    const STYLE_VERSION = '0.8.6-overlay-motion-tokens';
     const TOAST_ID = 'gemineko-egg-unlock-toast';
     const OVERLAY_CLASS = 'gk-egg-temp-fx';
     const CATALOG = ${catalogJson};
@@ -32,6 +38,9 @@ export function buildHostEasterEggsRuntimeSnippet() {
     const CRYSTAL_CHAPTERS = ${storyChaptersJson};
     const CRYSTAL_CURRENT_CH = Number(${currentStoryChapterJson}) || 1;
     const activeCrystalStory = CRYSTAL_CHAPTERS.find((c) => c.chapter === CRYSTAL_CURRENT_CH) || CRYSTAL_CHAPTERS[0];
+
+${overlayHelpersSnippet}
+    const overlayHelpers = window.__GEMINEKO_OVERLAY_HELPERS__ || createGkOverlayHelpers();
 
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
     let stopped = false;
@@ -51,6 +60,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
     let spinoTimer = null;
     let maodieTimer = null;
     let activeCrystalBubbleCleanup = null;
+    let activeToastCleanup = null;
 
     const FORTUNE_QUOTES = [
       '上上签：今日代码零报错，南北绿豆浆管饱 🫛',
@@ -124,7 +134,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
   top: 22px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2147483647;
+  z-index: var(--gk-z-toast, ${OVERLAY_Z_TOKENS.toast});
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -137,11 +147,11 @@ export function buildHostEasterEggsRuntimeSnippet() {
   backdrop-filter: blur(16px);
   font-size: calc(12.5px * var(--gk-host-font-scale, 1)) !important;
   font-weight: 700;
-  pointer-events: none;
-  animation: gkEggToastIn 0.34s cubic-bezier(.34,1.4,.64,1);
+  pointer-events: auto;
+  animation: gkEggToastIn var(--gk-dur-base, ${MOTION_TOKENS.durBase}) var(--gk-ease-spring, ${MOTION_TOKENS.easeSpring});
 }
 @keyframes gkEggToastIn {
-  0% { opacity: 0; transform: translate(-50%, -18px) scale(0.9); }
+  0% { opacity: 0; transform: translate(-50%, -12px) scale(0.95); }
   100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 /* 1. 脊背龙形态：原地变身 Dock（零叠罗汉） */
@@ -165,7 +175,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
 }
 .gk-egg-spino-wave {
   position: fixed;
-  z-index: 2147483644;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   padding: 2px 9px;
   border-radius: 999px;
@@ -218,7 +228,7 @@ export function buildHostEasterEggsRuntimeSnippet() {
   margin-top: calc(var(--lr-size, 240px) * -0.5);
   border-radius: 50%;
   pointer-events: none;
-  z-index: 2147483640;
+  z-index: var(--gk-z-drawer, ${OVERLAY_Z_TOKENS.drawer});
   will-change: transform, opacity;
   mix-blend-mode: normal;
   /* 浅色模式默认：波谷微压 + 棱镜亮峰 + 外缘柔晕，模拟真实清透水面折射 */
@@ -311,7 +321,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 }
 .gk-egg-crystal-bubble {
   position: fixed;
-  z-index: 2147483646;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   box-sizing: border-box;
   width: max-content;
@@ -383,7 +393,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 }
 .gk-egg-crystal-spark {
   position: fixed;
-  z-index: 2147483645;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   font-size: 13px;
   color: #bae6fd;
@@ -441,7 +451,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   position: fixed;
   right: 26px;
   bottom: 92px;
-  z-index: 2147483645;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -482,7 +492,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 }
 .gk-egg-paw-step {
   position: fixed;
-  z-index: 2147483644;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   font-size: 16px;
   filter: drop-shadow(0 0 8px var(--gk-role-primary, #8b5cf6));
@@ -556,7 +566,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 /* 9. 叮咚鸡运势签筒浮层 */
 .gk-egg-fortune-card {
   position: fixed;
-  z-index: 2147483646;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   max-width: min(320px, calc(100vw - 24px));
   padding: 12px 14px;
   border-radius: 16px;
@@ -581,7 +591,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 }
 .gk-egg-chubby-badge {
   position: fixed;
-  z-index: 2147483645;
+  z-index: var(--gk-z-popover, ${OVERLAY_Z_TOKENS.popover});
   pointer-events: none;
   padding: 2px 8px;
   border-radius: 999px;
@@ -596,7 +606,7 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 .gk-egg-supreme-stage {
   position: fixed;
   inset: 0;
-  z-index: 2147483646;
+  z-index: var(--gk-z-stage, ${OVERLAY_Z_TOKENS.stage});
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -628,6 +638,39 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
   10% { opacity: 1; }
   88% { opacity: 1; }
   100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #\${TOAST_ID},
+  #\${ctx.dockId}.gk-egg-spino-active .gk-dock-cat,
+  #\${ctx.dockId}.gk-egg-spino-active .gk-dock-badge,
+  .gk-egg-spino-wave,
+  #gemineko-home-emblem.gk-egg-crystal-nudge .gk-he-stage,
+  #gemineko-home-emblem.gk-egg-crystal-shake .gk-he-stage,
+  .gk-egg-crystal-bubble,
+  .gk-egg-crystal-spark,
+  #gemineko-home-stage.gk-egg-mambo-dance .gk-home-actor,
+  #gemineko-corner-watermark.gk-egg-maodie-active,
+  .gk-egg-maodie-card,
+  .gk-egg-liquid-stretch,
+  .gk-egg-paw-step,
+  .gk-egg-code-stamp,
+  #gemineko-dock-minibar.gk-egg-rave-mode,
+  .gk-egg-eq-bars i,
+  .gk-egg-fortune-card,
+  .gk-egg-chubby-badge,
+  .gk-egg-supreme-stage {
+    animation: none !important;
+    transition: none !important;
+  }
+  .gk-liquid-ripple-wave {
+    display: none !important;
+    animation: none !important;
+  }
+  .gk-egg-crystal-ch-char {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
       \`;
       if (!st.isConnected) document.head.appendChild(st);
@@ -794,13 +837,57 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
     function showUnlockToast(text) {
       ensureStyle();
+      if (typeof activeToastCleanup === 'function') {
+        try { activeToastCleanup(true); } catch {}
+        activeToastCleanup = null;
+      }
       const old = document.getElementById(TOAST_ID);
       if (old) old.remove();
       const toast = document.createElement('div');
       toast.id = TOAST_ID;
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
       toast.textContent = text;
       document.body?.appendChild(toast);
-      setManagedTimeout(() => { if (toast.isConnected) toast.remove(); }, 3400);
+
+      let disposed = false;
+      const toastTimer = overlayHelpers.createPausableTimer(() => {
+        dismissToast(false);
+      }, ${MOTION_TOKENS.toastDurationMs});
+
+      const onMouseEnter = () => {
+        if (!disposed) toastTimer.pause();
+      };
+      const onMouseLeave = () => {
+        if (!disposed) toastTimer.resume();
+      };
+
+      function dismissToast(immediate = false) {
+        if (disposed) return;
+        disposed = true;
+        toastTimer.cancel();
+        try { toast.removeEventListener('mouseenter', onMouseEnter); } catch {}
+        try { toast.removeEventListener('mouseleave', onMouseLeave); } catch {}
+        if (activeToastCleanup === dismissToast) activeToastCleanup = null;
+        if (!toast.isConnected) return;
+        if (immediate || stopped) {
+          toast.remove();
+          return;
+        }
+        overlayHelpers.removeWithExitAnimation(toast, {
+          duration: 200,
+          easing: '${MOTION_TOKENS.easeOut}',
+          keyframes: [
+            { opacity: 1, transform: 'translateX(-50%) scale(1)' },
+            { opacity: 0, transform: 'translateX(-50%) translateY(-8px) scale(0.95)' },
+          ],
+        });
+      }
+
+      toast.addEventListener('mouseenter', onMouseEnter);
+      toast.addEventListener('mouseleave', onMouseLeave);
+      activeToastCleanup = dismissToast;
+      toastTimer.start();
     }
 
     function unlockEgg(eggId) {
@@ -959,6 +1046,9 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
 
     function spawnLiquidOpticalRipples(cx, cy, opts = {}) {
       if (document.documentElement?.getAttribute('data-gk-motion') === 'off') return;
+      try {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+      } catch {}
       const isGrand = Boolean(opts?.grand);
       const baseSize = 240;
       const vw = window.innerWidth || 1280;
@@ -1740,6 +1830,10 @@ html[data-gk-motion="off"] .gk-liquid-ripple-wave {
       if (typeof activeCrystalBubbleCleanup === 'function') {
         try { activeCrystalBubbleCleanup(); } catch {}
         activeCrystalBubbleCleanup = null;
+      }
+      if (typeof activeToastCleanup === 'function') {
+        try { activeToastCleanup(true); } catch {}
+        activeToastCleanup = null;
       }
       for (const a of activeAudios) {
         try { a.pause(); a.src = ''; } catch {}

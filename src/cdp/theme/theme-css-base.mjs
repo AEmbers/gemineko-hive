@@ -2,11 +2,26 @@
  * @file 宿主主题静态 CSS（Part A）：ensureThemeStyleTag() 函数头、预设变量、基础表面、顶栏、侧栏、对话导航与总览卡片样式。
  */
 
+import { buildOverlayMotionTokenCss } from './overlay-motion-tokens.mjs';
+
+/**
+ * 转义 CSS 字符串中可能干扰内层模板字面量的字符。
+ * @param {string} css
+ * @returns {string}
+ */
+function escapeCssForInnerTemplate(css) {
+  return String(css || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/`/g, '\\`')
+    .replace(/\$\{/g, '\\${');
+}
+
 /**
  * 返回宿主主题基础样式与 `ensureThemeStyleTag()` 初始化片段（原 L713~L1746）。
  * @returns {string}
  */
 export function buildThemeCssBaseSnippet() {
+  const overlayMotionTokenCss = escapeCssForInnerTemplate(buildOverlayMotionTokenCss());
   return `    function ensureThemeStyleTag() {
       let st = document.getElementById(THEME_STYLE_ID);
       if (st && st.dataset.gkThemeStyleVer === THEME_STYLE_VERSION) return st;
@@ -17,10 +32,7 @@ export function buildThemeCssBaseSnippet() {
       st.dataset.gkThemeStyleVer = THEME_STYLE_VERSION;
       st.textContent = \`
 \${buildPresetCssRules()}
-html[data-gk-theme] {
-  --gk-ease-spring: cubic-bezier(.34, 1.4, .64, 1);
-  --gk-ease-out: cubic-bezier(.16, 1, .3, 1);
-}
+${overlayMotionTokenCss}
 html[data-gk-theme][data-gk-radius="compact"] {
   --gk-card-radius: 6px;
   --gk-r-sm: 3px; --gk-r-md: 6px; --gk-r-lg: 10px;
@@ -260,7 +272,7 @@ html[data-gk-privacy-workspaces="1"] :is(aside.bg-sidebar, div.h-full.bg-sidebar
 /* 侧边栏底部极隐形悬停脱敏按钮（平时完全透明不入镜，仅鼠标移近底部或按钮时浮现） */
 #\${PRIVACY_WS_BTN_ID} {
   position: fixed;
-  z-index: 2147482480;
+  z-index: var(--gk-z-drawer, 2147483600);
   width: 26px;
   height: 26px;
   border-radius: 8px;
@@ -493,7 +505,7 @@ html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navig
   transition: opacity 0.22s ease, background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
 }
 html[data-gk-theme]:not([data-gk-nav="native"]) [data-testid="conversation-navigator"] button[data-testid="conversation-navigator-turn"] > span {
-  transition: transform 0.2s var(--gk-ease-spring), background-color 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease, width 0.2s var(--gk-ease-spring), height 0.2s var(--gk-ease-spring) !important;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-spring), opacity var(--gk-dur-fast, 160ms) var(--gk-ease-out), background-color var(--gk-dur-base, 220ms) ease, box-shadow var(--gk-dur-base, 220ms) ease, filter var(--gk-dur-base, 220ms) ease !important;
 }
 /* 样式 1：星轨胶囊风（prism-capsule） */
 html[data-gk-theme]:is([data-gk-nav="prism-capsule"], :not([data-gk-nav])) [data-testid="conversation-navigator"] ol::before {

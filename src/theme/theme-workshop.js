@@ -602,6 +602,8 @@ export function createThemeWorkshopController(deps) {
     telemetryUpdatedAt: 0,
     telemetryCardUrl: '',
     telemetryCardGenerating: false,
+    collapsedGroups: {},
+    staggerPass: false,
   };
 
   let confirmResetTimer = null;
@@ -609,6 +611,138 @@ export function createThemeWorkshopController(deps) {
   let telemetryCardBlob = null;
   let telemetryPollTimer = null;
   let telemetrySyncBound = false;
+  let lastFocusedElement = null;
+  let savedScrollY = null;
+  let bodyScrollLocked = false;
+  let pendingCardStagger = false;
+  let pendingFocusEntry = false;
+  let closeTransitionTimer = null;
+  let keydownTrapBound = false;
+
+  function isReducedMotionPreferred() {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-gk-motion') === 'off') return true;
+      return Boolean(typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function isFocusableVisible(el) {
+    if (!el || el.disabled || el.hasAttribute?.('hidden')) return false;
+    if (el.closest?.('.gn-ws-collapse-panel:not(.is-open)')) return false;
+    try {
+      const cs = typeof window !== 'undefined' ? window.getComputedStyle?.(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+      if (typeof el.getClientRects === 'function' && typeof el.offsetWidth === 'number') {
+        if (el.offsetWidth === 0 && el.offsetHeight === 0 && el.getClientRects().length === 0) return false;
+      }
+    } catch {}
+    return true;
+  }
+
+  function getFocusableElements(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    const selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+    return Array.from(container.querySelectorAll(selector)).filter(isFocusableVisible);
+  }
+
+  function captureFocusBeforeOpen() {
+    if (typeof document === 'undefined') return;
+    const active = document.activeElement;
+    const rootEl = document.getElementById('gn-theme-workshop');
+    if (active && (!rootEl || !rootEl.contains(active))) {
+      lastFocusedElement = active;
+    }
+  }
+
+  function moveFocusIntoWorkshop() {
+    const rootEl = document.getElementById('gn-theme-workshop');
+    if (!rootEl || rootEl.classList.contains('hidden')) return;
+    if (typeof document !== 'undefined' && document.activeElement && document.activeElement !== rootEl && rootEl.contains(document.activeElement)) return;
+    const focusables = getFocusableElements(rootEl);
+    const target = focusables[0] || rootEl;
+    try { target?.focus?.({ preventScroll: true }); } catch {}
+  }
+
+  function restoreFocus() {
+    const target = lastFocusedElement;
+    lastFocusedElement = null;
+    if (target && target.isConnected && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch {}
+    }
+  }
+
+  function trapFocus(ev) {
+    if (!state.open || ev.key !== 'Tab') return;
+    const rootEl = document.getElementById('gn-theme-workshop');
+    if (!rootEl || rootEl.classList.contains('hidden')) return;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const inDialog = Boolean(active && rootEl.contains(active));
+    const isModalMode = isEmbedWorkshop || rootEl.getAttribute('aria-modal') === 'true' || rootEl.classList.contains('is-modal');
+    if (!inDialog && !isModalMode) return;
+    const focusables = getFocusableElements(rootEl);
+    if (!focusables.length) {
+      ev.preventDefault();
+      try { rootEl.focus({ preventScroll: true }); } catch {}
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (ev.shiftKey) {
+      if (!inDialog || active === first || active === rootEl) {
+        ev.preventDefault();
+        try { last.focus({ preventScroll: true }); } catch {}
+      }
+    } else if (!inDialog || active === last) {
+      ev.preventDefault();
+      try { first.focus({ preventScroll: true }); } catch {}
+    }
+  }
+
+  function lockBackgroundScroll() {
+    if (isEmbedWorkshop || bodyScrollLocked || typeof window === 'undefined' || typeof document === 'undefined' || !document.body) return;
+    savedScrollY = window.scrollY || window.pageYOffset || document.documentElement?.scrollTop || 0;
+    bodyScrollLocked = true;
+    document.body.classList.add('gn-ws-scroll-locked');
+    document.body.style.top = `-${savedScrollY}px`;
+    document.body.style.position = 'fixed';
+    document.body.style.width = '100%';
+  }
+
+  function unlockBackgroundScroll() {
+    if (!bodyScrollLocked || typeof document === 'undefined' || !document.body) return;
+    const prevY = Number(savedScrollY) || 0;
+    bodyScrollLocked = false;
+    savedScrollY = null;
+    document.body.classList.remove('gn-ws-scroll-locked');
+    document.body.style.top = '';
+    document.body.style.position = '';
+    document.body.style.width = '';
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      try { window.scrollTo(0, prevY); } catch {}
+    }
+  }
+
+  function wrapCollapsibleCard(groupId, titleHtml, bodyHtml, extraClass = '') {
+    const isCollapsed = Boolean(state.collapsedGroups?.[groupId]);
+    const panelId = `gn-ws-grp-${groupId}`;
+    return `
+      <div class="gn-ws-card ${isCollapsed ? 'is-collapsed' : ''} ${extraClass}" data-ws-group="${escWorkshopHtml(groupId)}">
+        <div class="gn-ws-card-title gn-ws-collapse-head">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:1;min-width:0;">${titleHtml}</div>
+          <button type="button" class="gn-ws-collapse-btn" data-ws-collapse-toggle="${escWorkshopHtml(groupId)}" aria-expanded="${isCollapsed ? 'false' : 'true'}" aria-controls="${panelId}" title="${isCollapsed ? '展开此配置区块' : '折叠此配置区块'}">
+            <span class="gn-ws-collapse-chevron" aria-hidden="true">▾</span>
+          </button>
+        </div>
+        <div id="${panelId}" class="gn-ws-collapse-panel ${isCollapsed ? '' : 'is-open'}" aria-hidden="${isCollapsed ? 'true' : 'false'}">
+          <div class="gn-ws-collapse-inner">
+            ${bodyHtml}
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   function clearPendingConfirm(shouldRender = false) {
     if (confirmResetTimer) {
@@ -805,6 +939,10 @@ export function createThemeWorkshopController(deps) {
     el = document.createElement('section');
     el.id = 'gn-theme-workshop';
     el.className = 'gn-workshop-drawer hidden';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', isEmbedWorkshop ? 'true' : 'false');
+    el.setAttribute('aria-label', 'Gemineko Hive 主题工坊');
+    el.setAttribute('tabindex', '-1');
     const sidecarShell = document.getElementById('gemineko-sidecar-shell');
     if (sidecarShell) {
       sidecarShell.appendChild(el);
@@ -1876,7 +2014,7 @@ export function createThemeWorkshopController(deps) {
       `;
     }
 
-    return items.map((p) => {
+    return items.map((p, idx) => {
       const slotMeta = slotMap.get(p.slot);
       const isCurrent = activeSlots[p.slot] === p.id;
       const isOfficial = Boolean(p.official || p.builtin);
@@ -1899,8 +2037,9 @@ export function createThemeWorkshopController(deps) {
         ? '<span style="font-size:9.5px;padding:1px 6px;border-radius:999px;background:rgba(139,92,246,0.24);color:#C4B5FD;border:1px solid rgba(167,139,250,0.45);flex-shrink:0;font-weight:700;">已挂载</span>'
         : '';
       const confirmUninst = state.confirmKey === `uninstall-widget:${p.id}`;
+      const staggerIdx = Math.min(idx, 7);
       return `
-        <div class="gn-ws-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;${isCurrent ? 'border-color:rgba(167,139,250,0.68);box-shadow:0 0 0 1px rgba(167,139,250,0.28);' : ''}">
+        <div class="gn-ws-card" style="--gk-stagger-i:${staggerIdx};display:flex;flex-direction:column;justify-content:space-between;gap:8px;${isCurrent ? 'border-color:rgba(167,139,250,0.68);box-shadow:0 0 0 1px rgba(167,139,250,0.28);' : ''}">
           <div>
             ${renderWidgetPreviewMini(p, slotMeta, isDarkUi)}
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;">
@@ -1939,6 +2078,7 @@ export function createThemeWorkshopController(deps) {
     if (!root || state.tab !== 'widgets' || !state.config) return;
     const grid = root.querySelector('[data-ws-widget-grid="1"]');
     if (!grid) return;
+    grid.removeAttribute('data-ws-stagger');
     const { slots, registryList } = resolveWidgetStoreCatalogData();
     grid.innerHTML = renderWidgetStoreGridContent(state.config, slots, registryList);
     const clearSlot = root.querySelector('[data-ws-widget-search-clear="1"]');
@@ -2021,7 +2161,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       </div>
 
-      <div class="gn-ws-grid" data-ws-widget-grid="1" style="margin-bottom:10px;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));">
+      <div class="gn-ws-grid" data-ws-widget-grid="1"${state.staggerPass ? ' data-ws-stagger="1"' : ''} style="margin-bottom:10px;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));">
         ${cardsHtml}
       </div>
 
@@ -2106,7 +2246,7 @@ export function createThemeWorkshopController(deps) {
       : `v${escWorkshopHtml(gh.currentVersion || state.brand?.version || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.5'))} · 源 ${escWorkshopHtml(state.registrySource)}`;
 
     const pendingAttr = state.actionPending ? 'disabled' : '';
-    const cardsHtml = state.registry.map((t) => {
+    const cardsHtml = state.registry.map((t, idx) => {
       const isActive = activePackId === t.id;
       const authorName = escWorkshopHtml(t.author?.name || 'Community');
       const authorUrl = t.author?.url ? escWorkshopHtml(t.author.url) : '';
@@ -2123,7 +2263,7 @@ export function createThemeWorkshopController(deps) {
         : '';
 
       return `
-        <article class="gn-store-card ${isActive ? 'is-active' : ''}">
+        <article class="gn-store-card ${isActive ? 'is-active' : ''}" style="--gk-stagger-i:${Math.min(idx, 7)};">
           ${renderPreviewMini(t)}
           <div class="gn-store-body">
             <div class="gn-store-head-row">
@@ -2163,7 +2303,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       </div>
 
-      <div class="gn-store-grid">${cardsHtml || '<div class="gn-ws-sub">暂无主题条目</div>'}</div>
+      <div class="gn-store-grid"${state.staggerPass ? ' data-ws-stagger="1"' : ''}>${cardsHtml || '<div class="gn-ws-sub">暂无主题条目</div>'}</div>
 
       <section class="gn-mcp-banner" aria-label="AI 主题工坊 MCP 一键启动">
         <div class="gn-mcp-banner-copy">
@@ -2240,8 +2380,7 @@ export function createThemeWorkshopController(deps) {
 
     return `
       <div class="gn-ws-grid">
-        <div class="gn-ws-card">
-          <div class="gn-ws-card-title">1. 基底画布、角色母题与视觉浓度</div>
+        ${wrapCollapsibleCard('base-theme', '1. 基底画布、角色母题与视觉浓度', `
           <div class="gn-ws-presets">
             ${presetItems.map((p) => {
               const sw = p.swatches || ['#fff', '#000', '#8b5cf6', '#ec4899'];
@@ -2368,10 +2507,9 @@ export function createThemeWorkshopController(deps) {
               <input type="range" min="44" max="112" step="4" value="${c.dock?.sidecarAvatarSize ?? 64}" data-ws-dock-range="sidecarAvatarSize" />
             </label>
           </div>
-        </div>
+        `)}
 
-        <div class="gn-ws-card">
-          <div class="gn-ws-card-title">2. 角落立绘水印与 5 角色联动彩蛋</div>
+        ${wrapCollapsibleCard('watermark-eggs', '2. 角落立绘水印与 5 角色联动彩蛋', `
           <div class="gn-ws-switches">
             ${renderSwitchRow('角落角色立绘水印', 'data-ws-wm-bool="enabled"', c.watermark?.enabled !== false)}
             ${renderSwitchRow('提问舞台抱臂思考', 'data-ws-bool="askStageEnabled"', c.askStageEnabled !== false)}
@@ -2404,10 +2542,9 @@ export function createThemeWorkshopController(deps) {
             <button type="button" class="gn-pill is-primary" data-ws-egg="hive-poke-burst">💥 捅基米窝巡游</button>
             <button type="button" class="gn-pill" data-ws-egg="stardust-rain">🐾 爪印雨 (Ctrl+Shift+P)</button>
           </div>
-        </div>
+        `)}
 
-        <div class="gn-ws-card">
-          <div class="gn-ws-card-title">3. 工作台增强与自定义壁纸</div>
+        ${wrapCollapsibleCard('workbench-wallpaper', '3. 工作台增强与自定义壁纸', `
           <div class="gn-ws-switches">
             ${renderSwitchRow('代码块吸顶折叠', 'data-ws-wb="codeBlockFold"', Boolean(c.workbench?.codeBlockFold))}
             ${renderSwitchRow('毛玻璃右键菜单', 'data-ws-wb="contextMenu"', Boolean(c.workbench?.contextMenu))}
@@ -2436,10 +2573,9 @@ export function createThemeWorkshopController(deps) {
             <label class="gn-range-label">模糊 ${c.wallpaper?.blur ?? 4}px <input type="range" min="0" max="24" value="${c.wallpaper?.blur ?? 4}" data-ws-wp-range="blur" /></label>
             <label class="gn-range-label">遮罩 ${Math.round((c.wallpaper?.scrim ?? 0.35) * 100)}% <input type="range" min="0" max="85" value="${Math.round((c.wallpaper?.scrim ?? 0.35) * 100)}" data-ws-wp-range="scrim" /></label>
           </div>
-        </div>
+        `)}
 
-        <div class="gn-ws-card">
-          <div class="gn-ws-card-title">4. 内置 Antigravity 全量汉化（面向国际用户可选）</div>
+        ${wrapCollapsibleCard('i18n', '4. 内置 Antigravity 全量汉化（面向国际用户可选）', `
           <div class="gn-ws-row">
             <span>汉化模式</span>
             <select data-ws-i18n="mode">
@@ -2457,7 +2593,7 @@ export function createThemeWorkshopController(deps) {
             </select>
           </div>
           <div class="gn-ws-sub" style="margin-top:4px;">保留 Antigravity / Gemini 品牌与代码正文原样，切回「关闭」无损还原英文。</div>
-        </div>
+        `)}
 
         ${renderHostAsarCardHtml()}
 
@@ -2488,25 +2624,24 @@ export function createThemeWorkshopController(deps) {
     else if (hasUpdate) statusLine = `🚀 发现新版本 v${latestVer}（当前 v${curVer}），支持一键原地升级并完整保留你的壁纸、配置与已装皮肤`;
     else if (!canSelfUpdate) statusLine = `当前版本 v${curVer} · 检测到 Git 开发源码仓库，自动覆盖已保护性关闭`;
 
-    return `
-      <div class="gn-ws-card">
-        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🚀 9. 自动更新与版本推送</span>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <button type="button" class="gn-pill" data-ws-act="check-update" ${busy ? 'disabled' : ''}>🔍 立即检查</button>
-            ${hasUpdate && canSelfUpdate ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${busy ? 'disabled' : ''}>${busy ? '⏳ 更新中...' : `⚡ 一键更新到 v${latestVer}`}</button>` : ''}
-            <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(gh.releaseUrl || gh.releasesUrl || 'https://github.com/AEmbers/gemineko-hive/releases')}">📋 发行日志 ↗</button>
-          </div>
-        </div>
+    return wrapCollapsibleCard(
+      'auto-update',
+      `<span>🚀 9. 自动更新与版本推送</span>
+       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+         <button type="button" class="gn-pill" data-ws-act="check-update" ${busy ? 'disabled' : ''}>🔍 立即检查</button>
+         ${hasUpdate && canSelfUpdate ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${busy ? 'disabled' : ''}>${busy ? '⏳ 更新中...' : `⚡ 一键更新到 v${latestVer}`}</button>` : ''}
+         <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(gh.releaseUrl || gh.releasesUrl || 'https://github.com/AEmbers/gemineko-hive/releases')}">📋 发行日志 ↗</button>
+       </div>`,
+      `
         <div class="gn-ws-sub">${statusLine}</div>
-        ${busy ? `<div class="gn-egg-progress-track" style="margin:6px 0;"><div class="gn-egg-progress-fill" style="width:${Math.max(8, pct)}%"></div></div>` : ''}
+        ${busy ? `<div class="gn-egg-progress-track" style="margin:6px 0;"><div class="gn-egg-progress-fill" style="transform:scaleX(${(Math.max(8, pct) / 100).toFixed(4)})"></div></div>` : ''}
         <div class="gn-ws-switches" style="margin-top:6px;">
           ${renderSwitchRow('启动与定时检查新版本（每 6 小时）', 'data-ws-updater-bool="autoCheck"', updCfg.autoCheck !== false)}
           ${renderSwitchRow('发现新版时自动后台静默更新并热生效', 'data-ws-updater-bool="autoInstall"', updCfg.autoInstall === true)}
         </div>
         ${st.asarUpdateHint ? `<div class="gn-ws-sub" style="margin-top:4px;color:var(--gn-hive-gold);">${escWorkshopHtml(st.asarUpdateHint)}</div>` : ''}
-      </div>
-    `;
+      `,
+    );
   }
 
   function renderVoiceSettingsCardHtml(c) {
@@ -2520,15 +2655,14 @@ export function createThemeWorkshopController(deps) {
       else packBadge = '⏳ 尚未下载 4 角色拓展语音包（Neon 音色兜底中）';
     }
     const volPct = Math.round((Number.isFinite(Number(v.volume)) ? Number(v.volume) : 0.85) * 100);
-    return `
-      <div class="gn-ws-card">
-        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🎙️ 8. 5 角色语音与防打扰提醒</span>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="gn-pill" data-ws-act="open-voice-widgets" title="在「🧩 控件商店」中切换语音包模式或导入社区语音控件">🧩 前往控件商店 ↗</button>
-            <button type="button" class="gn-pill" data-ws-act="download-voice-pack">${vst?.installed ? '↻ 校验/重下语音包' : '⬇ 下载 4 角色语音包'}</button>
-          </div>
-        </div>
+    return wrapCollapsibleCard(
+      'voice-settings',
+      `<span>🎙️ 8. 5 角色语音与防打扰提醒</span>
+       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+         <button type="button" class="gn-pill" data-ws-act="open-voice-widgets" title="在「🧩 控件商店」中切换语音包模式或导入社区语音控件">🧩 前往控件商店 ↗</button>
+         <button type="button" class="gn-pill" data-ws-act="download-voice-pack">${vst?.installed ? '↻ 校验/重下语音包' : '⬇ 下载 4 角色语音包'}</button>
+       </div>`,
+      `
         <div class="gn-ws-sub">${packBadge}</div>
         <div class="gn-ws-switches">
           ${renderSwitchRow('语音总开关（含彩蛋）', 'data-ws-voice-bool="enabled"', v.enabled !== false && c.easterEggs?.soundEnabled !== false)}
@@ -2549,8 +2683,8 @@ export function createThemeWorkshopController(deps) {
           <input type="text" maxlength="5" placeholder="例如 08-18" value="${escWorkshopHtml(v.birthday || '')}" data-ws-voice-birthday="1" style="max-width:110px;" />
           <span class="gn-ws-sub">全局被动语音频次 ≤ 90s/条，英文界面自动切英文字幕</span>
         </div>
-      </div>
-    `;
+      `,
+    );
   }
 
   function renderAchievementsTabHtml(c) {
@@ -2638,7 +2772,7 @@ export function createThemeWorkshopController(deps) {
               ${platinumUnlocked ? '<button type="button" class="gn-pill is-primary" data-ws-act="play-chorus">🎵 播放 5 角色全成就大合唱</button>' : '<span class="gn-ws-sub">集齐 16 项解锁终极全成就皮肤与合唱</span>'}
             </div>
           </div>
-          <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="width:${pct}%"></div></div>
+          <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="transform:scaleX(${(Math.max(0, Math.min(100, pct)) / 100).toFixed(4)})"></div></div>
           <div class="gn-ws-card-title" style="margin-top:4px;">👗 5 角色×7 动作全套立绘皮肤变体</div>
           <div class="gn-egg-grid">${skinCards}</div>
           <div class="gn-ws-card-title" style="margin-top:6px;">🏅 全部成就（${doneCount}/${total}）</div>
@@ -2658,12 +2792,11 @@ export function createThemeWorkshopController(deps) {
 
     const curStyle = ['starlight-sketch', 'custom-video'].includes(st.style) ? st.style : 'starlight-sketch';
     const customVidName = st.customVideoPath ? String(st.customVideoPath).split(/[\\/]/).pop() : '';
-    return `
-      <div class="gn-ws-card">
-        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🌌 6. 启动动画（巨型哈基米星座觉醒 + 自定义 MP4）</span>
-          <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>
-        </div>
+    return wrapCollapsibleCard(
+      'startup',
+      `<span>🌌 6. 启动动画（巨型哈基米星座觉醒 + 自定义 MP4）</span>
+       <button type="button" class="gn-pill is-primary" data-ws-act="replay-startup">✨ 立即重播预览</button>`,
+      `
         <div class="gn-ws-row" style="margin:6px 0 8px;flex-wrap:wrap;gap:6px;">
           <button type="button" class="gn-pill ${curStyle === 'starlight-sketch' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="starlight-sketch">🌌 巨型哈基米星座觉醒</button>
           <button type="button" class="gn-pill ${curStyle === 'custom-video' ? 'is-active' : ''}" data-ws-act="preview-startup-style" data-style="custom-video">🎬 自定义开机视频</button>
@@ -2687,8 +2820,8 @@ export function createThemeWorkshopController(deps) {
             <button type="button" class="gn-pill" data-ws-act="restore-startup-asar">↺ 移除旧版 preload 0ms 补丁（推荐改用上方 5 号卡原生引导）</button>
           </div>
         ` : ''}
-      </div>
-    `;
+      `,
+    );
   }
 
   function renderHostAsarCardHtml() {
@@ -2710,9 +2843,10 @@ export function createThemeWorkshopController(deps) {
       : '未找到本地客户端安装包，插件保持纯 CDP 兼容运行';
     const cmdText = state.hostAsarCmdHint || (asar?.patched ? asar?.cliRestoreCmd : asar?.cliApplyCmd) || '';
 
-    return `
-      <div class="gn-ws-card">
-        <div class="gn-ws-card-title">⚡ 5. 原生 0ms 沉浸引导（免 19222 端口）</div>
+    return wrapCollapsibleCard(
+      'host-asar',
+      '⚡ 5. 原生 0ms 沉浸引导（免 19222 端口）',
+      `
         <div class="gn-ws-sub">当前连接模式：<strong>${badgeText}</strong></div>
         <div class="gn-ws-sub" style="margin-top:4px;">${escWorkshopHtml(coexistHint)}</div>
         ${asar?.found ? `
@@ -2723,8 +2857,8 @@ export function createThemeWorkshopController(deps) {
           </div>
         ` : ''}
         ${state.hostAsarCmdHint ? `<div class="gn-ws-sub" style="margin-top:4px;word-break:break-all;">关闭 Antigravity 后在终端执行：<code>${escWorkshopHtml(state.hostAsarCmdHint)}</code></div>` : ''}
-      </div>
-    `;
+      `,
+    );
   }
 
   function renderEggDexCardHtml(c) {
@@ -2756,19 +2890,18 @@ export function createThemeWorkshopController(deps) {
       `;
     }).join('');
 
-    return `
-      <div class="gn-ws-card">
-        <div class="gn-ws-card-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span>🥚 7. 哈基米彩蛋图鉴（已发现 ${found} / ${total}）</span>
-          <div style="display:flex;gap:6px;align-items:center;">
-            ${allDone ? `<button type="button" class="gn-pill is-primary" data-ws-act="supreme-parade">👑 召唤至尊圆头耄耋阅兵</button>` : '<span class="gn-ws-sub">集齐 12 枚解锁终极隐藏彩蛋</span>'}
-            <button type="button" class="gn-pill" data-ws-act="reset-eggs" title="清空收集记录" style="${state.confirmKey === 'reset-eggs' ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${state.actionPending ? 'disabled' : ''}>${state.confirmKey === 'reset-eggs' ? '⚠️ 确认重置？' : '↺ 重置图鉴'}</button>
-          </div>
-        </div>
-        <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="width:${pct}%"></div></div>
+    return wrapCollapsibleCard(
+      'egg-dex',
+      `<span>🥚 7. 哈基米彩蛋图鉴（已发现 ${found} / ${total}）</span>
+       <div style="display:flex;gap:6px;align-items:center;">
+         ${allDone ? `<button type="button" class="gn-pill is-primary" data-ws-act="supreme-parade">👑 召唤至尊圆头耄耋阅兵</button>` : '<span class="gn-ws-sub">集齐 12 枚解锁终极隐藏彩蛋</span>'}
+         <button type="button" class="gn-pill" data-ws-act="reset-eggs" title="清空收集记录" style="${state.confirmKey === 'reset-eggs' ? 'border-color:#F87171;color:#FCA5A5;background:rgba(239,68,68,0.18);' : ''}" ${state.actionPending ? 'disabled' : ''}>${state.confirmKey === 'reset-eggs' ? '⚠️ 确认重置？' : '↺ 重置图鉴'}</button>
+       </div>`,
+      `
+        <div class="gn-egg-progress-track"><div class="gn-egg-progress-fill" style="transform:scaleX(${(Math.max(0, Math.min(100, pct)) / 100).toFixed(4)})"></div></div>
         <div class="gn-egg-grid">${cardsHtml || '<div class="gn-ws-sub">图鉴目录加载中…</div>'}</div>
-      </div>
-    `;
+      `,
+    );
   }
 
   function readTelemetryLocalCache() {
@@ -2990,7 +3123,7 @@ export function createThemeWorkshopController(deps) {
             <span>${row.label}</span>
             <strong>${pctTxt}</strong>
           </div>
-          <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${isLow ? 'is-low' : ''}" style="width:${fillW}%"></div></div>
+          <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${isLow ? 'is-low' : ''}" style="transform:scaleX(${(Math.max(0, Math.min(100, Number(fillW) || 0)) / 100).toFixed(4)})"></div></div>
           <div class="gn-tm-quota-meta">
             <span>重置: ${formatDurationShort(row.resetMs)}</span>
             <span>ETA: ${q.synced ? formatDurationShort(row.etaMs) : '待同步'}</span>
@@ -3009,7 +3142,7 @@ export function createThemeWorkshopController(deps) {
           </span>
           <span class="gn-tm-mono">${r.turns} 轮 · ${formatCompactTokens(r.tokens)} (${r.sharePct}%)</span>
         </div>
-        <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill" style="width:${r.sharePct}%;background:${r.color};"></div></div>
+        <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill" style="transform:scaleX(${(Math.max(0, Math.min(100, Number(r.sharePct) || 0)) / 100).toFixed(4)});background:${r.color};"></div></div>
         ${r.favoriteTool ? `<div class="gn-tm-role-sub">偏好工具：<code>${escWorkshopHtml(r.favoriteTool)}</code></div>` : ''}
       </div>
     `).join('');
@@ -3024,7 +3157,7 @@ export function createThemeWorkshopController(deps) {
                 <span class="gn-tm-sess-title">#${idx + 1} ${rm.icon} ${escWorkshopHtml(s.title.slice(0, 32))}</span>
                 <span class="gn-tm-mono ${s.contextPct >= 85 ? 'is-alert-text' : ''}">${s.contextPct}% · ${formatCompactTokens(s.contextTokens)}/${formatCompactTokens(s.contextLimit)}</span>
               </div>
-              <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${warnCls}" style="width:${s.contextPct}%;${s.contextPct < 85 ? `background:${rm.color};` : ''}"></div></div>
+              <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${warnCls}" style="transform:scaleX(${(Math.max(0, Math.min(100, Number(s.contextPct) || 0)) / 100).toFixed(4)});${s.contextPct < 85 ? `background:${rm.color};` : ''}"></div></div>
               <div class="gn-tm-sess-sub">${escWorkshopHtml(s.model)} · ${s.turns} 轮 · 压缩 ${s.checkpointStep} 次</div>
             </div>
           `;
@@ -3070,7 +3203,7 @@ export function createThemeWorkshopController(deps) {
               <strong class="gn-tm-big-val ${cur.contextPct >= 85 ? 'is-alert-text' : ''}">${cur.contextPct}%</strong>
               <span class="gn-tm-mono">${formatCompactTokens(cur.contextTokens)} / ${formatCompactTokens(cur.contextLimit)}</span>
             </div>
-            <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${cur.contextPct >= 85 ? 'is-low' : ''}" style="width:${cur.contextPct}%"></div></div>
+            <div class="gn-tm-bar-track"><div class="gn-tm-bar-fill ${cur.contextPct >= 85 ? 'is-low' : ''}" style="transform:scaleX(${(Math.max(0, Math.min(100, Number(cur.contextPct) || 0)) / 100).toFixed(4)})"></div></div>
             <div class="gn-tm-metrics-grid">
               <div class="gn-tm-mini-stat"><span>自动压缩</span><strong>${cur.checkpointStep} 次</strong></div>
               <div class="gn-tm-mini-stat"><span>本轮新增</span><strong>${formatCompactTokens(cur.lastTurnTokens)}</strong></div>
@@ -3161,12 +3294,50 @@ export function createThemeWorkshopController(deps) {
 
   function render() {
     const root = getRoot();
-    root.classList.toggle('hidden', !state.open);
-    if (!state.open) return;
-    if (!state.config) {
-      root.innerHTML = '<div class="gn-ws-card">正在连接 Gemineko Hive 主题引擎...</div>';
+    if (!state.open) {
+      if (!root.classList.contains('hidden')) {
+        if (isReducedMotionPreferred() || typeof requestAnimationFrame !== 'function') {
+          root.classList.remove('is-entering', 'is-closing');
+          root.classList.add('hidden');
+        } else if (!root.classList.contains('is-closing')) {
+          root.classList.remove('is-entering');
+          root.classList.add('is-closing');
+          if (closeTransitionTimer) clearTimeout(closeTransitionTimer);
+          closeTransitionTimer = setTimeout(() => {
+            closeTransitionTimer = null;
+            if (!state.open) {
+              root.classList.add('hidden');
+              root.classList.remove('is-closing');
+            }
+          }, 230);
+        }
+      }
       return;
     }
+    if (closeTransitionTimer) {
+      clearTimeout(closeTransitionTimer);
+      closeTransitionTimer = null;
+    }
+    const wasClosed = root.classList.contains('hidden') || root.classList.contains('is-closing');
+    root.classList.remove('hidden', 'is-closing');
+    if (wasClosed && !isReducedMotionPreferred()) {
+      root.classList.add('is-entering');
+      void root.offsetWidth;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => root.classList.remove('is-entering'));
+      } else {
+        root.classList.remove('is-entering');
+      }
+    }
+    if (!state.config) {
+      root.innerHTML = '<div class="gn-ws-card">正在连接 Gemineko Hive 主题引擎...</div>';
+      if (pendingFocusEntry) {
+        try { root.focus?.({ preventScroll: true }); } catch {}
+      }
+      return;
+    }
+    state.staggerPass = pendingCardStagger;
+    pendingCardStagger = false;
     const c = state.config;
     const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)');
     const repoUrl = escWorkshopHtml(state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
@@ -3239,9 +3410,30 @@ export function createThemeWorkshopController(deps) {
           }
         } catch {}
       }
+    } else if (pendingFocusEntry) {
+      pendingFocusEntry = false;
+      moveFocusIntoWorkshop();
     }
 
     root.onclick = (e) => {
+      const collapseBtn = e.target.closest('[data-ws-collapse-toggle]');
+      if (collapseBtn) {
+        const gid = collapseBtn.getAttribute('data-ws-collapse-toggle');
+        if (gid) {
+          const nextCollapsed = !state.collapsedGroups[gid];
+          state.collapsedGroups[gid] = nextCollapsed;
+          const card = collapseBtn.closest('[data-ws-group]');
+          const panel = document.getElementById(`gn-ws-grp-${gid}`);
+          if (card) card.classList.toggle('is-collapsed', nextCollapsed);
+          if (panel) {
+            panel.classList.toggle('is-open', !nextCollapsed);
+            panel.setAttribute('aria-hidden', nextCollapsed ? 'true' : 'false');
+          }
+          collapseBtn.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
+          collapseBtn.setAttribute('title', nextCollapsed ? '展开此配置区块' : '折叠此配置区块');
+        }
+        return;
+      }
       const tabBtn = e.target.closest('[data-ws-tab]');
       if (tabBtn) {
         const nextTab = tabBtn.getAttribute('data-ws-tab') || 'store';
@@ -3251,6 +3443,7 @@ export function createThemeWorkshopController(deps) {
       const widgetFilterBtn = e.target.closest('[data-ws-widget-filter]');
       if (widgetFilterBtn) {
         state.widgetFilterSlot = widgetFilterBtn.getAttribute('data-ws-widget-filter') || 'all';
+        pendingCardStagger = true;
         render();
         return;
       }
@@ -3874,11 +4067,13 @@ export function createThemeWorkshopController(deps) {
     const cleanTab = ALLOWED_TABS.has(String(nextTab || '').trim().toLowerCase())
       ? String(nextTab).trim().toLowerCase()
       : 'store';
+    const tabChanged = state.tab !== cleanTab;
     state.tab = cleanTab;
     userClosedManually = false;
     if (!state.open) {
       setOpen(true);
     } else {
+      if (tabChanged) pendingCardStagger = true;
       if (state.tab === 'telemetry') {
         void loadTelemetry(false);
       }
@@ -3894,13 +4089,32 @@ export function createThemeWorkshopController(deps) {
       try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
       return;
     }
+    const wasOpen = state.open;
     const next = Boolean(nextOpen);
     if (!next && opts.userAction) {
       userClosedManually = true;
     } else if (next) {
       userClosedManually = false;
     }
+    if (next && !wasOpen) {
+      captureFocusBeforeOpen();
+      pendingFocusEntry = true;
+      pendingCardStagger = true;
+    }
     state.open = next;
+    const root = getRoot();
+    const isModal = Boolean(
+      isEmbedWorkshop
+      || opts.modal
+      || root.classList.contains('is-modal')
+      || (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-gn-ws-modal') === '1'),
+    );
+    root.setAttribute('aria-modal', isModal ? 'true' : 'false');
+    if (next && !wasOpen && isModal) {
+      lockBackgroundScroll();
+    } else if (!next && wasOpen) {
+      unlockBackgroundScroll();
+    }
     const btn = document.getElementById('gn-workshop-toggle-btn');
     if (btn) btn.classList.toggle('is-active', state.open);
     if (state.open && (!state.config || !state.registry.length)) {
@@ -3911,6 +4125,9 @@ export function createThemeWorkshopController(deps) {
     }
     syncTelemetryPolling();
     render();
+    if (!next && wasOpen) {
+      restoreFocus();
+    }
     deps.onWorkshopStateChange?.({ open: state.open, tab: state.tab });
   }
 
@@ -3928,10 +4145,24 @@ export function createThemeWorkshopController(deps) {
         setTab('telemetry');
       }
     });
-    if (isEmbedWorkshop) {
+    if (!keydownTrapBound) {
+      keydownTrapBound = true;
       window.addEventListener('keydown', (ev) => {
+        if (!state.open) return;
+        if (ev.key === 'Tab') {
+          trapFocus(ev);
+          return;
+        }
         if (ev.key === 'Escape' && !ev.isComposing) {
-          try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
+          if (isEmbedWorkshop) {
+            try { window.parent?.postMessage({ type: 'gemineko:close-workshop-modal' }, '*'); } catch {}
+          } else {
+            const rootEl = document.getElementById('gn-theme-workshop');
+            if (rootEl && (rootEl.contains(document.activeElement) || rootEl.getAttribute('aria-modal') === 'true')) {
+              ev.preventDefault();
+              setOpen(false, { userAction: true });
+            }
+          }
         }
       });
     }
