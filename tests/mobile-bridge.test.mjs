@@ -1847,9 +1847,10 @@ test('远程只读文件与图片接口 (/api/mobile/fs/read & /raw)：鉴权、
     assert.equal(readSlice.json().endLine, 3);
     assert.equal(readSlice.json().content, '第2行内容\n第3行内容');
 
+    const slashPrefixedMdPath = mdPath.replace(/\\/g, '/').replace(/^(?!\/)/, '/');
     const readClamp = await srv.inject({
       method: 'GET',
-      url: `/api/mobile/fs/read?path=${encodeURIComponent(`/${mdPath.replace(/\\/g, '/')}`)}&startLine=0&endLine=999`,
+      url: `/api/mobile/fs/read?path=${encodeURIComponent(slashPrefixedMdPath)}&startLine=0&endLine=999`,
       headers: paired.authHeader,
     });
     assert.equal(readClamp.statusCode, 200);
