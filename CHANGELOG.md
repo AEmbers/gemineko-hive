@@ -1,7 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
 ## [1.1.4] - 2026-12-03
 
 ### Added
@@ -9,6 +7,12 @@
   - 新增 `desktop-control.mjs`：实现固定路径 `~/.gemini/AGENTS.md` 只读与写入（自动生成 `.bak` 备份、`expectedSha256` 乐观锁冲突返回 `409`、`256 KiB` 体积上限返回 `413`）、读取零暴露公网 SSH 中继配置、切片解析 `app.asar` 精准探测桌面版 Antigravity（如 `2.37.0`）状态与无壳唤醒、以及基于官方 `latest-<arch>-win.yml` 与强制流式 SHA-512 校验的异步静默升级状态机；
   - `mobile-bridge.mjs` 新增设备角色 `role`（`admin`/`member`，历史与首台设备默认 `admin`，本机回环支持 `POST /api/mobile/devices/:deviceId/role` 调权），并在 `/api/mobile/status` 附加 `isAdmin`/`relayConfigured`/`antigravity` 摘要，挂载 8 条 `/api/mobile/*` 特权路由（非管理员 `403`）；
   - 新增 `scripts/start-desktop-relay.ps1` 常驻 `28016` Sidecar 与指数退避自愈 SSH `-R` 反向隧道脚本；全仓测试 **12 套全绿**。
+
+### Performance
+- **冷启动覆盖与接管提速（[host-asar-patcher.mjs](src/host-asar-patcher.mjs)、[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-dom-sync.mjs](src/cdp/theme/theme-dom-sync.mjs)）**：
+  - 新增离线主题快照 `cold-theme-cache.json` 在首帧加载阶段预套底色、侧栏与输入栏主题变量，正式主题挂载或卸载时自动清理预览 `<style>` 标签，减少冷启白闪；
+  - `host-asar` 注入器（`0.8.7`）新增 `process.kill(pid, 0)` 快速进程判活与在途请求中断抢占，避免冷启干等失效端口超时；
+  - `/api/host-bootstrap.js` 新增内存缓冲缓存并在主题变更时自动失效，生产启动将原生补丁自愈延后至端口监听之后异步执行；`CdpHostInjector` 启用指数退避重连（`400ms` 起步，稳定后回落 `15s`）。
 
 ### Fixed
 - **根治测试环境 CDP 劫持宿主与死端口长期裂图（#34，[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-asar-patcher.mjs](src/host-asar-patcher.mjs)、[gemineko-hive.test.mjs](tests/gemineko-hive.test.mjs)）**：
