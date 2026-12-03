@@ -3416,19 +3416,48 @@ export class CdpHostInjector {
   }
 
   /**
-   * 启动重连探测与 10 秒保活心跳。
+   * 调度 CDP 快速指数退避重连（冷启前几次 0.4s~2s 快速试探，稳定后回落 15s）。
+   */
+  scheduleAttachRetry() {
+    if (!this.enabled || this.state === 'stopped' || this.retryTimer) return;
+    const delays = [400, 700, 1000, 1500, 2000, 3000, 5000, 8000, 15_000];
+    const idx = Math.min(this.attachRetryAttempt || 0, delays.length - 1);
+    const waitMs = delays[idx];
+    this.retryTimer = setTimeout(async () => {
+      this.retryTimer = null;
+      if (!this.enabled || this.state === 'stopped') return;
+      if (this.state !== 'attached') {
+        this.attachRetryAttempt = Math.min((this.attachRetryAttempt || 0) + 1, delays.length - 1);
+        try {
+          await this.tryAttach();
+        } catch {}
+      }
+      if (this.state === 'attached') {
+        this.attachRetryAttempt = 0;
+      } else {
+        this.scheduleAttachRetry();
+      }
+    }, waitMs);
+    this.retryTimer.unref?.();
+  }
+
+  /**
+   * 启动快速指数退避重连探测与保活心跳。
    */
   start() {
     if (!this.enabled) return;
-    this.tryAttach().catch(() => {});
-    if (!this.retryTimer) {
-      this.retryTimer = setInterval(() => {
-        if (this.enabled && this.state !== 'attached') {
-          this.tryAttach().catch(() => {});
+    this.attachRetryAttempt = 0;
+    this.tryAttach()
+      .then(() => {
+        if (this.state === 'attached') {
+          this.attachRetryAttempt = 0;
+        } else {
+          this.scheduleAttachRetry();
         }
-      }, 15_000);
-      this.retryTimer.unref?.();
-    }
+      })
+      .catch(() => {
+        this.scheduleAttachRetry();
+      });
     if (!this.heartbeatTimer) {
       this.heartbeatTimer = setInterval(() => {
         if (this.enabled && this.state === 'attached') {
@@ -3444,7 +3473,7 @@ export class CdpHostInjector {
    */
   stop() {
     if (this.retryTimer) {
-      clearInterval(this.retryTimer);
+      clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
     if (this.heartbeatTimer) {
@@ -3659,7 +3688,11 @@ export class CdpHostInjector {
         if (this.ws === ws) {
           this.ws = null;
           this.connectedUrl = '';
-          if (this.state === 'attached') this.state = 'disconnected';
+          if (this.state === 'attached') {
+            this.state = 'disconnected';
+            this.attachRetryAttempt = 0;
+            this.scheduleAttachRetry();
+          }
         }
       });
     });

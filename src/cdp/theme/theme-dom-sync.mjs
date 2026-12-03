@@ -17,7 +17,7 @@ export function getThemeDomSyncSnippet() {
         root.style.removeProperty('--gk-dock-cat-size');
         root.style.removeProperty('--gk-dock-badge-scale');
         teardownLightCrystalCanvas();
-        for (const id of [THEME_STYLE_ID, COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID, PRIVACY_WS_BTN_ID, PRIVACY_WS_SHOWCASE_ID]) {
+        for (const id of [THEME_STYLE_ID, 'gemineko-cold-theme-preview', COMMUNITY_PACK_STYLE_ID, WIDGET_PACKS_STYLE_ID, AURORA_HOST_ID, HOME_STAGE_ID, HOME_EMBLEM_ID, WATERMARK_ID, SIDECAR_GUIDE_ID, HOME_WORKSHOP_ID, FIRST_RUN_HINT_ID, LIGHT_GACHA_ID, LIGHT_CRYSTAL_CANVAS_ID, PRIVACY_WS_BTN_ID, PRIVACY_WS_SHOWCASE_ID]) {
           const n = document.getElementById(id);
           if (n) n.remove();
         }
@@ -30,6 +30,7 @@ export function getThemeDomSyncSnippet() {
       }
 
       ensureThemeStyleTag();
+      document.getElementById('gemineko-cold-theme-preview')?.remove();
       reportHostScheme(getHostScheme());
       const presetId = resolveEffectivePresetId();
       const presetObj = THEME_PRESETS[presetId] || THEME_PRESETS['nebula-day'];

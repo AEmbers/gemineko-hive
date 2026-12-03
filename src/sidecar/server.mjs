@@ -592,7 +592,7 @@ export async function createHiveSidecarServer(options = {}) {
   let cdpInjector = null;
   let hostOverlayEnabled = true;
   let nativePatchAutoHealed = false;
-  if (options.autoHealNativePatch !== false) {
+  const runNativePatchAutoHeal = () => {
     try {
       const nativeSt = getNativePatchStatus({
         swarmDir: swarmPaths.swarmBoardDir,
@@ -612,6 +612,10 @@ export async function createHiveSidecarServer(options = {}) {
     } catch {
       /* 自愈失败不阻断 Sidecar 启动 */
     }
+  };
+  // 测试显式要求同步自愈时保持同步契约；生产启动延后至监听端口与名片落盘之后异步执行，缩短冷启首屏等待
+  if (options.autoHealNativePatch === true) {
+    runNativePatchAutoHeal();
   }
 
   const BACKEND_CORE_FILES = [
@@ -2734,18 +2738,24 @@ export async function createHiveSidecarServer(options = {}) {
         themeConfig: getEnrichedThemeConfig(),
         transport: 'native-asar',
       };
-      let script = '';
+      let bodyBuf = null;
       if (urlObj.searchParams.get('fresh') === '1' || hotReloadVersion > 0) {
         try {
-          script = await compileFreshHostBootstrap(REPO_ROOT, { origin, logoDataUri, ...bootstrapOpts });
+          const freshScript = await compileFreshHostBootstrap(REPO_ROOT, { origin, logoDataUri, ...bootstrapOpts });
+          bodyBuf = Buffer.from(freshScript, 'utf8');
         } catch {
-          script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+          bodyBuf = getCachedHostBootstrapBuffer(bootstrapOpts);
         }
       } else {
-        script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+        bodyBuf = getCachedHostBootstrapBuffer(bootstrapOpts);
       }
-      res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(script);
+      res.writeHead(200, {
+        ...CORS_HEADERS,
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Content-Length': bodyBuf.length,
+        'Cache-Control': 'no-store',
+      });
+      res.end(bodyBuf);
       return;
     }
 
@@ -3094,6 +3104,107 @@ export async function createHiveSidecarServer(options = {}) {
       /* 忽略名片写入异常，不影响 Sidecar 主循环 */
     }
   };
+  let cachedHostBootstrap = { key: '', buf: null };
+  function getCachedHostBootstrapBuffer(bootstrapOpts) {
+    const key = `${origin}|${hotReloadVersion}|${JSON.stringify(bootstrapOpts?.themeConfig || {})}`;
+    if (cachedHostBootstrap.key === key && cachedHostBootstrap.buf) {
+      return cachedHostBootstrap.buf;
+    }
+    const script = buildCdpOverlayScript(origin, logoDataUri, bootstrapOpts);
+    const buf = Buffer.from(script, 'utf8');
+    cachedHostBootstrap = { key, buf };
+    return buf;
+  }
+
+  function buildColdThemeCachePayload(cfg) {
+    if (!cfg || typeof cfg !== 'object' || cfg.enabled === false) {
+      return { version: BRAND_META.version, enabled: false, updatedAt: Date.now() };
+    }
+    const pack = cfg.activeThemePack && typeof cfg.activeThemePack === 'object' ? cfg.activeThemePack : null;
+    const rawPreset = String(cfg.preset || 'auto').trim();
+    const isAuto = rawPreset === 'auto' && !pack;
+    const presetKey = isAuto
+      ? 'nebula-day'
+      : (THEME_PRESETS[rawPreset]
+        ? rawPreset
+        : (pack?.basePreset && THEME_PRESETS[pack.basePreset] ? pack.basePreset : 'nebula-day'));
+    const presetObj = THEME_PRESETS[presetKey] || THEME_PRESETS['nebula-day'];
+    const darkPresetObj = THEME_PRESETS['starry-nest'] || presetObj;
+    const accentRole = cfg.accentMode && ROLE_PALETTES[cfg.accentMode] ? cfg.accentMode : 'neon';
+    const pal = ROLE_PALETTES[accentRole] || ROLE_PALETTES.neon;
+
+    const formatVars = (varsObj) =>
+      Object.entries(varsObj || {})
+        .filter(([k, v]) => typeof k === 'string' && k.startsWith('--') && typeof v === 'string' && v.trim())
+        .map(([k, v]) => `  ${k}: ${v} !important;`)
+        .join('\n');
+
+    const roleVarsBlock = [
+      `  --gk-role-primary: ${pal.primary};`,
+      `  --gk-role-accent2: ${pal.accent2};`,
+      `  --gk-role-accent3: ${pal.accent3};`,
+      `  --gk-role-glow: ${pal.glow};`,
+      `  --gk-role-gradient: ${pal.gradient};`,
+      ...(cfg.accentMode === 'off' ? [] : [`  --primary: ${pal.primary} !important;`]),
+    ].join('\n');
+
+    let earlyCss = '';
+    let bgColor = '';
+    const htmlAttrs = {
+      'data-gk-radius': String(cfg.cornerRadius || 'soft'),
+      'data-gk-accent-on': cfg.accentMode === 'off' ? '0' : '1',
+      ...(pack?.id ? { 'data-gk-pack': String(pack.id) } : {}),
+    };
+
+    if (isAuto) {
+      earlyCss = [
+        `:root {\n  color-scheme: light !important;\n${formatVars(presetObj.vars)}\n${roleVarsBlock}\n}`,
+        `@media (prefers-color-scheme: dark) {\n  :root {\n    color-scheme: dark !important;\n${formatVars(darkPresetObj.vars)}\n  }\n}`,
+        `html, body { background-color: var(--body-background, var(--background)) !important; color: var(--foreground) !important; }`,
+      ].join('\n');
+    } else {
+      const scheme = pack?.scheme === 'dark' || pack?.scheme === 'light' ? pack.scheme : presetObj.scheme;
+      const mergedVars = { ...(presetObj.vars || {}), ...(pack?.tokens || {}) };
+      bgColor = String(mergedVars['--body-background'] || mergedVars['--background'] || (scheme === 'dark' ? '#0B0E1C' : '#EBF0FC')).trim();
+      if (!/^#[0-9a-fA-F]{6}$/.test(bgColor)) {
+        bgColor = scheme === 'dark' ? '#0B0E1C' : '#EBF0FC';
+      }
+      htmlAttrs['data-gk-theme'] = presetKey;
+      htmlAttrs['data-gk-scheme'] = scheme;
+      earlyCss = [
+        `:root {\n  color-scheme: ${scheme} !important;\n${formatVars(mergedVars)}\n${roleVarsBlock}\n}`,
+        `html, body { background-color: ${bgColor} !important; color: var(--foreground) !important; }`,
+      ].join('\n');
+    }
+
+    const extraPackCss = [];
+    if (pack?.controls && typeof pack.controls === 'object') {
+      try {
+        const compiled = compileControlsToCss(pack.id || 'custom', pack.controls);
+        if (compiled) extraPackCss.push(compiled);
+      } catch {}
+    }
+    if (typeof pack?.customCss === 'string' && pack.customCss.trim()) {
+      extraPackCss.push(pack.customCss.trim());
+    }
+    const surfaceRules = [
+      'aside.bg-sidebar, div.h-full.bg-sidebar, [data-testid="sidebar"] { background-color: var(--sidebar) !important; }',
+      '.surface-composer-card, .surface-composer { background-color: var(--gk-composer-bg, var(--card)) !important; border-color: var(--card-border, var(--border)) !important; }',
+    ].join('\n');
+    const css = [earlyCss, surfaceRules, ...extraPackCss].filter(Boolean).join('\n');
+
+    return {
+      version: BRAND_META.version,
+      enabled: true,
+      preset: rawPreset,
+      bgColor,
+      htmlAttrs,
+      earlyCss,
+      css,
+      updatedAt: Date.now(),
+    };
+  }
+
   writeColdStartupCache = (overrideCfg = null) => {
     try {
       const dir = path.dirname(runtimeEndpointPath);
@@ -3113,6 +3224,7 @@ export async function createHiveSidecarServer(options = {}) {
       );
       const cacheScriptPath = path.join(dir, 'cold-startup-cache.js');
       const cacheMetaPath = path.join(dir, 'cold-startup-meta.json');
+      const cacheThemePath = path.join(dir, 'cold-theme-cache.json');
       const meta = {
         version: BRAND_META.version,
         canAutoPlay,
@@ -3125,18 +3237,43 @@ export async function createHiveSidecarServer(options = {}) {
         updatedAt: Date.now(),
       };
       const scriptContent = buildColdStartupCacheScript({ themeConfig: cfg });
+      const themeCachePayload = buildColdThemeCachePayload(cfg);
       const tmpScript = `${cacheScriptPath}.tmp.${process.pid}`;
       const tmpMeta = `${cacheMetaPath}.tmp.${process.pid}`;
+      const tmpTheme = `${cacheThemePath}.tmp.${process.pid}`;
       fs.writeFileSync(tmpScript, scriptContent, 'utf8');
       fs.renameSync(tmpScript, cacheScriptPath);
       fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2), 'utf8');
       fs.renameSync(tmpMeta, cacheMetaPath);
+      fs.writeFileSync(tmpTheme, JSON.stringify(themeCachePayload), 'utf8');
+      fs.renameSync(tmpTheme, cacheThemePath);
     } catch {
       /* 忽略冷启动缓存写入异常，不影响 Sidecar 主循环 */
     }
   };
   writeRuntimeEndpoint();
-  writeColdStartupCache();
+  const isProdAutoBoot = options.port === undefined && !process.env.NODE_TEST_CONTEXT;
+  if (isProdAutoBoot) {
+    setImmediate(() => {
+      try {
+        // 先预热 /api/host-bootstrap.js 内存缓冲，让主进程 fs.watch 拉取即时命中，再异步落盘冷启缓存与自愈补丁
+        getCachedHostBootstrapBuffer({
+          sideToken: validTokens[0] || generatedToken,
+          themeConfig: getEnrichedThemeConfig(),
+          transport: 'native-asar',
+        });
+      } catch {}
+      writeColdStartupCache();
+      if (options.autoHealNativePatch === undefined) {
+        runNativePatchAutoHeal();
+      }
+    });
+  } else {
+    writeColdStartupCache();
+    if (options.autoHealNativePatch === undefined) {
+      runNativePatchAutoHeal();
+    }
+  }
 
   if (shouldEnableCdpInjector(options)) {
     cdpInjector = new CdpHostInjector({

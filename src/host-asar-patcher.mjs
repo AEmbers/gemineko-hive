@@ -318,18 +318,21 @@ export function buildMainHostLoaderBlock() {
     const endpointFile = pathMod.join(sidecarDataDir, 'runtime-endpoint.json');
     const coldCacheScriptFile = pathMod.join(sidecarDataDir, 'cold-startup-cache.js');
     const coldCacheMetaFile = pathMod.join(sidecarDataDir, 'cold-startup-meta.json');
+    const coldThemeCacheFile = pathMod.join(sidecarDataDir, 'cold-theme-cache.json');
     const configFiles = [
       pathMod.join(sidecarDataDir, 'hive_board', 'data', 'theme-config.json'),
       pathMod.join(sidecarDataDir, 'theme-config.json'),
     ];
-    const RETRY_DELAYS = [120, 200, 260, 350, 450, 500, 500, 500, 600, 700, 800, 1000, 1500, 3000, 5000];
+    const RETRY_DELAYS = [120, 180, 220, 250, 250, 250, 300, 300, 300, 350, 350, 400, 400, 400, 500, 500, 500, 600, 800, 1000, 1500, 2000, 3000];
 
     const tracked = new Set();
     const retryTimers = new Map();
     const retryCounts = new Map();
     const inFlightWc = new WeakSet();
+    const inFlightAbort = new WeakMap();
     const pendingForceWc = new WeakSet();
     const coldAttemptedWc = new WeakSet();
+    const coldThemeInjectedWc = new WeakSet();
     let dirWatcher = null;
     let watchDebounce = null;
     let lastObservedSig = '';
@@ -529,6 +532,16 @@ export function buildMainHostLoaderBlock() {
       }
     };
 
+    const isPidAlive = (pid) => {
+      if (!Number.isInteger(pid) || pid <= 0) return true;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (err) {
+        return Boolean(err && err.code === 'EPERM');
+      }
+    };
+
     const readValidEndpoint = () => {
       const ep = readJsonSafe(endpointFile);
       if (!ep || typeof ep !== 'object') return null;
@@ -544,13 +557,26 @@ export function buildMainHostLoaderBlock() {
       return { origin, port, token, tokenFp, pid, updatedAt, sig: `${origin}|${pid}|${tokenFp}|${updatedAt}` };
     };
 
+    const readColdThemeCache = () => {
+      const cached = readJsonSafe(coldThemeCacheFile);
+      if (!cached || typeof cached !== 'object' || cached.enabled === false) return null;
+      const css = typeof cached.css === 'string' ? cached.css : '';
+      const earlyCss = typeof cached.earlyCss === 'string' ? cached.earlyCss : '';
+      const bgColor = typeof cached.bgColor === 'string' ? cached.bgColor.trim() : '';
+      const attrs = cached.htmlAttrs && typeof cached.htmlAttrs === 'object' ? cached.htmlAttrs : {};
+      if (!css && !earlyCss && !bgColor) return null;
+      return { css, earlyCss, bgColor, attrs };
+    };
+
     const readThemeEarlyBg = () => {
       const meta = readJsonSafe(coldCacheMetaFile);
+      if (meta && meta.canAutoPlay === true) return '#060812';
+      const coldTheme = readColdThemeCache();
+      if (coldTheme && coldTheme.bgColor) return coldTheme.bgColor;
       for (const cf of configFiles) {
         const cfg = readJsonSafe(cf);
         if (!cfg || typeof cfg !== 'object') continue;
         if (cfg.enabled === false) return '';
-        if (meta && meta.canAutoPlay === true) return '#060812';
         if (cfg.preset === 'starry-nest') return '#0B0E1C';
         if (cfg.preset === 'carbon-obsidian') return '#090B12';
         if (cfg.preset === 'emerald-matrix') return '#071310';
@@ -558,7 +584,7 @@ export function buildMainHostLoaderBlock() {
         if (packMode === 'dark') return '#0B0E1C';
         return '';
       }
-      return meta && meta.canAutoPlay === true ? '#060812' : '';
+      return '';
     };
 
     const applyEarlyWindowChrome = (win) => {
@@ -571,7 +597,8 @@ export function buildMainHostLoaderBlock() {
         }
         if (typeof win.setTitleBarOverlay === 'function') {
           try {
-            win.setTitleBarOverlay({ color: bg, symbolColor: '#e2e8f0' });
+            const isLight = /^#[def]/i.test(bg);
+            win.setTitleBarOverlay({ color: bg, symbolColor: isLight ? '#1e293b' : '#e2e8f0' });
           } catch {}
         }
       } catch {}
@@ -591,12 +618,51 @@ export function buildMainHostLoaderBlock() {
       if (!wc || wc.isDestroyed?.()) return;
       const urlStr = String(typeof wc.getURL === 'function' ? wc.getURL() : '');
       if (!/^https?:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/i.test(urlStr)) return;
+      if (typeof wc.insertCSS !== 'function') return;
+      const coldTheme = readColdThemeCache();
+      if (coldTheme && coldTheme.earlyCss) {
+        wc.insertCSS(coldTheme.earlyCss).catch(() => {});
+        return;
+      }
       const bg = readThemeEarlyBg();
-      if (!bg || typeof wc.insertCSS !== 'function') return;
+      if (!bg) return;
       wc.insertCSS(`html,body{background-color:${bg} !important;}`).catch(() => {});
     };
 
-    const fetchBootstrapScript = (ep, timeoutMs = 1200) =>
+    const tryColdThemeInject = async (wc) => {
+      if (!wc || wc.isDestroyed?.() || coldThemeInjectedWc.has(wc)) return false;
+      if (!isTargetHubWebContents(wc, '')) return false;
+      const coldTheme = readColdThemeCache();
+      if (!coldTheme || !coldTheme.css) return false;
+      coldThemeInjectedWc.add(wc);
+      try {
+        await wc.executeJavaScript(
+          `(() => {
+            if (window.__GEMINEKO_SIDECAR_MODE__ || window.__GEMINEKO_CDP_OVERLAY_V7__ || document.getElementById('gemineko-host-theme-v5')) return false;
+            const root = document.documentElement;
+            if (!root) return false;
+            const attrs = ${JSON.stringify(coldTheme.attrs)};
+            for (const [k, v] of Object.entries(attrs)) {
+              if (k && typeof v === 'string' && !root.hasAttribute(k)) root.setAttribute(k, v);
+            }
+            let st = document.getElementById('gemineko-cold-theme-preview');
+            if (!st) {
+              st = document.createElement('style');
+              st.id = 'gemineko-cold-theme-preview';
+              (document.head || root).appendChild(st);
+            }
+            st.textContent = ${JSON.stringify(coldTheme.css)};
+            return true;
+          })()`,
+          false,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const fetchBootstrapScript = (ep, timeoutMs = 600, registerAbort = null) =>
       new Promise((resolve) => {
         let settled = false;
         const done = (val) => {
@@ -626,6 +692,12 @@ export function buildMainHostLoaderBlock() {
             res.on('end', () => done(Buffer.concat(chunks).toString('utf8')));
           },
         );
+        if (typeof registerAbort === 'function') {
+          registerAbort(() => {
+            try { req.destroy(); } catch {}
+            done('');
+          });
+        }
         req.on('timeout', () => {
           try { req.destroy(); } catch {}
           done('');
@@ -649,15 +721,23 @@ export function buildMainHostLoaderBlock() {
           watchDebounce = setTimeout(() => {
             watchDebounce = null;
             const ep = readValidEndpoint();
-            if (!ep || ep.sig === lastObservedSig) return;
+            if (!ep || ep.sig === lastObservedSig || !isPidAlive(ep.pid)) return;
             for (const wc of tracked) {
               if (!wc || wc.isDestroyed?.()) {
                 tracked.delete(wc);
                 continue;
               }
-              void tryInject(wc, true);
+              clearRetry(wc);
+              retryCounts.delete(wc);
+              const abortCur = inFlightAbort.get(wc);
+              if (typeof abortCur === 'function') {
+                pendingForceWc.add(wc);
+                try { abortCur(); } catch {}
+              } else {
+                void tryInject(wc, true);
+              }
             }
-          }, 40);
+          }, 25);
           watchDebounce.unref?.();
         });
         dirWatcher.on('error', () => {
@@ -694,8 +774,9 @@ export function buildMainHostLoaderBlock() {
       try {
         ensureEndpointWatcher();
         const ep = readValidEndpoint();
-        if (!ep) {
+        if (!ep || !isPidAlive(ep.pid)) {
           applyEarlySurfaceCss(wc);
+          void tryColdThemeInject(wc);
           void tryColdStartupInject(wc);
           scheduleRetry(wc);
           return false;
@@ -730,10 +811,16 @@ export function buildMainHostLoaderBlock() {
           retryCounts.delete(wc);
           return true;
         }
-        // 冷启动首次探测使用 260ms 短超时，死端口秒判并立刻走本地离线冷启动缓存直播动画
+        // 冷启动阶段使用短超时，Sidecar 尚未就绪时先秒挂离线主题快照与开屏，绝不干等 1.8s 死端口超时
         const isFirstColdProbe = !forceRefresh && !coldAttemptedWc.has(wc);
-        const script = await fetchBootstrapScript(ep, isFirstColdProbe ? 260 : 1800);
+        const script = await fetchBootstrapScript(
+          ep,
+          isFirstColdProbe ? 260 : (forceRefresh ? 1800 : 650),
+          (abortFn) => inFlightAbort.set(wc, abortFn),
+        );
+        inFlightAbort.delete(wc);
         if (!script) {
+          void tryColdThemeInject(wc);
           if (probe !== 'playing-cold') {
             void tryColdStartupInject(wc);
           }
@@ -746,9 +833,11 @@ export function buildMainHostLoaderBlock() {
         retryCounts.delete(wc);
         return true;
       } catch {
+        inFlightAbort.delete(wc);
         scheduleRetry(wc);
         return false;
       } finally {
+        inFlightAbort.delete(wc);
         inFlightWc.delete(wc);
         if (pendingForceWc.has(wc)) {
           pendingForceWc.delete(wc);
@@ -766,6 +855,7 @@ export function buildMainHostLoaderBlock() {
       tracked.add(wc);
 
       wc.on('did-start-loading', () => {
+        coldThemeInjectedWc.delete(wc);
         applyEarlySurfaceCss(wc);
       });
       wc.on('dom-ready', () => {
@@ -808,7 +898,7 @@ export function buildMainHostLoaderBlock() {
     const healthCheckTimer = setInterval(() => {
       ensureEndpointWatcher();
       const ep = readValidEndpoint();
-      if (!ep) return;
+      if (!ep || !isPidAlive(ep.pid)) return;
       for (const wc of Array.from(tracked)) {
         if (!wc || wc.isDestroyed?.()) {
           tracked.delete(wc);
