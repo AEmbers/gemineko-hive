@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "node scripts/build-bundle.mjs",
-    "test": "node --test tests/gemineko-hive.test.mjs && node --test tests/telemetry-aggregator.test.mjs && node --test tests/mobile-bridge.test.mjs && node --test tests/mobile-desktop-live.test.mjs && node --test tests/desktop-control.test.mjs && node --test tests/overlay-motion-system.test.mjs && node --test tests/audio-engine-helpers.test.mjs && node --test tests/canvas-perf-helpers.test.mjs && node --test tests/onboarding-fsm.test.mjs && node --test tests/holo-telemetry-deck.test.mjs && node --test tests/privacy-showcase.test.mjs && node --test tests/dock-drag-snap.test.mjs",
+    "test": "node --test tests/gemineko-hive.test.mjs && node --test tests/telemetry-aggregator.test.mjs && node --test tests/mobile-bridge.test.mjs && node --test tests/mobile-desktop-live.test.mjs && node --test tests/desktop-control.test.mjs && node --test tests/overlay-motion-system.test.mjs && node --test tests/audio-engine-helpers.test.mjs && node --test tests/canvas-perf-helpers.test.mjs && node --test tests/onboarding-fsm.test.mjs && node --test tests/holo-telemetry-deck.test.mjs && node --test tests/privacy-showcase.test.mjs && node --test tests/dock-drag-snap.test.mjs && node --test tests/mobile-workspace.test.mjs",
     "status": "node bin/gemineko-hive.mjs status",
     "apply": "node bin/gemineko-hive.mjs apply",
     "restore": "node bin/gemineko-hive.mjs restore"

@@ -35,6 +35,11 @@ import {
 } from '../theme/widget-store.mjs';
 import { createDesktopLiveService } from './desktop-live.mjs';
 import { createDesktopControl, GLOBAL_RULES_MAX_BYTES } from './desktop-control.mjs';
+import {
+  execTerminalCommand,
+  inspectWorkspaceGit,
+  listWorkspaceTree,
+} from './mobile-workspace.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -2680,6 +2685,120 @@ export function createMobileBridge(deps = {}) {
         path: resolvedAbsPath,
         displayName: clean.safeName,
         sizeBytes: payloadBuf.length,
+      });
+      return true;
+    }
+
+    // 16c. GET /api/mobile/workspace/tree?root=...&subpath=...
+    if (req.method === 'GET' && pathname === '/api/mobile/workspace/tree') {
+      const root = urlObj.searchParams.get('root') || '';
+      const subpath = urlObj.searchParams.get('subpath') || '';
+      try {
+        sendJson(res, 200, listWorkspaceTree({ root, subpath }));
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16d. GET /api/mobile/workspace/git?root=...&file=...&includePr=1
+    if (req.method === 'GET' && pathname === '/api/mobile/workspace/git') {
+      const root = urlObj.searchParams.get('root') || '';
+      const file = urlObj.searchParams.get('file') || '';
+      const includePr = urlObj.searchParams.get('includePr') === '1' || urlObj.searchParams.get('includePr') === 'true';
+      try {
+        sendJson(res, 200, await inspectWorkspaceGit({ root, file, includePr }));
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16e. POST /api/mobile/terminal/exec（强制 admin 权限设备，受限超时与输出截断）
+    if (req.method === 'POST' && pathname === '/api/mobile/terminal/exec') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readJsonBody(req);
+      try {
+        const result = await execTerminalCommand({
+          cwd: body?.cwd || '',
+          command: body?.command || '',
+          timeoutMs: body?.timeoutMs,
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16f. GET /api/mobile/swarm/state（返回真实 Swarm 成员、任务分组与最近广播消息）
+    if (req.method === 'GET' && pathname === '/api/mobile/swarm/state') {
+      let snap = null;
+      try {
+        snap = getSwarmSnapshot();
+      } catch {
+        snap = null;
+      }
+      const rawMembers = Array.isArray(snap?.members) ? snap.members.filter((m) => !m.killed) : [];
+      const members = rawMembers.map((m) => ({
+        name: String(m.name || ''),
+        role: String(m.role || 'worker'),
+        model: String(m.model || ''),
+        state: String(m.status || 'idle'),
+        taskSummary: String(m.currentTask || m.note || m.action || ''),
+      }));
+      const tasks = [];
+      if (Array.isArray(snap?.view?.groups)) {
+        for (const g of snap.view.groups) {
+          if (Array.isArray(g?.items)) {
+            for (const item of g.items) {
+              tasks.push({
+                id: String(item?.id || tasks.length + 1),
+                title: String(item?.title || item?.label || '任务节点'),
+                status: String(item?.status || 'pending'),
+                owner: String(item?.owner || g?.title || ''),
+              });
+            }
+          }
+        }
+      }
+      if (tasks.length === 0) {
+        for (const m of members) {
+          if (m.taskSummary) {
+            tasks.push({
+              id: `task-${m.name}`,
+              title: m.taskSummary,
+              status: m.state,
+              owner: m.name,
+            });
+          }
+        }
+      }
+      const messages = Array.isArray(snap?.messages)
+        ? snap.messages.slice(-15).map((msg) => ({
+            seq: Number(msg.seq || 0),
+            agent: String(msg.agent || 'coordinator'),
+            time: String(msg.time || ''),
+            text: String(msg.text || '').slice(0, 240),
+          }))
+        : [];
+      sendJson(res, 200, {
+        ok: true,
+        conversationId: snap?.conversationId || null,
+        active: Boolean(snap?.swarm) && !snap?.finished,
+        title: String(snap?.title || 'Gemineko Hive'),
+        members,
+        tasks,
+        messages,
       });
       return true;
     }
