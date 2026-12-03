@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.3] - 2026-12-03
+
+### Added
+- **移动端扩展控件目录与单体下载接口（#33，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
+  - 新增受 256-bit Bearer Token 强制鉴权（禁 query token）的 `GET /api/mobile/widgets/catalog` 与 `GET /api/mobile/widgets/download/:id`（严格 ID 正则 `/^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/` 防穿越、64 KiB 体积硬上限返回 `413`、生成标准 `GWIDGET1:` 分享码），支持 Gemineko App 按需单独下载并安装扩展控件；全仓测试 **11 套 150 项全绿**。
+
 ## [1.1.2] - 2026-12-03
 
 ### Added

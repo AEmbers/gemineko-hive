@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   MAX_ACP_TUNNELS,
+  MAX_WIDGET_DOWNLOAD_BYTES,
   PAIR_EXCHANGE_MAX_BODY_BYTES,
   READABLE_IMAGE_MAX_BYTES,
   READABLE_TEXT_MAX_BYTES,
@@ -19,6 +20,7 @@ import {
   isLoopbackHostHeader,
   isSensitiveReadablePath,
   isValidAcpAppDataDir,
+  isValidWidgetDownloadId,
   normalizeReadableFilePath,
   parseByteRangeHeader,
   resolveAgyBinary,
@@ -26,7 +28,7 @@ import {
 } from '../src/sidecar/mobile-bridge.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import { encodeThemeShareCode } from '../src/theme/theme-store.mjs';
-import { encodeWidgetShareCode } from '../src/theme/widget-store.mjs';
+import { decodeWidgetShareCode, encodeWidgetShareCode } from '../src/theme/widget-store.mjs';
 
 function makeTempSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-mobile-bridge-test-'));
@@ -358,6 +360,8 @@ test('mobile-bridge 配对权限隔离、一次性配对码、防爆破作废、
       ['PUT', '/api/mobile/sync/theme'],
       ['GET', '/api/mobile/sync/widgets'],
       ['PUT', '/api/mobile/sync/widgets'],
+      ['GET', '/api/mobile/widgets/catalog'],
+      ['GET', '/api/mobile/widgets/download/official-ms-element-matrix'],
       ['GET', '/api/mobile/sync/achievements'],
       ['POST', '/api/mobile/sync/achievements'],
       ['GET', '/api/mobile/assets/manifest'],
@@ -2044,6 +2048,214 @@ test('远程只读文件与图片接口 (/api/mobile/fs/read & /raw)：鉴权、
         error: 'Access denied: sensitive file or system path',
       });
     }
+  } finally {
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('mobile-bridge 控件商店目录与单体下载接口 (/api/mobile/widgets/catalog & download/:id)：鉴权、精准体积、GWIDGET1 无损还原与防穿越', async () => {
+  assert.equal(isValidWidgetDownloadId('official-ms-element-matrix'), true);
+  assert.equal(isValidWidgetDownloadId('Custom_Widget-v1'), true);
+  assert.equal(isValidWidgetDownloadId('a'.repeat(64)), true);
+  assert.equal(isValidWidgetDownloadId('a'.repeat(65)), false);
+  assert.equal(isValidWidgetDownloadId('Custom.Widget_v1'), false);
+  assert.equal(isValidWidgetDownloadId('a.b'), false);
+  assert.equal(isValidWidgetDownloadId('a'), false);
+  assert.equal(isValidWidgetDownloadId('..'), false);
+  assert.equal(isValidWidgetDownloadId('a..b'), false);
+  assert.equal(isValidWidgetDownloadId('../etc/passwd'), false);
+  assert.equal(isValidWidgetDownloadId('foo/bar'), false);
+  assert.equal(isValidWidgetDownloadId('bad$id'), false);
+
+  const sb = makeTempSandbox();
+  const srv = await startIsolatedServer(sb);
+  try {
+    // 1. 未鉴权与 query token 均返回 401（禁 query token）
+    for (const url of [
+      '/api/mobile/widgets/catalog',
+      '/api/mobile/widgets/download/official-ms-element-matrix',
+    ]) {
+      const noAuth = await srv.inject({ method: 'GET', url });
+      assert.equal(noAuth.statusCode, 401);
+    }
+
+    const paired = await pairMobileClient(srv, { deviceId: 'widget-store-phone', deviceName: 'Pixel Widget' });
+    const qTok = paired.exchange.token;
+    for (const url of [
+      `/api/mobile/widgets/catalog?token=${encodeURIComponent(qTok)}`,
+      `/api/mobile/widgets/download/official-ms-element-matrix?token=${encodeURIComponent(qTok)}`,
+    ]) {
+      const queryAuth = await srv.inject({ method: 'GET', url });
+      assert.equal(queryAuth.statusCode, 401, `${url} must reject query token`);
+    }
+
+    // 安装一个用户自定义扩展控件，验证目录会合并官方 + 用户已安装包
+    const customPack = {
+      schemaVersion: 1,
+      kind: 'widget-pack',
+      id: 'mobile-custom-download',
+      slot: 'turn-navigator',
+      name: '移动端下载验证导航',
+      version: '1.2.3',
+      scheme: 'auto',
+      renderer: 'prism-capsule',
+      description: '用于验证目录查询与 GWIDGET1 无损下载还原的测试包',
+      tokens: { '--gk-nav-accent': '#38BDF8' },
+      customCss: '.gk-turn-nav { border-radius: 14px; }',
+    };
+    const encodedCustom = encodeWidgetShareCode(customPack);
+    assert.equal(encodedCustom.ok, true);
+    const installRes = await srv.inject({
+      method: 'PUT',
+      url: '/api/mobile/sync/widgets',
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shareCode: encodedCustom.shareCode }),
+    });
+    assert.equal(installRes.statusCode, 200);
+
+    // 2. GET /api/mobile/widgets/catalog 合法返回非空 packages 与准确 sizeBytes
+    const catalogRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/widgets/catalog',
+      headers: paired.authHeader,
+    });
+    assert.equal(catalogRes.statusCode, 200);
+    const catalogJson = catalogRes.json();
+    assert.equal(catalogJson.ok, true);
+    assert.ok(Array.isArray(catalogJson.packages));
+    assert.ok(catalogJson.packages.length >= 39);
+
+    const officialCatalogItem = catalogJson.packages.find((p) => p.id === 'official-ms-element-matrix');
+    assert.ok(officialCatalogItem, 'catalog must include official-ms-element-matrix');
+    assert.equal(officialCatalogItem.slot, 'model-selector');
+    assert.equal(typeof officialCatalogItem.name, 'string');
+    assert.equal(typeof officialCatalogItem.description, 'string');
+    assert.equal(typeof officialCatalogItem.version, 'string');
+    assert.ok(Number.isInteger(officialCatalogItem.sizeBytes) && officialCatalogItem.sizeBytes > 0);
+
+    const customCatalogItem = catalogJson.packages.find((p) => p.id === 'mobile-custom-download');
+    assert.ok(customCatalogItem, 'catalog must include user-installed custom widget pack');
+    assert.equal(customCatalogItem.slot, 'turn-navigator');
+    assert.equal(customCatalogItem.version, '1.2.3');
+    assert.ok(Number.isInteger(customCatalogItem.sizeBytes) && customCatalogItem.sizeBytes > 0);
+
+    // 3. GET /api/mobile/widgets/download/:id 单体下载（官方包 + 用户包）与 GWIDGET1 无损还原
+    const dlOfficialRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/widgets/download/official-ms-element-matrix',
+      headers: paired.authHeader,
+    });
+    assert.equal(dlOfficialRes.statusCode, 200);
+    const dlOfficial = dlOfficialRes.json();
+    assert.equal(dlOfficial.ok, true);
+    assert.equal(dlOfficial.package.id, 'official-ms-element-matrix');
+    assert.equal(dlOfficial.package.slot, 'model-selector');
+    assert.equal(dlOfficial.package.sizeBytes, officialCatalogItem.sizeBytes);
+    assert.equal(
+      dlOfficial.package.sizeBytes,
+      Buffer.byteLength(JSON.stringify(dlOfficial.package.pack), 'utf8'),
+    );
+    assert.ok(dlOfficial.package.sizeBytes <= MAX_WIDGET_DOWNLOAD_BYTES);
+    assert.ok(dlOfficial.package.shareCode.startsWith('GWIDGET1:'));
+    const decodedOfficial = decodeWidgetShareCode(dlOfficial.package.shareCode);
+    assert.equal(decodedOfficial.ok, true);
+    assert.equal(decodedOfficial.pack.slot, dlOfficial.package.pack.slot);
+    assert.equal(decodedOfficial.pack.name, dlOfficial.package.pack.name);
+    assert.equal(decodedOfficial.pack.renderer, dlOfficial.package.pack.renderer);
+
+    const dlCustomRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/widgets/download/mobile-custom-download',
+      headers: paired.authHeader,
+    });
+    assert.equal(dlCustomRes.statusCode, 200);
+    const dlCustom = dlCustomRes.json();
+    assert.equal(dlCustom.ok, true);
+    assert.equal(dlCustom.package.id, 'mobile-custom-download');
+    assert.equal(dlCustom.package.slot, 'turn-navigator');
+    assert.equal(dlCustom.package.version, '1.2.3');
+    assert.equal(dlCustom.package.sizeBytes, customCatalogItem.sizeBytes);
+    assert.equal(
+      dlCustom.package.sizeBytes,
+      Buffer.byteLength(JSON.stringify(dlCustom.package.pack), 'utf8'),
+    );
+    assert.ok(dlCustom.package.shareCode.startsWith('GWIDGET1:'));
+    const decodedCustom = decodeWidgetShareCode(dlCustom.package.shareCode);
+    assert.equal(decodedCustom.ok, true);
+    assert.deepEqual(decodedCustom.pack, dlCustom.package.pack);
+
+    // 4. 非法 ID 返回 400（防路径穿越与格式校验，使用 rawHttpRequest 避免 fetch 客户端预先消解 ..）
+    const invalidPaths = [
+      '/api/mobile/widgets/download/',
+      '/api/mobile/widgets/download/x',
+      '/api/mobile/widgets/download/a.b',
+      '/api/mobile/widgets/download/Custom.Widget_v1',
+      '/api/mobile/widgets/download/a..b',
+      '/api/mobile/widgets/download/..%2Fetc%2Fpasswd',
+      '/api/mobile/widgets/download/%2e%2e',
+      '/api/mobile/widgets/download/../../etc/passwd',
+      '/api/mobile/widgets/download/foo/bar',
+      '/api/mobile/widgets/download/bad$id',
+      `/api/mobile/widgets/download/${'a'.repeat(65)}`,
+    ];
+    for (const invalidUrl of invalidPaths) {
+      const badRes = await rawHttpRequest({
+        port: srv.port,
+        method: 'GET',
+        path: invalidUrl,
+        headers: paired.authHeader,
+      });
+      assert.equal(badRes.statusCode, 400, `Expected 400 for invalid widget id path: ${invalidUrl}`);
+      assert.equal(badRes.json().ok, false);
+    }
+
+    // 5. 不存在 ID（含 native）返回 404 widget_pack_not_found
+    for (const missingId of ['nonexistent-widget-404', 'native']) {
+      const missingRes = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/widgets/download/${missingId}`,
+        headers: paired.authHeader,
+      });
+      assert.equal(missingRes.statusCode, 404);
+      assert.deepEqual(missingRes.json(), {
+        ok: false,
+        error: 'widget_pack_not_found',
+      });
+    }
+
+    // 6. 超 64 KiB 异常巨包返回 413 widget_pack_too_large
+    const hugeTokens = {};
+    for (let i = 0; i < 450; i += 1) {
+      hugeTokens[`--gk-huge-token-${i}`] = `var(--base-${'x'.repeat(140)})`;
+    }
+    const hugePackPath = path.join(sb.widgetPacksDir, 'huge-widget-pack.json');
+    fs.mkdirSync(sb.widgetPacksDir, { recursive: true });
+    fs.writeFileSync(
+      hugePackPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'widget-pack',
+        id: 'huge-widget-pack',
+        slot: 'turn-navigator',
+        name: '异常巨包测试',
+        version: '1.0.0',
+        scheme: 'auto',
+        renderer: 'prism-capsule',
+        tokens: hugeTokens,
+      }),
+      'utf8',
+    );
+    const hugeRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/widgets/download/huge-widget-pack',
+      headers: paired.authHeader,
+    });
+    assert.equal(hugeRes.statusCode, 413);
+    assert.deepEqual(hugeRes.json(), {
+      ok: false,
+      error: 'widget_pack_too_large',
+    });
   } finally {
     await srv.close();
     sb.cleanup();

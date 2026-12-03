@@ -28,8 +28,10 @@ import { decodeThemeShareCode, encodeThemeShareCode } from '../theme/theme-store
 import {
   WIDGET_SLOT_CATALOG,
   WIDGET_SLOT_MAP,
+  createWidgetPackManager,
   decodeWidgetShareCode,
   encodeWidgetShareCode,
+  sanitizeWidgetPack,
 } from '../theme/widget-store.mjs';
 import { createDesktopLiveService } from './desktop-live.mjs';
 
@@ -86,6 +88,37 @@ const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|carbon|claude|gpt)\/([a-z0
 const DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,80}$/;
 const PAIR_CODE_RE = /^\d{6}$/;
 const ACP_APP_DATA_DIR_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+export const WIDGET_DOWNLOAD_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/;
+export const MAX_WIDGET_DOWNLOAD_BYTES = 64 * 1024;
+
+/**
+ * 校验移动控件包下载接口的 :id 参数是否合法（防路径穿越，并与移动端字符集/64 长度严格对齐）。
+ * @param {string} val
+ * @returns {boolean}
+ */
+export function isValidWidgetDownloadId(val) {
+  if (typeof val !== 'string') return false;
+  return WIDGET_DOWNLOAD_ID_RE.test(val);
+}
+
+function normalizeWidgetPackForMobile(rawPack) {
+  if (!rawPack || typeof rawPack !== 'object' || Array.isArray(rawPack)) return null;
+  const res = sanitizeWidgetPack(rawPack, { allowOfficial: true });
+  if (!res.ok || !res.pack) return null;
+  return res.pack;
+}
+
+function serializeWidgetCatalogEntry(pack) {
+  const sizeBytes = Buffer.byteLength(JSON.stringify(pack), 'utf8');
+  return {
+    id: String(pack.id),
+    slot: String(pack.slot),
+    name: String(pack.name || pack.id),
+    description: String(pack.description || ''),
+    version: String(pack.version || '1.0.0'),
+    sizeBytes,
+  };
+}
 
 /**
  * 校验 ACP 隧道的 app_data_dir 参数是否合法（防命令/路径注入）。
@@ -722,6 +755,7 @@ export function createMobileBridge(deps = {}) {
     desktopLive: injectedDesktopLive = null,
   } = deps;
 
+  const effectiveWidgetPackManager = widgetPackManager || createWidgetPackManager({ disableNetwork: true });
   const resolvedAssetsDir = assetsDir ? path.resolve(assetsDir) : '';
   const resolvedVoicePackDir = voicePackDir ? path.resolve(voicePackDir) : '';
   const resolvedStorePath = storePath
@@ -1932,6 +1966,105 @@ export function createMobileBridge(deps = {}) {
       const payload = buildWidgetSyncPayload(nextCfg, preferredSlot);
       broadcast('widgets', payload);
       sendJson(res, 200, warnings.length > 0 ? { ...payload, warnings } : payload);
+      return true;
+    }
+
+    // 10b. GET /api/mobile/widgets/catalog（受 Bearer Token 强制保护，返回官方与用户已安装控件包目录）
+    if (req.method === 'GET' && pathname === '/api/mobile/widgets/catalog') {
+      const rawCandidates = [];
+      if (typeof effectiveWidgetPackManager?.getWidgetRegistry === 'function') {
+        const reg = await effectiveWidgetPackManager.getWidgetRegistry({ forceRefresh: false });
+        if (Array.isArray(reg?.registry)) rawCandidates.push(...reg.registry);
+        if (Array.isArray(reg?.installed)) rawCandidates.push(...reg.installed);
+      } else if (typeof effectiveWidgetPackManager?.listInstalled === 'function') {
+        rawCandidates.push(...effectiveWidgetPackManager.listInstalled());
+      }
+
+      const seenIds = new Set();
+      const packages = [];
+      for (const item of rawCandidates) {
+        const pack = normalizeWidgetPackForMobile(item);
+        if (!pack || !pack.id || pack.id === 'native' || seenIds.has(pack.id)) continue;
+        seenIds.add(pack.id);
+        packages.push(serializeWidgetCatalogEntry(pack));
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        packages,
+      });
+      return true;
+    }
+
+    // 10c. GET /api/mobile/widgets/download/:id（受 Bearer Token 强制保护，单体控件包下载 + GWIDGET1: 分享码）
+    const rawUrlPath = String(req.url || '').split('?')[0];
+    if (
+      req.method === 'GET' &&
+      (
+        pathname === '/api/mobile/widgets/download' ||
+        pathname.startsWith('/api/mobile/widgets/download/') ||
+        rawUrlPath.startsWith('/api/mobile/widgets/download/')
+      )
+    ) {
+      if (!pathname.startsWith('/api/mobile/widgets/download/')) {
+        sendJson(res, 400, { ok: false, error: 'invalid_widget_pack_id' });
+        return true;
+      }
+
+      const rawIdSeg = pathname.slice('/api/mobile/widgets/download/'.length);
+      let packId = '';
+      try {
+        packId = decodeURIComponent(rawIdSeg);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'invalid_widget_pack_id' });
+        return true;
+      }
+      if (!isValidWidgetDownloadId(packId)) {
+        sendJson(res, 400, { ok: false, error: 'invalid_widget_pack_id' });
+        return true;
+      }
+
+      const rawFound = typeof effectiveWidgetPackManager?.getPackById === 'function'
+        ? effectiveWidgetPackManager.getPackById(packId)
+        : null;
+      const pack = normalizeWidgetPackForMobile(rawFound);
+      if (!pack) {
+        sendJson(res, 404, { ok: false, error: 'widget_pack_not_found' });
+        return true;
+      }
+
+      const serializedPack = JSON.stringify(pack);
+      const sizeBytes = Buffer.byteLength(serializedPack, 'utf8');
+      if (sizeBytes > MAX_WIDGET_DOWNLOAD_BYTES) {
+        sendJson(res, 413, { ok: false, error: 'widget_pack_too_large' });
+        return true;
+      }
+
+      const encoded = encodeWidgetShareCode(pack);
+      if (!encoded?.ok || !encoded.shareCode) {
+        sendJson(res, 500, { ok: false, error: encoded?.error || 'widget_share_encode_failed' });
+        return true;
+      }
+
+      const responsePayload = {
+        ok: true,
+        package: {
+          id: String(pack.id),
+          slot: String(pack.slot),
+          name: String(pack.name || pack.id),
+          description: String(pack.description || ''),
+          version: String(pack.version || '1.0.0'),
+          sizeBytes,
+          shareCode: encoded.shareCode,
+          pack,
+        },
+      };
+      if (Buffer.byteLength(JSON.stringify(responsePayload), 'utf8') > MAX_WIDGET_DOWNLOAD_BYTES) {
+        sendJson(res, 413, { ok: false, error: 'widget_pack_too_large' });
+        return true;
+      }
+
+      sendJson(res, 200, responsePayload);
       return true;
     }
 
