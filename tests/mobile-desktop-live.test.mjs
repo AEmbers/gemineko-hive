@@ -7,23 +7,34 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import {
+  BUILTIN_PROJECT_IDS,
   extractNewConversationIdFromOutput,
+  fileUriToReadablePath,
+  isValidProjectId,
   normalizeTranscriptRow,
   parseAgentApiBatExe,
   parseTranscriptText,
+  readablePathToFileUri,
   resolveAgentApiCommand,
   spawnAgentApi,
 } from '../src/sidecar/desktop-live.mjs';
-import { MAX_MOBILE_SSE_CLIENTS } from '../src/sidecar/mobile-bridge.mjs';
+import {
+  MAX_MOBILE_SSE_CLIENTS,
+  MOBILE_UPLOAD_MAX_BYTES,
+  sanitizeUploadFileName,
+} from '../src/sidecar/mobile-bridge.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 
 function makeTempSandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-desktop-live-test-'));
   const appDataDir = path.join(root, 'app-data');
+  const projectsDir = path.join(root, 'gemini-config', 'projects');
   fs.mkdirSync(appDataDir, { recursive: true });
+  fs.mkdirSync(projectsDir, { recursive: true });
   return {
     root,
     appDataDir,
+    projectsDir,
     themeConfigPath: path.join(root, 'theme-config.json'),
     themePacksDir: path.join(root, 'installed-themes'),
     widgetPacksDir: path.join(root, 'installed-widgets'),
@@ -70,6 +81,7 @@ function createFakeSpawnProcess({ code = 0, stdout = '', stderr = '', emitError 
 }
 
 async function startIsolatedServer(sandbox, extraOptions = {}) {
+  const { desktopLiveOptions: extraDesktopLiveOptions, ...restExtra } = extraOptions;
   return createHiveSidecarServer({
     port: 0,
     enableCdp: false,
@@ -88,7 +100,11 @@ async function startIsolatedServer(sandbox, extraOptions = {}) {
     spriteCacheDir: sandbox.spriteCacheDir,
     quotaSnapshotPath: sandbox.quotaSnapshotPath,
     appDataDirs: [sandbox.appDataDir],
-    ...extraOptions,
+    ...restExtra,
+    desktopLiveOptions: {
+      projectsDir: sandbox.projectsDir,
+      ...(extraDesktopLiveOptions && typeof extraDesktopLiveOptions === 'object' ? extraDesktopLiveOptions : {}),
+    },
   });
 }
 
@@ -968,6 +984,547 @@ test('desktop-live 全链路：sessions 排序、transcript 分页、agentapi.ba
     for (const s of openStreams) s.close();
     await srv.close();
     await new Promise((resolve) => lsServer.close(resolve));
+    sb.cleanup();
+  }
+});
+
+function rawOversizedUpload({ port, reqPath, headers = {}, bodyBuffer, chunked = false }) {
+  return new Promise((resolve, reject) => {
+    let responseHandled = false;
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method: 'POST',
+        path: reqPath,
+        headers: chunked
+          ? { 'Transfer-Encoding': 'chunked', ...headers }
+          : { 'Content-Length': String(bodyBuffer.length), ...headers },
+      },
+      (res) => {
+        responseHandled = true;
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            statusCode: res.statusCode,
+            text,
+            json() {
+              return JSON.parse(text);
+            },
+          });
+        });
+      },
+    );
+    req.on('error', (err) => {
+      if (!responseHandled) {
+        reject(err);
+      }
+    });
+    const chunkSize = 256 * 1024;
+    let offset = 0;
+    const pump = () => {
+      while (!responseHandled && !req.destroyed && offset < bodyBuffer.length) {
+        const end = Math.min(offset + chunkSize, bodyBuffer.length);
+        const canContinue = req.write(bodyBuffer.subarray(offset, end));
+        offset = end;
+        if (!canContinue) {
+          req.once('drain', pump);
+          return;
+        }
+      }
+      if (!responseHandled && !req.destroyed && offset >= bodyBuffer.length) {
+        req.end();
+      }
+    };
+    pump();
+  });
+}
+
+test('desktop-live 纯函数：fileUriToReadablePath、readablePathToFileUri、projectId 与上传文件名清洗', () => {
+  assert.equal(fileUriToReadablePath('file:///d%3A/dev/Gemineko%20app'), 'D:/dev/Gemineko app');
+  assert.equal(fileUriToReadablePath('file:///d%3A/dev/%E5%95%86%E4%B8%9A'), 'D:/dev/商业');
+  assert.equal(fileUriToReadablePath('file:///home/user/my%20proj'), '/home/user/my proj');
+  assert.equal(fileUriToReadablePath('file://remote-host/share/dir'), '');
+  assert.equal(fileUriToReadablePath('https://example.com/a'), '');
+
+  assert.equal(readablePathToFileUri('D:\\dev\\Gemineko app'), 'file:///d%3A/dev/Gemineko%20app');
+  assert.equal(readablePathToFileUri('/home/user/my proj'), 'file:///home/user/my%20proj');
+
+  assert.equal(BUILTIN_PROJECT_IDS.has('outside-of-project'), true);
+  assert.equal(BUILTIN_PROJECT_IDS.has('default-cli-project'), true);
+  assert.equal(isValidProjectId('981db918-4ef9-4dc5-81fb-2de4489f3827'), true);
+  assert.equal(isValidProjectId('..'), false);
+  assert.equal(isValidProjectId('../escape'), false);
+  assert.equal(isValidProjectId('-bad'), false);
+  assert.equal(isValidProjectId('ab'), false);
+
+  assert.deepEqual(sanitizeUploadFileName('../../evil/截图 1.PNG'), {
+    ok: true,
+    safeName: '截图 1.PNG',
+    ext: '.png',
+  });
+  assert.deepEqual(sanitizeUploadFileName('a<b>:c|d?.txt'), {
+    ok: true,
+    safeName: 'a_b_c_d_.txt',
+    ext: '.txt',
+  });
+  assert.equal(sanitizeUploadFileName('payload.exe').ok, false);
+  assert.equal(sanitizeUploadFileName('.png').ok, false);
+  assert.equal(sanitizeUploadFileName('').ok, false);
+});
+
+test('desktop-live 工作区管理 & sessions projectName 映射 & CreateConversation 集成', async () => {
+  const sb = makeTempSandbox();
+  const existingWorkspaceDir = path.join(sb.root, 'projects', 'Gemineko App');
+  const addableWorkspaceDir = path.join(sb.root, 'projects', 'New Workspace');
+  const sentinelFile = path.join(addableWorkspaceDir, 'README.md');
+  fs.mkdirSync(existingWorkspaceDir, { recursive: true });
+  fs.mkdirSync(addableWorkspaceDir, { recursive: true });
+  fs.writeFileSync(sentinelFile, '# keep me safe\n', 'utf8');
+
+  const existingId = '981db918-4ef9-4dc5-81fb-2de4489f3827';
+  const idleProjectId = '11111111-2222-3333-4444-555555555555';
+  const idleProjectDir = path.join(sb.root, 'projects', 'Alpha Idle');
+  fs.mkdirSync(idleProjectDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(sb.projectsDir, `${existingId}.json`),
+    JSON.stringify({
+      id: existingId,
+      name: 'Gemineko app',
+      projectResources: {
+        resources: [{ folderUri: readablePathToFileUri(existingWorkspaceDir) }],
+      },
+      permissionGrants: { v2Migrated: true },
+      settings: {},
+      isWorkspaceOnly: false,
+    }),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(sb.projectsDir, `${idleProjectId}.json`),
+    JSON.stringify({
+      id: idleProjectId,
+      name: 'Alpha Idle',
+      projectResources: {
+        resources: [{ folderUri: readablePathToFileUri(idleProjectDir) }],
+      },
+    }),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(sb.projectsDir, 'outside-of-project.json'),
+    JSON.stringify({ id: 'outside-of-project', name: 'Outside of Project' }),
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(sb.projectsDir, 'default-cli-project.json'),
+    JSON.stringify({ id: 'default-cli-project', name: 'CLI Project', projectResources: {} }),
+    'utf8',
+  );
+  fs.writeFileSync(path.join(sb.projectsDir, 'corrupt.json'), '{broken', 'utf8');
+
+  let lsMode = 'ok';
+  let createMode = 'ok';
+  const createPayloads = [];
+  const spawnedCalls = [];
+
+  const lsServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (lsMode === 'fail') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unavailable' }));
+        return;
+      }
+
+      if (req.url === '/product.v1.ConversationService/ListConversations') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            conversations: [
+              {
+                id: 'conv-ws-11111111',
+                annotations: { title: '工作区对话 A' },
+                state: { summary: 'A' },
+                metadata: { projectId: existingId },
+              },
+              {
+                id: 'conv-ws-22222222',
+                annotations: { title: '工作区对话 B' },
+                state: { summary: 'B' },
+                metadata: { projectId: existingId },
+              },
+              {
+                id: 'conv-outside-3333',
+                annotations: { title: '独立对话' },
+                state: { summary: 'C' },
+                metadata: { projectId: 'outside-of-project' },
+              },
+              {
+                id: 'conv-unknown-4444',
+                annotations: { title: '未知项目对话' },
+                state: { summary: 'D' },
+                metadata: { projectId: 'unknown-proj-id' },
+              },
+            ],
+          }),
+        );
+        return;
+      }
+
+      if (req.url === '/product.v1.ConversationService/CreateConversation') {
+        createPayloads.push(body);
+        if (createMode === 'fail') {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'rpc_failed' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ conversationId: 'conv-rpc-created-9999' }));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end('{}');
+    });
+  });
+
+  await new Promise((resolve) => lsServer.listen(0, '127.0.0.1', resolve));
+  const lsPort = lsServer.address().port;
+
+  fs.mkdirSync(path.join(sb.appDataDir, 'bin'), { recursive: true });
+  fs.writeFileSync(
+    path.join(sb.appDataDir, 'bin', 'agentapi.bat'),
+    '@echo off\r\n"D:\\Mock\\ls.exe" agentapi %*\r\n',
+    'utf8',
+  );
+
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      projectsDir: sb.projectsDir,
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-workspace-test',
+      },
+      allowNetworkWhenDisabled: true,
+      spawnFn: (exe, args, opts) => {
+        spawnedCalls.push({ exe, args, opts });
+        return createFakeSpawnProcess({
+          code: 0,
+          stdout: JSON.stringify({ response: { newConversation: { conversationId: 'conv-fallback-7777' } } }),
+        })(exe, args, opts);
+      },
+    },
+  });
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // 1. 工作区管理端点未授权均返回 401
+    for (const [method, url] of [
+      ['GET', '/api/mobile/desktop/workspaces'],
+      ['POST', '/api/mobile/desktop/workspaces'],
+      ['DELETE', `/api/mobile/desktop/workspaces/${existingId}`],
+    ]) {
+      const noAuth = await srv.inject({ method, url });
+      assert.equal(noAuth.statusCode, 401, `${method} ${url} must require auth`);
+    }
+
+    // 2. GET /sessions 正确注入 projectName 与 workspacePath
+    const sessRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions',
+      headers: paired.authHeader,
+    });
+    assert.equal(sessRes.statusCode, 200);
+    const byConv = new Map(sessRes.json().sessions.map((s) => [s.id, s]));
+    assert.equal(byConv.get('conv-ws-11111111').projectName, 'Gemineko app');
+    assert.equal(
+      byConv.get('conv-ws-11111111').workspacePath,
+      fileUriToReadablePath(readablePathToFileUri(existingWorkspaceDir)),
+    );
+    assert.equal(byConv.get('conv-outside-3333').projectName, 'Outside of Project');
+    assert.equal(byConv.get('conv-outside-3333').workspacePath, null);
+    assert.equal(byConv.get('conv-unknown-4444').projectName, null);
+    assert.equal(byConv.get('conv-unknown-4444').workspacePath, null);
+
+    // 3. GET /workspaces 统计 conversationCount 并正确排序
+    const wsRes1 = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/workspaces',
+      headers: paired.authHeader,
+    });
+    assert.equal(wsRes1.statusCode, 200);
+    const list1 = wsRes1.json().workspaces;
+    assert.equal(list1.length, 4);
+    assert.equal(list1[0].id, existingId);
+    assert.equal(list1[0].conversationCount, 2);
+    assert.equal(list1[0].builtin, false);
+    assert.equal(list1[1].id, 'outside-of-project');
+    assert.equal(list1[1].conversationCount, 1);
+    assert.equal(list1[1].builtin, true);
+    assert.equal(list1[2].id, idleProjectId);
+    assert.equal(list1[2].conversationCount, 0);
+    assert.equal(list1[3].id, 'default-cli-project');
+    assert.equal(list1[3].conversationCount, 0);
+    assert.equal(list1[3].builtin, true);
+
+    // LS 不可达时 GET /workspaces 依然 200，计数为 0
+    lsMode = 'fail';
+    const wsOffline = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/workspaces',
+      headers: paired.authHeader,
+    });
+    assert.equal(wsOffline.statusCode, 200);
+    assert.ok(wsOffline.json().workspaces.every((w) => w.conversationCount === 0));
+    lsMode = 'ok';
+
+    // 4. POST /workspaces 校验与写入
+    const missingDirRes = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/workspaces',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ folderPath: path.join(sb.root, 'does-not-exist') }),
+    });
+    assert.equal(missingDirRes.statusCode, 400);
+    assert.ok(missingDirRes.json().error.includes('目录不存在或不是有效文件夹'));
+
+    for (const badPath of ['\\\\server\\share\\proj', '//server/share/proj', 'relative/path', `${addableWorkspaceDir}\0`]) {
+      const badRes = await srv.inject({
+        method: 'POST',
+        url: '/api/mobile/desktop/workspaces',
+        headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+        body: JSON.stringify({ folderPath: badPath }),
+      });
+      assert.equal(badRes.statusCode, 400, `Path ${badPath} must return 400`);
+    }
+
+    const addOk = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/workspaces',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ folderPath: addableWorkspaceDir, name: 'My New Proj' }),
+    });
+    assert.equal(addOk.statusCode, 201);
+    const createdWs = addOk.json().workspace;
+    assert.equal(createdWs.name, 'My New Proj');
+    assert.equal(createdWs.builtin, false);
+    assert.equal(createdWs.conversationCount, 0);
+    assert.equal(createdWs.folderUri, readablePathToFileUri(addableWorkspaceDir));
+    const writtenJson = JSON.parse(fs.readFileSync(path.join(sb.projectsDir, `${createdWs.id}.json`), 'utf8'));
+    assert.equal(writtenJson.id, createdWs.id);
+    assert.equal(writtenJson.projectResources.resources[0].folderUri, createdWs.folderUri);
+    assert.equal(writtenJson.permissionGrants.v2Migrated, true);
+
+    // 重复路径（含 Windows 斜杠与大小写差异）-> 409
+    const dupInput = process.platform === 'win32'
+      ? `${addableWorkspaceDir.replace(/\\/g, '/').toLowerCase()}/`
+      : `${addableWorkspaceDir}/`;
+    const dupRes = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/workspaces',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ folderPath: dupInput }),
+    });
+    assert.equal(dupRes.statusCode, 409);
+    assert.equal(dupRes.json().error, 'workspace_already_exists');
+    assert.equal(dupRes.json().workspace.id, createdWs.id);
+
+    // 5. DELETE /workspaces/:id
+    for (const badWsId of ['..%2F..%2Fetc', 'ab', '-leading', '%ZZ']) {
+      const badDel = await srv.inject({
+        method: 'DELETE',
+        url: `/api/mobile/desktop/workspaces/${badWsId}`,
+        headers: paired.authHeader,
+      });
+      assert.equal(badDel.statusCode, 400, `Invalid workspace id ${badWsId} must return 400`);
+    }
+
+    const builtinDel = await srv.inject({
+      method: 'DELETE',
+      url: '/api/mobile/desktop/workspaces/outside-of-project',
+      headers: paired.authHeader,
+    });
+    assert.equal(builtinDel.statusCode, 403);
+    assert.equal(builtinDel.json().error, 'builtin_workspace_protected');
+
+    const notFoundDel = await srv.inject({
+      method: 'DELETE',
+      url: '/api/mobile/desktop/workspaces/non-existent-workspace-id',
+      headers: paired.authHeader,
+    });
+    assert.equal(notFoundDel.statusCode, 404);
+
+    const delOk = await srv.inject({
+      method: 'DELETE',
+      url: `/api/mobile/desktop/workspaces/${createdWs.id}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(delOk.statusCode, 200);
+    assert.deepEqual(delOk.json(), { ok: true, deletedId: createdWs.id });
+    assert.equal(fs.existsSync(path.join(sb.projectsDir, `${createdWs.id}.json`)), false);
+    // 绝对不触碰源码目录
+    assert.equal(fs.existsSync(sentinelFile), true);
+    assert.equal(fs.readFileSync(sentinelFile, 'utf8'), '# keep me safe\n');
+
+    // 6. POST /sessions/new 带 projectId：优先走 CreateConversation，失败时回退 agentapi
+    const badProjNew = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ text: 'hello', projectId: '../bad' }),
+    });
+    assert.equal(badProjNew.statusCode, 400);
+
+    const rpcNewOk = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: '在指定工作区新建对话',
+        title: '工作区新话题',
+        model: 'gemini-4-neon',
+        projectId: existingId,
+      }),
+    });
+    assert.equal(rpcNewOk.statusCode, 200);
+    assert.deepEqual(rpcNewOk.json(), {
+      ok: true,
+      conversationId: 'conv-rpc-created-9999',
+      prompt: '在指定工作区新建对话',
+      projectId: existingId,
+    });
+    assert.equal(spawnedCalls.length, 0);
+    assert.deepEqual(createPayloads[0], {
+      projectId: existingId,
+      title: '工作区新话题',
+      model: 'gemini-4-neon',
+      prompt: [{ text: '在指定工作区新建对话' }],
+    });
+
+    createMode = 'fail';
+    const fallbackNewOk = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: 'RPC 失败回退测试',
+        projectId: existingId,
+      }),
+    });
+    assert.equal(fallbackNewOk.statusCode, 200);
+    assert.equal(fallbackNewOk.json().conversationId, 'conv-fallback-7777');
+    assert.equal(spawnedCalls.length, 1);
+  } finally {
+    await srv.close();
+    await new Promise((resolve) => lsServer.close(resolve));
+    sb.cleanup();
+  }
+});
+
+test('mobile-bridge 文件上传 (/api/mobile/fs/upload)：401 鉴权、合法图片 201、非法后缀 400 与 15 MiB 超限 413', async () => {
+  const sb = makeTempSandbox();
+  const srv = await startIsolatedServer(sb);
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // 1. 未鉴权及 query token 均返回 401
+    const unauth = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/fs/upload?name=photo.png',
+      body: Buffer.from([1, 2, 3]),
+    });
+    assert.equal(unauth.statusCode, 401);
+
+    const queryTok = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/fs/upload?name=photo.png&token=${encodeURIComponent(paired.token)}`,
+      body: Buffer.from([1, 2, 3]),
+    });
+    assert.equal(queryTok.statusCode, 401);
+
+    // 2. 非法后缀与缺失文件名返回 400
+    for (const badUrl of [
+      '/api/mobile/fs/upload',
+      '/api/mobile/fs/upload?name=payload.exe',
+      '/api/mobile/fs/upload?name=script.sh',
+      '/api/mobile/fs/upload?name=.png',
+    ]) {
+      const badExt = await srv.inject({
+        method: 'POST',
+        url: badUrl,
+        headers: paired.authHeader,
+        body: Buffer.from('nope'),
+      });
+      assert.equal(badExt.statusCode, 400, `${badUrl} must return 400`);
+    }
+
+    // 3. 合法图片上传 201，路径穿越清洗并落盘到 <appDataDir>/mobile_uploads/
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const upOk = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/fs/upload?name=${encodeURIComponent('..\\..\\evil/测试截图.png')}`,
+      headers: {
+        ...paired.authHeader,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: pngBytes,
+    });
+    assert.equal(upOk.statusCode, 201);
+    const upJson = upOk.json();
+    assert.equal(upJson.ok, true);
+    assert.equal(upJson.displayName, '测试截图.png');
+    assert.equal(upJson.sizeBytes, pngBytes.length);
+    const expectedRoot = fs.realpathSync(path.join(sb.appDataDir, 'mobile_uploads'));
+    assert.equal(upJson.path.startsWith(expectedRoot + path.sep), true);
+    assert.match(path.basename(upJson.path), /^\d+_[0-9a-f]{6}_测试截图\.png$/);
+    assert.deepEqual(fs.readFileSync(upJson.path), pngBytes);
+
+    // 支持 x-file-name 请求头
+    const docBytes = Buffer.from('# Mobile Note\nHello desktop', 'utf8');
+    const upHeaderOk = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/fs/upload',
+      headers: {
+        ...paired.authHeader,
+        'x-file-name': 'note.md',
+      },
+      body: docBytes,
+    });
+    assert.equal(upHeaderOk.statusCode, 201);
+    assert.equal(upHeaderOk.json().displayName, 'note.md');
+    assert.equal(upHeaderOk.json().sizeBytes, docBytes.length);
+
+    // 4. 超过 15 MiB 返回 413（Content-Length 与 chunked 流式均拦截）
+    const oversizedBuf = Buffer.alloc(MOBILE_UPLOAD_MAX_BYTES + 1024, 0x41);
+    const cl413 = await rawOversizedUpload({
+      port: srv.port,
+      reqPath: '/api/mobile/fs/upload?name=huge.png',
+      headers: paired.authHeader,
+      bodyBuffer: oversizedBuf,
+      chunked: false,
+    });
+    assert.equal(cl413.statusCode, 413);
+    assert.equal(cl413.json().ok, false);
+
+    const chunked413 = await rawOversizedUpload({
+      port: srv.port,
+      reqPath: '/api/mobile/fs/upload?name=huge-chunked.png',
+      headers: paired.authHeader,
+      bodyBuffer: oversizedBuf,
+      chunked: true,
+    });
+    assert.equal(chunked413.statusCode, 413);
+    assert.equal(chunked413.json().ok, false);
+  } finally {
+    await srv.close();
     sb.cleanup();
   }
 });

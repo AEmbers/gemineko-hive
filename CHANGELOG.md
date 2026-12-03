@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.2] - 2026-12-03
+
+### Added
+- **桌面工作区精准管理、会话项目名解析与手机附件上传（#32，[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - 自动读取 `~/.gemini/config/projects/*.json` 将 `GET /api/mobile/desktop/sessions` 的 `projectId` 映射为人类可读 `projectName` 与解码后的 `workspacePath`，告别 UUID 显示；
+  - 新增受 256-bit Bearer Token 强鉴权的 `GET / POST / DELETE /api/mobile/desktop/workspaces`：支持实时统计各工作区会话数、按桌面原版 Schema 校验真实目录后新增工作区（拦截 UNC/控制字符/重复 409），以及安全移除工作区配置（内置系统项目 403 保护、仅删 `.json` 记录绝不删源码目录）；
+  - `POST /api/mobile/desktop/sessions/new` 支持携带合法 `projectId` 优先走 `ConversationService/CreateConversation` 精准归属所选工作区；
+  - 新增 `POST /api/mobile/fs/upload?name=<filename>`（白名单扩展名、15 MiB 流上限 413、`realpathSync` 边界校验），将手机图片/文档附件安全落盘至 `<appDataDir>/mobile_uploads/` 供桌面 Agent 直接查看；全仓测试 **11 套 149 项全绿**。
+
 ## [1.1.1] - 2026-12-03
 
 ### Added

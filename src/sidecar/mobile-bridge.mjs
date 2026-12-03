@@ -43,6 +43,20 @@ export const DEFAULT_MAX_PAIR_FAILURES = 5;
 export const DEFAULT_MOBILE_HEARTBEAT_MS = 20_000;
 export const DEFAULT_MOBILE_MAX_BODY_BYTES = 1024 * 1024;
 export const PAIR_EXCHANGE_MAX_BODY_BYTES = 16 * 1024;
+export const MOBILE_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
+export const MOBILE_UPLOAD_ALLOWED_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.txt',
+  '.md',
+  '.json',
+  '.log',
+  '.pdf',
+]);
 
 const LOCAL_PAIR_ADMIN_PATHS = new Set([
   '/api/mobile/pair/start',
@@ -63,7 +77,7 @@ export const MOBILE_ASSET_MIME_MAP = Object.freeze({
 const MOBILE_CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sidecar-Token, Range, If-None-Match',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sidecar-Token, X-File-Name, Range, If-None-Match',
   'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length',
 });
 
@@ -217,7 +231,7 @@ export function isAllowedLoopbackOriginHeader(rawOrigin) {
   return true;
 }
 
-function defaultReadJsonBodyWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES) {
+function readBodyBufferWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES, { rejectOnAbort = false } = {}) {
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_MOBILE_MAX_BODY_BYTES;
   const makeErr = () => {
     const err = new Error(`Request body exceeds limit of ${limit} bytes`);
@@ -259,15 +273,7 @@ function defaultReadJsonBodyWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BY
       if (settled) return;
       settled = true;
       cleanup();
-      if (!chunks.length) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch {
-        resolve({});
-      }
+      resolve(chunks.length ? Buffer.concat(chunks) : Buffer.alloc(0));
     };
     const onError = (err) => {
       if (settled) return;
@@ -281,13 +287,63 @@ function defaultReadJsonBodyWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BY
       settled = true;
       chunks.length = 0;
       cleanup();
-      resolve({});
+      if (rejectOnAbort) {
+        const err = new Error('Request stream aborted');
+        err.code = 'UPLOAD_ABORTED';
+        err.statusCode = 400;
+        reject(err);
+        return;
+      }
+      resolve(Buffer.alloc(0));
     };
     req.on('data', onData);
     req.on('end', onEnd);
     req.on('error', onError);
     req.on('aborted', onAborted);
   });
+}
+
+async function defaultReadJsonBodyWithLimit(req, maxBytes = DEFAULT_MOBILE_MAX_BODY_BYTES) {
+  const buf = await readBodyBufferWithLimit(req, maxBytes, { rejectOnAbort: false });
+  if (!buf.length) return {};
+  try {
+    return JSON.parse(buf.toString('utf8'));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 清洗手机端上传文件名并校验扩展名白名单（防路径穿越与非法字符）。
+ * @param {string} rawName
+ * @returns {{ ok: boolean, safeName?: string, ext?: string, error?: string }}
+ */
+export function sanitizeUploadFileName(rawName) {
+  const raw = String(rawName || '').trim();
+  if (!raw || /[\0\r\n]/.test(raw)) {
+    return { ok: false, error: 'Missing or invalid upload file name' };
+  }
+  const base = path.posix.basename(raw.replace(/\\/g, '/'));
+  let safe = base
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
+    .replace(/\.{2,}/g, '.')
+    .trim();
+  if (!safe || safe === '.' || safe === '..') {
+    return { ok: false, error: 'Invalid upload file name' };
+  }
+  const ext = path.extname(safe).toLowerCase();
+  if (!ext || !MOBILE_UPLOAD_ALLOWED_EXTS.has(ext)) {
+    return { ok: false, error: `Unsupported upload file extension: ${ext || '(none)'}` };
+  }
+  const stem = safe.slice(0, safe.length - ext.length);
+  if (!stem || stem === '.' || stem === '..') {
+    return { ok: false, error: 'Invalid upload file name' };
+  }
+  const maxStemChars = 120;
+  if (Array.from(stem).length > maxStemChars) {
+    safe = `${Array.from(stem).slice(0, maxStemChars).join('')}${ext}`;
+  }
+  return { ok: true, safeName: safe, ext };
 }
 
 function isPrivateLanIpv4(ip) {
@@ -1400,11 +1456,12 @@ export function createMobileBridge(deps = {}) {
     } catch (err) {
       if (err?.statusCode === 413 || err?.code === 'PAYLOAD_TOO_LARGE') {
         if (!res.headersSent) {
-          const headers = LOCAL_PAIR_ADMIN_PATHS.has(pathname)
-            ? { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' }
-            : { ...MOBILE_CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' };
-          res.writeHead(413, headers);
-          res.end(JSON.stringify({ ok: false, error: 'Payload Too Large' }));
+          const payload = JSON.stringify({ ok: false, error: 'Payload Too Large' });
+          const baseHeaders = LOCAL_PAIR_ADMIN_PATHS.has(pathname)
+            ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(Buffer.byteLength(payload)), 'Cache-Control': 'no-store' }
+            : { ...MOBILE_CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(Buffer.byteLength(payload)), 'Cache-Control': 'no-store' };
+          res.writeHead(413, baseHeaders);
+          res.end(payload);
           const t = setTimeout(() => {
             try { req.destroy(); } catch {}
           }, 500);
@@ -2267,6 +2324,46 @@ export function createMobileBridge(deps = {}) {
         }
       });
       stream.pipe(res);
+      return true;
+    }
+
+    // 16b. POST /api/mobile/fs/upload?name=<filename>（受 Bearer Token 强制保护，流式上限 15 MiB，落盘 <appDataDir>/mobile_uploads/）
+    if (req.method === 'POST' && pathname === '/api/mobile/fs/upload') {
+      const headerName = typeof req.headers['x-file-name'] === 'string'
+        ? req.headers['x-file-name']
+        : (Array.isArray(req.headers['x-file-name']) ? req.headers['x-file-name'][0] : '');
+      const rawName = urlObj.searchParams.get('name') ?? headerName ?? '';
+      const clean = sanitizeUploadFileName(rawName);
+      if (!clean.ok) {
+        sendJson(res, 400, { ok: false, error: clean.error });
+        return true;
+      }
+
+      const payloadBuf = await readBodyBufferWithLimit(req, MOBILE_UPLOAD_MAX_BYTES, { rejectOnAbort: true });
+
+      const brainDirs = typeof getAppDataDirs === 'function' ? (getAppDataDirs() || []).filter(Boolean) : [];
+      const candidateDirs = typeof getCandidateAppDataDirs === 'function' ? (getCandidateAppDataDirs() || []).filter(Boolean) : [];
+      const envAppData = typeof process.env.ANTIGRAVITY_APP_DATA_DIR === 'string' ? process.env.ANTIGRAVITY_APP_DATA_DIR.trim() : '';
+      const primaryAppDataDir = brainDirs[0] || candidateDirs[0] || envAppData || path.join(os.homedir(), '.gemini', 'antigravity');
+
+      const uploadsRoot = path.resolve(primaryAppDataDir, 'mobile_uploads');
+      fs.mkdirSync(uploadsRoot, { recursive: true });
+      const realUploadsRoot = fs.realpathSync(uploadsRoot);
+
+      const targetName = `${nowFn()}_${randomBytes(3).toString('hex')}_${clean.safeName}`;
+      const resolvedAbsPath = path.resolve(realUploadsRoot, targetName);
+      if (!resolvedAbsPath.startsWith(realUploadsRoot + path.sep)) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden upload target path' });
+        return true;
+      }
+
+      fs.writeFileSync(resolvedAbsPath, payloadBuf);
+      sendJson(res, 201, {
+        ok: true,
+        path: resolvedAbsPath,
+        displayName: clean.safeName,
+        sizeBytes: payloadBuf.length,
+      });
       return true;
     }
 

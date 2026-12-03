@@ -9,15 +9,20 @@
  */
 
 import { spawn as spawnChild } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 export const CONVERSATION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/;
+export const PROJECT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
+export const BUILTIN_PROJECT_IDS = new Set(['outside-of-project', 'default-cli-project']);
 export const MODEL_ID_RE = /^[a-zA-Z0-9._-]{2,64}$/;
 export const MAX_MESSAGE_BYTES = 65_536;
 export const MAX_DESKTOP_BODY_BYTES = 68 * 1024;
+export const MAX_WORKSPACE_BODY_BYTES = 16 * 1024;
+export const MAX_WORKSPACE_NAME_CHARS = 80;
 export const MAX_TITLE_CHARS = 120;
 export const TOOL_SUMMARY_MAX_CHARS = 600;
 export const DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS = 6_000;
@@ -34,6 +39,102 @@ export const MAX_AGENTAPI_OUTPUT_BYTES = 1024 * 1024;
  */
 export function isValidConversationId(rawId) {
   return typeof rawId === 'string' && CONVERSATION_ID_RE.test(rawId);
+}
+
+/**
+ * 校验工作区项目 ID 是否合法（3~80 位字母数字及 _-，彻底杜绝路径穿越）。
+ * @param {string} rawId
+ * @returns {boolean}
+ */
+export function isValidProjectId(rawId) {
+  return typeof rawId === 'string' && PROJECT_ID_RE.test(rawId);
+}
+
+/**
+ * 将桌面端 `file://` URI 解码为人类可读的规范路径：
+ * - `file:///d%3A/dev/Gemineko%20app` -> `D:/dev/Gemineko app`
+ * - `file:///home/user/my%20proj` -> `/home/user/my proj`
+ * 非法或非 `file://` URI 返回空字符串。
+ * @param {string} uri
+ * @returns {string}
+ */
+export function fileUriToReadablePath(uri) {
+  if (typeof uri !== 'string') return '';
+  let raw = uri.trim();
+  if (!raw || /[\0\r\n]/.test(raw) || !/^file:\/\//i.test(raw)) return '';
+
+  const localhostMatch = /^file:\/\/localhost(\/.*)$/i.exec(raw);
+  const tripleSlashMatch = /^file:\/\/\/(.*)$/i.exec(raw);
+  const driveMatch = /^file:\/\/([a-zA-Z]:[\\/].*)$/i.exec(raw);
+  if (localhostMatch) {
+    raw = localhostMatch[1];
+  } else if (tripleSlashMatch) {
+    raw = `/${tripleSlashMatch[1]}`;
+  } else if (driveMatch) {
+    raw = driveMatch[1];
+  } else {
+    return '';
+  }
+
+  raw = raw.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+    try {
+      return decodeURIComponent(seq);
+    } catch {
+      return seq;
+    }
+  });
+
+  if (/[\0\r\n]/.test(raw)) return '';
+  raw = raw.replace(/\\/g, '/').replace(/\/+/g, '/');
+  if (/^\/[a-zA-Z]:(?:\/|$)/.test(raw)) {
+    raw = raw.slice(1);
+  }
+
+  const winMatch = /^([a-zA-Z]):(\/.*)?$/.exec(raw);
+  if (winMatch) {
+    const drive = winMatch[1].toUpperCase();
+    let rest = winMatch[2] || '/';
+    if (rest.length > 1) {
+      rest = rest.replace(/\/+$/, '');
+    }
+    return `${drive}:${rest}`;
+  }
+
+  if (!raw.startsWith('/')) return '';
+  return raw.length > 1 ? raw.replace(/\/+$/, '') : '/';
+}
+
+/**
+ * 将本地绝对路径编码为桌面端标准 `folderUri`（如 `file:///d%3A/dev/my-proj`）。
+ * @param {string} resolvedPath
+ * @returns {string}
+ */
+export function readablePathToFileUri(resolvedPath) {
+  const norm = String(resolvedPath || '').trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  const winMatch = /^([a-zA-Z]):(\/.*)?$/.exec(norm);
+  if (winMatch) {
+    const drive = winMatch[1].toLowerCase();
+    const rest = (winMatch[2] || '/').replace(/\/+$/, '');
+    if (!rest || rest === '/') {
+      return `file:///${drive}%3A/`;
+    }
+    const encoded = rest
+      .split('/')
+      .filter(Boolean)
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return `file:///${drive}%3A/${encoded}`;
+  }
+  const cleanPosix = norm.replace(/\/+$/, '');
+  if (!cleanPosix || cleanPosix === '/') {
+    return 'file:///';
+  }
+  const encoded = cleanPosix
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `file:///${encoded}`;
 }
 
 /**
@@ -456,6 +557,91 @@ function sanitizeTitleForFlag(rawTitle) {
   return Array.from(cleaned).slice(0, MAX_TITLE_CHARS).join('').trim();
 }
 
+function normalizeWorkspacePathKey(rawPath, platform = process.platform) {
+  let norm = String(rawPath || '').trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  if (!norm) return '';
+  if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
+    norm = norm.replace(/\/+$/, '');
+  }
+  if (/^[a-zA-Z]:\//.test(norm) || platform === 'win32') {
+    return norm.toLowerCase();
+  }
+  return norm;
+}
+
+function validateAndResolveWorkspacePath(rawFolderPath, { platform = process.platform, fsStat = fs.statSync } = {}) {
+  if (typeof rawFolderPath !== 'string') {
+    return { ok: false, status: 400, error: '目录路径不能为空' };
+  }
+  const trimmed = rawFolderPath.trim();
+  if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    return { ok: false, status: 400, error: '目录路径包含非法字符' };
+  }
+  if (/^[\\/]{2}/.test(trimmed)) {
+    return { ok: false, status: 400, error: '不支持 UNC 网络路径' };
+  }
+
+  let resolved = '';
+  if (platform === 'win32') {
+    if (!/^[a-zA-Z]:[\\/]/.test(trimmed) || !path.win32.isAbsolute(trimmed)) {
+      return { ok: false, status: 400, error: '工作区路径必须是绝对路径' };
+    }
+    resolved = path.win32.resolve(trimmed);
+    if (resolved.startsWith('\\\\') || !/^[a-zA-Z]:\\/.test(resolved)) {
+      return { ok: false, status: 400, error: '不支持 UNC 网络路径' };
+    }
+  } else {
+    if (!trimmed.startsWith('/') || !path.posix.isAbsolute(trimmed)) {
+      return { ok: false, status: 400, error: '工作区路径必须是绝对路径' };
+    }
+    resolved = path.posix.resolve(trimmed);
+  }
+
+  let st;
+  try {
+    st = fsStat(resolved);
+  } catch {
+    return { ok: false, status: 400, error: '目录不存在或不是有效文件夹' };
+  }
+  if (!st || !st.isDirectory()) {
+    return { ok: false, status: 400, error: '目录不存在或不是有效文件夹' };
+  }
+
+  return { ok: true, resolved };
+}
+
+function writeJsonAtomicSafe(filePath, content, { fsMkdir = fs.mkdirSync, fsWriteFile = fs.writeFileSync, fsRename = fs.renameSync, fsUnlink = fs.unlinkSync } = {}) {
+  const dir = path.dirname(filePath);
+  fsMkdir(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`;
+  fsWriteFile(tmpPath, content, 'utf8');
+  try {
+    fsRename(tmpPath, filePath);
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+      fsWriteFile(filePath, content, 'utf8');
+      try { fsUnlink(tmpPath); } catch {}
+      return;
+    }
+    try { fsUnlink(tmpPath); } catch {}
+    throw err;
+  }
+}
+
+function extractConversationIdFromRpc(data) {
+  if (!data || typeof data !== 'object') return '';
+  const cid =
+    data?.conversationId ||
+    data?.id ||
+    data?.conversation?.id ||
+    data?.conversation?.conversationId ||
+    data?.newConversation?.conversationId ||
+    data?.response?.conversationId ||
+    data?.response?.newConversation?.conversationId ||
+    '';
+  return typeof cid === 'string' ? cid.trim() : '';
+}
+
 /**
  * 创建 L1 桌面原生会话直连服务。
  * @param {object} [deps]
@@ -466,12 +652,19 @@ export function createDesktopLiveService(deps = {}) {
     getCandidateAppDataDirs = null,
     getActiveConversationId = null,
     getLiveActivity = () => null,
+    projectsDir: injectedProjectsDir = null,
     env: injectedEnv = null,
     platform = process.platform,
     fsExists = fs.existsSync,
     fsReadFile = fs.readFileSync,
+    fsReaddir = fs.readdirSync,
+    fsWriteFile = fs.writeFileSync,
+    fsMkdir = fs.mkdirSync,
+    fsRename = fs.renameSync,
+    fsUnlink = fs.unlinkSync,
     fsStat = fs.statSync,
     fsWatch = fs.watch,
+    uuidFn = randomUUID,
     spawnFn = spawnChild,
     fetchImpl = null,
     disableNetwork = false,
@@ -494,6 +687,64 @@ export function createDesktopLiveService(deps = {}) {
   const activeStreamCleanups = new Set();
   let cachedStatusProbe = null;
   let cachedStatusProbeAt = 0;
+
+  function resolveProjectsDir() {
+    if (typeof injectedProjectsDir === 'string' && injectedProjectsDir.trim()) {
+      return path.resolve(injectedProjectsDir.trim());
+    }
+    const env = getEnv();
+    const geminiDir = typeof env?.ANTIGRAVITY_GEMINI_DIR === 'string' && env.ANTIGRAVITY_GEMINI_DIR.trim()
+      ? env.ANTIGRAVITY_GEMINI_DIR.trim()
+      : path.join(os.homedir(), '.gemini');
+    return path.join(geminiDir, 'config', 'projects');
+  }
+
+  function scanProjects() {
+    const dir = resolveProjectsDir();
+    const list = [];
+    const byId = new Map();
+    if (!dir || !fsExists(dir)) {
+      return { dir, list, byId };
+    }
+    let entries = [];
+    try {
+      entries = fsReaddir(dir, { withFileTypes: true });
+    } catch {
+      return { dir, list, byId };
+    }
+    for (const ent of entries) {
+      const fileName = typeof ent === 'string' ? ent : ent?.name;
+      if (!fileName || fileName.startsWith('.') || !fileName.endsWith('.json')) continue;
+      if (typeof ent !== 'string' && typeof ent?.isFile === 'function' && !ent.isFile()) continue;
+      const fullPath = path.join(dir, fileName);
+      let data;
+      try {
+        data = JSON.parse(fsReadFile(fullPath, 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      const id = typeof data.id === 'string' && data.id.trim()
+        ? data.id.trim()
+        : path.basename(fileName, '.json');
+      if (!id) continue;
+      const rawFolderUri = data?.projectResources?.resources?.[0]?.folderUri;
+      const folderUri = typeof rawFolderUri === 'string' && rawFolderUri.trim() ? rawFolderUri.trim() : null;
+      const folderPath = folderUri ? (fileUriToReadablePath(folderUri) || null) : null;
+      const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : id;
+      const builtin = BUILTIN_PROJECT_IDS.has(id);
+      const item = {
+        id,
+        name,
+        folderPath,
+        folderUri,
+        builtin,
+      };
+      list.push(item);
+      byId.set(id, item);
+    }
+    return { dir, list, byId };
+  }
 
   function resolveCandidateAppDataDirs() {
     if (typeof getCandidateAppDataDirs === 'function') {
@@ -1045,6 +1296,7 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
+      const { byId: projectsById } = scanProjects();
       const activeConversationId = resolveActiveConversationId();
       const rawList = Array.isArray(rpc.data?.conversations) ? rpc.data.conversations : [];
       const sessions = rawList
@@ -1057,6 +1309,9 @@ export function createDesktopLiveService(deps = {}) {
           const runState = String(c?.state?.runState || c?.runState || '').trim() || 'RUN_STATE_IDLE';
           const updateTime = c?.state?.updateTime || c?.updateTime || c?.metadata?.updateTime || c?.metadata?.createTime || null;
           const projectId = c?.metadata?.projectId || c?.projectId || c?.state?.projectId || null;
+          const matchedProject = projectId ? projectsById.get(String(projectId)) || null : null;
+          const projectName = matchedProject?.name || null;
+          const workspacePath = matchedProject?.folderPath || null;
           const isActiveDesktop = Boolean(activeConversationId && id === activeConversationId);
           return {
             id,
@@ -1065,6 +1320,8 @@ export function createDesktopLiveService(deps = {}) {
             runState,
             updateTime,
             projectId,
+            projectName,
+            workspacePath,
             isActiveDesktop,
           };
         })
@@ -1085,6 +1342,174 @@ export function createDesktopLiveService(deps = {}) {
       return true;
     }
 
+    // 2b. GET /api/mobile/desktop/workspaces
+    if (req.method === 'GET' && pathname === '/api/mobile/desktop/workspaces') {
+      const { list: projects } = scanProjects();
+      const counts = new Map();
+      const rpc = await callConversationService(
+        'ListConversations',
+        { pageSize: 100, includeArchived: false },
+        DEFAULT_CAPABILITIES_PROBE_TIMEOUT_MS,
+      );
+      if (rpc.ok && Array.isArray(rpc.data?.conversations)) {
+        for (const c of rpc.data.conversations) {
+          const pid = c?.metadata?.projectId || c?.projectId || c?.state?.projectId || null;
+          if (!pid) continue;
+          const key = String(pid).trim();
+          if (!key) continue;
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+      }
+
+      const workspaces = projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        folderPath: p.folderPath,
+        folderUri: p.folderUri,
+        builtin: p.builtin,
+        conversationCount: counts.get(p.id) || 0,
+      }));
+
+      workspaces.sort((a, b) => {
+        const aActive = a.conversationCount > 0 || !a.builtin;
+        const bActive = b.conversationCount > 0 || !b.builtin;
+        if (aActive !== bActive) {
+          return aActive ? -1 : 1;
+        }
+        if (b.conversationCount !== a.conversationCount) {
+          return b.conversationCount - a.conversationCount;
+        }
+        if (a.builtin !== b.builtin) {
+          return a.builtin ? 1 : -1;
+        }
+        return a.name.localeCompare(b.name);
+      });
+
+      sendJson(res, 200, {
+        ok: true,
+        workspaces,
+      });
+      return true;
+    }
+
+    // 2c. POST /api/mobile/desktop/workspaces
+    if (req.method === 'POST' && pathname === '/api/mobile/desktop/workspaces') {
+      const body = await readJsonBody(req, MAX_WORKSPACE_BODY_BYTES);
+      const check = validateAndResolveWorkspacePath(body?.folderPath, { platform, fsStat });
+      if (!check.ok) {
+        sendJson(res, check.status, { ok: false, error: check.error });
+        return true;
+      }
+
+      const { dir, list: existingProjects } = scanProjects();
+      const targetKey = normalizeWorkspacePathKey(check.resolved, platform);
+      const existing = existingProjects.find(
+        (p) => p.folderPath && normalizeWorkspacePathKey(p.folderPath, platform) === targetKey,
+      );
+      if (existing) {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'workspace_already_exists',
+          workspace: {
+            id: existing.id,
+            name: existing.name,
+            folderPath: existing.folderPath,
+            folderUri: existing.folderUri,
+            builtin: existing.builtin,
+            conversationCount: 0,
+          },
+        });
+        return true;
+      }
+
+      const rawName = typeof body?.name === 'string' ? body.name.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
+      const fallbackBase = (platform === 'win32' ? path.win32.basename(check.resolved) : path.posix.basename(check.resolved)) || check.resolved;
+      const finalName = Array.from(rawName || fallbackBase).slice(0, MAX_WORKSPACE_NAME_CHARS).join('').trim() || 'Workspace';
+      const id = uuidFn();
+      const folderUri = readablePathToFileUri(check.resolved);
+      const canonicalFolderPath = fileUriToReadablePath(folderUri) || check.resolved.replace(/\\/g, '/');
+
+      const record = {
+        id,
+        name: finalName,
+        projectResources: {
+          resources: [{ folderUri }],
+        },
+        permissionGrants: {
+          v2Migrated: true,
+        },
+        settings: {},
+        isWorkspaceOnly: false,
+        updatedAt: new Date(nowFn()).toISOString(),
+      };
+
+      const targetFile = path.resolve(dir, `${id}.json`);
+      const resolvedDir = path.resolve(dir);
+      if (!targetFile.startsWith(resolvedDir + path.sep)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid workspace target path' });
+        return true;
+      }
+
+      writeJsonAtomicSafe(targetFile, `${JSON.stringify(record, null, 2)}\n`, {
+        fsMkdir,
+        fsWriteFile,
+        fsRename,
+        fsUnlink,
+      });
+
+      sendJson(res, 201, {
+        ok: true,
+        workspace: {
+          id,
+          name: finalName,
+          folderPath: canonicalFolderPath,
+          folderUri,
+          builtin: false,
+          conversationCount: 0,
+        },
+      });
+      return true;
+    }
+
+    // 2d. DELETE /api/mobile/desktop/workspaces/:id
+    if (req.method === 'DELETE' && pathname.startsWith('/api/mobile/desktop/workspaces/')) {
+      const rawIdSeg = pathname.slice('/api/mobile/desktop/workspaces/'.length);
+      let id = '';
+      try {
+        id = decodeURIComponent(rawIdSeg);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid workspace id encoding' });
+        return true;
+      }
+      if (!isValidProjectId(id)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid workspace id' });
+        return true;
+      }
+      if (BUILTIN_PROJECT_IDS.has(id)) {
+        sendJson(res, 403, { ok: false, error: 'builtin_workspace_protected' });
+        return true;
+      }
+
+      const dir = resolveProjectsDir();
+      const resolvedDir = path.resolve(dir);
+      const targetFile = path.resolve(resolvedDir, `${id}.json`);
+      if (!targetFile.startsWith(resolvedDir + path.sep)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid workspace id' });
+        return true;
+      }
+      if (!fsExists(targetFile)) {
+        sendJson(res, 404, { ok: false, error: 'workspace_not_found' });
+        return true;
+      }
+
+      fsUnlink(targetFile);
+      sendJson(res, 200, {
+        ok: true,
+        deletedId: id,
+      });
+      return true;
+    }
+
     // 3. POST /api/mobile/desktop/sessions/new
     if (req.method === 'POST' && pathname === '/api/mobile/desktop/sessions/new') {
       const body = await readJsonBody(req, MAX_DESKTOP_BODY_BYTES);
@@ -1099,19 +1524,53 @@ export function createDesktopLiveService(deps = {}) {
       }
 
       const flags = [];
+      let cleanTitle = '';
       if (body?.title !== undefined && body?.title !== null) {
-        const cleanTitle = sanitizeTitleForFlag(body.title);
+        cleanTitle = sanitizeTitleForFlag(body.title);
         if (cleanTitle) {
           flags.push(`--title=${cleanTitle}`);
         }
       }
+      let model = '';
       if (body?.model !== undefined && body?.model !== null && String(body.model).trim() !== '') {
-        const model = String(body.model).trim();
+        model = String(body.model).trim();
         if (!MODEL_ID_RE.test(model)) {
           sendJson(res, 400, { ok: false, error: 'Invalid model identifier' });
           return true;
         }
         flags.push(`--model=${model}`);
+      }
+
+      const rawProjectId = body?.projectId !== undefined && body?.projectId !== null
+        ? String(body.projectId).trim()
+        : '';
+      if (rawProjectId && !isValidProjectId(rawProjectId)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid projectId' });
+        return true;
+      }
+
+      if (rawProjectId) {
+        const createBody = {
+          projectId: rawProjectId,
+          ...(cleanTitle ? { title: cleanTitle } : {}),
+          ...(model ? { model } : {}),
+          prompt: [{ text }],
+        };
+        const createRpc = await callConversationService(
+          'CreateConversation',
+          createBody,
+          DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
+        );
+        const createdId = createRpc.ok ? extractConversationIdFromRpc(createRpc.data) : '';
+        if (createdId) {
+          sendJson(res, 200, {
+            ok: true,
+            conversationId: createdId,
+            prompt: text,
+            projectId: rawProjectId,
+          });
+          return true;
+        }
       }
 
       const env = getEnv();
