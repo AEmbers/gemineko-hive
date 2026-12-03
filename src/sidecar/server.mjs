@@ -904,6 +904,7 @@ export async function createHiveSidecarServer(options = {}) {
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork === true,
     desktopLiveOptions: options.desktopLiveOptions,
+    desktopControlOptions: options.desktopControlOptions,
     getPort: () => actualPort,
     isLanBound: () => lanBound,
     serverVersion: options.currentVersion || BRAND_META.version,

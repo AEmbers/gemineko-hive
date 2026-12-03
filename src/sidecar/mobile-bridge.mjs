@@ -34,6 +34,7 @@ import {
   sanitizeWidgetPack,
 } from '../theme/widget-store.mjs';
 import { createDesktopLiveService } from './desktop-live.mjs';
+import { createDesktopControl, GLOBAL_RULES_MAX_BYTES } from './desktop-control.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -65,6 +66,16 @@ const LOCAL_PAIR_ADMIN_PATHS = new Set([
   '/api/mobile/pair/devices',
   '/api/mobile/pair/revoke',
 ]);
+
+const DEVICE_ROLE_UPDATE_RE = /^\/api\/mobile\/devices\/([^/]+)\/role$/;
+
+function normalizeDeviceRole(rawRole) {
+  return rawRole === 'member' ? 'member' : 'admin';
+}
+
+function isLocalAdminPath(pathname) {
+  return LOCAL_PAIR_ADMIN_PATHS.has(pathname) || DEVICE_ROLE_UPDATE_RE.test(pathname);
+}
 
 export const MOBILE_ASSET_MIME_MAP = Object.freeze({
   '.png': 'image/png',
@@ -753,6 +764,8 @@ export function createMobileBridge(deps = {}) {
     disableNetwork = false,
     desktopLiveOptions = null,
     desktopLive: injectedDesktopLive = null,
+    desktopControlOptions = null,
+    desktopControl: injectedDesktopControl = null,
   } = deps;
 
   const effectiveWidgetPackManager = widgetPackManager || createWidgetPackManager({ disableNetwork: true });
@@ -788,6 +801,7 @@ export function createMobileBridge(deps = {}) {
             pairedAt: Number(d.pairedAt) || 0,
             lastSeenAt: Number(d.lastSeenAt) || 0,
             remoteAddress: String(d.remoteAddress || '').slice(0, 64),
+            role: normalizeDeviceRole(d.role),
           })),
         achievementUnlockedAt: normalizeTimestampMap(raw?.achievementUnlockedAt, ALLOWED_ACHIEVEMENT_IDS),
         easterEggUnlockedAt: normalizeTimestampMap(raw?.easterEggUnlockedAt, ALLOWED_EASTER_EGG_IDS),
@@ -1348,7 +1362,7 @@ export function createMobileBridge(deps = {}) {
     };
   }
 
-  function buildSanitizedStatus(desktopLiveSummary = null) {
+  function buildSanitizedStatus(desktopLiveSummary = null, authedDevice = null, antigravityStatus = null) {
     const cfg = getEnrichedThemeConfig();
     let live = null;
     try {
@@ -1409,6 +1423,7 @@ export function createMobileBridge(deps = {}) {
         ? discoverLanIpv4Addresses(getNetworkInterfaces).map((ip) => `http://${ip}:${listenPort}`)
         : [];
 
+    const resolvedRole = authedDevice ? normalizeDeviceRole(authedDevice.role) : 'member';
     return {
       ok: true,
       version: String(serverVersion),
@@ -1423,6 +1438,18 @@ export function createMobileBridge(deps = {}) {
       activePreset: String(cfg?.preset || 'auto'),
       widgetSlotCount: Object.keys(cfg?.widgetSlots || {}).length || WIDGET_SLOT_CATALOG.length,
       activeSessions,
+      deviceRole: resolvedRole,
+      isAdmin: resolvedRole === 'admin',
+      relayConfigured: Boolean(desktopControl.isRelayConfigured?.()),
+      ...(antigravityStatus
+        ? {
+            antigravity: {
+              installed: Boolean(antigravityStatus.installed),
+              running: Boolean(antigravityStatus.running),
+              version: String(antigravityStatus.version || ''),
+            },
+          }
+        : {}),
       ...(desktopLiveSummary ? { desktopLive: desktopLiveSummary } : {}),
     };
   }
@@ -1478,6 +1505,31 @@ export function createMobileBridge(deps = {}) {
     ...(desktopLiveOptions && typeof desktopLiveOptions === 'object' ? desktopLiveOptions : {}),
   });
 
+  const desktopControl = injectedDesktopControl || createDesktopControl({
+    fetchFn: fetchImpl,
+    disableNetwork,
+    nowFn,
+    ...(desktopControlOptions && typeof desktopControlOptions === 'object' ? desktopControlOptions : {}),
+  });
+
+  function sendDesktopControlError(res, err) {
+    const status = Number(err?.statusCode) || 500;
+    const message = err instanceof Error ? err.message : String(err || 'Desktop control error');
+    sendJson(res, status, {
+      ok: false,
+      error: message,
+      ...(err?.currentSha256 !== undefined ? { currentSha256: err.currentSha256 } : {}),
+    });
+  }
+
+  function requireAdminDevice(authedDevice, res) {
+    if (normalizeDeviceRole(authedDevice?.role) !== 'admin') {
+      sendJson(res, 403, { ok: false, error: 'Forbidden: admin device role required' });
+      return false;
+    }
+    return true;
+  }
+
   // ==================== 路由总分发（/api/mobile/*） ====================
   async function handleRequest(req, res, urlObj) {
     const pathname = urlObj.pathname;
@@ -1491,7 +1543,7 @@ export function createMobileBridge(deps = {}) {
       if (err?.statusCode === 413 || err?.code === 'PAYLOAD_TOO_LARGE') {
         if (!res.headersSent) {
           const payload = JSON.stringify({ ok: false, error: 'Payload Too Large' });
-          const baseHeaders = LOCAL_PAIR_ADMIN_PATHS.has(pathname)
+          const baseHeaders = isLocalAdminPath(pathname)
             ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(Buffer.byteLength(payload)), 'Cache-Control': 'no-store' }
             : { ...MOBILE_CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(Buffer.byteLength(payload)), 'Cache-Control': 'no-store' };
           res.writeHead(413, baseHeaders);
@@ -1509,7 +1561,7 @@ export function createMobileBridge(deps = {}) {
 
   async function dispatchMobileRequest(req, res, urlObj, pathname) {
     if (req.method === 'OPTIONS') {
-      if (LOCAL_PAIR_ADMIN_PATHS.has(pathname)) {
+      if (isLocalAdminPath(pathname)) {
         if (!isRequestLoopback(req)) {
           sendLocalJson(res, 403, { ok: false, error: `Forbidden: ${pathname} is restricted to localhost` });
           return true;
@@ -1643,6 +1695,9 @@ export function createMobileBridge(deps = {}) {
       const clientIp = String(resolveClientIp(req) || '').slice(0, 64);
 
       const existingIdx = persisted.devices.findIndex((d) => d.deviceId === deviceId);
+      const assignedRole = existingIdx >= 0
+        ? normalizeDeviceRole(persisted.devices[existingIdx].role)
+        : (persisted.devices.length === 0 ? 'admin' : 'member');
       const record = {
         deviceId,
         deviceName,
@@ -1650,6 +1705,7 @@ export function createMobileBridge(deps = {}) {
         pairedAt: now,
         lastSeenAt: now,
         remoteAddress: clientIp,
+        role: assignedRole,
       };
       if (existingIdx >= 0) {
         persisted.devices[existingIdx] = record;
@@ -1665,6 +1721,8 @@ export function createMobileBridge(deps = {}) {
         token,
         deviceId,
         deviceName,
+        deviceRole: record.role,
+        isAdmin: record.role === 'admin',
         serverName: String(hostName),
         serverVersion: String(serverVersion),
         bridgeProtocol: MOBILE_BRIDGE_PROTOCOL,
@@ -1689,10 +1747,51 @@ export function createMobileBridge(deps = {}) {
         devices: persisted.devices.map((d) => ({
           deviceId: d.deviceId,
           deviceName: d.deviceName,
+          role: normalizeDeviceRole(d.role),
           pairedAt: d.pairedAt,
           lastSeenAt: d.lastSeenAt,
           remoteAddress: d.remoteAddress,
         })),
+      });
+      return true;
+    }
+
+    // 3b. POST /api/mobile/devices/:deviceId/role（严格本机回环调权接口：admin / member）
+    const roleMatch = req.method === 'POST' ? DEVICE_ROLE_UPDATE_RE.exec(pathname) : null;
+    if (roleMatch) {
+      if (!isRequestLoopback(req)) {
+        sendLocalJson(res, 403, { ok: false, error: 'Forbidden: device role management is restricted to localhost' });
+        return true;
+      }
+      const hdrCheck = validateLocalAdminHeaders(req);
+      if (!hdrCheck.ok) {
+        sendLocalJson(res, 403, { ok: false, error: hdrCheck.error });
+        return true;
+      }
+      let targetDeviceId = '';
+      try {
+        targetDeviceId = decodeURIComponent(roleMatch[1] || '').trim();
+      } catch {
+        targetDeviceId = '';
+      }
+      const body = await readBodyCapped(req, PAIR_EXCHANGE_MAX_BODY_BYTES);
+      const nextRole = body?.role === 'admin' || body?.role === 'member' ? body.role : '';
+      if (!nextRole || !DEVICE_ID_RE.test(targetDeviceId)) {
+        sendLocalJson(res, 400, { ok: false, error: 'Invalid deviceId or role (expected admin or member)' });
+        return true;
+      }
+      const target = persisted.devices.find((d) => d.deviceId === targetDeviceId);
+      if (!target) {
+        sendLocalJson(res, 404, { ok: false, error: `Device not found: ${targetDeviceId}` });
+        return true;
+      }
+      target.role = nextRole;
+      savePersistedState();
+      sendLocalJson(res, 200, {
+        ok: true,
+        deviceId: target.deviceId,
+        deviceName: target.deviceName,
+        role: target.role,
       });
       return true;
     }
@@ -1775,8 +1874,93 @@ export function createMobileBridge(deps = {}) {
 
     // 5. GET /api/mobile/status
     if (req.method === 'GET' && pathname === '/api/mobile/status') {
-      const desktopLiveSummary = await desktopLive.getStatusSummary();
-      sendJson(res, 200, buildSanitizedStatus(desktopLiveSummary));
+      const [desktopLiveSummary, antigravityStatus] = await Promise.all([
+        desktopLive.getStatusSummary(),
+        desktopControl.getAntigravityStatus().catch(() => null),
+      ]);
+      sendJson(res, 200, buildSanitizedStatus(desktopLiveSummary, authedDevice, antigravityStatus));
+      return true;
+    }
+
+    // 5a. 全局规则（~/.gemini/AGENTS.md）、公网中继配置、管理员唤醒与升级桌面 Antigravity
+    if (req.method === 'GET' && pathname === '/api/mobile/desktop/rules') {
+      try {
+        sendJson(res, 200, desktopControl.readGlobalRules());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/mobile/desktop/rules') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readBodyCapped(req, GLOBAL_RULES_MAX_BYTES + 16 * 1024);
+      try {
+        sendJson(res, 200, desktopControl.writeGlobalRules(body));
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mobile/relay/config') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      try {
+        sendJson(res, 200, desktopControl.readRelayConfig());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mobile/desktop/antigravity/status') {
+      try {
+        sendJson(res, 200, await desktopControl.getAntigravityStatus());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/mobile/desktop/antigravity/launch') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      try {
+        sendJson(res, 200, await desktopControl.launchAntigravity());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mobile/desktop/antigravity/update/check') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      try {
+        sendJson(res, 200, await desktopControl.checkAntigravityUpdate());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/mobile/desktop/antigravity/update/apply') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readBodyCapped(req, PAIR_EXCHANGE_MAX_BODY_BYTES);
+      try {
+        const result = await desktopControl.startAntigravityUpgrade({ force: Boolean(body?.force) });
+        sendJson(res, result.started ? 202 : 200, result);
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/mobile/desktop/antigravity/update/job') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      try {
+        sendJson(res, 200, desktopControl.getUpgradeJobStatus());
+      } catch (err) {
+        sendDesktopControlError(res, err);
+      }
       return true;
     }
 

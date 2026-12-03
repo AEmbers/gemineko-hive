@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-03
+
+### Added
+- **全局规则编辑、公网零暴露 SSH 反向隧道、设备管理员 RBAC 与 Antigravity 远程唤醒/官方 SHA-512 一键升级（#35，[desktop-control.mjs](src/sidecar/desktop-control.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[start-desktop-relay.ps1](scripts/start-desktop-relay.ps1)、[desktop-control.test.mjs](tests/desktop-control.test.mjs)）**：
+  - 新增 `desktop-control.mjs`：实现固定路径 `~/.gemini/AGENTS.md` 只读与写入（自动生成 `.bak` 备份、`expectedSha256` 乐观锁冲突返回 `409`、`256 KiB` 体积上限返回 `413`）、读取零暴露公网 SSH 中继配置、切片解析 `app.asar` 精准探测桌面版 Antigravity（如 `2.37.0`）状态与无壳唤醒、以及基于官方 `latest-<arch>-win.yml` 与强制流式 SHA-512 校验的异步静默升级状态机；
+  - `mobile-bridge.mjs` 新增设备角色 `role`（`admin`/`member`，历史与首台设备默认 `admin`，本机回环支持 `POST /api/mobile/devices/:deviceId/role` 调权），并在 `/api/mobile/status` 附加 `isAdmin`/`relayConfigured`/`antigravity` 摘要，挂载 8 条 `/api/mobile/*` 特权路由（非管理员 `403`）；
+  - 新增 `scripts/start-desktop-relay.ps1` 常驻 `28016` Sidecar 与指数退避自愈 SSH `-R` 反向隧道脚本；全仓测试 **12 套全绿**。
+
 ### Fixed
 - **根治测试环境 CDP 劫持宿主与死端口长期裂图（#34，[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-asar-patcher.mjs](src/host-asar-patcher.mjs)、[gemineko-hive.test.mjs](tests/gemineko-hive.test.mjs)）**：
   - 补齐自更新端到端单测遗漏的 `enableCdp: false`，并在 `createHiveSidecarServer` 新增 `shouldEnableCdpInjector()` 隔离护栏（检测到 `NODE_TEST_CONTEXT` 或传入沙盒 `runtimeEndpointPath` 时默认禁用 CDP，防止自动化测试覆写真实桌面窗口后端口销毁导致裂图）；
