@@ -1203,11 +1203,11 @@ test('desktop-live 工作区管理 & sessions projectName 映射 & CreateConvers
     '@echo off\r\n"D:\\Mock\\ls.exe" agentapi %*\r\n',
     'utf8',
   );
+  fs.writeFileSync(path.join(sb.appDataDir, 'bin', 'agentapi'), '#!/bin/sh\n', 'utf8');
 
   const srv = await startIsolatedServer(sb, {
     desktopLiveOptions: {
       projectsDir: sb.projectsDir,
-      platform: 'win32',
       env: {
         ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
         ANTIGRAVITY_CSRF_TOKEN: 'csrf-workspace-test',
