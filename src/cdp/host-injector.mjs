@@ -7,6 +7,7 @@
  * 3. /api/live-activity?conversationId=... 按当前主窗口对话 ID 精准追踪，不串台。
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildHostDockGeometrySnippet } from './dock-drag-geometry.mjs';
@@ -23,6 +24,106 @@ import { buildHostOverlayHelpersSnippet } from './theme/overlay-motion-tokens.mj
 const DEFAULT_DEBUG_PORT = 19222;
 const POLL_INTERVAL_MS = 1600;
 const HEARTBEAT_INTERVAL_MS = 10_000;
+
+/**
+ * 规范化本地服务 origin（去除末尾斜杠）。
+ * @param {string} raw
+ * @returns {string}
+ */
+function normalizeOriginUrl(raw) {
+  return String(raw || '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * 计算不可逆的 12 位 Sidecar Token 指纹，用于判定同端口重启换 Token 而不向 window 暴露明文凭证。
+ * @param {string} token
+ * @returns {string}
+ */
+export function computeHostTokenFingerprint(token) {
+  const s = String(token || '').trim();
+  if (!s) return '';
+  return createHash('sha256').update(s).digest('hex').slice(0, 12);
+}
+
+/**
+ * 探测 loopback 端口上的 Sidecar 服务是否存活（400ms 超时快速失败）。
+ * @param {string} origin
+ * @param {number} [timeoutMs]
+ * @returns {Promise<boolean | null>}
+ */
+export async function probeLoopbackOriginAlive(origin, timeoutMs = 400) {
+  const clean = normalizeOriginUrl(origin);
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/i.test(clean)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(80, Number(timeoutMs) || 400));
+  try {
+    const res = await fetch(`${clean}/api/theme/config`, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: ctrl.signal,
+    });
+    return Number(res?.status || 0) >= 100;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 评估当前 Sidecar 是否应当向主窗口重新注入覆盖脚本。
+ * 兼顾「死端口 / 同端口重启换 Token 秒级自愈」与「双活 Sidecar 不互相反复抢占」。
+ * @param {{ overlayActive?: boolean, startupPlaying?: boolean, hostServer?: string, tokenFp?: string, connFails?: number } | null} probe
+ * @param {{ origin: string, tokenFp?: string }} selfInfo
+ * @param {{ endpointOrigin?: string, peerAlive?: boolean | null }} [options]
+ * @returns {{ shouldInject: boolean, reason: string }}
+ */
+export function evaluateHostOverlayTakeover(probe, selfInfo, options = {}) {
+  if (!probe || typeof probe !== 'object') {
+    return { shouldInject: false, reason: 'probe-unavailable' };
+  }
+  if (probe.startupPlaying === true) {
+    return { shouldInject: false, reason: 'startup-playing' };
+  }
+  if (!probe.overlayActive) {
+    return { shouldInject: true, reason: 'overlay-missing' };
+  }
+  const myOrigin = normalizeOriginUrl(selfInfo?.origin);
+  const curOrigin = normalizeOriginUrl(probe.hostServer);
+  const epOrigin = normalizeOriginUrl(options?.endpointOrigin);
+  const myTokenFp = String(selfInfo?.tokenFp || '').trim();
+  const curTokenFp = String(probe.tokenFp || '').trim();
+  const connFails = Number(probe.connFails || 0) || 0;
+
+  if (curOrigin && myOrigin && curOrigin === myOrigin) {
+    if (myTokenFp && curTokenFp && myTokenFp !== curTokenFp) {
+      return { shouldInject: true, reason: 'token-mismatch' };
+    }
+    return { shouldInject: false, reason: 'same-server' };
+  }
+
+  if (options?.peerAlive === false) {
+    if (!epOrigin || epOrigin === myOrigin || epOrigin === curOrigin) {
+      return { shouldInject: true, reason: 'dead-server-takeover' };
+    }
+    if (connFails >= 3) {
+      return { shouldInject: true, reason: 'dead-server-fallback' };
+    }
+    return { shouldInject: false, reason: 'defer-to-endpoint-owner' };
+  }
+
+  if (options?.peerAlive === true) {
+    if (epOrigin && myOrigin && epOrigin === myOrigin && curOrigin !== epOrigin) {
+      return { shouldInject: true, reason: 'endpoint-owner-reclaim' };
+    }
+    return { shouldInject: false, reason: 'peer-alive' };
+  }
+
+  if (connFails >= 3 && (!epOrigin || epOrigin === myOrigin)) {
+    return { shouldInject: true, reason: 'stale-conn-takeover' };
+  }
+  return { shouldInject: false, reason: 'peer-unknown' };
+}
 
 /**
  * 将模型原始 ID 映射为简短友好的元素名 / X基米名称（支持中英双语切换）。
@@ -268,6 +369,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const baseJson = JSON.stringify(serverBaseUrl.replace(/\/+$/, ''));
   const logoJson = JSON.stringify(logoDataUri || '');
   const tokenJson = JSON.stringify(String(options?.sideToken || ''));
+  const tokenFpJson = JSON.stringify(computeHostTokenFingerprint(options?.sideToken || ''));
   const themeCfgJson = JSON.stringify(options?.themeConfig || null);
   const transportJson = JSON.stringify(String(options?.transport || 'cdp'));
   const themeSnippet = buildHostThemeRuntimeSnippet();
@@ -284,6 +386,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
   const SIDE_TOKEN = ${tokenJson};
+  const TOKEN_FP = ${tokenFpJson};
   const INITIAL_THEME_CONFIG = ${themeCfgJson};
   const TRANSPORT = ${transportJson};
   const DOCK_ID = 'gemineko-cdp-composer-dock';
@@ -325,6 +428,7 @@ ${dockGeometrySnippet}
   let pollTimer = null;
   let pollSeq = 0;
   let pollAbortCtrl = null;
+  let hostConnFailCount = 0;
   let routeI18nTimer = null;
   let domSyncTimer = null;
   let domSyncNeedsFull = false;
@@ -2597,6 +2701,8 @@ ${dockGeometrySnippet}
       const res = await fetch(\`\${SERVER}/api/live-activity\${qs}\`, ctrl ? { signal: ctrl.signal } : undefined);
       if (stopped || mySeq !== pollSeq) return;
       if (res.ok) {
+        hostConnFailCount = 0;
+        window.__GEMINEKO_HOST_CONN_FAILS__ = 0;
         const data = await res.json();
         if (stopped || mySeq !== pollSeq) return;
         if (data && data.activity) {
@@ -2630,8 +2736,17 @@ ${dockGeometrySnippet}
           }
           reconcileDockActivity(true);
         }
+        recoverBrokenSprites();
+      } else {
+        hostConnFailCount = Math.min(hostConnFailCount + 1, 999);
+        window.__GEMINEKO_HOST_CONN_FAILS__ = hostConnFailCount;
       }
-    } catch {}
+    } catch (err) {
+      if (!stopped && err?.name !== 'AbortError') {
+        hostConnFailCount = Math.min(hostConnFailCount + 1, 999);
+        window.__GEMINEKO_HOST_CONN_FAILS__ = hostConnFailCount;
+      }
+    }
     if (pollAbortCtrl === ctrl) pollAbortCtrl = null;
     if (stopped || mySeq !== pollSeq) return;
     syncDockPosition();
@@ -2890,10 +3005,10 @@ ${dockGeometrySnippet}
   function recoverBrokenSprites() {
     const now = Date.now();
     if (now - lastBrokenSpriteRecoverAt < 1800) return;
-    lastBrokenSpriteRecoverAt = now;
     try {
       const imgs = document.querySelectorAll('#gemineko-cdp-composer-dock img.gk-dock-sprite, #gemineko-corner-watermark img.gk-wm-sprite, .' + INLINE_CLASS + ' img');
       const bust = String(now);
+      let recovered = false;
       for (let i = 0; i < imgs.length; i += 1) {
         const im = imgs[i];
         if (!im || !im.src) continue;
@@ -2901,8 +3016,10 @@ ${dockGeometrySnippet}
           const base = String(im.getAttribute('data-src') || im.src).replace(/([?&])_retry=\d+/g, '').replace(/[?&]$/, '');
           const sep = base.indexOf('?') >= 0 ? '&' : '?';
           im.src = base + sep + '_retry=' + bust;
+          recovered = true;
         }
       }
+      if (recovered) lastBrokenSpriteRecoverAt = now;
     } catch {}
   }
 
@@ -2920,7 +3037,14 @@ ${dockGeometrySnippet}
       const sseUrl = \`\${SERVER}/api/host-events?token=\${encodeURIComponent(SIDE_TOKEN || '')}\`;
       hostEventSource = new window.EventSource(sseUrl);
       hostEventSource.addEventListener('hello', () => {
+        hostConnFailCount = 0;
+        window.__GEMINEKO_HOST_CONN_FAILS__ = 0;
         recoverBrokenSprites();
+      });
+      hostEventSource.addEventListener('error', () => {
+        if (stopped) return;
+        hostConnFailCount = Math.min(hostConnFailCount + 1, 999);
+        window.__GEMINEKO_HOST_CONN_FAILS__ = hostConnFailCount;
       });
       hostEventSource.addEventListener('superseded', () => {
         // 已被更新的主窗口连接取代，主动关闭停止自动重连互踢
@@ -3106,6 +3230,8 @@ ${dockGeometrySnippet}
 
   window.__GEMINEKO_HOST_TRANSPORT__ = TRANSPORT;
   window.__GEMINEKO_HOST_SERVER__ = SERVER;
+  window.__GEMINEKO_HOST_TOKEN_FP__ = TOKEN_FP;
+  window.__GEMINEKO_HOST_CONN_FAILS__ = 0;
   window.__GEMINEKO_CDP_OVERLAY_V2__ = true;
   window.__GEMINEKO_CDP_OVERLAY_V3__ = true;
   window.__GEMINEKO_CDP_OVERLAY_V5__ = true;
@@ -3163,6 +3289,8 @@ ${dockGeometrySnippet}
     if (st) st.remove();
     window.__GEMINEKO_HOST_TRANSPORT__ = '';
     window.__GEMINEKO_HOST_SERVER__ = '';
+    window.__GEMINEKO_HOST_TOKEN_FP__ = '';
+    window.__GEMINEKO_HOST_CONN_FAILS__ = 0;
     window.__GEMINEKO_OVERLAY_HELPERS__ = null;
     window.__GEMINEKO_DOCK_API__ = null;
     window.__GEMINEKO_HOST_VISUAL_READY__ = false;
@@ -3183,10 +3311,15 @@ export class CdpHostInjector {
    * @param {{ serverBaseUrl: string, logoDataUri?: string, debugPort?: number, sideToken?: string, getThemeConfig?: () => any }} options
    */
   constructor(options) {
-    this.serverBaseUrl = options.serverBaseUrl;
+    this.serverBaseUrl = normalizeOriginUrl(options.serverBaseUrl);
     this.logoDataUri = options.logoDataUri || '';
     this.debugPort = Number(options.debugPort) || DEFAULT_DEBUG_PORT;
     this.sideToken = options.sideToken || '';
+    this.tokenFp = computeHostTokenFingerprint(this.sideToken);
+    this.runtimeEndpointPath = options.runtimeEndpointPath || '';
+    this.probeOriginAlive = typeof options.probeOriginAlive === 'function'
+      ? options.probeOriginAlive
+      : probeLoopbackOriginAlive;
     this.getThemeConfig = typeof options.getThemeConfig === 'function' ? options.getThemeConfig : () => null;
     this.enabled = true;
     this.state = 'idle';
@@ -3198,6 +3331,20 @@ export class CdpHostInjector {
     this.heartbeatTimer = null;
     this.msgId = 1;
     this.pendingRpc = new Map();
+  }
+
+  /**
+   * 读取当前 runtime-endpoint.json 中记录的主 Sidecar origin（仅用于防双活互抢）。
+   * @returns {string}
+   */
+  readEndpointOrigin() {
+    if (!this.runtimeEndpointPath || !existsSync(this.runtimeEndpointPath)) return '';
+    try {
+      const raw = JSON.parse(readFileSync(this.runtimeEndpointPath, 'utf8'));
+      return normalizeOriginUrl(raw?.origin || '');
+    } catch {
+      return '';
+    }
   }
 
   /**
@@ -3389,19 +3536,44 @@ export class CdpHostInjector {
   }
 
   /**
-   * 周期探活：若宿主刷新或重绘导致注入标记丢失，自动重新注入。
+   * 探测主窗口当前挂载状态、绑定 SERVER 与连接健康度；若缺失、Token 失配或绑定了已死亡端口，则自动重注接管。
+   * @returns {Promise<{ reinjected: boolean, reason: string }>}
    */
   async verifyAndReinject() {
-    if (!this.enabled || !this.ws || this.ws.readyState !== 1) return;
-    const alive = await this.evaluateOnTarget('Boolean(window.__GEMINEKO_CDP_OVERLAY_V7__ || window.__GEMINEKO_STARTUP_PLAYING__)', true);
-    if (alive === false) {
+    if (!this.enabled || !this.ws || this.ws.readyState !== 1) {
+      return { reinjected: false, reason: 'not-connected' };
+    }
+    const probe = await this.evaluateOnTarget(
+      `(() => ({
+        overlayActive: Boolean(window.__GEMINEKO_CDP_OVERLAY_V7__),
+        startupPlaying: Boolean(window.__GEMINEKO_STARTUP_PLAYING__),
+        hostServer: String(window.__GEMINEKO_HOST_SERVER__ || ''),
+        tokenFp: String(window.__GEMINEKO_HOST_TOKEN_FP__ || ''),
+        connFails: Number(window.__GEMINEKO_HOST_CONN_FAILS__ || 0) || 0,
+      }))()`,
+      true,
+    );
+    const curOrigin = normalizeOriginUrl(probe?.hostServer || '');
+    let peerAlive = null;
+    if (probe?.overlayActive && !probe?.startupPlaying && curOrigin && curOrigin !== this.serverBaseUrl) {
+      peerAlive = await this.probeOriginAlive(curOrigin, 400);
+    }
+    const endpointOrigin = this.readEndpointOrigin();
+    const decision = evaluateHostOverlayTakeover(
+      probe,
+      { origin: this.serverBaseUrl, tokenFp: this.tokenFp },
+      { endpointOrigin, peerAlive },
+    );
+    if (decision.shouldInject) {
       const script = buildCdpOverlayScript(this.serverBaseUrl, this.logoDataUri, {
         sideToken: this.sideToken,
         themeConfig: this.getThemeConfig(),
         transport: 'cdp',
       });
       await this.evaluateOnTarget(script);
+      return { reinjected: true, reason: decision.reason };
     }
+    return { reinjected: false, reason: decision.reason };
   }
 
   /**
@@ -3471,21 +3643,8 @@ export class CdpHostInjector {
         this.hint = '已固定挂载到主对话输入栏与底部活跃状态行';
         this.lastError = '';
         try {
-          const alreadySameServer = await this.evaluateOnTarget(
-            `Boolean(window.__GEMINEKO_STARTUP_PLAYING__ || (window.__GEMINEKO_CDP_OVERLAY_V7__ && window.__GEMINEKO_HOST_SERVER__ === ${JSON.stringify(this.serverBaseUrl)}))`,
-            true,
-          );
-          if (alreadySameServer === true) {
-            finish();
-            return;
-          }
+          await this.verifyAndReinject();
         } catch {}
-        const script = buildCdpOverlayScript(this.serverBaseUrl, this.logoDataUri, {
-          sideToken: this.sideToken,
-          themeConfig: this.getThemeConfig(),
-          transport: 'cdp',
-        });
-        this.evaluateOnTarget(script).catch(() => {});
         finish();
       });
 

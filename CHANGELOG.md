@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **根治测试环境 CDP 劫持宿主与死端口长期裂图（#34，[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-asar-patcher.mjs](src/host-asar-patcher.mjs)、[gemineko-hive.test.mjs](tests/gemineko-hive.test.mjs)）**：
+  - 补齐自更新端到端单测遗漏的 `enableCdp: false`，并在 `createHiveSidecarServer` 新增 `shouldEnableCdpInjector()` 隔离护栏（检测到 `NODE_TEST_CONTEXT` 或传入沙盒 `runtimeEndpointPath` 时默认禁用 CDP，防止自动化测试覆写真实桌面窗口后端口销毁导致裂图）；
+  - 宿主注入脚本新增不可逆 12 位 `window.__GEMINEKO_HOST_TOKEN_FP__` 与连续失联计数 `window.__GEMINEKO_HOST_CONN_FAILS__`，并在活动轮询恢复时顺带触发裂图节流自愈；
+  - 加固 `CdpHostInjector.verifyAndReinject()` 与 `host-asar` 注入器：检测窗口绑定死端口或同端口重启 Token 失配时自动重注接管，同时依据 `runtime-endpoint.json` 与 loopback 探活避免双活 Sidecar 互相反复抢占。
+
 ## [1.1.3] - 2026-12-03
 
 ### Added

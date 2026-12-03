@@ -32,7 +32,10 @@ import { buildHostEasterEggsRuntimeSnippet } from '../src/cdp/host-easter-eggs-r
 import { buildHostI18nRuntimeSnippet, translateHostText } from '../src/cdp/host-i18n-runtime.mjs';
 import { buildHostThemeRuntimeSnippet } from '../src/cdp/host-theme-runtime.mjs';
 import {
+  CdpHostInjector,
   buildCdpOverlayScript,
+  computeHostTokenFingerprint,
+  evaluateHostOverlayTakeover,
   formatDockModelDisplay,
   formatDockToolDisplay,
   parseHostSelectedModel,
@@ -115,7 +118,7 @@ import {
   verifyExtractedPluginTree,
 } from '../src/sidecar/self-updater.mjs';
 import { createThemeStudioHandler } from '../src/mcp/theme-studio-server.mjs';
-import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
+import { createHiveSidecarServer, shouldEnableCdpInjector } from '../src/sidecar/server.mjs';
 import { resolveMemeNickname } from '../src/theme/nicknames.js';
 import {
   THEME_CONTROL_CATALOG,
@@ -8404,6 +8407,7 @@ test('插件内一键自动更新引擎（Self-Updater）：白名单下载、�
     const restartReasons = [];
     const srv = await createHiveSidecarServer({
       port: 0,
+      enableCdp: false,
       currentVersion: '1.0.0',
       selfUpdateTargetDir: e2eTarget,
       themeConfigPath: path.join(tmpRoot, 'theme-config.json'),
@@ -8899,5 +8903,169 @@ test('萌系喵语（neko-zh）扩充覆盖、大小写/省略号容错、新正
   assert.match(snippet, /#gemineko-model-selector-pop/);
   assert.match(snippet, /\[data-testid="command-approval-card"\]/);
 });
+
+test('防止测试/沙盒实例劫持真实宿主 CDP 与死端口/Token 失配自动恢复回归（#34）', async () => {
+  // 1. 服务端 CDP 隔离护栏：测试上下文或沙盒 runtimeEndpointPath 默认禁用 CDP，显式参数优先
+  assert.equal(shouldEnableCdpInjector({ enableCdp: false }, {}), false);
+  assert.equal(shouldEnableCdpInjector({ enableCdp: true }, { NODE_TEST_CONTEXT: 'child-v8' }), true);
+  assert.equal(shouldEnableCdpInjector({}, { NODE_TEST_CONTEXT: 'child-v8' }), false);
+  assert.equal(
+    shouldEnableCdpInjector({ runtimeEndpointPath: path.join(os.tmpdir(), 'sandbox-ep.json') }, {}),
+    false,
+  );
+  assert.equal(shouldEnableCdpInjector({}, {}), true);
+
+  // 实际在测试中省略 enableCdp 启动沙盒 Sidecar，应自动禁用 cdpInjector 不触碰真实窗口
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-cdp-guard-'));
+  const sandboxSrv = await createHiveSidecarServer({
+    port: 0,
+    themeConfigPath: path.join(tmpDir, 'theme-config.json'),
+    runtimeEndpointPath: path.join(tmpDir, 'runtime-endpoint.json'),
+    autoHealNativePatch: false,
+  });
+  try {
+    assert.equal(sandboxSrv.cdpInjector, null);
+  } finally {
+    await sandboxSrv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 2. Token 不可逆短指纹与死端口/Token 失配接管状态机
+  const fpA = computeHostTokenFingerprint('token-alpha-secret');
+  const fpB = computeHostTokenFingerprint('token-beta-secret');
+  assert.equal(fpA.length, 12);
+  assert.notEqual(fpA, fpB);
+  assert.equal(computeHostTokenFingerprint(''), '');
+
+  const self = { origin: 'http://127.0.0.1:28016', tokenFp: fpA };
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(null, self),
+    { shouldInject: false, reason: 'probe-unavailable' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover({ overlayActive: false, startupPlaying: true }, self),
+    { shouldInject: false, reason: 'startup-playing' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover({ overlayActive: false, startupPlaying: false }, self),
+    { shouldInject: true, reason: 'overlay-missing' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:28016', tokenFp: fpA, connFails: 0 },
+      self,
+    ),
+    { shouldInject: false, reason: 'same-server' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:28016', tokenFp: fpB, connFails: 0 },
+      self,
+    ),
+    { shouldInject: true, reason: 'token-mismatch' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:45186', tokenFp: fpB, connFails: 1 },
+      self,
+      { endpointOrigin: 'http://127.0.0.1:28016', peerAlive: false },
+    ),
+    { shouldInject: true, reason: 'dead-server-takeover' },
+  );
+  // 双活实例：当前窗口连着另一个活端口且名片也是对方，绝不互抢
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:46778', tokenFp: fpB, connFails: 0 },
+      self,
+      { endpointOrigin: 'http://127.0.0.1:46778', peerAlive: true },
+    ),
+    { shouldInject: false, reason: 'peer-alive' },
+  );
+  // 死端口但名片指向第三方：前几次先让权，连续失联 >=3 次则兜底接管
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:45186', tokenFp: fpB, connFails: 1 },
+      self,
+      { endpointOrigin: 'http://127.0.0.1:46778', peerAlive: false },
+    ),
+    { shouldInject: false, reason: 'defer-to-endpoint-owner' },
+  );
+  assert.deepEqual(
+    evaluateHostOverlayTakeover(
+      { overlayActive: true, hostServer: 'http://127.0.0.1:45186', tokenFp: fpB, connFails: 3 },
+      self,
+      { endpointOrigin: 'http://127.0.0.1:46778', peerAlive: false },
+    ),
+    { shouldInject: true, reason: 'dead-server-fallback' },
+  );
+
+  // 3. CdpHostInjector.verifyAndReinject() 实测死端口自动重注与双活不互抢
+  const epDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-cdp-ep-'));
+  const epFile = path.join(epDir, 'runtime-endpoint.json');
+  fs.writeFileSync(epFile, JSON.stringify({ origin: 'http://127.0.0.1:28016', port: 28016, token: 'token-alpha-secret' }));
+  try {
+    const injectedScripts = [];
+    const injector = new CdpHostInjector({
+      serverBaseUrl: 'http://127.0.0.1:28016',
+      sideToken: 'token-alpha-secret',
+      runtimeEndpointPath: epFile,
+      probeOriginAlive: async (origin) => origin === 'http://127.0.0.1:46778',
+    });
+    injector.ws = { readyState: 1 };
+    let mockProbe = {
+      overlayActive: true,
+      startupPlaying: false,
+      hostServer: 'http://127.0.0.1:45186',
+      tokenFp: fpB,
+      connFails: 4,
+    };
+    injector.evaluateOnTarget = async (expr, waitResult) => {
+      if (waitResult) return mockProbe;
+      injectedScripts.push(expr);
+      return true;
+    };
+
+    const rDead = await injector.verifyAndReinject();
+    assert.deepEqual(rDead, { reinjected: true, reason: 'dead-server-takeover' });
+    assert.equal(injectedScripts.length, 1);
+    assert.match(injectedScripts[0], /__GEMINEKO_HOST_TOKEN_FP__/);
+    assert.match(injectedScripts[0], /__GEMINEKO_HOST_CONN_FAILS__/);
+
+    // 切到正常同源同 Token 状态后不再重复注入
+    mockProbe = {
+      overlayActive: true,
+      startupPlaying: false,
+      hostServer: 'http://127.0.0.1:28016',
+      tokenFp: fpA,
+      connFails: 0,
+    };
+    const rSame = await injector.verifyAndReinject();
+    assert.deepEqual(rSame, { reinjected: false, reason: 'same-server' });
+    assert.equal(injectedScripts.length, 1);
+
+    // 同端口重启换 Token：立刻重注
+    mockProbe = {
+      overlayActive: true,
+      startupPlaying: false,
+      hostServer: 'http://127.0.0.1:28016',
+      tokenFp: fpB,
+      connFails: 0,
+    };
+    const rTok = await injector.verifyAndReinject();
+    assert.deepEqual(rTok, { reinjected: true, reason: 'token-mismatch' });
+    assert.equal(injectedScripts.length, 2);
+  } finally {
+    fs.rmSync(epDir, { recursive: true, force: true });
+  }
+
+  // 4. host-asar 引导块语法合法性 + Token 校验与低频健康巡检存在
+  const loaderBlock = buildMainHostLoaderBlock();
+  assert.doesNotThrow(() => new Function(loaderBlock));
+  assert.match(loaderBlock, /__GEMINEKO_HOST_TOKEN_FP__/);
+  assert.match(loaderBlock, /__GEMINEKO_HOST_CONN_FAILS__/);
+  assert.match(loaderBlock, /token-mismatch/);
+  assert.match(loaderBlock, /stale-server/);
+});
+
 
 

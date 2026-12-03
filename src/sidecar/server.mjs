@@ -496,6 +496,33 @@ function renderStandaloneFallbackHtml(sideToken) {
 </html>`;
 }
 
+/**
+ * 判定当前 Sidecar 实例是否允许自动连接桌面 CDP 注入主窗口。
+ * 规则：
+ * 1. 显式传入 enableCdp: true / false 时严格按入参执行；
+ * 2. 未显式指定时，若运行在 Node 测试上下文（NODE_TEST_CONTEXT）或传入了非默认沙盒 runtimeEndpointPath，
+ *    默认禁用 CDP，防止自动化测试或临时实例劫持用户真实 Antigravity 主窗口导致关闭后裂图。
+ * @param {Record<string, any>} [options]
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {boolean}
+ */
+export function shouldEnableCdpInjector(options = {}, env = process.env) {
+  if (options?.enableCdp === false) return false;
+  if (options?.enableCdp === true) return true;
+  if (env && typeof env.NODE_TEST_CONTEXT === 'string' && env.NODE_TEST_CONTEXT.trim()) {
+    return false;
+  }
+  if (options?.runtimeEndpointPath) {
+    const resolved = path.resolve(String(options.runtimeEndpointPath));
+    const defaultPath = path.resolve(getDefaultRuntimeEndpointPath());
+    const samePath = process.platform === 'win32'
+      ? resolved.toLowerCase() === defaultPath.toLowerCase()
+      : resolved === defaultPath;
+    if (!samePath) return false;
+  }
+  return true;
+}
+
 export async function createHiveSidecarServer(options = {}) {
   const bundlePath = options.bundlePath
     ? path.resolve(options.bundlePath)
@@ -3110,12 +3137,13 @@ export async function createHiveSidecarServer(options = {}) {
   writeRuntimeEndpoint();
   writeColdStartupCache();
 
-  if (options.enableCdp !== false) {
+  if (shouldEnableCdpInjector(options)) {
     cdpInjector = new CdpHostInjector({
       serverBaseUrl: origin,
       logoDataUri,
       debugPort: options.cdpPort,
       sideToken: validTokens[0] || generatedToken,
+      runtimeEndpointPath,
       getThemeConfig: () => getEnrichedThemeConfig(),
     });
     cdpInjector.start();

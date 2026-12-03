@@ -35,7 +35,7 @@ const rawFs = resolveRawFs();
 
 export const HOST_ASAR_MARK_START = "'__GEMINEKO_HOST_LOADER_START__';";
 export const HOST_ASAR_MARK_END = "'__GEMINEKO_HOST_LOADER_END__';";
-export const HOST_ASAR_VERSION = '0.8.5';
+export const HOST_ASAR_VERSION = '0.8.7';
 
 /**
  * 剥离文本中成对出现的标记块及其紧邻前导换行与空白。
@@ -519,6 +519,16 @@ export function buildMainHostLoaderBlock() {
       }
     };
 
+    const computeTokenFp = (tok) => {
+      const s = String(tok || '').trim();
+      if (!s) return '';
+      try {
+        return cryptoMod.createHash('sha256').update(s).digest('hex').slice(0, 12);
+      } catch {
+        return '';
+      }
+    };
+
     const readValidEndpoint = () => {
       const ep = readJsonSafe(endpointFile);
       if (!ep || typeof ep !== 'object') return null;
@@ -528,8 +538,10 @@ export function buildMainHostLoaderBlock() {
       const port = Number(m[1]);
       if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
       const token = String(ep.token || '').trim();
+      const tokenFp = computeTokenFp(token);
+      const pid = Number(ep.pid || 0) || 0;
       const updatedAt = Number(ep.updatedAt || 0) || 0;
-      return { origin, port, token, updatedAt, sig: `${origin}|${updatedAt}` };
+      return { origin, port, token, tokenFp, pid, updatedAt, sig: `${origin}|${pid}|${tokenFp}|${updatedAt}` };
     };
 
     const readThemeEarlyBg = () => {
@@ -638,7 +650,6 @@ export function buildMainHostLoaderBlock() {
             watchDebounce = null;
             const ep = readValidEndpoint();
             if (!ep || ep.sig === lastObservedSig) return;
-            lastObservedSig = ep.sig;
             for (const wc of tracked) {
               if (!wc || wc.isDestroyed?.()) {
                 tracked.delete(wc);
@@ -690,7 +701,6 @@ export function buildMainHostLoaderBlock() {
           return false;
         }
         if (!isTargetHubWebContents(wc, ep.origin)) return false;
-        lastObservedSig = ep.sig;
         applyEarlySurfaceCss(wc);
 
         const probeExpr = `(() => {
@@ -698,7 +708,9 @@ export function buildMainHostLoaderBlock() {
           if (window.__GEMINEKO_STARTUP_PLAYING__) {
             return window.__GEMINEKO_CDP_OVERLAY_V7__ ? 'playing-full' : 'playing-cold';
           }
-          if (window.__GEMINEKO_CDP_OVERLAY_V7__ && window.__GEMINEKO_HOST_SERVER__ === ${JSON.stringify(ep.origin)}) return 'same';
+          const curTokenFp = String(window.__GEMINEKO_HOST_TOKEN_FP__ || '');
+          const tokenMatches = !${JSON.stringify(ep.tokenFp)} || !curTokenFp || curTokenFp === ${JSON.stringify(ep.tokenFp)};
+          if (window.__GEMINEKO_CDP_OVERLAY_V7__ && window.__GEMINEKO_HOST_SERVER__ === ${JSON.stringify(ep.origin)} && tokenMatches) return 'same';
           return 'need';
         })()`;
         const probe = await wc.executeJavaScript(probeExpr, false);
@@ -713,6 +725,7 @@ export function buildMainHostLoaderBlock() {
           return true;
         }
         if (probe === 'same' && !forceRefresh) {
+          lastObservedSig = ep.sig;
           clearRetry(wc);
           retryCounts.delete(wc);
           return true;
@@ -728,6 +741,7 @@ export function buildMainHostLoaderBlock() {
           return false;
         }
         await wc.executeJavaScript(script, false);
+        lastObservedSig = ep.sig;
         clearRetry(wc);
         retryCounts.delete(wc);
         return true;
@@ -789,6 +803,42 @@ export function buildMainHostLoaderBlock() {
       }
     } catch {}
     ensureEndpointWatcher();
+
+    // 低频兜底健康巡检：防止 Windows fs.watch 漏事件或外部进程劫持至死端口后长期裂图
+    const healthCheckTimer = setInterval(() => {
+      ensureEndpointWatcher();
+      const ep = readValidEndpoint();
+      if (!ep) return;
+      for (const wc of Array.from(tracked)) {
+        if (!wc || wc.isDestroyed?.()) {
+          tracked.delete(wc);
+          continue;
+        }
+        if (!isTargetHubWebContents(wc, ep.origin) || inFlightWc.has(wc)) continue;
+        wc.executeJavaScript(
+          `(() => {
+            if (window.__GEMINEKO_SIDECAR_MODE__ || window.__GEMINEKO_STARTUP_PLAYING__) return 'skip';
+            if (!window.__GEMINEKO_CDP_OVERLAY_V7__) return 'missing';
+            const srv = String(window.__GEMINEKO_HOST_SERVER__ || '').replace(/\\/+$/, '');
+            const fp = String(window.__GEMINEKO_HOST_TOKEN_FP__ || '');
+            const fails = Number(window.__GEMINEKO_HOST_CONN_FAILS__ || 0) || 0;
+            if (srv === ${JSON.stringify(ep.origin)}) {
+              if (${JSON.stringify(ep.tokenFp)} && fp && fp !== ${JSON.stringify(ep.tokenFp)}) return 'token-mismatch';
+              return 'ok';
+            }
+            return fails >= 2 ? 'stale-server' : 'other-alive';
+          })()`,
+          false,
+        )
+          .then((status) => {
+            if (status === 'missing' || status === 'token-mismatch' || status === 'stale-server') {
+              void tryInject(wc, true);
+            }
+          })
+          .catch(() => {});
+      }
+    }, 20000);
+    healthCheckTimer.unref?.();
   };
 
   return [
