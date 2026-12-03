@@ -181,7 +181,6 @@ export function resolveAgentApiCommand(opts = {}) {
   const fsExists = typeof opts.fsExists === 'function' ? opts.fsExists : fs.existsSync;
   const fsReadFile = typeof opts.fsReadFile === 'function' ? opts.fsReadFile : fs.readFileSync;
   const platform = opts.platform || process.platform;
-  const pathMod = platform === 'win32' ? path.win32 : path.posix;
 
   const envExe = typeof env?.ANTIGRAVITY_AGENTAPI_EXE === 'string' ? env.ANTIGRAVITY_AGENTAPI_EXE.trim() : '';
   if (envExe && !envExe.includes('\0')) {
@@ -190,8 +189,12 @@ export function resolveAgentApiCommand(opts = {}) {
 
   for (const dir of appDataDirs) {
     if (!dir || typeof dir !== 'string') continue;
+    const dirPathMod =
+      platform === 'win32' && (process.platform === 'win32' || /^[A-Za-z]:[\\/]/.test(dir) || dir.includes('\\'))
+        ? path.win32
+        : path.posix;
     if (platform === 'win32') {
-      const batPath = pathMod.join(dir, 'bin', 'agentapi.bat');
+      const batPath = dirPathMod.join(dir, 'bin', 'agentapi.bat');
       try {
         if (!fsExists(batPath)) continue;
         const content = fsReadFile(batPath, 'utf8');
@@ -203,7 +206,7 @@ export function resolveAgentApiCommand(opts = {}) {
         continue;
       }
     } else {
-      const binPath = pathMod.join(dir, 'bin', 'agentapi');
+      const binPath = dirPathMod.join(dir, 'bin', 'agentapi');
       try {
         if (fsExists(binPath)) {
           return { exe: binPath, prefixArgs: [], source: 'agentapi-bin' };

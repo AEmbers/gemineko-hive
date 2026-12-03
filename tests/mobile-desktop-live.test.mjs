@@ -1207,6 +1207,7 @@ test('desktop-live 工作区管理 & sessions projectName 映射 & CreateConvers
   const srv = await startIsolatedServer(sb, {
     desktopLiveOptions: {
       projectsDir: sb.projectsDir,
+      platform: 'win32',
       env: {
         ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
         ANTIGRAVITY_CSRF_TOKEN: 'csrf-workspace-test',
