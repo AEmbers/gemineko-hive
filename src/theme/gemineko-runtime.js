@@ -2897,6 +2897,10 @@ export function bootGeminekoHive() {
             <span class="gn-nav-card-title">📊 观测台</span>
             <span class="gn-nav-card-sub">配额 · 星海 · 战报</span>
           </button>
+          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'mobile' ? 'is-active' : ''}" data-gn-act="nav-mobile" title="配置桌面直连桥接、手机配对码、Windows 开机守护与远程服务器零暴露 SSH 中继">
+            <span class="gn-nav-card-title">📱 手机互联</span>
+            <span class="gn-nav-card-sub">直连 · 中继 · 配对</span>
+          </button>
         </div>`
       : '';
 
@@ -2962,6 +2966,10 @@ export function bootGeminekoHive() {
           return;
         } else if (act === 'nav-telemetry') {
           workshop?.setTab?.('telemetry');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-mobile') {
+          workshop?.setTab?.('mobile');
           renderToolbar();
           return;
         } else if (act === 'toggle-workshop') {

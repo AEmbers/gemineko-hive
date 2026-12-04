@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- **基米窝引擎内置「📱 手机互联」（桌面直连桥接 + 零暴露远程服务器中继可视化配置 + 开机常驻守护）（#38，[mobile-connect-manager.mjs](src/sidecar/mobile-connect-manager.mjs)、[server.mjs](src/sidecar/server.mjs)、[start-desktop-relay.ps1](scripts/start-desktop-relay.ps1)、[theme-workshop.js](src/theme/theme-workshop.js)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[mobile-connect-manager.test.mjs](tests/mobile-connect-manager.test.mjs)）**：
+  - 新增 `mobile-connect-manager.mjs`：在 Sidecar 内自动托管固定端口（默认 `28016`）伴生移动桥 HTTP/WebSocket 监听器，并在绑定前先行回环探测 `/healthz` 优雅让渡并兼容外部开机常驻守护（`external-daemon`），同时支持在引擎内直接托管远程服务器 SSH `-R` 反向隧道（指数退避重连、专用 Ed25519 密钥一键生成与最小权限 `authorized_keys` 部署命令、服务器指纹自动探测，严禁向前端泄露私钥）；
+  - 升级 `scripts/start-desktop-relay.ps1` 自动读取 `mobile-connect-config.json` 与 `relay-config.json` 并支持配置变更热重连；支持在 Windows 下通过 `GeminekoHiveDesktopBridge` 计划任务一键安装/启停开机常驻守护；
+  - 在侧边栏主导航与主题工坊新增 **「📱 手机互联」** 专题页，提供桌面直连开关与局域网 URL 复制、6 位一次性配对码生成、远程服务器零暴露中继配置与已配对设备角色/吊销管理。
 - **取消 17 项成就门槛并全量转化为开放控件与自由自用替换体系（[achievement-catalog.mjs](src/theme/achievement-catalog.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[widgets/registry.json](widgets/registry.json)、[server.mjs](src/sidecar/server.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
   - 彻底下线成就解锁机制与 403 门禁，原 3 套全角色立绘皮肤（`crown` / `pajama` / `ultimate`）、6 套配色预设、4 张内置壁纸及 5 角色私房话/大合唱语音全部默认开放；
   - 将原成就奖励转化为 3 个独立开放交互控件槽位（总计 **17 个槽位**、56 个内置控件包）：`character-skin`（立绘皮肤）、`stage-wallpaper`（背景壁纸）与 `theme-atmosphere`（专属配色氛围），并与旧配置双向联动同步；

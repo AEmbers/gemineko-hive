@@ -296,7 +296,7 @@ test('35 张角色×动作 512x512 PNG 立绘全部就绪且具备 RGBA 透明�
 test('buildGeminekoBundle 生成轻量化自包含脚本并包含透明猫窝/花名与全量汉化能力', () => {
   const res = buildGeminekoBundle();
   assert.ok(fs.existsSync(res.outPath));
-  assert.ok(res.bytes > 20_000 && res.bytes < 680_000, `意外的主包字节数: ${res.bytes}`);
+  assert.ok(res.bytes > 20_000 && res.bytes < 760_000, `意外的主包字节数: ${res.bytes}`);
   const content = fs.readFileSync(res.outPath, 'utf8');
   assert.match(content, /GEMINEKO_ASSETS/);
   assert.match(content, /resolveMemeNickname/);
@@ -1079,7 +1079,7 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
     assert.equal(getSchemeRes.json().hostScheme, 'light');
 
     const bundleRes = buildGeminekoBundle();
-    assert.ok(bundleRes.bytes < 680_000, `主包体过大: ${bundleRes.bytes}`);
+    assert.ok(bundleRes.bytes < 760_000, `主包体过大: ${bundleRes.bytes}`);
     const bundleContent = fs.readFileSync(bundleRes.outPath, 'utf8');
     assert.match(bundleContent, /createThemeWorkshopController/);
     assert.match(bundleContent, /主题商店|主题工坊/);
@@ -1420,7 +1420,7 @@ test('12 枚公开彩蛋 + 零剧透隐藏彩蛋、语音静态路由、解锁�
   }
 
   const bundleRes = buildGeminekoBundle();
-  assert.ok(bundleRes.bytes < 680_000, `主包体超出上限: ${bundleRes.bytes}`);
+  assert.ok(bundleRes.bytes < 760_000, `主包体超出上限: ${bundleRes.bytes}`);
   const bundleContent = fs.readFileSync(bundleRes.outPath, 'utf8');
   assert.match(bundleContent, /sidecar-zoomies/);
   assert.match(bundleContent, /sidecar-dried-fish/);
@@ -2627,7 +2627,7 @@ test('v0.9 5 角色语音调度、90s 节流、10 分钟关键词冷却与四态
 
 test('v0.9 Sidecar 语音包 Neon 兜底、路径安全、17 成就持久化与 12 彩蛋独立性回归', async () => {
   const { outPath: bundlePath, bytes: bundleBytes } = buildGeminekoBundle();
-  assert.ok(bundleBytes < 680_000, `dist/gemineko-hive.js 体积超限: ${bundleBytes}`);
+  assert.ok(bundleBytes < 760_000, `dist/gemineko-hive.js 体积超限: ${bundleBytes}`);
 
   const sb = createFakeSwarmSandbox();
   const fakeAudioDir = path.join(sb.root, 'repo-audio');
@@ -4668,7 +4668,7 @@ test('原生 Swarm 新版 UI（.o2-* 总览 / 进度环 / Threads / 团队成员
   assert.match(runtimeSrc, /展开全文/);
 
   const built = buildGeminekoBundle();
-  assert.ok(built.bytes < 680_000, `dist/gemineko-hive.js 体积超限: ${built.bytes}`);
+  assert.ok(built.bytes < 760_000, `dist/gemineko-hive.js 体积超限: ${built.bytes}`);
   const bundle = fs.readFileSync(built.outPath, 'utf8');
   assert.match(bundle, /syncSwarmHiveViewCopy/);
   assert.match(bundle, /localizeOverviewAndNewUi/);
@@ -4924,11 +4924,16 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
     ],
   );
   assert.equal(WIDGET_SLOT_CATALOG.find((s) => s.id === 'chrome-controls')?.defaultPackId, 'native', '外框微控件槽位必须默认 native，不主动纳入主题');
-  assert.equal(MODEL_SELECTOR_RENDERER_META.length, 5);
+  assert.equal(MODEL_SELECTOR_RENDERER_META.length, 10);
   assert.equal(normalizeModelSelectorRenderer('official-ms-character-roster'), 'character-roster');
   assert.equal(normalizeModelSelectorRenderer('official-ms-element-matrix'), 'element-matrix');
   assert.equal(normalizeModelSelectorRenderer('official-ms-galaxy-map'), 'galaxy-map');
   assert.equal(normalizeModelSelectorRenderer('official-ms-prism-fan'), 'prism-fan');
+  assert.equal(normalizeModelSelectorRenderer('official-ms-celestial-arc'), 'celestial-arc');
+  assert.equal(normalizeModelSelectorRenderer('official-ms-constellation-tree'), 'constellation-tree');
+  assert.equal(normalizeModelSelectorRenderer('official-ms-floating-silk'), 'floating-silk');
+  assert.equal(normalizeModelSelectorRenderer('official-ms-orbital-halo'), 'orbital-halo');
+  assert.equal(normalizeModelSelectorRenderer('official-ms-aurora-stream'), 'aurora-stream');
   assert.equal(normalizeModelSelectorRenderer('native'), 'native');
 
   // 1b. 粘连中文行文本解析回归（防止 "Gemini 4 Neon高上新" 误判为固定档位）
@@ -5168,8 +5173,160 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
       assert.match(msPop.innerHTML, /data-ms-pick-planner=/, '编排模式必须提供规划模型快捷直选胶囊');
     }
   }
+  for (const [packId, marker] of [
+    ['official-ms-celestial-arc', 'gk-ms-fl-arc'],
+    ['official-ms-constellation-tree', 'gk-ms-fl-tree'],
+    ['official-ms-floating-silk', 'gk-ms-fl-silk'],
+    ['official-ms-orbital-halo', 'gk-ms-fl-orbital'],
+    ['official-ms-aurora-stream', 'gk-ms-fl-aurora'],
+  ]) {
+    eng.applyConfig({ enabled: true, widgetSlots: { 'model-selector': packId } });
+    assert.equal(msPop.getAttribute('data-gk-ms-frameless'), '1', `${packId} 必须开启无容器标识`);
+    assert.ok(msPop.innerHTML.includes(marker), `切换 ${packId} 后必须热渲染对应无容器形态 ${marker}`);
+    assert.match(msPop.innerHTML, /gk-ms-brand-logo/, `${packId} 必须使用品牌 Logo 替代人物立绘`);
+    assert.doesNotMatch(msPop.innerHTML, /gk-ms-sprite-img/, `${packId} 严禁出现中间人物立绘`);
+    assert.doesNotMatch(msPop.innerHTML, /gk-ms-fl-topbar|gk-ms-fl-stat-row/, `${packId} 不得渲染顶部冗余切换工具栏或三维属性条`);
+    if (packId === 'official-ms-celestial-arc') {
+      assert.match(msPop.innerHTML, /<line\s+x1="280"\s+y1="226"/, '星穹光弧扇必须渲染自底边扇轴放射出的扇骨射线');
+    } else if (packId === 'official-ms-orbital-halo') {
+      assert.match(msPop.innerHTML, /rotate\(-14\)/, '环轨星穹舞台必须渲染强 3D -14° 倾斜土星穿插双环');
+      assert.match(msPop.innerHTML, /data-ms-orbital-step/, '环轨星穹舞台必须提供旋转公转微按钮');
+    }
+  }
+  assert.doesNotMatch(mrSnippet, /\.gk-ms-brand-logo\s*\{[^}]*clip-path:\s*polygon/i, '品牌 Logo 严禁使用硬直边 polygon 裁切，必须采用柔边溶底');
   eng.closeModelSelector();
   assert.equal(msPop.classList.contains('is-open'), false);
+  eng.unmount();
+});
+
+test('无容器模型选择器轻松交互状态机：悬停自动展开 → 点一下锁定不反关 → 再点一下关闭，纯悬停移出延时收起', () => {
+  const mrSnippet = buildHostModelReasoningRuntimeSnippet();
+  const byId = new Map();
+  const timers = new Map();
+  let nextTid = 1;
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTid++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const flushTimers = () => {
+    const copy = [...timers.entries()];
+    timers.clear();
+    for (const [, entry] of copy) entry.fn();
+  };
+
+  const mkEl = (tag) => {
+    const attrs = new Map();
+    const cls = new Set();
+    const listeners = new Map();
+    let idVal = '';
+    const el = {
+      tagName: tag.toUpperCase(),
+      style: { setProperty() {}, removeProperty() {} },
+      dataset: {},
+      children: [],
+      textContent: '',
+      innerHTML: '',
+      get id() { return idVal; },
+      set id(v) { if (idVal) byId.delete(idVal); idVal = String(v || ''); if (idVal) byId.set(idVal, el); },
+      classList: { add: (...cs) => cs.forEach((c) => cls.add(c)), remove: (...cs) => cs.forEach((c) => cls.delete(c)), contains: (c) => cls.has(c) },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = v; },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { c.parentElement = el; el.children.push(c); return c; },
+      insertAdjacentElement(_p, c) { c.parentElement = el; return c; },
+      remove() { if (el.id) byId.delete(el.id); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = listeners.get(type);
+        if (!arr) return;
+        listeners.set(type, arr.filter((f) => f !== fn));
+      },
+      emit(type, ev = {}) {
+        const evt = { currentTarget: el, target: el, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...ev };
+        for (const fn of [...(listeners.get(type) || [])]) fn(evt);
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return { left: 420, top: 740, right: 620, bottom: 770, width: 200, height: 30 }; },
+      closest() { return null; },
+      offsetWidth: 580,
+      offsetHeight: 320,
+    };
+    return el;
+  };
+
+  const mockRoot = mkEl('html');
+  mockRoot.setAttribute('data-gk-scheme', 'dark');
+  const mockTrigger = mkEl('button');
+  mockTrigger.textContent = 'Gemini 4 Neon Medium';
+  mkEl('div').appendChild(mockTrigger);
+  const mockDoc = {
+    documentElement: mockRoot,
+    head: mkEl('head'),
+    body: mkEl('body'),
+    createElement: mkEl,
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: (s) => (s === '[data-testid="model-selector-trigger"]' ? mockTrigger : null),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const rafQ = [];
+  const eng = new Function('window', 'document', 'navigator', 'localStorage', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', `${mrSnippet}\nreturn initHostModelReasoningEngine;`)(
+    { innerWidth: 1440, innerHeight: 900, addEventListener() {}, removeEventListener() {} },
+    mockDoc,
+    { language: 'zh-CN' },
+    { getItem: () => null, setItem: () => {} },
+    (fn) => { rafQ.push(fn); return rafQ.length; },
+    () => {},
+    fakeSetTimeout,
+    fakeClearTimeout,
+  )({
+    server: 'http://127.0.0.1:19876',
+    token: 't',
+    initialConfig: { enabled: true, modelReasoningStyle: 'constellation', widgetSlots: { 'model-selector': 'official-ms-celestial-arc' } },
+  });
+  while (rafQ.length > 0) rafQ.shift()();
+
+  // 1. 鼠标放上去自动展开（未锁定）
+  mockTrigger.emit('mouseenter');
+  const msPop = byId.get('gemineko-model-selector-pop');
+  assert.ok(msPop && msPop.classList.contains('is-open'), 'mouseenter 必须自动展开无容器模型选择器');
+  assert.equal(msPop.getAttribute('data-gk-ms-pinned'), '0', '悬停展开时应为未锁定状态');
+
+  // 2. 鼠标移出后延时自动收起
+  mockTrigger.emit('mouseleave');
+  assert.equal(msPop.classList.contains('is-open'), true, 'mouseleave 瞬间不应立即闪退');
+  flushTimers();
+  assert.equal(msPop.classList.contains('is-open'), false, '延时过后纯悬停展开应自动收起');
+
+  // 3. 重新悬停展开 -> 点一下锁定打开（绝不反关）-> 移出也不关 -> 再点一下关闭
+  const realNow = Date.now;
+  let fakeNow = realNow() + 2000;
+  Date.now = () => fakeNow;
+  try {
+    mockTrigger.emit('mouseenter');
+    assert.equal(msPop.classList.contains('is-open'), true);
+    assert.equal(msPop.getAttribute('data-gk-ms-pinned'), '0');
+
+    mockTrigger.emit('click');
+    assert.equal(msPop.classList.contains('is-open'), true, '悬停展开后点击应锁定打开绝不反关');
+    assert.equal(msPop.getAttribute('data-gk-ms-pinned'), '1', '点击后必须变为已锁定状态');
+
+    mockTrigger.emit('mouseleave');
+    flushTimers();
+    assert.equal(msPop.classList.contains('is-open'), true, '已锁定状态下移出鼠标绝不自动关闭');
+
+    mockTrigger.emit('click');
+    assert.equal(msPop.classList.contains('is-open'), false, '已锁定状态下再次点击必须关闭');
+  } finally {
+    Date.now = realNow;
+  }
   eng.unmount();
 });
 
@@ -5240,6 +5397,23 @@ test('模型选择器防压盖零重叠定位（computeModelSelectorLayout）与
     vh: 900,
   });
   assert.equal(overlapsRect(toRect(topLayout, 556, 420, 900), topSlider), false, '上停靠北斗时必须抬升零重叠');
+
+  // 4b. 输入框与输入栏小猫（dockRect）零压盖避让回归
+  const compBox = { left: 260, top: 780, right: 980, bottom: 880 };
+  const catDock = { left: 268, top: 710, right: 440, bottom: 786 };
+  const dockAvoidLayout = computeModelSelectorLayout({
+    convRect: { left: 220, right: 1200 },
+    compRect: compBox,
+    triggerRect: { left: 380, top: 836, right: 540, bottom: 868 },
+    dockRect: catDock,
+    popW: 540,
+    popH: 260,
+    vw: 1440,
+    vh: 900,
+  });
+  const dockAvoidRect = toRect(dockAvoidLayout, 540, 260, 900);
+  assert.equal(overlapsRect(dockAvoidRect, compBox), false, '模型选择器严禁砸进或压盖聊天输入框');
+  assert.equal(overlapsRect(dockAvoidRect, catDock), false, '模型选择器严禁糊在输入栏小猫之上');
 
   // 5. 沙箱实跑验证：非常驻模式打开模型选择器自动弹出档位器、避开档位器、关闭模型选择器自动收起；常驻模式关闭时不收起
   const mrSnippet = buildHostModelReasoningRuntimeSnippet();

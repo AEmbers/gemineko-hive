@@ -75,6 +75,7 @@ import {
 } from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 import { createMobileBridge, isLoopbackAddress } from './mobile-bridge.mjs';
+import { createMobileConnectManager } from './mobile-connect-manager.mjs';
 import { createSelfUpdaterService } from './self-updater.mjs';
 import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
 
@@ -629,6 +630,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'desktop-live.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-bridge.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-connect-manager.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'self-updater.mjs'),
     path.join(REPO_ROOT, 'src', 'activity-tracker.mjs'),
     path.join(REPO_ROOT, 'src', 'host-asar-patcher.mjs'),
@@ -897,6 +899,7 @@ export async function createHiveSidecarServer(options = {}) {
   const mobileAssetsDir = options.mobileAssetsDir
     ? path.resolve(options.mobileAssetsDir)
     : path.join(REPO_ROOT, 'assets');
+  let mobileConnectManager = null;
   mobileBridge = createMobileBridge({
     themeStore,
     packManager,
@@ -912,8 +915,8 @@ export async function createHiveSidecarServer(options = {}) {
     disableNetwork: options.disableNetwork === true,
     desktopLiveOptions: options.desktopLiveOptions,
     desktopControlOptions: options.desktopControlOptions,
-    getPort: () => actualPort,
-    isLanBound: () => lanBound,
+    getPort: () => mobileConnectManager?.getEffectiveBridgePort?.() || actualPort,
+    isLanBound: () => (mobileConnectManager ? mobileConnectManager.isEffectiveLanBound() : lanBound),
     serverVersion: options.currentVersion || BRAND_META.version,
     assetsDir: mobileAssetsDir,
     voicePackDir: options.voicePackDir !== undefined ? options.voicePackDir : assetPackManager.voicePackDir,
@@ -922,6 +925,17 @@ export async function createHiveSidecarServer(options = {}) {
     readJsonBody,
     ...(options.mobileBridgeOptions && typeof options.mobileBridgeOptions === 'object'
       ? options.mobileBridgeOptions
+      : {}),
+  });
+  mobileConnectManager = createMobileConnectManager({
+    repoRoot: REPO_ROOT,
+    mobileBridge,
+    getFallbackPort: () => actualPort,
+    isFallbackLanBound: () => lanBound,
+    getServerVersion: () => options.currentVersion || BRAND_META.version,
+    fetchFn: options.fetchImpl,
+    ...(options.mobileConnectOptions && typeof options.mobileConnectOptions === 'object'
+      ? options.mobileConnectOptions
       : {}),
   });
   const themeEvents = { seq: 0, latest: null };
@@ -3131,6 +3145,96 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (pathname.startsWith('/api/mobile-connect/')) {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      try {
+        if (req.method === 'GET' && pathname === '/api/mobile-connect/status') {
+          sendJson(res, 200, await mobileConnectManager.getStatus());
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/bridge/config') {
+          const body = await readJsonBody(req);
+          sendJson(res, 200, await mobileConnectManager.updateBridgeConfig(body));
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/relay/config') {
+          const body = await readJsonBody(req);
+          sendJson(res, 200, await mobileConnectManager.updateRelayConfig(body));
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/relay/keygen') {
+          const body = await readJsonBody(req);
+          const relay = await mobileConnectManager.generateRelayKeypair({ force: body?.force === true });
+          sendJson(res, 200, { ok: true, relay });
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/relay/fingerprint') {
+          const body = await readJsonBody(req);
+          sendJson(res, 200, await mobileConnectManager.probeHostFingerprint(body?.host, body?.port));
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/relay/action') {
+          const body = await readJsonBody(req);
+          const act = String(body?.action || '').trim();
+          if (act === 'connect') mobileConnectManager.connectRelay();
+          else if (act === 'disconnect') mobileConnectManager.disconnectRelay();
+          else if (act === 'reconnect') mobileConnectManager.reconnectRelay();
+          else {
+            sendJson(res, 400, { ok: false, error: 'Invalid relay action' });
+            return;
+          }
+          sendJson(res, 200, await mobileConnectManager.getStatus());
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/daemon') {
+          const body = await readJsonBody(req);
+          const act = String(body?.action || '').trim();
+          if (act === 'install') sendJson(res, 200, await mobileConnectManager.installDaemon());
+          else if (act === 'uninstall') sendJson(res, 200, await mobileConnectManager.uninstallDaemon());
+          else if (act === 'start') sendJson(res, 200, await mobileConnectManager.startDaemon());
+          else if (act === 'stop') sendJson(res, 200, await mobileConnectManager.stopDaemon());
+          else sendJson(res, 400, { ok: false, error: 'Invalid daemon action' });
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/pair/start') {
+          const out = await mobileConnectManager.proxyLocalMobileRequest('POST', '/api/mobile/pair/start', {});
+          sendJson(res, out.status, out.json);
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/devices/revoke') {
+          const body = await readJsonBody(req);
+          const out = await mobileConnectManager.proxyLocalMobileRequest('POST', '/api/mobile/pair/revoke', body);
+          sendJson(res, out.status, out.json);
+          return;
+        }
+        if (req.method === 'POST' && pathname === '/api/mobile-connect/devices/role') {
+          const body = await readJsonBody(req);
+          const deviceId = String(body?.deviceId || '').trim();
+          const role = body?.role === 'admin' || body?.role === 'member' ? body.role : '';
+          if (!deviceId || !role) {
+            sendJson(res, 400, { ok: false, error: 'Missing deviceId or role' });
+            return;
+          }
+          const out = await mobileConnectManager.proxyLocalMobileRequest(
+            'POST',
+            `/api/mobile/devices/${encodeURIComponent(deviceId)}/role`,
+            { role },
+          );
+          sendJson(res, out.status, out.json);
+          return;
+        }
+      } catch (err) {
+        const status = Number(err?.statusCode) || 500;
+        sendJson(res, status, { ok: false, error: err?.message || String(err) });
+        return;
+      }
+      sendJson(res, 404, { ok: false, error: 'Unknown mobile-connect endpoint' });
+      return;
+    }
+
     if (req.method === 'GET' && pathname === '/api/swarm') {
       if (urlObj.searchParams.get('demo') === '1') {
         sendJson(res, 200, buildDemoSwarmSnapshot());
@@ -3480,6 +3584,12 @@ export async function createHiveSidecarServer(options = {}) {
     };
   };
 
+  if (options.waitMobileConnectStart) {
+    await mobileConnectManager.start();
+  } else {
+    void mobileConnectManager.start().catch(() => {});
+  }
+
   return {
     server,
     port: actualPort,
@@ -3490,8 +3600,10 @@ export async function createHiveSidecarServer(options = {}) {
     runtimeEndpointPath,
     cdpInjector,
     mobileBridge,
+    mobileConnectManager,
     inject,
-    close: () => {
+    close: async () => {
+      try { await mobileConnectManager?.close(); } catch {}
       try { mobileBridge?.close(); } catch {}
       if (autoUpdateTimer) {
         clearTimeout(autoUpdateTimer);

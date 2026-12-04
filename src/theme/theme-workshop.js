@@ -553,7 +553,7 @@ async function renderTelemetryCardCanvas(norm, logoSrc) {
 export function createThemeWorkshopController(deps) {
   const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : new URLSearchParams();
   const isEmbedWorkshop = urlParams.get('embed') === 'workshop';
-  const ALLOWED_TABS = new Set(['store', 'widgets', 'workshop', 'telemetry']);
+  const ALLOWED_TABS = new Set(['store', 'widgets', 'workshop', 'telemetry', 'mobile']);
   const initTabParam = String(urlParams.get('tab') || '').trim().toLowerCase();
   const mappedInitTab = initTabParam === 'achievements' ? 'widgets' : initTabParam;
   let userClosedManually = false;
@@ -604,6 +604,19 @@ export function createThemeWorkshopController(deps) {
     telemetryUpdatedAt: 0,
     telemetryCardUrl: '',
     telemetryCardGenerating: false,
+    mobileConnect: null,
+    mobileConnectLoading: false,
+    mobileConnectError: '',
+    mobileConnectPending: '',
+    mobilePairSession: null,
+    mobileDraft: {
+      bridgePort: '',
+      host: '',
+      port: '',
+      username: '',
+      remotePort: '',
+      hostFingerprint: '',
+    },
     collapsedGroups: {},
     staggerPass: false,
   };
@@ -1339,6 +1352,11 @@ export function createThemeWorkshopController(deps) {
     'official-ms-element-matrix': 'element-matrix',
     'official-ms-galaxy-map': 'galaxy-map',
     'official-ms-prism-fan': 'prism-fan',
+    'official-ms-celestial-arc': 'celestial-arc',
+    'official-ms-constellation-tree': 'constellation-tree',
+    'official-ms-floating-silk': 'floating-silk',
+    'official-ms-orbital-halo': 'orbital-halo',
+    'official-ms-aurora-stream': 'aurora-stream',
     'official-rc-constellation': 'constellation',
     'official-rc-astrolabe-arc': 'astrolabe-arc',
     'official-rc-gravity-core': 'gravity-core',
@@ -3936,6 +3954,326 @@ export function createThemeWorkshopController(deps) {
     `;
   }
 
+  function syncMobileDraftFromStatus(data) {
+    const b = data?.bridge || {};
+    const r = data?.relay || {};
+    state.mobileDraft = {
+      bridgePort: String(b.port || 28016),
+      host: String(r.host || ''),
+      port: String(r.port || 22),
+      username: String(r.username || 'ubuntu'),
+      remotePort: String(r.remotePort || 28016),
+      hostFingerprint: String(r.hostFingerprint || ''),
+    };
+  }
+
+  async function loadMobileConnectStatus(silent = false) {
+    if (!silent) {
+      state.mobileConnectLoading = true;
+      state.mobileConnectError = '';
+      if (state.open && state.tab === 'mobile') render();
+    }
+    try {
+      const res = await deps.hostApi('/api/mobile-connect/status');
+      if (res?.ok) {
+        state.mobileConnect = res;
+        state.mobileConnectError = '';
+        if (!silent || !state.mobileDraft.host) {
+          syncMobileDraftFromStatus(res);
+        }
+      } else {
+        state.mobileConnectError = res?.error || '读取桌面直连状态失败';
+      }
+    } catch (err) {
+      state.mobileConnectError = err?.message || '无法连接 Sidecar 后端';
+    } finally {
+      state.mobileConnectLoading = false;
+      if (state.open && state.tab === 'mobile') {
+        const ae = typeof document !== 'undefined' ? document.activeElement : null;
+        const root = document.getElementById('gn-theme-workshop');
+        const editingInput = Boolean(ae && root && root.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA'));
+        if (!editingInput) render();
+      }
+    }
+  }
+
+  async function runMobileConnectAction(pendingKey, url, payload = {}, opts = {}) {
+    state.mobileConnectPending = pendingKey;
+    render();
+    try {
+      const res = await deps.hostApi(url, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res?.ok) {
+        showWorkshopToast(res?.error || '操作失败', true);
+        return null;
+      }
+      if (res.bridge && res.relay) {
+        state.mobileConnect = res;
+        syncMobileDraftFromStatus(res);
+      } else if (res.relay) {
+        state.mobileConnect = { ...(state.mobileConnect || {}), relay: res.relay };
+      } else if (opts.reload !== false) {
+        await loadMobileConnectStatus(true);
+      }
+      if (opts.toast) {
+        showWorkshopToast(typeof opts.toast === 'function' ? opts.toast(res) : opts.toast);
+      }
+      return res;
+    } catch (err) {
+      showWorkshopToast(`操作失败：${err?.message || err}`, true);
+      return null;
+    } finally {
+      state.mobileConnectPending = '';
+      render();
+    }
+  }
+
+  function formatRelayStateBadge(relay) {
+    const st = String(relay?.state || 'stopped');
+    if (st === 'connected') return { label: '🟢 已连接服务器', cls: 'is-ok' };
+    if (st === 'external') return { label: '🟢 常驻守护托管中', cls: 'is-ok' };
+    if (st === 'connecting') return { label: '🟡 正在握手...', cls: 'is-warn' };
+    if (st === 'reconnecting') return { label: '🟠 断线自动重连中', cls: 'is-warn' };
+    if (st === 'error') return { label: '🔴 连接异常', cls: 'is-err' };
+    return { label: '⚪ 未连接', cls: 'is-idle' };
+  }
+
+  function formatBridgeStateBadge(bridge) {
+    const mode = String(bridge?.mode || 'disabled');
+    if (mode === 'companion') return { label: `🟢 内置桥接就绪 (:${bridge?.effectivePort || 28016})`, cls: 'is-ok' };
+    if (mode === 'external-daemon') return { label: `🟢 常驻守护运行中 (:${bridge?.effectivePort || 28016})`, cls: 'is-ok' };
+    if (mode === 'port-conflict') return { label: '🔴 端口冲突', cls: 'is-err' };
+    if (mode === 'disabled') return { label: '⚪ 已停用直连', cls: 'is-idle' };
+    return { label: '🟡 待启动', cls: 'is-warn' };
+  }
+
+  function renderMobileConnectTabHtml() {
+    const mc = state.mobileConnect;
+    if (state.mobileConnectLoading && !mc) {
+      return '<div class="gn-ws-card">⏳ 正在读取桌面直连与中继隧道状态...</div>';
+    }
+    if (state.mobileConnectError && !mc) {
+      return `
+        <div class="gn-ws-card">
+          <div style="font-size:12.5px;color:#FCA5A5;margin-bottom:8px;">⚠️ ${escWorkshopHtml(state.mobileConnectError)}</div>
+          <button type="button" class="gn-pill is-primary" data-ws-mc-act="refresh">↻ 重新探测</button>
+        </div>
+      `;
+    }
+
+    const bridge = mc?.bridge || {};
+    const relay = mc?.relay || {};
+    const daemon = mc?.daemon || {};
+    const devices = Array.isArray(mc?.devices) ? mc.devices : [];
+    const pending = state.mobileConnectPending;
+    const disabledAttr = pending ? 'disabled' : '';
+    const bBadge = formatBridgeStateBadge(bridge);
+    const rBadge = formatRelayStateBadge(relay);
+    const draft = state.mobileDraft || {};
+
+    const lanUrls = Array.isArray(bridge.lanUrls) ? bridge.lanUrls : [];
+    const lanUrlsHtml = lanUrls.length
+      ? lanUrls.map((u) => `
+          <div class="gn-mc-url-item">
+            <code>${escWorkshopHtml(u)}</code>
+            <button type="button" class="gn-pill" data-ws-mc-copy="${escWorkshopHtml(u)}">复制</button>
+          </div>
+        `).join('')
+      : '<div class="gn-mc-hint">未检测到活跃局域网 IPv4 地址（仅本机 127.0.0.1 可达）</div>';
+
+    const pair = state.mobilePairSession;
+    const pairValid = pair && Number(pair.expiresAt) > Date.now();
+    const pairRemSec = pairValid ? Math.max(1, Math.round((Number(pair.expiresAt) - Date.now()) / 1000)) : 0;
+    const pairHtml = pairValid
+      ? `
+        <div class="gn-mc-pair-box">
+          <div class="gn-mc-pair-code">${escWorkshopHtml(pair.code)}</div>
+          <div class="gn-mc-pair-meta">
+            <span>一次性配对码 · 约 ${Math.floor(pairRemSec / 60)}分${String(pairRemSec % 60).padStart(2, '0')}秒后失效</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:6px;">
+              <button type="button" class="gn-pill" data-ws-mc-copy="${escWorkshopHtml(pair.code)}">复制配对码</button>
+              <button type="button" class="gn-pill" data-ws-mc-copy="${escWorkshopHtml(pair.pairUri || '')}">复制配对链接</button>
+            </div>
+          </div>
+        </div>
+      `
+      : '<div class="gn-mc-hint">点击下方按钮生成 6 位一次性配对码，在 Gemineko 手机端「添加主机 → 电脑桌面直连」输入即可。</div>';
+
+    const daemonSupported = daemon.supported !== false;
+    const daemonStatusText = !daemonSupported
+      ? '当前操作系统不支持 Windows 计划任务（可直接运行 scripts/start-desktop-relay.ps1）'
+      : daemon.installed
+        ? (daemon.running ? '🟢 已安装并正在后台常驻运行（关闭 Antigravity 后手机依然可连接与远程唤醒）' : '🟡 已安装开机自启，当前未运行')
+        : '⚪ 未安装开机常驻守护（关闭当前 Antigravity 窗口后桌面直连会断开）';
+
+    const devicesHtml = devices.length
+      ? devices.map((d) => {
+          const isAdmin = d.role !== 'member';
+          const lastSeen = d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '未知';
+          return `
+            <div class="gn-mc-device-row">
+              <div class="gn-mc-device-info">
+                <div class="gn-mc-device-name">
+                  <span>${escWorkshopHtml(d.deviceName || d.deviceId)}</span>
+                  <span class="gn-mc-role-pill ${isAdmin ? 'is-admin' : ''}">${isAdmin ? '管理员' : '普通成员'}</span>
+                </div>
+                <div class="gn-mc-hint">ID: ${escWorkshopHtml(d.deviceId)} · 最近活跃: ${escWorkshopHtml(lastSeen)}</div>
+              </div>
+              <div class="gn-mc-device-actions">
+                <button type="button" class="gn-pill" data-ws-mc-role="${escWorkshopHtml(d.deviceId)}" data-next-role="${isAdmin ? 'member' : 'admin'}" ${disabledAttr}>${isAdmin ? '降为成员' : '设为管理员'}</button>
+                <button type="button" class="gn-pill" data-ws-mc-revoke="${escWorkshopHtml(d.deviceId)}" ${disabledAttr}>吊销</button>
+              </div>
+            </div>
+          `;
+        }).join('')
+      : '<div class="gn-mc-hint">暂无已配对的手机设备</div>';
+
+    return `
+      <div class="gn-mc-wrap">
+        <section class="gn-ws-card gn-mc-card">
+          <div class="gn-mc-card-head">
+            <div>
+              <div class="gn-ws-card-title">🖥️ 桌面直连总控（固定桥接端口）</div>
+              <div class="gn-mc-hint">由基米窝引擎内置托管，支持手机局域网直连、USB 转发与远程唤醒电脑</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="gn-mc-badge ${bBadge.cls}">${escWorkshopHtml(bBadge.label)}</span>
+              <button type="button" class="gn-pill" data-ws-mc-act="refresh" ${disabledAttr}>↻ 刷新</button>
+            </div>
+          </div>
+
+          ${bridge.error ? `<div class="gn-mc-err">⚠️ ${escWorkshopHtml(bridge.error)}</div>` : ''}
+
+          <div class="gn-ws-switches" style="margin-top:8px;">
+            <label class="gn-switch-row">
+              <span>启用桌面直连桥接</span>
+              <input type="checkbox" class="gn-switch" data-ws-mc-bool="bridgeEnabled" ${bridge.enabled !== false ? 'checked' : ''} ${disabledAttr} />
+            </label>
+            <label class="gn-switch-row">
+              <span>允许局域网设备直连 (0.0.0.0)</span>
+              <input type="checkbox" class="gn-switch" data-ws-mc-bool="lanEnabled" ${bridge.lanEnabled !== false ? 'checked' : ''} ${disabledAttr} />
+            </label>
+          </div>
+
+          <div class="gn-ws-row" style="margin-top:8px;">
+            <span>桥接端口</span>
+            <input type="text" data-ws-mc-input="bridgePort" value="${escWorkshopHtml(draft.bridgePort || String(bridge.port || 28016))}" placeholder="28016" style="max-width:110px;" />
+            <button type="button" class="gn-pill is-primary" data-ws-mc-act="save-bridge-port" ${disabledAttr}>应用端口</button>
+          </div>
+
+          <div style="margin-top:10px;">
+            <div class="gn-mc-sublabel">局域网直连地址（手机与电脑同 Wi-Fi 时自动优先使用）：</div>
+            <div class="gn-mc-url-list">${lanUrlsHtml}</div>
+          </div>
+
+          <div class="gn-mc-daemon-box">
+            <div class="gn-mc-sublabel">🛡️ 开机后台常驻守护（防重启或关闭 Antigravity 后断连）：</div>
+            <div class="gn-mc-hint" style="margin:4px 0 8px;">${escWorkshopHtml(daemonStatusText)}</div>
+            ${daemonSupported ? `
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${!daemon.installed
+                  ? `<button type="button" class="gn-pill is-primary" data-ws-mc-daemon="install" ${disabledAttr}>⚡ 一键安装并启动常驻守护</button>`
+                  : `
+                    ${!daemon.running ? `<button type="button" class="gn-pill is-primary" data-ws-mc-daemon="start" ${disabledAttr}>▶ 立即启动守护</button>` : `<button type="button" class="gn-pill" data-ws-mc-daemon="stop" ${disabledAttr}>■ 停止守护</button>`}
+                    <button type="button" class="gn-pill" data-ws-mc-daemon="install" ${disabledAttr}>↻ 重装/更新任务</button>
+                    <button type="button" class="gn-pill" data-ws-mc-daemon="uninstall" ${disabledAttr}>卸载守护</button>
+                  `}
+              </div>
+            ` : ''}
+          </div>
+        </section>
+
+        <section class="gn-ws-card gn-mc-card">
+          <div class="gn-mc-card-head">
+            <div>
+              <div class="gn-ws-card-title">🔗 手机快速配对</div>
+              <div class="gn-mc-hint">配对码 5 分钟内单次有效，连续输错 5 次自动作废</div>
+            </div>
+            <button type="button" class="gn-pill is-primary" data-ws-mc-act="pair-start" ${disabledAttr}>${pending === 'pair' ? '生成中...' : '✨ 生成 6 位配对码'}</button>
+          </div>
+          ${pairHtml}
+        </section>
+
+        <section class="gn-ws-card gn-mc-card">
+          <div class="gn-mc-card-head">
+            <div>
+              <div class="gn-ws-card-title">🌐 远程服务器零暴露中继（SSH 反向隧道）</div>
+              <div class="gn-mc-hint">出门在外无局域网时，通过自有云服务器 127.0.0.1 回环加密穿透，公网零暴露端口</div>
+            </div>
+            <span class="gn-mc-badge ${rBadge.cls}">${escWorkshopHtml(rBadge.label)}</span>
+          </div>
+
+          ${relay.error ? `<div class="gn-mc-err">⚠️ ${escWorkshopHtml(relay.error)}</div>` : ''}
+
+          <div class="gn-ws-switches" style="margin-top:8px;">
+            <label class="gn-switch-row">
+              <span>启用远程服务器中继</span>
+              <input type="checkbox" class="gn-switch" data-ws-mc-relay-enabled="1" ${relay.enabled ? 'checked' : ''} ${disabledAttr} />
+            </label>
+          </div>
+
+          <div class="gn-mc-form-grid">
+            <label class="gn-mc-field">
+              <span>服务器公网 IP / 域名</span>
+              <input type="text" data-ws-mc-input="host" value="${escWorkshopHtml(draft.host ?? relay.host ?? '')}" placeholder="例如 118.89.153.195" />
+            </label>
+            <label class="gn-mc-field">
+              <span>SSH 端口</span>
+              <input type="text" data-ws-mc-input="port" value="${escWorkshopHtml(draft.port ?? String(relay.port || 22))}" placeholder="22" />
+            </label>
+            <label class="gn-mc-field">
+              <span>SSH 登录用户名</span>
+              <input type="text" data-ws-mc-input="username" value="${escWorkshopHtml(draft.username ?? relay.username ?? 'ubuntu')}" placeholder="ubuntu" />
+            </label>
+            <label class="gn-mc-field">
+              <span>远端回环端口</span>
+              <input type="text" data-ws-mc-input="remotePort" value="${escWorkshopHtml(draft.remotePort ?? String(relay.remotePort || 28016))}" placeholder="28016" />
+            </label>
+          </div>
+
+          <div class="gn-ws-row" style="margin-top:6px;">
+            <span>主机指纹</span>
+            <input type="text" data-ws-mc-input="hostFingerprint" value="${escWorkshopHtml(draft.hostFingerprint ?? relay.hostFingerprint ?? '')}" placeholder="SHA256:...（可点击右侧自动探测）" />
+            <button type="button" class="gn-pill" data-ws-mc-act="probe-fp" ${disabledAttr}>${pending === 'fp' ? '探测中...' : '🔍 自动获取指纹'}</button>
+          </div>
+
+          <div class="gn-mc-key-box">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span class="gn-mc-sublabel">🔑 专用 Ed25519 中继密钥：${relay.hasPrivateKey ? '✅ 已就绪（私钥仅存本机安全目录）' : '⚪ 尚未生成'}</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="gn-pill" data-ws-mc-act="keygen" ${disabledAttr}>${relay.hasPrivateKey ? '↻ 重新生成密钥' : '🔑 一键生成专用密钥'}</button>
+                ${relay.deployCommand ? `<button type="button" class="gn-pill is-primary" data-ws-mc-copy="${escWorkshopHtml(relay.deployCommand)}">📋 复制服务器一键部署命令</button>` : ''}
+              </div>
+            </div>
+            ${relay.publicKey ? `
+              <div class="gn-mc-hint" style="margin-top:6px;">首次连接请把下方命令粘贴到远程 Linux 服务器终端执行一次（仅允许回环端口转发，最小权限）：</div>
+              <pre class="gn-mc-cmd-pre">${escWorkshopHtml(relay.deployCommand)}</pre>
+            ` : '<div class="gn-mc-hint" style="margin-top:4px;">先点击「一键生成专用密钥」，再复制生成的命令到云服务器执行即可完成免密安全授权。</div>'}
+          </div>
+
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+            <button type="button" class="gn-pill is-primary" data-ws-mc-act="save-relay" ${disabledAttr}>${pending === 'save-relay' ? '保存并连接中...' : '💾 保存配置并连接隧道'}</button>
+            <button type="button" class="gn-pill" data-ws-mc-act="reconnect-relay" ${disabledAttr}>↻ 立即重连</button>
+            <button type="button" class="gn-pill" data-ws-mc-act="disconnect-relay" ${disabledAttr}>■ 断开隧道</button>
+          </div>
+        </section>
+
+        <section class="gn-ws-card gn-mc-card">
+          <div class="gn-mc-card-head">
+            <div>
+              <div class="gn-ws-card-title">📱 已配对手机设备（${devices.length}）</div>
+              <div class="gn-mc-hint">仅「管理员」角色可远程修改桌面规则、拉取中继配置或唤醒升级桌面 Antigravity</div>
+            </div>
+            ${devices.length ? `<button type="button" class="gn-pill" data-ws-mc-act="revoke-all" ${disabledAttr}>全部吊销</button>` : ''}
+          </div>
+          <div class="gn-mc-devices-list">${devicesHtml}</div>
+        </section>
+      </div>
+    `;
+  }
+
   function render() {
     const root = getRoot();
     if (!state.open) {
@@ -4008,6 +4346,7 @@ export function createThemeWorkshopController(deps) {
             <button type="button" class="gn-tab-btn ${state.tab === 'widgets' ? 'is-active' : ''}" data-ws-tab="widgets">🧩 控件商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'workshop' ? 'is-active' : ''}" data-ws-tab="workshop">🎨 精细工坊</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'telemetry' ? 'is-active' : ''}" data-ws-tab="telemetry">📊 观测台</button>
+            <button type="button" class="gn-tab-btn ${state.tab === 'mobile' ? 'is-active' : ''}" data-ws-tab="mobile">📱 手机互联</button>
           </div>
       `;
     root.innerHTML = `
@@ -4037,7 +4376,7 @@ export function createThemeWorkshopController(deps) {
         </div>
       ` : ''}
 
-      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'widgets' ? renderWidgetsTabHtml(c) : (state.tab === 'telemetry' ? renderTelemetryTabHtml(c) : renderWorkshopTabHtml(c)))}
+      ${state.tab === 'store' ? renderStoreTabHtml(c) : (state.tab === 'widgets' ? renderWidgetsTabHtml(c) : (state.tab === 'telemetry' ? renderTelemetryTabHtml(c) : (state.tab === 'mobile' ? renderMobileConnectTabHtml() : renderWorkshopTabHtml(c))))}
 
       <div class="gn-store-footer">
         <span>${copyrightText}</span>
@@ -4411,6 +4750,133 @@ export function createThemeWorkshopController(deps) {
         }
         return;
       }
+      const mcCopyBtn = e.target.closest('[data-ws-mc-copy]');
+      if (mcCopyBtn) {
+        const text = mcCopyBtn.getAttribute('data-ws-mc-copy') || '';
+        void copyClipboardSafe(text).then((ok) => {
+          showWorkshopToast(ok ? '📋 已复制到剪贴板' : '复制失败，请手动选中复制', !ok);
+        });
+        return;
+      }
+      const mcDaemonBtn = e.target.closest('[data-ws-mc-daemon]');
+      if (mcDaemonBtn) {
+        const action = mcDaemonBtn.getAttribute('data-ws-mc-daemon');
+        void runMobileConnectAction(`daemon-${action}`, '/api/mobile-connect/daemon', { action }, {
+          toast: action === 'install'
+            ? '🛡️ 开机常驻守护已安装并启动，关闭桌面或重启也不会掉线啦'
+            : (action === 'uninstall' ? '已卸载开机常驻守护' : (action === 'start' ? '▶ 常驻守护已启动' : '■ 常驻守护已停止')),
+        });
+        return;
+      }
+      const mcRoleBtn = e.target.closest('[data-ws-mc-role]');
+      if (mcRoleBtn) {
+        const deviceId = mcRoleBtn.getAttribute('data-ws-mc-role');
+        const role = mcRoleBtn.getAttribute('data-next-role') || 'member';
+        void runMobileConnectAction(`role-${deviceId}`, '/api/mobile-connect/devices/role', { deviceId, role }, {
+          toast: `已将该设备角色切换为「${role === 'admin' ? '管理员' : '普通成员'}」`,
+        });
+        return;
+      }
+      const mcRevokeBtn = e.target.closest('[data-ws-mc-revoke]');
+      if (mcRevokeBtn) {
+        const deviceId = mcRevokeBtn.getAttribute('data-ws-mc-revoke');
+        void runMobileConnectAction(`revoke-${deviceId}`, '/api/mobile-connect/devices/revoke', { deviceId }, {
+          toast: '已吊销该手机设备的访问令牌',
+        });
+        return;
+      }
+      const mcActBtn = e.target.closest('[data-ws-mc-act]');
+      if (mcActBtn) {
+        const mcAct = mcActBtn.getAttribute('data-ws-mc-act');
+        if (mcAct === 'refresh') {
+          void loadMobileConnectStatus(false);
+        } else if (mcAct === 'save-bridge-port') {
+          const portVal = Number.parseInt(String(root.querySelector('[data-ws-mc-input="bridgePort"]')?.value || '28016'), 10);
+          if (!Number.isFinite(portVal) || portVal < 1 || portVal > 65535) {
+            showWorkshopToast('请输入 1~65535 之间的有效端口号', true);
+            return;
+          }
+          void runMobileConnectAction('save-port', '/api/mobile-connect/bridge/config', { bridgePort: portVal }, {
+            toast: `✅ 桌面直连桥接端口已更新为 ${portVal}`,
+          });
+        } else if (mcAct === 'pair-start') {
+          state.mobileConnectPending = 'pair';
+          render();
+          void deps.hostApi('/api/mobile-connect/pair/start', { method: 'POST', body: '{}' }).then((res) => {
+            if (res?.ok && res.code) {
+              state.mobilePairSession = res;
+              showWorkshopToast(`✨ 已生成 6 位配对码：${res.code}`);
+            } else {
+              showWorkshopToast(res?.error || '生成配对码失败', true);
+            }
+          }).catch((err) => {
+            showWorkshopToast(`生成配对码失败：${err?.message || err}`, true);
+          }).finally(() => {
+            state.mobileConnectPending = '';
+            render();
+          });
+        } else if (mcAct === 'probe-fp') {
+          const host = String(root.querySelector('[data-ws-mc-input="host"]')?.value || '').trim();
+          const port = Number.parseInt(String(root.querySelector('[data-ws-mc-input="port"]')?.value || '22'), 10) || 22;
+          state.mobileConnectPending = 'fp';
+          render();
+          void deps.hostApi('/api/mobile-connect/relay/fingerprint', {
+            method: 'POST',
+            body: JSON.stringify({ host, port }),
+          }).then((res) => {
+            if (res?.ok && res.fingerprint) {
+              state.mobileDraft.host = host;
+              state.mobileDraft.port = String(port);
+              state.mobileDraft.hostFingerprint = res.fingerprint;
+              showWorkshopToast(`🔍 已自动获取服务器指纹：${res.fingerprint}`);
+            } else {
+              showWorkshopToast(res?.error || '获取指纹失败', true);
+            }
+          }).catch((err) => {
+            showWorkshopToast(`获取指纹失败：${err?.message || err}`, true);
+          }).finally(() => {
+            state.mobileConnectPending = '';
+            render();
+          });
+        } else if (mcAct === 'keygen') {
+          const hasKey = Boolean(state.mobileConnect?.relay?.hasPrivateKey);
+          void runMobileConnectAction('keygen', '/api/mobile-connect/relay/keygen', { force: hasKey }, {
+            reload: false,
+            toast: '🔑 已生成专用 Ed25519 中继密钥，请复制下方命令到云服务器执行授权',
+          });
+        } else if (mcAct === 'save-relay') {
+          const host = String(root.querySelector('[data-ws-mc-input="host"]')?.value || '').trim();
+          const port = Number.parseInt(String(root.querySelector('[data-ws-mc-input="port"]')?.value || '22'), 10) || 22;
+          const username = String(root.querySelector('[data-ws-mc-input="username"]')?.value || 'ubuntu').trim() || 'ubuntu';
+          const remotePort = Number.parseInt(String(root.querySelector('[data-ws-mc-input="remotePort"]')?.value || '28016'), 10) || 28016;
+          const hostFingerprint = String(root.querySelector('[data-ws-mc-input="hostFingerprint"]')?.value || '').trim();
+          const enabledSwitch = root.querySelector('[data-ws-mc-relay-enabled="1"]');
+          const enabled = enabledSwitch ? Boolean(enabledSwitch.checked) : Boolean(host);
+          void runMobileConnectAction('save-relay', '/api/mobile-connect/relay/config', {
+            enabled: Boolean(enabled && host),
+            host,
+            port,
+            username,
+            remotePort,
+            hostFingerprint,
+          }, {
+            toast: host ? '💾 中继配置已保存并尝试建立隧道' : '💾 中继配置已清空并停用',
+          });
+        } else if (mcAct === 'reconnect-relay') {
+          void runMobileConnectAction('reconnect-relay', '/api/mobile-connect/relay/action', { action: 'reconnect' }, {
+            toast: '↻ 已触发 SSH 反向隧道重连',
+          });
+        } else if (mcAct === 'disconnect-relay') {
+          void runMobileConnectAction('disconnect-relay', '/api/mobile-connect/relay/action', { action: 'disconnect' }, {
+            toast: '■ 已断开 SSH 反向隧道',
+          });
+        } else if (mcAct === 'revoke-all') {
+          void runMobileConnectAction('revoke-all', '/api/mobile-connect/devices/revoke', { all: true }, {
+            toast: '已吊销全部手机设备的访问令牌',
+          });
+        }
+        return;
+      }
       const equipSkinBtn = e.target.closest('[data-ws-equip-skin]');
       if (equipSkinBtn) {
         const activeSkin = equipSkinBtn.getAttribute('data-ws-equip-skin') || 'default';
@@ -4530,6 +4996,11 @@ export function createThemeWorkshopController(deps) {
 
     root.oninput = (e) => {
       const target = e.target;
+      const mcField = target?.getAttribute?.('data-ws-mc-input');
+      if (mcField) {
+        state.mobileDraft[mcField] = String(target.value || '');
+        return;
+      }
       if (target?.getAttribute?.('data-ws-widget-search') === '1') {
         state.widgetSearchQuery = String(target.value || '');
         if (widgetSearchDebounceTimer) clearTimeout(widgetSearchDebounceTimer);
@@ -4588,6 +5059,41 @@ export function createThemeWorkshopController(deps) {
           }
         };
         reader.readAsText(target.files[0], 'utf8');
+        return;
+      }
+      const mcBoolKey = target.getAttribute('data-ws-mc-bool');
+      if (mcBoolKey) {
+        void runMobileConnectAction(`mc-${mcBoolKey}`, '/api/mobile-connect/bridge/config', {
+          [mcBoolKey]: Boolean(target.checked),
+        }, {
+          toast: mcBoolKey === 'bridgeEnabled'
+            ? (target.checked ? '✅ 已开启桌面直连桥接' : '⚪ 已停用桌面直连桥接')
+            : (target.checked ? '✅ 已允许局域网设备直连' : '🔒 已限制仅本机回环监听'),
+        });
+        return;
+      }
+      if (target.getAttribute('data-ws-mc-relay-enabled') === '1') {
+        const host = String(root.querySelector('[data-ws-mc-input="host"]')?.value || state.mobileDraft.host || '').trim();
+        const port = Number.parseInt(String(root.querySelector('[data-ws-mc-input="port"]')?.value || state.mobileDraft.port || '22'), 10) || 22;
+        const username = String(root.querySelector('[data-ws-mc-input="username"]')?.value || state.mobileDraft.username || 'ubuntu').trim() || 'ubuntu';
+        const remotePort = Number.parseInt(String(root.querySelector('[data-ws-mc-input="remotePort"]')?.value || state.mobileDraft.remotePort || '28016'), 10) || 28016;
+        const hostFingerprint = String(root.querySelector('[data-ws-mc-input="hostFingerprint"]')?.value || state.mobileDraft.hostFingerprint || '').trim();
+        const checked = Boolean(target.checked);
+        if (checked && !host) {
+          target.checked = false;
+          showWorkshopToast('请先填写远程服务器公网 IP / 域名后再启用中继', true);
+          return;
+        }
+        void runMobileConnectAction('toggle-relay', '/api/mobile-connect/relay/config', {
+          enabled: checked,
+          host,
+          port,
+          username,
+          remotePort,
+          hostFingerprint,
+        }, {
+          toast: checked ? '🌐 已启用远程服务器零暴露中继' : '⚪ 已停用远程服务器中继',
+        });
         return;
       }
       const field = target.getAttribute('data-ws-field');
@@ -4746,6 +5252,8 @@ export function createThemeWorkshopController(deps) {
       if (tabChanged) pendingCardStagger = true;
       if (state.tab === 'telemetry') {
         void loadTelemetry(false);
+      } else if (state.tab === 'mobile') {
+        void loadMobileConnectStatus(false);
       }
       syncTelemetryPolling();
       render();
@@ -4794,6 +5302,8 @@ export function createThemeWorkshopController(deps) {
     }
     if (state.open && state.tab === 'telemetry') {
       void loadTelemetry(false);
+    } else if (state.open && state.tab === 'mobile') {
+      void loadMobileConnectStatus(false);
     }
     syncTelemetryPolling();
     render();
