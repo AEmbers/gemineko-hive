@@ -3685,23 +3685,35 @@ export function bootGeminekoHive() {
             window.top.postMessage({ type: 'gemineko:request-bridge' }, '*');
           }
         } catch {}
-        try {
-          const resp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
-          if (resp.ok) {
-            const ep = await resp.json();
-            if (ep?.ok && applyUnifiedBridgeEndpoint(ep.origin, ep.token)) {
-              return true;
+        const probeEndpointOnce = async () => {
+          try {
+            const resp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
+            if (resp.ok) {
+              const ep = await resp.json();
+              const nextOrigin = typeof ep?.origin === 'string' ? ep.origin.trim().replace(/\/+$/, '') : '';
+              const nextToken = String(ep?.token || '');
+              const isNewEndpoint = Boolean(
+                ep?.ok
+                && nextOrigin
+                && (!force || !prevBase || nextOrigin !== prevBase || (nextToken && nextToken !== prevToken)),
+              );
+              if (isNewEndpoint && applyUnifiedBridgeEndpoint(nextOrigin, nextToken)) {
+                return true;
+              }
             }
-          }
-        } catch {}
+          } catch {}
+          return false;
+        };
+        if (await probeEndpointOnce()) return true;
         if (!force) return false;
-        for (let i = 0; i < 6; i++) {
-          await new Promise((r) => setTimeout(r, 75));
+        for (let i = 0; i < 8; i++) {
+          await new Promise((r) => setTimeout(r, 220));
           const curBase = String(window.__GEMINEKO_API_BASE__ || '');
           const curToken = String(window.__SIDECAR_TOKEN__ || '');
           if (curBase && (curBase !== prevBase || (curToken && curToken !== prevToken))) {
             return true;
           }
+          if (await probeEndpointOnce()) return true;
         }
         return false;
       })().finally(() => {

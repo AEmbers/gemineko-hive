@@ -1020,6 +1020,14 @@ html[data-gn-embed="workshop"] .gn-store-grid {
   gap: 8px;
   flex-wrap: wrap;
 }
+.gn-ws-head.is-compact {
+  gap: 6px;
+  padding-bottom: 2px;
+}
+.gn-ws-head.is-compact .gn-ws-title {
+  font-size: 12.5px;
+  opacity: 0.9;
+}
 .gn-ws-title {
   font-size: 13.5px;
   font-weight: 800;

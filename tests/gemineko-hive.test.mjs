@@ -9386,5 +9386,88 @@ test('成就系统全面下线 × 开放换装/壁纸/配色控件联动 × 自�
   }
 });
 
+test('控件商店渲染器映射严格防漂移、Sidecar 断连自愈与侧栏单一导航去重', async () => {
+  const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+  const runtimeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-runtime.js'), 'utf8');
+  const registry = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'widgets/registry.json'), 'utf8'));
+
+  // 1. 提取 OFFICIAL_EXPECTED_RENDERERS 并逐一核对 widgets/registry.json 中全部官方控件包（杜绝误判 wasDowngraded 导致 Sidecar 误重启断连）
+  const mapBlockMatch = workshopSrc.match(/const OFFICIAL_EXPECTED_RENDERERS = \{([\s\S]*?)\n  \};/);
+  assert.ok(mapBlockMatch, 'theme-workshop.js 应定义 OFFICIAL_EXPECTED_RENDERERS');
+  const expectedMap = {};
+  for (const m of mapBlockMatch[1].matchAll(/'([^']+)'\s*:\s*'([^']+)'/g)) {
+    expectedMap[m[1]] = m[2];
+  }
+  const officialWidgets = (registry.widgets || []).filter((w) => w && (w.official || w.builtin));
+  assert.ok(officialWidgets.length >= 50, '官方内置控件包数量应覆盖全部 17 槽位');
+  for (const w of officialWidgets) {
+    assert.equal(
+      expectedMap[w.id],
+      w.renderer,
+      `OFFICIAL_EXPECTED_RENDERERS["${w.id}"] 必须与 widgets/registry.json 的 renderer "${w.renderer}" 严格一致`,
+    );
+  }
+
+  // 2. 侧边栏外层已有 .gn-primary-nav 主导航时，工坊内不再重复渲染第二套 .gn-ws-tabs，且启用紧凑单行头部
+  assert.match(workshopSrc, /const hasOuterPrimaryNav = !isEmbedWorkshop && Boolean\(typeof window !== 'undefined' && window\.__GEMINEKO_SIDECAR_MODE__\)/);
+  assert.match(workshopSrc, /const wsTabsHtml = hasOuterPrimaryNav\s*\?\s*''/);
+  assert.match(workshopSrc, /class="gn-ws-head \$\{hasOuterPrimaryNav \? 'is-compact' : ''\}"/);
+  assert.match(cssSrc, /\.gn-ws-head\.is-compact/);
+
+  // 3. 统一 Swarm 桥接重试循环须主动复查 /api/gemineko-endpoint，避免 Sidecar 短暂重启换端口后无法自愈
+  assert.match(runtimeSrc, /const probeEndpointOnce = async \(\) => \{[\s\S]*\/api\/gemineko-endpoint[\s\S]*for \(let i = 0; i < 8; i\+\+\)[\s\S]*await probeEndpointOnce\(\)/);
+
+  // 4. 真实 Sidecar 激活新开放三槽位（配色氛围/背景壁纸/立绘皮肤）时返回真实 renderer 且不触发 backendStale
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-renderer-guard-'));
+  const srv = await createHiveSidecarServer({
+    host: '127.0.0.1',
+    port: 0,
+    sideToken: 'test-renderer-guard-tok',
+    autoWatchHost: false,
+    disableCdpAutoStart: true,
+    disableAutoVoiceDownload: true,
+    disableAutoUpdateCheck: true,
+    disableNativeAsarMonitor: true,
+    themeConfigPath: path.join(tmp, 'theme-config.json'),
+    runtimeEndpointPath: path.join(tmp, 'runtime-endpoint.json'),
+    themePacksDir: path.join(tmp, 'themes'),
+    widgetPacksDir: path.join(tmp, 'widgets'),
+    githubCachePath: path.join(tmp, 'gh.json'),
+  });
+  try {
+    const authHeaders = { 'Content-Type': 'application/json', 'X-Sidecar-Token': 'test-renderer-guard-tok' };
+    const cases = [
+      ['theme-atmosphere', 'official-at-neon-cream'],
+      ['theme-atmosphere', 'official-at-star-twilight'],
+      ['stage-wallpaper', 'official-wp-starry'],
+      ['stage-wallpaper', 'official-wp-custom'],
+      ['character-skin', 'official-skin-crown'],
+      ['character-skin', 'official-skin-custom'],
+    ];
+    for (const [slot, packId] of cases) {
+      const res = await srv.inject({
+        method: 'POST',
+        url: '/api/widgets/activate',
+        headers: authHeaders,
+        body: JSON.stringify({ slot, packId }),
+      });
+      assert.equal(res.statusCode, 200, `${slot}/${packId} 激活应返回 200`);
+      const body = res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.backendStale, false);
+      assert.equal(
+        body.config?.activeWidgetPacks?.[slot]?.renderer,
+        expectedMap[packId],
+        `${slot}/${packId} 返回的 activeWidgetPacks.renderer 必须与前端期望值完全一致`,
+      );
+    }
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+
 
 

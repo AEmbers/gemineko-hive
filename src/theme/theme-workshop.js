@@ -1335,6 +1335,23 @@ export function createThemeWorkshopController(deps) {
   }
 
   const OFFICIAL_EXPECTED_RENDERERS = {
+    'official-ms-character-roster': 'character-roster',
+    'official-ms-element-matrix': 'element-matrix',
+    'official-ms-galaxy-map': 'galaxy-map',
+    'official-ms-prism-fan': 'prism-fan',
+    'official-rc-constellation': 'constellation',
+    'official-rc-astrolabe-arc': 'astrolabe-arc',
+    'official-rc-gravity-core': 'gravity-core',
+    'official-rc-crystal-array': 'crystal-array',
+    'official-nav-prism-capsule': 'prism-capsule',
+    'official-nav-subtle-tint': 'subtle-tint',
+    'official-nav-minimal-line': 'minimal-line',
+    'official-tc-astral-ribbon': 'astral-ribbon',
+    'official-tc-crystal-vault': 'crystal-vault',
+    'official-tc-terminal-log': 'terminal-log',
+    'official-he-cat-crystal': 'cat-crystal',
+    'official-he-orbital-halo': 'orbital-halo',
+    'official-he-minimal-crest': 'minimal-crest',
     'official-dock-classic': 'classic-dock',
     'official-dock-mini-cat': 'mini-cat',
     'official-cc-micro-crystal': 'micro-crystal',
@@ -1359,24 +1376,24 @@ export function createThemeWorkshopController(deps) {
     'official-td-astral-orrery': 'holo-cone',
     'official-td-neko-bridge': 'holo-prism',
     'official-td-chronograph-hud': 'holo-nebula',
-    'official-skin-default': 'builtin-skin',
-    'official-skin-crown': 'builtin-skin',
-    'official-skin-pajama': 'builtin-skin',
-    'official-skin-ultimate': 'builtin-skin',
-    'official-skin-custom': 'custom-local-skin',
-    'official-wp-starry': 'builtin-wallpaper',
-    'official-wp-aurora': 'builtin-wallpaper',
-    'official-wp-night-nest': 'builtin-wallpaper',
-    'official-wp-five-rings': 'builtin-wallpaper',
-    'official-wp-midnight-lamp': 'builtin-wallpaper',
-    'official-wp-rose-gold': 'builtin-wallpaper',
-    'official-wp-custom': 'custom-local-wallpaper',
-    'official-at-neon-cream': 'preset-atmosphere',
-    'official-at-star-twilight': 'preset-atmosphere',
-    'official-at-amber-stage': 'preset-atmosphere',
-    'official-at-berry-milk': 'preset-atmosphere',
-    'official-at-red-alert': 'preset-atmosphere',
-    'official-at-cyber-cyan': 'preset-atmosphere',
+    'official-skin-default': 'default',
+    'official-skin-crown': 'crown',
+    'official-skin-pajama': 'pajama',
+    'official-skin-ultimate': 'ultimate',
+    'official-skin-custom': 'custom-skin',
+    'official-wp-starry': 'builtin-starry',
+    'official-wp-aurora': 'builtin-aurora',
+    'official-wp-night-nest': 'builtin-night-nest',
+    'official-wp-five-rings': 'builtin-five-rings',
+    'official-wp-midnight-lamp': 'builtin-midnight-lamp',
+    'official-wp-rose-gold': 'builtin-rose-gold',
+    'official-wp-custom': 'custom-media',
+    'official-at-neon-cream': 'neon-cream',
+    'official-at-star-twilight': 'star-twilight',
+    'official-at-amber-stage': 'amber-stage',
+    'official-at-berry-milk': 'berry-milk',
+    'official-at-red-alert': 'red-alert',
+    'official-at-cyber-cyan': 'cyber-cyan',
   };
 
   const TELEMETRY_DECK_LEGACY_PACK_ALIAS = {
@@ -2290,7 +2307,12 @@ export function createThemeWorkshopController(deps) {
         const label = packId === 'native' ? '原版原生' : (packMeta?.name || packId);
         showWorkshopToast(`🧩 槽位「${slotMeta?.label || slot}」已热切换为：${label}`);
       } catch {
-        showWorkshopToast('切换控件失败：无法连接 Sidecar', true);
+        showWorkshopToast(
+          state.sidecarRestarting
+            ? '♻️ 后台 Sidecar 正在恢复连接，请 2 秒后再试'
+            : '切换控件失败：无法连接 Sidecar（若刚更新过插件，请稍候 2 秒重试或重新开关插件）',
+          true,
+        );
       }
     });
   }
@@ -2531,10 +2553,12 @@ export function createThemeWorkshopController(deps) {
       scene = `<circle cx="120" cy="43" r="23" fill="none" stroke="${c1}" stroke-opacity="0.32" stroke-width="1.2" stroke-dasharray="3 3"/><path d="M120 20 A23 23 0 1 1 100 55" fill="none" stroke="url(#${gid}g)" stroke-width="2.6" stroke-linecap="round"/><circle cx="120" cy="43" r="14" fill="none" stroke="${c3}" stroke-opacity="0.75" stroke-width="1.4"/><text x="120" y="46" text-anchor="middle" font-family="ui-monospace,monospace" font-size="7.2" font-weight="800" fill="${ink}">88%</text><path d="M24 38 L58 26 M24 43 L62 43 M24 48 L56 58" stroke="url(#${gid}g)" stroke-width="1.8" stroke-linecap="round" opacity="0.85"/><circle cx="34" cy="24" r="2" fill="${c1}"/><circle cx="48" cy="60" r="2.2" fill="${c2}"/><circle cx="168" cy="24" r="2.4" fill="${c1}"/><circle cx="184" cy="30" r="3" fill="${c2}"/><circle cx="176" cy="48" r="2.2" fill="${c3}"/><circle cx="198" cy="40" r="2.5" fill="${c1}"/><circle cx="192" cy="58" r="2" fill="${c3}"/><polyline points="184,30 198,17 224,17" fill="none" stroke="${c2}" stroke-width="1" stroke-opacity="0.85"/><text x="211" y="14.5" text-anchor="middle" font-family="ui-monospace,monospace" font-size="6.5" font-weight="700" fill="${ink}">42.8K</text><text x="120" y="76" text-anchor="middle" font-size="6.5" font-weight="700" fill="${inkSub}">✦ 无框星云激光场</text>`;
     } else if (renderer === 'archive-console' || slot === 'telemetry-deck') {
       scene = `<polygon points="36,30 48,42 36,54 24,42" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c1}" stroke-width="1.4"/><circle cx="36" cy="42" r="3.5" fill="#FFFFFF" stroke="${c2}" stroke-width="0.9"/><text x="58" y="45" font-size="7.5" font-weight="800" fill="${ink}">档案馆↗</text><line x1="36" y1="58" x2="36" y2="20" stroke="${c1}" stroke-opacity="0.32" stroke-dasharray="2 2"/><polyline points="104,42 124,33 144,37 166,22 188,27 216,16" fill="none" stroke="url(#${gid}g)" stroke-width="1.9" stroke-linecap="round"/><g opacity="0.9"><circle cx="108" cy="54" r="2.2" fill="${c1}"/><circle cx="120" cy="54" r="2.6" fill="${c2}"/><circle cx="132" cy="54" r="2" fill="${inkFade}"/><circle cx="144" cy="54" r="3" fill="${c3}"/><circle cx="156" cy="54" r="2.4" fill="${c1}"/><circle cx="108" cy="64" r="2.4" fill="${c2}"/><circle cx="120" cy="64" r="3" fill="#FBBF24"/><circle cx="132" cy="64" r="2.2" fill="${c1}"/><circle cx="144" cy="64" r="2" fill="${inkFade}"/><circle cx="156" cy="64" r="2.6" fill="${c3}"/></g><text x="194" y="61" text-anchor="middle" font-size="6.8" font-weight="700" fill="${inkSub}">30d+星海</text>`;
-    } else if (renderer === 'builtin-skin' || renderer === 'custom-local-skin' || slot === 'character-skin') {
-      scene = `<rect x="20" y="12" width="200" height="62" rx="12" fill="url(#${gid}g)" fill-opacity="0.16" stroke="${c1}" stroke-opacity="0.55"/><circle cx="72" cy="43" r="18" fill="url(#${gid}g)" fill-opacity="0.88" stroke="#FFFFFF" stroke-width="1.2"/><path d="M58 31 L62 18 L70 27 M86 31 L82 18 L74 27" fill="${c2}" stroke="#FFFFFF" stroke-width="1"/><circle cx="67" cy="42" r="2" fill="#0F172A"/><circle cx="77" cy="42" r="2" fill="#0F172A"/><rect x="102" y="25" width="96" height="8" rx="4" fill="${ink}" opacity="0.88"/><rect x="102" y="38" width="70" height="5" rx="2.5" fill="${c2}" opacity="0.82"/><rect x="102" y="48" width="84" height="5" rx="2.5" fill="${c3}" opacity="0.72"/><text x="150" y="65" text-anchor="middle" font-size="7" font-weight="700" fill="${inkSub}">${renderer === 'custom-local-skin' ? '📁 本机目录 / 单图替换' : '👗 5 角色换装套组'}</text>`;
-    } else if (renderer === 'builtin-wallpaper' || renderer === 'url-wallpaper' || renderer === 'custom-local-wallpaper' || slot === 'stage-wallpaper') {
-      scene = `<rect x="18" y="12" width="204" height="62" rx="10" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c2}" stroke-opacity="0.65"/><circle cx="58" cy="30" r="9" fill="${c3}" opacity="0.9"/><path d="M22 68 L74 34 L118 54 L162 28 L218 68 Z" fill="url(#${gid}g)" fill-opacity="0.62"/><rect x="148" y="18" width="64" height="14" rx="7" fill="${surf}" stroke="${c1}" stroke-opacity="0.6"/><text x="180" y="28" text-anchor="middle" font-size="7" font-weight="700" fill="${ink}">${renderer === 'custom-local-wallpaper' ? '本机壁纸' : '氛围背景'}</text>`;
+    } else if (renderer === 'custom-skin' || renderer === 'builtin-skin' || renderer === 'custom-local-skin' || slot === 'character-skin') {
+      const isCustomSkin = renderer === 'custom-skin' || renderer === 'custom-local-skin';
+      scene = `<rect x="20" y="12" width="200" height="62" rx="12" fill="url(#${gid}g)" fill-opacity="0.16" stroke="${c1}" stroke-opacity="0.55"/><circle cx="72" cy="43" r="18" fill="url(#${gid}g)" fill-opacity="0.88" stroke="#FFFFFF" stroke-width="1.2"/><path d="M58 31 L62 18 L70 27 M86 31 L82 18 L74 27" fill="${c2}" stroke="#FFFFFF" stroke-width="1"/><circle cx="67" cy="42" r="2" fill="#0F172A"/><circle cx="77" cy="42" r="2" fill="#0F172A"/><rect x="102" y="25" width="96" height="8" rx="4" fill="${ink}" opacity="0.88"/><rect x="102" y="38" width="70" height="5" rx="2.5" fill="${c2}" opacity="0.82"/><rect x="102" y="48" width="84" height="5" rx="2.5" fill="${c3}" opacity="0.72"/><text x="150" y="65" text-anchor="middle" font-size="7" font-weight="700" fill="${inkSub}">${isCustomSkin ? '📁 本机目录 / 单图替换' : '👗 5 角色换装套组'}</text>`;
+    } else if (renderer === 'custom-media' || renderer === 'builtin-wallpaper' || renderer === 'url-wallpaper' || renderer === 'custom-local-wallpaper' || slot === 'stage-wallpaper') {
+      const isCustomWp = renderer === 'custom-media' || renderer === 'custom-local-wallpaper';
+      scene = `<rect x="18" y="12" width="204" height="62" rx="10" fill="url(#${gid}g)" fill-opacity="0.28" stroke="${c2}" stroke-opacity="0.65"/><circle cx="58" cy="30" r="9" fill="${c3}" opacity="0.9"/><path d="M22 68 L74 34 L118 54 L162 28 L218 68 Z" fill="url(#${gid}g)" fill-opacity="0.62"/><rect x="148" y="18" width="64" height="14" rx="7" fill="${surf}" stroke="${c1}" stroke-opacity="0.6"/><text x="180" y="28" text-anchor="middle" font-size="7" font-weight="700" fill="${ink}">${isCustomWp ? '本机壁纸' : '氛围背景'}</text>`;
     } else if (renderer === 'preset-atmosphere' || slot === 'theme-atmosphere') {
       scene = `<rect x="18" y="14" width="204" height="58" rx="12" fill="${surf}" stroke="${c1}" stroke-opacity="0.55"/><circle cx="54" cy="43" r="14" fill="${c1}"/><circle cx="94" cy="43" r="14" fill="${c2}"/><circle cx="134" cy="43" r="14" fill="${c3}"/><rect x="158" y="28" width="52" height="10" rx="5" fill="url(#${gid}g)"/><rect x="158" y="43" width="44" height="6" rx="3" fill="${ink}" opacity="0.78"/><rect x="158" y="53" width="32" height="5" rx="2.5" fill="${inkSub}" opacity="0.65"/>`;
     } else {
@@ -3974,19 +3998,26 @@ export function createThemeWorkshopController(deps) {
 
     const pendingAttr = state.actionPending ? 'disabled' : '';
     const confirmReset = state.confirmKey === 'reset';
-    root.innerHTML = `
-      <div class="gn-ws-head">
-        <div>
-          <div class="gn-ws-title" title="双击试试炼丹炉盲盒试妆 ⚗️">✦ Gemineko Hive · 开放光学主题引擎</div>
-          <div class="gn-ws-sub">社区主题热插拔 × 5 角色流光联动 × 一键打包投稿</div>
-        </div>
-        <div class="gn-ws-actions">
+    // 侧边栏模式已有顶部 #gemineko-toolbar 主导航卡片，仅在无顶栏的 embed=workshop 独立内嵌模式下渲染第二排 Tab 切换，避免双层重复导航
+    const hasOuterPrimaryNav = !isEmbedWorkshop && Boolean(typeof window !== 'undefined' && window.__GEMINEKO_SIDECAR_MODE__);
+    const wsTabsHtml = hasOuterPrimaryNav
+      ? ''
+      : `
           <div class="gn-ws-tabs">
             <button type="button" class="gn-tab-btn ${state.tab === 'store' ? 'is-active' : ''}" data-ws-tab="store">🏪 主题商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'widgets' ? 'is-active' : ''}" data-ws-tab="widgets">🧩 控件商店</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'workshop' ? 'is-active' : ''}" data-ws-tab="workshop">🎨 精细工坊</button>
             <button type="button" class="gn-tab-btn ${state.tab === 'telemetry' ? 'is-active' : ''}" data-ws-tab="telemetry">📊 观测台</button>
           </div>
+      `;
+    root.innerHTML = `
+      <div class="gn-ws-head ${hasOuterPrimaryNav ? 'is-compact' : ''}">
+        <div>
+          <div class="gn-ws-title" title="双击试试炼丹炉盲盒试妆 ⚗️">${hasOuterPrimaryNav ? '✦ 开放光学主题引擎' : '✦ Gemineko Hive · 开放光学主题引擎'}</div>
+          ${hasOuterPrimaryNav ? '' : '<div class="gn-ws-sub">社区主题热插拔 × 5 角色流光联动 × 一键打包投稿</div>'}
+        </div>
+        <div class="gn-ws-actions">
+          ${wsTabsHtml}
           <button type="button" class="gn-pill" data-ws-act="toggle-enabled" ${pendingAttr}>${c.enabled ? '✅ 已启用' : '⚪ 已停用'}</button>
           <button type="button" class="gn-pill ${c.focusMode ? 'is-primary' : ''}" data-ws-act="toggle-focus" ${pendingAttr}>🧘 专注</button>
           <button type="button" class="gn-pill ${c.privacyHideWorkspaces ? 'is-primary' : ''}" data-ws-act="toggle-privacy-ws" title="一键替换为演示工作区与假会话，方便脱敏截图晒主题（快捷键 Alt+Shift+H）" ${pendingAttr}>🎭 脱敏演示</button>

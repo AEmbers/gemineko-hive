@@ -17,6 +17,9 @@
 - **跨平台修复 Linux / macOS 动态 CDP 端口发现与无 `unzip` 解压兜底（#36、#37，[host-injector.mjs](src/cdp/host-injector.mjs)、[asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)、[v238-adapt-and-issues.test.mjs](tests/v238-adapt-and-issues.test.mjs)）**：
   - `readDevToolsActivePort()` 按 Electron `userData` 规则补充 Linux（`$XDG_CONFIG_HOME` / `~/.config`）与 macOS（`~/Library/Application Support`）大小写兼容探测；
   - `defaultExtractZip()` 在 Linux/macOS 依次尝试 `unzip`、`bsdtar`、`python3 -m zipfile` 与基于 `node:zlib` 的零外部依赖 ZIP 解压实现（含目录穿越拦截与缺失工具明确提示）。
+- **修复开放控件商店切换配色氛围/壁纸/立绘皮肤误触 Sidecar 重启断连与侧栏重复导航栏问题（[theme-workshop.js](src/theme/theme-workshop.js)、[gemineko-theme.css](src/theme/gemineko-theme.css)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)）**：
+  - 修正 `OFFICIAL_EXPECTED_RENDERERS` 与 `widgets/registry.json` 中 18 个新增官方控件包 `renderer` 不一致导致的误判降级并触发 `/api/dev/restart-sidecar` 断连（补充全量官方控件映射自动化回归断言），并加固 `refreshUnifiedBridgeEndpoint()` 在重启换端口窗口内的持续 `/api/gemineko-endpoint` 重探测自愈；
+  - 在侧栏已显示顶部 5 格主导航（`.gn-primary-nav`）时自动隐藏工坊内重复的第二排 4 键 Tab（`.gn-ws-tabs`）并切换为单行紧凑控制条（保留 `embed=workshop` 内嵌模式的独立 Tab 栏与双击标题炼丹炉彩蛋）。
 
 ## [1.1.4] - 2026-12-03
 
