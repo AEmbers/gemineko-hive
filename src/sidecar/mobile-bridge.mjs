@@ -414,6 +414,8 @@ export function discoverLanIpv4Addresses(getInterfaces = os.networkInterfaces) {
   for (const [ifaceName, entries] of Object.entries(ifaces)) {
     if (!Array.isArray(entries)) continue;
     const lowName = String(ifaceName || '').toLowerCase();
+    // 跳过代理/VPN TUN 虚拟网卡，手机无法经局域网直达这些隧道网段
+    if (/(singbox|tun\d*|tap\d*|clash|mihomo|utun|wireguard|wg\d+)/.test(lowName)) continue;
     const looksVirtual = /(vethernet|wsl|docker|virtualbox|vmware|hyper-v|tailscale|zerotier|loopback)/.test(lowName);
     for (const ent of entries) {
       if (!ent || ent.internal) continue;

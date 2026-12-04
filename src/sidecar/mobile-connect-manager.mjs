@@ -70,16 +70,19 @@ export function buildServerDeployCommand({ publicKey, remotePort = DEFAULT_BRIDG
 }
 
 export function discoverLanIpv4List(getNetworkInterfaces = os.networkInterfaces) {
-  const result = [];
+  const real = [];
+  const fallback = [];
   const seen = new Set();
   let ifaces = {};
   try {
     ifaces = getNetworkInterfaces() || {};
   } catch {
-    return result;
+    return real;
   }
-  for (const entries of Object.values(ifaces)) {
+  const virtualNameRe = /(singbox|tun\d*|tap\d*|vethernet|wsl|hyper-v|virtualbox|vmware|vbox|docker|tailscale|wireguard|wg\d+|clash|mihomo|utun|zerotier|loopback)/i;
+  for (const [ifaceName, entries] of Object.entries(ifaces)) {
     if (!Array.isArray(entries)) continue;
+    const isVirtualIface = virtualNameRe.test(String(ifaceName || ''));
     for (const item of entries) {
       if (!item || item.internal) continue;
       const isV4 = item.family === 'IPv4' || item.family === 4;
@@ -88,11 +91,15 @@ export function discoverLanIpv4List(getNetworkInterfaces = os.networkInterfaces)
       if (!addr || addr.startsWith('127.') || addr.startsWith('169.254.')) continue;
       if (!seen.has(addr)) {
         seen.add(addr);
-        result.push(addr);
+        if (isVirtualIface || addr.startsWith('192.168.56.')) {
+          fallback.push(addr);
+        } else {
+          real.push(addr);
+        }
       }
     }
   }
-  return result;
+  return real.length > 0 ? real : fallback;
 }
 
 function summarizeStderr(raw) {
