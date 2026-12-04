@@ -1,6 +1,6 @@
 /**
- * @file 宿主主题运行时社区主题包与 14 控件槽位渲染分发片段
- * 负责社区主题包样式注入（syncCommunityPackLayer）及 14 个单控件槽位（Widget Slots）渲染分发。
+ * @file 宿主主题运行时社区主题包与 17 控件槽位渲染分发片段
+ * 负责社区主题包样式注入（syncCommunityPackLayer）及 17 个单控件槽位（Widget Slots）渲染分发。
  */
 
 export function getThemeWidgetSlotsSnippet() {
@@ -160,6 +160,9 @@ export function getThemeWidgetSlotsSnippet() {
         'startup-stage',
         'voice-pack',
         'telemetry-deck',
+        'character-skin',
+        'stage-wallpaper',
+        'theme-atmosphere',
       ];
       const cssChunks = [];
 
@@ -175,6 +178,9 @@ export function getThemeWidgetSlotsSnippet() {
       const startupStageRenderer = resolveWidgetSlotRenderer('startup-stage', 'starlight-sketch');
       const voicePackRenderer = resolveWidgetSlotRenderer('voice-pack', 'full-cast');
       const telemetryDeckRenderer = resolveWidgetSlotRenderer('telemetry-deck', 'holo-cone');
+      const characterSkinRenderer = resolveWidgetSlotRenderer('character-skin', 'builtin-skin');
+      const stageWallpaperRenderer = resolveWidgetSlotRenderer('stage-wallpaper', 'native');
+      const themeAtmosphereRenderer = resolveWidgetSlotRenderer('theme-atmosphere', 'native');
       if (root) {
         setAttrIfChanged(root, 'data-gk-model-selector', msRenderer);
         setAttrIfChanged(root, 'data-gk-thinking-card', tcRenderer);
@@ -188,6 +194,9 @@ export function getThemeWidgetSlotsSnippet() {
         setAttrIfChanged(root, 'data-gk-startup-stage', startupStageRenderer);
         setAttrIfChanged(root, 'data-gk-voice-pack', voicePackRenderer);
         setAttrIfChanged(root, 'data-gk-telemetry-deck', telemetryDeckRenderer);
+        setAttrIfChanged(root, 'data-gk-character-skin', characterSkinRenderer);
+        setAttrIfChanged(root, 'data-gk-stage-wallpaper', stageWallpaperRenderer);
+        setAttrIfChanged(root, 'data-gk-theme-atmosphere', themeAtmosphereRenderer);
       }
 
       // 内置全槽位变体样式（思考折叠卡 3 形态 + 首页星钻图腾 3 形态，支持跨主题与深浅双态）

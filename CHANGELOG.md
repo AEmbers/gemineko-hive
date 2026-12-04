@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **取消 17 项成就门槛并全量转化为开放控件与自由自用替换体系（[achievement-catalog.mjs](src/theme/achievement-catalog.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[widgets/registry.json](widgets/registry.json)、[server.mjs](src/sidecar/server.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - 彻底下线成就解锁机制与 403 门禁，原 3 套全角色立绘皮肤（`crown` / `pajama` / `ultimate`）、6 套配色预设、4 张内置壁纸及 5 角色私房话/大合唱语音全部默认开放；
+  - 将原成就奖励转化为 3 个独立开放交互控件槽位（总计 **17 个槽位**、56 个内置控件包）：`character-skin`（立绘皮肤）、`stage-wallpaper`（背景壁纸）与 `theme-atmosphere`（专属配色氛围），并与旧配置双向联动同步；
+  - 在「🧩 控件商店」和 Sidecar `POST /api/skins/pick` 新增自定义立绘目录/单张图片替换、在线下载一键穿戴、以及通过 `GWIDGET1:` 口令携带安全 HTTPS `mediaUrl` / `spriteBaseUrl` 分享自定义样式的能力（远端同步及口令分享均自动剔除本机磁盘路径）。
+- **全息数据观测台「吞吐猫速 / Token Velocity」新增每秒（`/s`）档位（[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)）**：
+  - 速率折线图标题栏新增 `/m` 与 `/s` 实时切换开关，支持状态持久化与折线图 Hover Tooltip 秒级速率换算展示，并修复 `holo-prism` 切面切换配额分组时局部刷新覆盖速率区的问题。
+
+### Fixed
+- **适配 Google Antigravity `v2.38.0`（含 `v2.36`–`v2.37` DOM 与 API Key 模式变化）（[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-i18n-runtime.mjs](src/cdp/host-i18n-runtime.mjs)）**：
+  - 支持开启 Gemini API Key 模式时原生隐藏 `Orchestrator`/第三方模型与配额面板的真实状态同步：过滤 `Using your Gemini API key`、`Manage API Key`、`Upgrade to AI Pro/Ultra` 等非模型行避免误分类，在浮层提供简洁模式提示与原生「管理 API Key」直达入口；
+  - 适配新版 `[data-model-label]`、`[data-effort]`、`[data-testid="model-quota-panel"]`（`% left` 格式）、`[data-testid="context-usage-panel"]` 与动态 `Gemini 3.8/3.7/3.6 Flash` / `Gemini 3.1 Pro` 识别；修复未同步配额 `remainingPct === null` 被 `Number(null)` 强转导致假报 `余 0%` 的缺陷，并补充新版设置、配额与 API Key 英文词条汉化。
+- **跨平台修复 Linux / macOS 动态 CDP 端口发现与无 `unzip` 解压兜底（#36、#37，[host-injector.mjs](src/cdp/host-injector.mjs)、[asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)、[v238-adapt-and-issues.test.mjs](tests/v238-adapt-and-issues.test.mjs)）**：
+  - `readDevToolsActivePort()` 按 Electron `userData` 规则补充 Linux（`$XDG_CONFIG_HOME` / `~/.config`）与 macOS（`~/Library/Application Support`）大小写兼容探测；
+  - `defaultExtractZip()` 在 Linux/macOS 依次尝试 `unzip`、`bsdtar`、`python3 -m zipfile` 与基于 `node:zlib` 的零外部依赖 ZIP 解压实现（含目录穿越拦截与缺失工具明确提示）。
+
 ## [1.1.4] - 2026-12-03
 
 ### Added

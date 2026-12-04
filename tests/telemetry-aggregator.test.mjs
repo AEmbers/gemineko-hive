@@ -506,8 +506,8 @@ test('quota snapshot atomic persistence blocks empty/null overwrite, caps 48 sam
 });
 
 test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry HTTP APIs integrate end-to-end', async () => {
-  // 1. Widget Store slot 14 + 4 official built-in packs
-  assert.equal(WIDGET_SLOT_CATALOG.length, 14);
+  // 1. Widget Store slot 14 (now 17 total slots) + 4 official built-in packs
+  assert.equal(WIDGET_SLOT_CATALOG.length, 17);
   const tdSlot = WIDGET_SLOT_MAP.get('telemetry-deck');
   assert.ok(tdSlot);
   assert.equal(tdSlot.icon, '📊');
@@ -563,7 +563,7 @@ test('slot 14 telemetry-deck registry, config, MCP tools and Sidecar telemetry H
       widgetsDir: path.join(tmp, 'widgets'),
     });
     const spec = await mcp.callTool('theme_studio_get_spec');
-    assert.equal(spec.widgetSlotCount, 14);
+    assert.equal(spec.widgetSlotCount, 17);
     const listRes = await mcp.callTool('theme_studio_list_widgets', { slot: 'telemetry-deck' });
     assert.equal(listRes.ok, true);
     assert.equal(listRes.widgets.length, 4);

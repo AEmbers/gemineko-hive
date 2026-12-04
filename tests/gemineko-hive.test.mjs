@@ -96,7 +96,19 @@ import {
   resolveHeadpatPlayback,
   resolveVoicePackMode,
 } from '../src/cdp/host-voice-runtime.mjs';
-import { ACHIEVEMENT_CATALOG, evaluateAchievements } from '../src/theme/achievement-catalog.mjs';
+import {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_PRESETS,
+  ACHIEVEMENT_SKINS,
+  ACHIEVEMENT_SYSTEM_RETIRED,
+  ACHIEVEMENT_WALLPAPERS,
+  CHARACTER_SKINS,
+  EXTENDED_PRESETS,
+  OPEN_WALLPAPERS,
+  SECRET_VOICE_LINES,
+  collectUnlockedRewards,
+  evaluateAchievements,
+} from '../src/theme/achievement-catalog.mjs';
 import {
   buildQuotaContextMonitorSnippet,
   createContextQuotaEvaluator,
@@ -156,6 +168,8 @@ import {
   THEME_PRESETS,
   createThemeConfigStore,
   sanitizeHostThemeConfig,
+  validateSkinDirPath,
+  validateSkinImagePath,
   validateWallpaperFilePath,
   validateWatermarkImagePath,
 } from '../src/theme/host-theme-config.mjs';
@@ -629,13 +643,19 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
   assert.equal(validateWallpaperFilePath('relative/a.png').ok, false);
   assert.equal(validateWallpaperFilePath(path.join(REPO_ROOT, 'package.json')).ok, false);
 
-  const samplePng = path.join(REPO_ROOT, 'assets', 'logo.png');
-  const okCheck = validateWallpaperFilePath(samplePng);
-  assert.equal(okCheck.ok, true);
-  assert.equal(okCheck.mime, 'image/png');
-  assert.equal(okCheck.isVideo, false);
-  assert.equal(validateWatermarkImagePath(samplePng).ok, true);
-  assert.equal(validateWatermarkImagePath('\\\\evil-server\\share\\wm.png').ok, false);
+  const wpTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gk-wp-sample-'));
+  const samplePng = path.join(wpTmpDir, 'logo.png');
+  fs.copyFileSync(path.join(REPO_ROOT, 'assets', 'logo.png'), samplePng);
+  try {
+    const okCheck = validateWallpaperFilePath(samplePng);
+    assert.equal(okCheck.ok, true);
+    assert.equal(okCheck.mime, 'image/png');
+    assert.equal(okCheck.isVideo, false);
+    assert.equal(validateWatermarkImagePath(samplePng).ok, true);
+    assert.equal(validateWatermarkImagePath('\\\\evil-server\\share\\wm.png').ok, false);
+  } finally {
+    fs.rmSync(wpTmpDir, { recursive: true, force: true });
+  }
 
   // 验证 v0.6.0 开箱默认值：光学高定哈基米 + 角色星徽旋转指示器 + 提问抱臂思考舞台 + 猫娘表情全链路
   assert.equal(DEFAULT_HOST_THEME_CONFIG.themeIntensity, 'optical-neko');
@@ -782,6 +802,8 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gemineko-theme-cfg-'));
   try {
     const cfgPath = path.join(tmpDir, 'theme-config.json');
+    const wpSamplePng = path.join(tmpDir, 'sample-wallpaper.png');
+    fs.copyFileSync(path.join(REPO_ROOT, 'assets', 'logo.png'), wpSamplePng);
     const store = createThemeConfigStore(cfgPath);
     assert.equal(store.get().preset, DEFAULT_HOST_THEME_CONFIG.preset);
     assert.equal(store.get().lightCrystalStyle, 'liquid');
@@ -792,7 +814,7 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
       preset: 'starry-nest',
       lightCrystalStyle: 'prism',
       focusMode: true,
-      wallpaper: { mode: 'custom', filePath: samplePng, opacity: 0.99, blur: 99 },
+      wallpaper: { mode: 'custom', filePath: wpSamplePng, opacity: 0.99, blur: 99 },
       typography: { sidecarFontSize: 99, hostFontScale: 10 },
     });
     assert.equal(updated.preset, 'starry-nest');
@@ -831,7 +853,8 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
 
 test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/鉴权闭环', async () => {
   const sb = createFakeSwarmSandbox();
-  const sampleWp = path.join(REPO_ROOT, 'assets', 'logo.png');
+  const sampleWp = path.join(sb.root, 'sample-wp.png');
+  fs.copyFileSync(path.join(REPO_ROOT, 'assets', 'logo.png'), sampleWp);
   const errLine = JSON.stringify({
     step_index: 99,
     runCommand: { commandOutput: 'Command exited with code 1' },
@@ -2668,16 +2691,35 @@ test('v0.9 Sidecar 语音包 Neon 兜底、路径安全、17 成就持久化与 
     assert.equal(claudeRes.headers['x-gemineko-voice-fallback'], undefined);
     assert.equal(claudeRes.text, 'CLAUDE-SWITCH-IN-1');
 
-    // 4. 未解锁奖励禁止穿戴 (403)
-    const equipFail = await srv.inject({
+    // 4. 成就系统已下线：原成就奖励全部零门槛直接穿戴与使用（不再 403 拦截）
+    assert.equal(ACHIEVEMENT_SYSTEM_RETIRED, true);
+    const equipCrownOk = await srv.inject({
       method: 'POST',
       url: '/api/achievements/equip',
       headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ activeSkin: 'crown' }),
+      body: JSON.stringify({
+        activeSkin: 'crown',
+        preset: 'neon-cream',
+        wallpaperMode: 'builtin-night-nest',
+        activeTitle: '星巢萌新',
+      }),
     });
-    assert.equal(equipFail.statusCode, 403);
+    assert.equal(equipCrownOk.statusCode, 200);
+    assert.equal(equipCrownOk.json().config.voice.activeSkin, 'crown');
+    assert.equal(equipCrownOk.json().config.preset, 'neon-cream');
+    assert.equal(equipCrownOk.json().config.wallpaper.mode, 'builtin-night-nest');
+    assert.equal(equipCrownOk.json().config.voice.activeTitle, '星巢萌新');
+    assert.equal(equipCrownOk.json().config.widgetSlots['character-skin'], 'official-skin-crown');
+    assert.equal(equipCrownOk.json().config.widgetSlots['stage-wallpaper'], 'official-wp-night-nest');
+    assert.equal(equipCrownOk.json().config.widgetSlots['theme-atmosphere'], 'official-at-neon-cream');
 
-    // 5. 成就事件计数持久化（不改变 12 公开彩蛋收集状态）
+    // 5. GET /api/achievements 与 POST /api/achievements/event 仅保留兼容接口：不再发放新成就，不改变 12 公开彩蛋状态
+    const achGet = (await srv.inject({ url: '/api/achievements' })).json();
+    assert.equal(achGet.retired, true);
+    assert.equal(achGet.secretLines.length, 5);
+    assert.deepEqual(achGet.rewards.skins.sort(), ['crown', 'default', 'pajama', 'ultimate']);
+    assert.deepEqual(achGet.rewards.secretLines, ['secret-line-1', 'secret-line-2', 'secret-line-3', 'secret-line-4']);
+
     const postEvt = (payload) => srv.inject({
       method: 'POST',
       url: '/api/achievements/event',
@@ -2686,40 +2728,27 @@ test('v0.9 Sidecar 语音包 Neon 兜底、路径安全、17 成就持久化与 
     });
 
     const convRes = (await postEvt({ type: 'conversation', delta: 1, hour: 3 })).json();
-    assert.ok(convRes.unlocked.includes('ach-conv-1'));
-    assert.ok(convRes.unlocked.includes('ach-night-owl'));
+    assert.equal(convRes.retired, true);
+    assert.deepEqual(convRes.newlyUnlocked, []);
 
     const intRes = (await postEvt({ type: 'intimacy', delta: 55 })).json();
-    assert.ok(intRes.unlocked.includes('ach-intimacy-1'));
-    assert.ok(intRes.unlocked.includes('ach-intimacy-2'));
+    assert.equal(intRes.retired, true);
+    assert.deepEqual(intRes.newlyUnlocked, []);
 
-    // 解锁后允许佩戴称号，且公开彩蛋计数依然独立为 0/12
-    const equipOk = await srv.inject({
-      method: 'POST',
-      url: '/api/achievements/equip',
-      headers: { 'X-Sidecar-Token': 'test-v09-tok', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ activeTitle: '星巢萌新' }),
-    });
-    assert.equal(equipOk.statusCode, 200);
-    assert.equal(equipOk.json().config.voice.activeTitle, '星巢萌新');
-    assert.equal(equipOk.json().config.easterEggs.unlocked.length, 0);
+    assert.equal(equipCrownOk.json().config.easterEggs.unlocked.length, 0);
     assert.equal(PUBLIC_EASTER_EGG_IDS.size, 12);
     assert.equal(ACHIEVEMENT_CATALOG.length, 17);
 
-    // 6. 验证全成就纯函数达成全部 16 项自动解锁 ach-platinum
+    // 6. 验证兼容函数 evaluateAchievements 不再新增解锁，collectUnlockedRewards 始终全部开放
     const fullAch = evaluateAchievements({
       conversations: 1000,
-      streakDays: 30,
-      seenRoles: ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'],
-      seenKeywords: ['hachimi', 'greeting', 'thanks', 'headpat', 'scold', 'love', 'cheer'],
-      maxConsecutiveErrors: 10,
       intimacyTotal: 500,
       hasSwarm: true,
-      hasAskQuestion: true,
-      hasNightOwl: true,
     });
-    assert.equal(fullAch.nextUnlocked.length, 17);
-    assert.ok(fullAch.nextUnlocked.includes('ach-platinum'));
+    assert.equal(fullAch.retired, true);
+    assert.deepEqual(fullAch.newlyUnlocked, []);
+    assert.equal(collectUnlockedRewards().presets.length, 6);
+    assert.equal(collectUnlockedRewards().wallpapers.length, 4);
 
     // 7. 跨端抢麦接口 /api/voice/claim 与 ?role=sidecar SSE 分流回归（不污染 nativeClientCount）
     const claimRes = await srv.inject({
@@ -2803,7 +2832,8 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(hostRuntimeSrc, /FIRST_RUN_HINT_KEY/);
   assert.match(hostRuntimeSrc, /\.gk-home-store-btn/);
   assert.match(hostRuntimeSrc, /data-c="store"/);
-  assert.match(hostRuntimeSrc, /data-act="open-achievements"/);
+  assert.doesNotMatch(hostRuntimeSrc, /data-act="open-achievements"/);
+  assert.match(hostRuntimeSrc, /data-act="open-skins"/);
   assert.doesNotMatch(hostRuntimeSrc, /WORKSHOP_MODAL_ID/);
 
   // 校验模板字符串生成出来的真实运行时正则（避免单反斜杠被模板吞掉）
@@ -2859,11 +2889,12 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
   assert.match(sidecarRuntimeSrc, /nav-hive/);
   assert.match(sidecarRuntimeSrc, /nav-store/);
   assert.match(sidecarRuntimeSrc, /nav-workshop/);
-  assert.match(sidecarRuntimeSrc, /nav-achievements/);
+  assert.match(sidecarRuntimeSrc, /nav-widgets/);
   assert.match(sidecarRuntimeSrc, /蜂巢实况/);
   assert.match(sidecarRuntimeSrc, /主题商店/);
   assert.match(sidecarRuntimeSrc, /精细工坊/);
-  assert.match(sidecarRuntimeSrc, /成就皮肤/);
+  assert.match(sidecarRuntimeSrc, /控件商店/);
+  assert.doesNotMatch(sidecarRuntimeSrc, /🏆 成就皮肤/);
   assert.match(sidecarRuntimeSrc, /'embed'\)\s*===\s*'workshop'/);
   assert.match(sidecarRuntimeSrc, /function maybeAutoOpenWorkshopForEmptyState\s*\(/);
 });
@@ -4868,8 +4899,8 @@ test('推理星穹深色高定样式与深/浅色实时动态切换全链路回�
 });
 
 test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器控件包 × GWIDGET1 口令与 Sidecar 全链路回归', async () => {
-  // 1. 校验 14 大核心槽位（含默认 native 的可选 chrome-controls、6 大哈基米立绘槽位、voice-pack 语音包槽位与 telemetry-deck 数据观测台槽位）与官方注册表完整性
-  assert.equal(WIDGET_SLOT_CATALOG.length, 14);
+  // 1. 校验 17 大核心槽位（含默认 native 的可选 chrome-controls、6 大哈基米立绘槽位、voice-pack、telemetry-deck 与新增的开放换装/壁纸/配色氛围 3 槽位）与官方注册表完整性
+  assert.equal(WIDGET_SLOT_CATALOG.length, 17);
   assert.deepEqual(
     WIDGET_SLOT_CATALOG.map((s) => s.id),
     [
@@ -4887,6 +4918,9 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
       'startup-stage',
       'voice-pack',
       'telemetry-deck',
+      'character-skin',
+      'stage-wallpaper',
+      'theme-atmosphere',
     ],
   );
   assert.equal(WIDGET_SLOT_CATALOG.find((s) => s.id === 'chrome-controls')?.defaultPackId, 'native', '外框微控件槽位必须默认 native，不主动纳入主题');
@@ -4966,8 +5000,8 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
     assert.equal(regResp.statusCode, 200);
     const regJson = regResp.json();
     assert.equal(regJson.ok, true);
-    assert.equal(regJson.slots.length, 14);
-    assert.ok(regJson.registry.length >= 37, '官方注册表应覆盖 14 大槽位共 37 个内置单控件包');
+    assert.equal(regJson.slots.length, 17);
+    assert.ok(regJson.registry.length >= 56, '官方注册表应覆盖 17 大槽位共 56 个内置单控件包');
     assert.equal(regJson.config?.widgetSlots?.['chrome-controls'] || 'native', 'native');
 
     // 验证可选外框微控件包可按需激活并可随时切回 native
@@ -7415,7 +7449,7 @@ test('猫娘点将编队台双 Bug 回归：实时立绘加载与多级容错 + 
   }
 });
 
-test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具（防幽灵 ID）、get_spec 14 槽位与 patch_theme 防呆', async () => {
+test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具（防幽灵 ID）、get_spec 17 槽位与 patch_theme 防呆', async () => {
   const sb = createFakeSwarmSandbox();
   const themeConfigPath = path.join(sb.root, 'theme-config.json');
   const themePacksDir = path.join(sb.root, 'installed-themes');
@@ -7454,17 +7488,17 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
     assert.equal(spec.studioVersion, BRAND_META.version);
     assert.equal(spec.mcpServerVersion, BRAND_META.version);
     assert.equal(spec.controlCount, 14);
-    assert.equal(spec.widgetSlotCount, 14);
-    assert.equal(spec.widgetSlots.length, 14);
+    assert.equal(spec.widgetSlotCount, 17);
+    assert.equal(spec.widgetSlots.length, 17);
     assert.equal(spec.themeSharePrefix, 'GHIVE1:');
     assert.equal(spec.widgetSharePrefix, 'GWIDGET1:');
 
-    // list_widgets：全量 14 槽位 + 单槽位过滤 + 非法槽位拦截
+    // list_widgets：全量 17 槽位 + 单槽位过滤 + 非法槽位拦截
     const listAll = await offlineHandler.callTool('theme_studio_list_widgets', {});
     assert.equal(listAll.ok, true);
-    assert.equal(listAll.totalSlots, 14);
-    assert.equal(listAll.slotCount, 14);
-    assert.ok(listAll.widgets.length >= 14);
+    assert.equal(listAll.totalSlots, 17);
+    assert.equal(listAll.slotCount, 17);
+    assert.ok(listAll.widgets.length >= 17);
     const listFiltered = await offlineHandler.callTool('theme_studio_list_widgets', { slot: 'model-selector', installedOnly: true });
     assert.equal(listFiltered.ok, true);
     assert.equal(listFiltered.slotCount, 1);
@@ -7617,7 +7651,7 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
       assert.equal(inspected.liveHotReload, true);
       assert.equal(inspected.widgetSlots['model-selector'], 'official-ms-character-roster');
       assert.equal(inspected.widgetSlots['composer-dock'], 'official-dock-classic');
-      assert.equal(inspected.mountedWidgetSlots.length, 14);
+      assert.equal(inspected.mountedWidgetSlots.length, 17);
     } finally {
       await srv.close();
     }
@@ -9155,6 +9189,201 @@ test('冷启动秒级覆盖回归：host-asar PID 判活/离线主题快照、bo
   assert.match(injectorSrc, /\[400,\s*700,\s*1000,\s*1500/);
   const domSyncSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-dom-sync.mjs'), 'utf8');
   assert.match(domSyncSrc, /gemineko-cold-theme-preview/);
+});
+
+test('成就系统全面下线 × 开放换装/壁纸/配色控件联动 × 自定义本地目录与贴图替换安全闭环', async () => {
+  // 1. 成就目录已转为零门槛开放目录，并保留兼容导出
+  assert.equal(ACHIEVEMENT_SYSTEM_RETIRED, true);
+  assert.equal(ACHIEVEMENT_SKINS, CHARACTER_SKINS);
+  assert.equal(ACHIEVEMENT_PRESETS, EXTENDED_PRESETS);
+  assert.equal(ACHIEVEMENT_WALLPAPERS, OPEN_WALLPAPERS);
+  assert.equal(SECRET_VOICE_LINES.length, 5);
+  for (const skin of Object.values(CHARACTER_SKINS)) {
+    assert.equal(skin.unlocked, true);
+    assert.equal(skin.unlockAchievementId, '');
+  }
+  for (const preset of Object.values(EXTENDED_PRESETS)) {
+    assert.equal(preset.unlocked, true);
+    assert.equal(preset.unlockAchievementId, '');
+  }
+  for (const wp of Object.values(OPEN_WALLPAPERS)) {
+    assert.equal(wp.unlocked, true);
+    assert.equal(wp.unlockAchievementId, '');
+  }
+
+  // 2. 前端工坊与运行时已彻底移除成就殿堂 UI、Tab 与锁定门槛，保留 5 角色隐藏台词与大合唱试听
+  const workshopSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+  assert.doesNotMatch(workshopSrc, /data-ws-tab="achievements"/);
+  assert.doesNotMatch(workshopSrc, /function renderAchievementsTabHtml/);
+  assert.doesNotMatch(workshopSrc, /gn-ws-preset-btn\s+is-locked/);
+  assert.match(workshopSrc, /official-skin-custom/);
+  assert.match(workshopSrc, /official-wp-custom/);
+  assert.match(workshopSrc, /secret-line-1/);
+  assert.match(workshopSrc, /ach-all-chorus/);
+
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+  assert.doesNotMatch(cssSrc, /\.gn-ws-preset-btn\.is-locked/);
+
+  // 3. widgetSlots <-> legacy config (voice.activeSkin / wallpaper.mode / preset) 双向联动
+  const bySlot = sanitizeHostThemeConfig({
+    widgetSlots: {
+      'character-skin': 'official-skin-crown',
+      'stage-wallpaper': 'official-wp-night-nest',
+      'theme-atmosphere': 'official-at-cyber-cyan',
+    },
+  });
+  assert.equal(bySlot.voice.activeSkin, 'crown');
+  assert.equal(bySlot.wallpaper.mode, 'builtin-night-nest');
+  assert.equal(bySlot.preset, 'cyber-cyan');
+
+  const byLegacy = sanitizeHostThemeConfig({
+    preset: 'berry-milk',
+    voice: { activeSkin: 'pajama' },
+    wallpaper: { mode: 'builtin-rose-gold' },
+  });
+  assert.equal(byLegacy.widgetSlots['character-skin'], 'official-skin-pajama');
+  assert.equal(byLegacy.widgetSlots['stage-wallpaper'], 'official-wp-rose-gold');
+  assert.equal(byLegacy.widgetSlots['theme-atmosphere'], 'official-at-berry-milk');
+
+  // 4. GWIDGET1 安全参数校验：放行安全 HTTPS mediaUrl，剥离本地磁盘路径与 http:// 非加密地址
+  const cleanWp = sanitizeWidgetPack({
+    schemaVersion: 1,
+    kind: 'widget-pack',
+    id: 'community-https-wallpaper',
+    slot: 'stage-wallpaper',
+    name: '社区星云壁纸',
+    renderer: 'custom-media',
+    options: {
+      mediaUrl: 'https://cdn.example.com/nebula.webp',
+      customSkinDir: 'C:\\evil\\dir',
+      filePath: 'C:\\evil\\wp.png',
+    },
+  });
+  assert.equal(cleanWp.ok, true);
+  assert.equal(cleanWp.pack.options.mediaUrl, 'https://cdn.example.com/nebula.webp');
+  assert.equal(cleanWp.pack.options.customSkinDir, undefined);
+  assert.equal(cleanWp.pack.options.filePath, undefined);
+
+  const badUrlWp = sanitizeWidgetPack({
+    schemaVersion: 1,
+    kind: 'widget-pack',
+    id: 'bad-http-wallpaper',
+    slot: 'stage-wallpaper',
+    name: '非 HTTPS 壁纸',
+    renderer: 'custom-media',
+    options: { mediaUrl: 'http://insecure.example.com/a.png' },
+  });
+  assert.equal(badUrlWp.ok, true);
+  assert.equal(badUrlWp.pack.options?.mediaUrl, undefined);
+
+  // 5. 本地自定义立绘目录与单张图片安全路径校验 + Sidecar 实机替换、直出与恢复默认闭环
+  assert.equal(validateSkinDirPath('\\\\server\\share\\skins').ok, false);
+  assert.equal(validateSkinDirPath('C:\\Users\\Administrator\\.ssh\\keys').ok, false);
+  assert.equal(validateSkinImagePath('relative/cat.png').ok, false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gk-open-skins-'));
+  const customSkinDir = path.join(tmp, 'my-custom-skin');
+  const singleSkinFile = path.join(tmp, 'single-hero.webp');
+  const skinsCacheDir = path.join(tmp, 'skins-cache');
+  fs.mkdirSync(customSkinDir, { recursive: true });
+  const png1x1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  fs.writeFileSync(path.join(customSkinDir, 'neon-thinking.png'), png1x1);
+  fs.writeFileSync(singleSkinFile, Buffer.from('FAKE-WEBP-SKIN'));
+
+  assert.equal(validateSkinDirPath(customSkinDir).ok, true);
+  assert.equal(validateSkinImagePath(singleSkinFile).ok, true);
+
+  const srv = await createHiveSidecarServer({
+    port: 0,
+    disableNetwork: true,
+    enableCdp: false,
+    autoHealNativePatch: false,
+    sideToken: 'test-open-skin-tok',
+    bundlePath: path.join(REPO_ROOT, 'dist', 'gemineko-hive.js'),
+    spritesSourceDir: path.join(REPO_ROOT, 'assets', 'sprites'),
+    logoPngPath: path.join(REPO_ROOT, 'assets', 'logo.png'),
+    skinsDir: skinsCacheDir,
+    themeConfigPath: path.join(tmp, 'theme.json'),
+    runtimeEndpointPath: path.join(tmp, 'runtime-endpoint.json'),
+    themePacksDir: path.join(tmp, 'themes'),
+    widgetPacksDir: path.join(tmp, 'widgets'),
+    githubCachePath: path.join(tmp, 'gh.json'),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => Buffer.alloc(64, 3).buffer,
+    }),
+    extractZipFn: async (_zip, dest) => {
+      fs.mkdirSync(dest, { recursive: true });
+      fs.writeFileSync(path.join(dest, 'neon-thinking.png'), png1x1);
+    },
+  });
+
+  try {
+    const authHeaders = { 'Content-Type': 'application/json', 'X-Sidecar-Token': 'test-open-skin-tok' };
+
+    // 5a. 绑定自定义立绘目录并从 /gemineko-sprites 读取自定义文件
+    const pickDirRes = await srv.inject({
+      method: 'POST',
+      url: '/api/skins/pick',
+      headers: authHeaders,
+      body: JSON.stringify({ mode: 'dir', dirPath: customSkinDir }),
+    });
+    assert.equal(pickDirRes.statusCode, 200);
+    assert.equal(pickDirRes.json().ok, true);
+    assert.equal(pickDirRes.json().config.voice.activeSkin, 'custom');
+    assert.equal(pickDirRes.json().config.widgetSlots['character-skin'], 'official-skin-custom');
+
+    const customDirSprite = await srv.inject({ url: '/gemineko-sprites/neon-thinking.png?skin=custom' });
+    assert.equal(customDirSprite.statusCode, 200);
+    assert.equal(customDirSprite.headers['x-gemineko-sprite-skin'], 'custom');
+    assert.equal(customDirSprite.headers['content-type'], 'image/png');
+
+    // 5b. 绑定单张 WebP 贴图作为全员兜底替换，支持非 PNG 原格式输出
+    const pickFileRes = await srv.inject({
+      method: 'POST',
+      url: '/api/skins/pick',
+      headers: authHeaders,
+      body: JSON.stringify({ mode: 'file', filePath: singleSkinFile }),
+    });
+    assert.equal(pickFileRes.statusCode, 200);
+    assert.equal(pickFileRes.json().ok, true);
+    const customFileSprite = await srv.inject({ url: '/gemineko-sprites/claude-reading.png?skin=custom' });
+    assert.equal(customFileSprite.statusCode, 200);
+    assert.equal(customFileSprite.headers['content-type'], 'image/webp');
+    assert.equal(customFileSprite.text, 'FAKE-WEBP-SKIN');
+
+    // 5c. 恢复默认立绘
+    const resetRes = await srv.inject({
+      method: 'POST',
+      url: '/api/skins/pick',
+      headers: authHeaders,
+      body: JSON.stringify({ reset: true }),
+    });
+    assert.equal(resetRes.statusCode, 200);
+    assert.equal(resetRes.json().config.voice.activeSkin, 'default');
+    assert.equal(resetRes.json().config.voice.customSkinDir, '');
+    assert.equal(resetRes.json().config.voice.customSkinFilePath, '');
+    assert.equal(resetRes.json().config.widgetSlots['character-skin'], 'official-skin-default');
+
+    // 5d. 无成就门槛直接下载并一键穿戴 crown 皮肤
+    const dlActivateRes = await srv.inject({
+      method: 'POST',
+      url: '/api/skins/download',
+      headers: authHeaders,
+      body: JSON.stringify({ skinId: 'crown', activate: true }),
+    });
+    assert.equal(dlActivateRes.statusCode, 200);
+    assert.equal(dlActivateRes.json().ok, true);
+    assert.equal(dlActivateRes.json().config.voice.activeSkin, 'crown');
+    assert.equal(dlActivateRes.json().config.widgetSlots['character-skin'], 'official-skin-crown');
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 

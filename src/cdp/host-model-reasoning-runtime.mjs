@@ -127,6 +127,9 @@ export function classifyModelFamily(rawText) {
   const s = String(rawText || '').trim();
   if (!s) return '';
   const low = s.toLowerCase();
+  if (/(?:using\s+your\b.*\bapi\s+key|manage\s+api\s+key|upgrade\s+for\s+access|upgrade\s+to\s+ai\s+(?:pro|ultra)|view\s+plans|not\s+available\s+on\s+your\s+plan|\bview\s+usage\b|context\s+window)/i.test(low)) {
+    return '';
+  }
   if (/(?:orchestrator|总管编排|编排模式|编排喵)/i.test(s)) return 'orchestrator';
   if (/\bneon\b|氖基米/i.test(low)) return 'neon';
   if (/\bcarbon\b|碳基米/i.test(low)) return 'carbon';
@@ -719,7 +722,14 @@ export function matchNativeModelRow(rows, targetItem) {
     const rawEl = r && r.el ? r.el : r;
     const baseAttr = typeof r?.dataModelBase === 'string'
       ? r.dataModelBase
-      : String(rawEl?.querySelector?.('[data-model-base]')?.getAttribute?.('data-model-base') || '');
+      : String(
+          rawEl?.getAttribute?.('data-model-label') ||
+          rawEl?.querySelector?.('[data-model-label]')?.getAttribute?.('data-model-label') ||
+          rawEl?.querySelector?.('[data-testid="model-selector-row-label"]')?.textContent ||
+          rawEl?.getAttribute?.('data-model-base') ||
+          rawEl?.querySelector?.('[data-model-base]')?.getAttribute?.('data-model-base') ||
+          ''
+        );
     const txt = typeof r?.text === 'string'
       ? r.text
       : String(rawEl?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -898,6 +908,8 @@ function initHostModelReasoningEngine(options) {
   let msFanIndex = 1;
   let cachedNativeModels = [];
   let cachedOrchestratorOptions = [];
+  let cachedApiKeyMode = false;
+  let lastHarvestAt = 0;
   const modelEffortCache = new Map();
   let lastTriggerInfo = {
     modelBaseName: 'Gemini 4 Neon',
@@ -4183,8 +4195,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       const r = el.getBoundingClientRect();
       if (r.width < 90 || r.height < 36) continue;
       if (el.querySelector('[role="menu"], [role="listbox"]') && el.getAttribute('role') !== 'menu' && el.getAttribute('role') !== 'listbox') continue;
-      const rows = [...el.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], button')];
-      if (rows.length >= 2) out.push({ el, rows, rect: r });
+      const rows = [...el.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], button')];
+      if (rows.length >= 1) out.push({ el, rows, rect: r });
     }
     return out;
   }
@@ -4192,7 +4204,13 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   function findOpenModelMenus() {
     const all = findOpenMenus();
     if (all.length <= 1) return all;
-    const isModelMenu = (m) => m.rows.some((r) => Boolean(r.querySelector?.('[data-model-base]') || classifyModelFamily(extractSpacedText(r))));
+    const isModelMenu = (m) => m.rows.some((r) => Boolean(
+      r.hasAttribute?.('data-model-label') ||
+      r.querySelector?.('[data-model-label], [data-model-base]') ||
+      r.getAttribute?.('data-testid') === 'model-selector-item' ||
+      r.getAttribute?.('data-testid') === 'model-selector-orchestrator' ||
+      classifyModelFamily(extractSpacedText(r))
+    ));
     const matched = all.filter(isModelMenu);
     return matched.length > 0 ? matched : all;
   }
@@ -4200,11 +4218,38 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   function extractNativeRowBaseName(row) {
     if (!row) return '';
     try {
+      const selfLabel = String(row.getAttribute?.('data-model-label') || '').trim();
+      if (selfLabel) return selfLabel;
+      const labelEl = row.querySelector?.('[data-model-label]');
+      const labelAttr = String(labelEl?.getAttribute?.('data-model-label') || '').trim();
+      if (labelAttr) return labelAttr;
+      const rowLabelEl = row.querySelector?.('[data-testid="model-selector-row-label"]');
+      const rowLabelTxt = String(rowLabelEl?.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (rowLabelTxt) return rowLabelTxt;
+      const selfBase = String(row.getAttribute?.('data-model-base') || '').trim();
+      if (selfBase) return selfBase;
       const baseEl = row.querySelector?.('[data-model-base]');
       const attr = String(baseEl?.getAttribute?.('data-model-base') || '').trim();
       if (attr) return attr;
     } catch {}
     return '';
+  }
+
+  function extractNativeRowEffort(row, exactOnly = false) {
+    if (!row) return '';
+    try {
+      const selfEff = String(row.getAttribute?.('data-effort') || '').trim();
+      if (selfEff) {
+        const hit = classifyEffortLevel(selfEff, true);
+        if (hit) return hit;
+      }
+      const nestedEff = String(row.querySelector?.('[data-effort]')?.getAttribute?.('data-effort') || '').trim();
+      if (nestedEff) {
+        const hit = classifyEffortLevel(nestedEff, true);
+        if (hit) return hit;
+      }
+    } catch {}
+    return classifyEffortLevel(extractSpacedText(row), exactOnly);
   }
 
   function activateNativeMenuRow(row) {
@@ -4408,7 +4453,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const subMenu = await openNativeSubMenuForRow(
           mainMenu,
           targetRow,
-          (m) => m.rows.some((r) => Boolean(classifyEffortLevel(extractSpacedText(r), true) || classifyEffortLevel(extractSpacedText(r), false))),
+          (m) => m.rows.some((r) => Boolean(extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false))),
           isAborted,
         );
         if (isAborted() || !subMenu) return;
@@ -4416,8 +4461,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const detected = [];
         let hitRow = null;
         for (const r of subMenu.rows) {
-          const t = extractSpacedText(r);
-          const lv = classifyEffortLevel(t, true) || classifyEffortLevel(t, false);
+          const lv = extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false);
           if (lv) {
             if (!detected.includes(lv)) detected.push(lv);
             if (lv === targetEffort) hitRow = r;
@@ -4551,9 +4595,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const isHydrogen = /hydrogen/i.test(low);
     const isArgon = /argon/i.test(low);
     const isFlash = /flash/i.test(low);
+    const isGemini31Pro = /gemini\\s*3\\.1\\s*pro/i.test(low);
     const isGpt = family === 'gpt';
-    const leaving = raw?.tag === 'leaving' || isArgon || isFlash;
-    const locked = Boolean(raw?.locked || isOrchestrator || /\((?:minimal|low|medium|high|max)\)/i.test(baseName) || /gpt-oss/i.test(low));
+    const planLocked = Boolean(raw?.planLocked);
+    const leaving = raw?.tag === 'leaving' || isArgon || isFlash || isGemini31Pro;
+    const locked = Boolean(planLocked || raw?.locked || isOrchestrator || /\\((?:minimal|low|medium|high|max)\\)/i.test(baseName) || /gpt-oss/i.test(low));
     const levels = locked
       ? [raw?.effort || (isOrchestrator ? 'high' : 'medium')]
       : getAvailableLevelsForModel({ modelBaseName: baseName, effort: raw?.effort || 'medium', isOrchestrator });
@@ -4571,7 +4617,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         symbol: '👑', atomic: 'AUTO', short: '编排总管',
         sub: '星桥自动调度', group: '编排总管',
         c1: '#EC4899', c2: '#8B5CF6', c3: '#38BDF8',
-        tagline: '双子舰桥总控 · 自动拆解并分派最适模型',
+        tagline: raw?.orchPlannerText
+          ? ('当前规划：' + String(raw.orchPlannerText))
+          : '双子舰桥总控 · 自动拆解并分派最适模型',
         sprite: 'neko-queen.png', stats: { speed: 78, brain: 96, code: 94 },
         pos: { x: 50, y: 46, r: 16 },
       };
@@ -4603,13 +4651,24 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         pos: { x: 24, y: 70, r: 8.5 },
       };
     } else if (isFlash) {
+      const flashVerMatch = baseName.match(/(\\d+(?:\\.\\d+)?)\\s*flash/i);
+      const flashVer = flashVerMatch ? flashVerMatch[1] : '3.8';
       meta = {
-        symbol: 'Fl', atomic: '3.8', short: '3.8 Flash',
+        symbol: 'Fl', atomic: flashVer, short: flashVer + ' Flash',
         sub: '即将退场极速', group: '即将退场',
         c1: '#F59E0B', c2: '#FDE047', c3: '#FB923C',
-        tagline: '上代极速轻量侦察 · 即将功成身退',
+        tagline: 'Gemini ' + flashVer + ' 极速轻量版本 · 低延迟快响应',
         sprite: 'neon-idle.png', stats: { speed: 97, brain: 74, code: 76 },
         pos: { x: 14, y: 54, r: 8.5 },
+      };
+    } else if (isGemini31Pro) {
+      meta = {
+        symbol: 'Pr', atomic: '3.1', short: '3.1 Pro',
+        sub: '经典深度旗舰', group: leaving ? '即将退场' : 'Gemini 元素系',
+        c1: '#6366F1', c2: '#38BDF8', c3: '#A855F7',
+        tagline: 'Gemini 3.1 Pro · 稳健长程推理与编码',
+        sprite: 'carbon-idle.png', stats: { speed: 72, brain: 91, code: 90 },
+        pos: { x: 34, y: 56, r: 9.5 },
       };
     } else if (isOpus) {
       meta = {
@@ -4662,11 +4721,15 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       rawName: raw?.rawName || baseName,
       family,
       isOrchestrator,
+      planLocked,
+      orchPlannerText: String(raw?.orchPlannerText || ''),
       effort: isSelected ? (previewEffort || lastTriggerInfo?.effort || raw?.effort || 'medium') : (raw?.effort || (isNeon ? 'high' : 'medium')),
       tag: raw?.tag || '',
       leaving,
       locked,
-      lockReason: isOrchestrator ? '自动调度规划与执行' : (locked ? '固定推理档位' : ''),
+      lockReason: planLocked
+        ? '当前方案暂未解锁 · 需升级订阅'
+        : (isOrchestrator ? '自动调度规划与执行' : (locked ? '固定推理档位' : '')),
       levels,
       selected: isSelected,
       ...meta,
@@ -4726,6 +4789,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       const gearBtn = \`<button type="button" class="gk-ms-eff-pill" data-ms-open-usage="1" title="打开模型与编排设置（可同时配置代码执行模型）">⚙ \${zh ? '执行模型' : 'Exec'}</button>\`;
       return \`<div style="\${wrapStyle}">\${chips}\${gearBtn}</div>\`;
     }
+    if (item.planLocked) {
+      return \`<div style="font-size:10px;color:#F59E0B;font-weight:700;\${alignCenter ? 'text-align:center;margin-top:6px;' : ''}">🔒 \${escapeMsHtml(item.lockReason)}</div>\`;
+    }
     if (item.locked) {
       return \`<div style="font-size:10px;opacity:0.72;\${alignCenter ? 'text-align:center;margin-top:6px;' : ''}">🔒 \${escapeMsHtml(item.lockReason)}</div>\`;
     }
@@ -4735,7 +4801,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   function getModelCatalog() {
-    const source = cachedNativeModels.length >= 2 ? cachedNativeModels : DEFAULT_MODEL_CATALOG;
+    const source = cachedNativeModels.length >= 1 ? cachedNativeModels : DEFAULT_MODEL_CATALOG;
     return source.map((item, idx) => enrichModelCatalogItem(item, idx));
   }
 
@@ -4743,7 +4809,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const act = typeof ctx.getActivity === 'function' ? (ctx.getActivity() || {}) : {};
     const qc = window.__geminekoVoice?.getQuotaContextState?.() || null;
     const quotaState = String(qc?.quotaState || act.quotaState || 'ok');
-    const quotaRemainingPct = Number.isFinite(Number(qc?.quotaRemainingPct)) ? Math.max(0, Math.min(100, Math.round(Number(qc.quotaRemainingPct)))) : null;
+    const rawPct = qc?.quotaRemainingPct;
+    const hasFinitePct = rawPct !== null && rawPct !== undefined && rawPct !== '' && Number.isFinite(Number(rawPct));
+    const quotaRemainingPct = hasFinitePct ? Math.max(0, Math.min(100, Math.round(Number(rawPct)))) : null;
     const rawCtxRatio = Number.isFinite(Number(qc?.contextRatio)) && Number(qc.contextRatio) > 0
       ? Number(qc.contextRatio)
       : (Number.isFinite(Number(act.tokenRatio)) && Number(act.tokenRatio) > 0
@@ -4768,15 +4836,40 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     };
   }
 
+  function buildApiKeyNoticeBanner(catalog, zh, isDark) {
+    if (!cachedApiKeyMode) return '';
+    const hasOrch = Array.isArray(catalog) && catalog.some((m) => m.isOrchestrator);
+    if (hasOrch) return '';
+    return \`
+      <div style="margin-top:6px;padding:6px 9px;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;background:\${isDark ? 'rgba(245,158,11,0.12)' : 'rgba(245,158,11,0.10)'};border:1px solid \${isDark ? 'rgba(251,191,36,0.34)' : 'rgba(217,119,6,0.34)'};color:\${isDark ? '#FDE68A' : '#92400E'};">
+        <span style="min-width:0;line-height:1.35;">🔑 \${zh ? '当前为 Gemini API Key 直连模式：官方已自动隐藏编排模式、Claude/GPT 与配额' : 'Using Gemini API key: Orchestrator, Claude/GPT & Usage are hidden by Antigravity'}</span>
+        <button type="button" class="gk-ms-mini-btn" data-ms-manage-api-key="1" style="flex-shrink:0;white-space:nowrap;">\${zh ? '管理 Key ›' : 'API Key ›'}</button>
+      </div>
+    \`;
+  }
+
   function buildQuotaSummary() {
     const info = resolveLiveQuotaAndContext();
+    const zh = isZhUi();
     const neko = isNekoZh();
+    const hasQuotaPct = info.quotaRemainingPct !== null;
+    if (cachedApiKeyMode && !hasQuotaPct) {
+      return \`
+        <div class="gk-ms-quota" data-ms-manage-api-key="1" title="\${zh ? '点击管理 Gemini API Key（切回官方账号配额可恢复编排模式）' : 'Manage Gemini API Key'}">
+          <span style="display:inline-flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;">
+            <span style="width:7px;height:7px;border-radius:999px;background:#F59E0B;box-shadow:0 0 8px #F59E0B;"></span>
+            <span>🔑 \${zh ? 'Gemini API Key 模式' : 'Gemini API Key Mode'}</span>
+          </span>
+          <div class="gk-ms-quota-bar"><div class="gk-ms-quota-fill" style="width:\${info.ctxPct}%;"></div></div>
+          <span style="opacity:0.78;font-weight:700;white-space:nowrap;">\${info.ctxPct > 0 ? \`上下文 \${info.ctxPct}% · \` : ''}\${zh ? '管理 Key ›' : 'Manage ›'}</span>
+        </div>
+      \`;
+    }
     const dotCol = info.quotaState === 'low' ? '#F59E0B' : '#10B981';
     const baseText = info.quotaState === 'low'
       ? (neko ? '猫粮告急' : '配额偏紧')
       : (info.quotaState === 'reset' ? (neko ? '猫粮满血 ✨' : '配额已重置') : (neko ? '猫粮充足' : '配额良好'));
     const text = info.planLabel ? \`\${baseText} · \${info.planLabel}\` : baseText;
-    const hasQuotaPct = info.quotaRemainingPct !== null;
     const barPct = hasQuotaPct
       ? (info.quotaRemainingPct <= 0 ? 0 : Math.max(4, Math.min(100, info.quotaRemainingPct)))
       : (info.quotaState === 'low' ? 12 : info.ctxPct);
@@ -4917,7 +5010,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           <div class="gk-ms-roster-row\${m.selected ? ' is-selected' : ''}" data-ms-key="\${escapeMsHtml(m.key)}" style="--c1:\${m.c1};opacity:\${m.leaving && !m.selected ? '0.68' : '1'};">
             <span class="gk-ms-sym">\${m.symbol}</span>
             <span style="flex:1;min-width:0;font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">\${escapeMsHtml(m.baseName)}</span>
-            <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:\${m.c1}22;color:\${isDark ? '#E2E8F0' : m.c1};">\${m.locked ? (m.isOrchestrator ? '自动' : '固定') : formatEffortLabel(m.effort, zh)}</span>
+            <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:\${m.c1}22;color:\${isDark ? '#E2E8F0' : m.c1};">\${m.planLocked ? '需升级' : (m.locked ? (m.isOrchestrator ? '自动' : '固定') : formatEffortLabel(m.effort, zh))}</span>
             \${m.selected ? \`<span style="font-size:11px;font-weight:900;color:\${m.c1};">✓</span>\` : ''}
           </div>
         \`).join('')}
@@ -4933,6 +5026,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           </div>
           <div style="display:flex;flex-direction:column;justify-content:space-between;min-width:0;">
             <div class="gk-ms-roster-list">\${rowsHtml}</div>
+            \${buildApiKeyNoticeBanner(catalog, zh, isDark)}
             \${buildQuotaSummary()}
           </div>
         </div>
@@ -5008,6 +5102,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         \${orchHtml}
         <div class="gk-ms-elem-grid">\${tilesHtml}</div>
         \${leavingHtml}
+        \${buildApiKeyNoticeBanner(catalog, zh, isDark)}
         \${buildQuotaSummary()}
       </div>
     \`;
@@ -5067,6 +5162,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             </div>
             <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">\${effBtns}</div>
           </div>
+          \${buildApiKeyNoticeBanner(catalog, zh, isDark)}
           \${buildQuotaSummary()}
         </div>
       </div>
@@ -5123,6 +5219,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           </div>
           <div style="display:flex;align-items:center;gap:4px;">\${effBtns}</div>
         </div>
+        \${buildApiKeyNoticeBanner(catalog, zh, resolveColorScheme() !== 'light')}
         \${buildQuotaSummary()}
       </div>
     \`;
@@ -5253,17 +5350,38 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         if (isAborted()) return;
         if (menus && menus.length > 0) {
           const mainMenu = menus[0];
+          const menuText = extractSpacedText(mainMenu.el || mainMenu.rows?.[0]?.parentElement);
+          cachedApiKeyMode = Boolean(
+            mainMenu.el?.querySelector?.('[data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]') ||
+            /using your gemini api key|manage api key/i.test(menuText)
+          );
+          lastHarvestAt = Date.now();
           const list = [];
           let orchRow = null;
           for (const row of mainMenu.rows) {
+            const tid = String(row.getAttribute?.('data-testid') || '');
+            if (
+              tid === 'model-selector-api-key-note' ||
+              tid === 'model-selector-manage-api-key' ||
+              tid === 'model-selector-upgrade-for-access' ||
+              tid === 'model-selector-plan-footer' ||
+              tid === 'model-selector-view-usage' ||
+              tid === 'model-quota-panel'
+            ) continue;
             const txt = extractSpacedText(row);
             const dataModelBase = extractNativeRowBaseName(row);
             if (!txt && !dataModelBase) continue;
-            if (/view usage|查看配额与用量|查看猫粮用量/i.test(txt)) continue;
-            const fam = classifyModelFamily(dataModelBase || txt);
+            if (/view usage|查看配额与用量|查看猫粮用量|using your .*api key|manage api key|upgrade for access|view plans/i.test(txt)) continue;
+            const isOrchTestId = tid === 'model-selector-orchestrator';
+            const fam = isOrchTestId ? 'orchestrator' : classifyModelFamily(dataModelBase || txt);
             if (!fam) continue;
             const parsed = parseModelTriggerInfo(txt || dataModelBase);
-            if (parsed.isOrchestrator) orchRow = row;
+            const isOrchRow = isOrchTestId || parsed.isOrchestrator;
+            if (isOrchRow) orchRow = row;
+            const orchPlannerText = isOrchRow
+              ? String(row.querySelector?.('[data-testid="model-selector-orchestrator-model"]')?.textContent || '').replace(/\\s+/g, ' ').trim()
+              : '';
+            const planLocked = tid === 'model-selector-plan-locked-item';
             let tag = '';
             if (/leaving soon|即将退场|即将下线/i.test(txt)) tag = 'leaving';
             else if (/\\bnew\\b|上新/i.test(txt)) tag = 'new';
@@ -5278,12 +5396,14 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             const isFixedModel = /\\b(?:gpt-oss|o1-mini|o3-mini)\\b/i.test(txt) || /\\((?:minimal|low|medium|high|max)\\)/i.test(txt);
             const hasSubIndicator = Boolean(row.getAttribute('aria-haspopup') === 'menu' || row.querySelector('svg[class*="chevron" i], path[d*="m9 18 6-6-6-6"], path[d*="M9 6l6 6-6 6"]'));
             list.push({
-              baseName: parsed.isOrchestrator ? (isNekoZh() ? '总管编排喵' : 'Orchestrator') : (dataModelBase || parsed.modelBaseName || txt),
+              baseName: isOrchRow ? (isNekoZh() ? '总管编排喵' : 'Orchestrator') : (dataModelBase || parsed.modelBaseName || txt),
               rawName: dataModelBase || txt,
               family: fam,
               effort: parsed.effort || 'medium',
               tag,
-              locked: isFixedModel || (!parsed.isOrchestrator && parsed.locked && !hasSubIndicator),
+              planLocked,
+              orchPlannerText,
+              locked: planLocked || isFixedModel || (!isOrchRow && parsed.locked && !hasSubIndicator),
               selected,
             });
           }
@@ -5317,8 +5437,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             } catch {}
           }
           if (isAborted()) return;
-          if (list.length >= 2) {
+          if (list.length >= 1) {
             cachedNativeModels = list;
+            if (msFanIndex >= list.length) msFanIndex = Math.max(0, list.length - 1);
             if (modelPopOpen && !isAborted()) {
               renderModelSelectorContent();
               positionModelSelectorPopover();
@@ -5441,12 +5562,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           if (isAborted()) return;
           const remaining = findOpenMenus();
           if (remaining.length === 0) return;
-          const autoSub = remaining.find((m) => m.el !== mainMenu.el && m.rows.some((r) => Boolean(classifyEffortLevel(extractSpacedText(r), true) || classifyEffortLevel(extractSpacedText(r), false))));
+          const autoSub = remaining.find((m) => m.el !== mainMenu.el && m.rows.some((r) => Boolean(extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false))));
           if (autoSub) {
             const wantEff = item.effort || 'medium';
             const hitRow = autoSub.rows.find((r) => {
-              const t = extractSpacedText(r);
-              return (classifyEffortLevel(t, true) || classifyEffortLevel(t, false)) === wantEff;
+              return (extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false)) === wantEff;
             }) || autoSub.rows.find((r) => r.getAttribute('aria-checked') === 'true' || r.hasAttribute?.('data-checked')) || autoSub.rows[0];
             if (hitRow) activateNativeMenuRow(hitRow);
           }
@@ -5457,14 +5577,13 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const subMenu = await openNativeSubMenuForRow(
           mainMenu,
           targetRow,
-          (m) => m.rows.some((r) => Boolean(classifyEffortLevel(extractSpacedText(r), true) || classifyEffortLevel(extractSpacedText(r), false))),
+          (m) => m.rows.some((r) => Boolean(extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false))),
           isAborted,
         );
         if (isAborted()) return;
         if (subMenu) {
           const hitRow = subMenu.rows.find((r) => {
-            const t = extractSpacedText(r);
-            return (classifyEffortLevel(t, true) || classifyEffortLevel(t, false)) === desiredEffort;
+            return (extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false)) === desiredEffort;
           }) || subMenu.rows[0];
           if (hitRow) activateNativeMenuRow(hitRow);
         } else {
@@ -5519,9 +5638,69 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           return m.length > 0 ? m : null;
         }, 360, 20, isAborted);
         if (isAborted()) return;
-        const usageRow = menus?.[0]?.rows?.find((r) => /view usage|查看配额与用量|查看猫粮用量|用量统计/i.test(String(r.textContent || '')));
+        const usageRow = menus?.[0]?.rows?.find((r) =>
+          r.getAttribute?.('data-testid') === 'model-selector-view-usage' ||
+          /view usage|查看配额与用量|查看猫粮用量|用量统计/i.test(String(r.textContent || ''))
+        );
+        const fallbackManageRow = !usageRow && cachedApiKeyMode
+          ? menus?.[0]?.rows?.find((r) =>
+              r.getAttribute?.('data-testid') === 'model-selector-manage-api-key' ||
+              /manage api key/i.test(String(r.textContent || ''))
+            )
+          : null;
         if (usageRow) {
           activateNativeMenuRow(usageRow);
+          activated = true;
+        } else if (fallbackManageRow) {
+          activateNativeMenuRow(fallbackManageRow);
+          activated = true;
+        }
+      } catch {} finally {
+        if (isAborted()) return;
+        if (!activated && findOpenMenus().length > 0) {
+          try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); } catch {}
+        }
+        await sleepMs(100);
+        if (isAborted()) return;
+        if (silentSwitchFuse) { clearTimeout(silentSwitchFuse); silentSwitchFuse = null; }
+        if (root) root.removeAttribute('data-gk-mr-silent-switch');
+        switchingEffort = false;
+      }
+    }, 2200);
+  }
+
+  function openNativeManageApiKey() {
+    if (stopped) return Promise.resolve();
+    const triggerCheck = document.querySelector('[data-testid="model-selector-trigger"]');
+    if (!triggerCheck) return Promise.resolve();
+    closeModelSelectorPopover();
+    return enqueueNativeMenuOp('manage-api-key', async (isAborted) => {
+      if (isAborted()) return;
+      const trigger = document.querySelector('[data-testid="model-selector-trigger"]');
+      if (!trigger) return;
+      switchingEffort = true;
+      const root = document.documentElement;
+      if (root) root.setAttribute('data-gk-mr-silent-switch', '1');
+      if (silentSwitchFuse) clearTimeout(silentSwitchFuse);
+      silentSwitchFuse = setTimeout(() => {
+        if (root) root.removeAttribute('data-gk-mr-silent-switch');
+        switchingEffort = false;
+      }, 1500);
+      let activated = false;
+      try {
+        clickNativeTriggerSilently(trigger);
+        const menus = await waitForMatch(() => {
+          if (isAborted()) return null;
+          const m = findOpenModelMenus();
+          return m.length > 0 ? m : null;
+        }, 360, 20, isAborted);
+        if (isAborted()) return;
+        const menuEl = menus?.[0]?.el;
+        const keyBtn =
+          menuEl?.querySelector?.('[data-testid="model-selector-manage-api-key"]') ||
+          menus?.[0]?.rows?.find((r) => /manage api key/i.test(String(r.textContent || '')));
+        if (keyBtn) {
+          activateNativeMenuRow(keyBtn);
           activated = true;
         }
       } catch {} finally {
@@ -5623,6 +5802,13 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         ev.preventDefault();
         ev.stopPropagation();
         openNativeMenuFallback();
+        return;
+      }
+      const apiKeyBtn = ev.target?.closest?.('[data-ms-manage-api-key]');
+      if (apiKeyBtn) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void openNativeManageApiKey();
         return;
       }
       const usageBtn = ev.target?.closest?.('[data-ms-open-usage]');
@@ -5754,7 +5940,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         }
       });
     }
-    if (cachedNativeModels.length < 2) {
+    if (cachedNativeModels.length < 1 || Date.now() - lastHarvestAt > 15_000) {
       void harvestNativeModelCatalog();
     }
   }
@@ -6146,17 +6332,26 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function decorateMenuRow(item) {
     if (!item) return;
+    const tid = String(item.getAttribute?.('data-testid') || '');
+    if (
+      tid === 'model-selector-api-key-note' ||
+      tid === 'model-selector-manage-api-key' ||
+      tid === 'model-selector-upgrade-for-access' ||
+      tid === 'model-selector-plan-footer' ||
+      tid === 'model-quota-panel'
+    ) return;
     const fullText = String(item.textContent || '').replace(/\\s+/g, ' ').trim();
     if (!fullText) return;
 
-    if (/^(?:view usage|查看配额与用量|查看猫粮用量|用量统计|模型与配额)/i.test(fullText) || /\\bview usage\\b/i.test(fullText)) {
+    if (tid === 'model-selector-view-usage' || /^(?:view usage|查看配额与用量|查看猫粮用量|用量统计|模型与配额)/i.test(fullText) || /\\bview usage\\b/i.test(fullText)) {
       setAttrIfChanged(item, 'data-gk-mr-usage-row', '1');
       ensureUsageMeter(item);
       return;
     }
 
-    const family = classifyModelFamily(fullText);
-    const effort = classifyEffortLevel(fullText, false);
+    const rowLabel = extractNativeRowBaseName(item) || fullText;
+    const family = tid === 'model-selector-orchestrator' ? 'orchestrator' : classifyModelFamily(rowLabel);
+    const effort = extractNativeRowEffort(item, false);
     if (family || effort) {
       setAttrIfChanged(item, 'data-gk-mr-item', '1');
       setAttrIfChanged(item, 'data-gk-mr-family', family);
@@ -6196,7 +6391,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
     const trigger = document.querySelector('[data-testid="model-selector-trigger"]');
     if (trigger) {
-      const labelAttr = String(trigger.getAttribute?.('data-model-label') || '').trim();
+      const labelAttr = String(
+        trigger.getAttribute?.('data-model-label') ||
+        trigger.querySelector?.('[data-model-label]')?.getAttribute?.('data-model-label') ||
+        ''
+      ).trim();
       const tText = labelAttr || extractSpacedText(trigger) || String(trigger.textContent || '').replace(/\\s+/g, ' ').trim();
       const info = parseModelTriggerInfo(tText);
       lastTriggerInfo = info;
@@ -6243,34 +6442,40 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       for (const box of popCandidates) {
         if (!box || box.nodeType !== 1) continue;
         if (box.id === SLIDER_POP_ID || box.id === MODEL_POP_ID || box.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #' + SLIDER_POP_ID + ', #' + MODEL_POP_ID)) continue;
-        const rows = [...box.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], button')];
-        if (rows.length < 2) continue;
+        const rows = [...box.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], button')];
+        if (rows.length < 1) continue;
         if (box.querySelector('[role="menu"], [role="listbox"]') && box.getAttribute('role') !== 'menu' && box.getAttribute('role') !== 'listbox') continue;
         let modelRowCount = 0;
         let effortRowCount = 0;
         let hasUsageRow = false;
+        let hasApiKeyFooter = false;
         for (const r of rows) {
+          const tid = String(r.getAttribute?.('data-testid') || '');
           const txt = String(r.textContent || '').replace(/\\s+/g, ' ').trim();
-          if (classifyModelFamily(txt)) modelRowCount += 1;
-          if (classifyEffortLevel(txt, true) || (/^(?:minimal|low|medium|high|extra\\s*high|xhigh|max|极低|低|中|极高|高|最高)\\b/i.test(txt) && txt.length <= 28)) {
+          if (tid === 'model-selector-manage-api-key' || tid === 'model-selector-api-key-note' || /manage api key/i.test(txt)) {
+            hasApiKeyFooter = true;
+            continue;
+          }
+          if (tid === 'model-selector-item' || tid === 'model-selector-orchestrator' || classifyModelFamily(extractNativeRowBaseName(r) || txt)) modelRowCount += 1;
+          if (extractNativeRowEffort(r, true) || (/^(?:minimal|low|medium|high|extra\\s*high|xhigh|max|极低|低|中|极高|高|最高)\\b/i.test(txt) && txt.length <= 28)) {
             effortRowCount += 1;
           }
-          if (/view usage|查看配额与用量|查看猫粮用量/i.test(txt)) hasUsageRow = true;
+          if (tid === 'model-selector-view-usage' || /view usage|查看配额与用量|查看猫粮用量/i.test(txt)) hasUsageRow = true;
         }
-        if (modelRowCount < 2 && !hasUsageRow && effortRowCount < 2) continue;
+        if (modelRowCount < 1 && !hasUsageRow && !hasApiKeyFooter && effortRowCount < 2) continue;
         const rect = box.getBoundingClientRect();
         if (rect.width < 120 || rect.height < 48) continue;
-        if (modelRowCount >= 2 || hasUsageRow) {
-          candidateList.push({ box, rows, modelRowCount, effortRowCount, hasUsageRow, rect });
+        if (modelRowCount >= 1 || hasUsageRow || hasApiKeyFooter) {
+          candidateList.push({ box, rows, modelRowCount, effortRowCount, hasUsageRow, hasApiKeyFooter, rect });
         } else if (effortRowCount >= 2) {
-          candidateList.push({ box, rows, modelRowCount, effortRowCount, hasUsageRow, rect, isEffortOnly: true });
+          candidateList.push({ box, rows, modelRowCount, effortRowCount, hasUsageRow, hasApiKeyFooter, rect, isEffortOnly: true });
         }
       }
 
-      candidateList.sort((a, b) => Number(b.hasUsageRow) - Number(a.hasUsageRow) || b.modelRowCount - a.modelRowCount || a.rect.left - b.rect.left);
+      candidateList.sort((a, b) => Number(b.hasUsageRow || b.hasApiKeyFooter) - Number(a.hasUsageRow || a.hasApiKeyFooter) || b.modelRowCount - a.modelRowCount || a.rect.left - b.rect.left);
       for (let i = 0; i < candidateList.length; i++) {
         const c = candidateList[i];
-        const kind = !c.isEffortOnly && (c.hasUsageRow || (i === 0 && c.modelRowCount >= 3)) ? 'main' : 'submenu';
+        const kind = !c.isEffortOnly && (c.hasUsageRow || c.hasApiKeyFooter || (i === 0 && c.modelRowCount >= 1)) ? 'main' : 'submenu';
         if (kind === 'submenu' && c.isEffortOnly && detectedMainMenus.length === 0) continue;
         setAttrIfChanged(c.box, 'data-gk-mr-menu', kind);
         if (kind === 'main') {
@@ -6281,12 +6486,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           // 被动学习：用户悬停打开某模型二级 Thinking effort 子菜单时，实时缓存该模型的真实档位列表
           const activeRow = detectedMainMenus[0].querySelector('[data-highlighted], [data-state="open"], [aria-expanded="true"]');
           if (activeRow) {
-            const rowInfo = parseModelTriggerInfo(String(activeRow.textContent || ''));
+            const rowInfo = parseModelTriggerInfo(extractNativeRowBaseName(activeRow) || String(activeRow.textContent || ''));
             const rowKey = String(rowInfo.modelBaseName || '').toLowerCase();
             if (rowKey && !rowInfo.isOrchestrator) {
               const realLevels = [];
               for (const rr of c.rows) {
-                const lv = classifyEffortLevel(String(rr.textContent || ''), true) || classifyEffortLevel(String(rr.textContent || ''), false);
+                const lv = extractNativeRowEffort(rr, true) || extractNativeRowEffort(rr, false);
                 if (lv && !realLevels.includes(lv)) realLevels.push(lv);
               }
               if (realLevels.length >= 2) {

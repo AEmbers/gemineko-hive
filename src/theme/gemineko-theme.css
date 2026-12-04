@@ -1997,10 +1997,6 @@ body {
   border: 1px solid rgba(251, 191, 36, 0.42);
   white-space: nowrap;
 }
-.gn-ws-preset-btn.is-locked {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
 
 /* =====================================================================
  * v0.9.6 原生 Swarm 新版 UI 全量高定适配（.o2-* 总览 / 进度环 / Threads /

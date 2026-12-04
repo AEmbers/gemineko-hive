@@ -521,7 +521,7 @@ export function getThemeBridgeInteractionsSnippet() {
           <button class="gk-mini-chip" data-i18n="off">English</button>
         </div>
         <div class="gk-mini-row" style="margin-top:4px;">
-          <button class="gk-mini-chip" data-act="open-achievements">🏆 成就</button>
+          <button class="gk-mini-chip" data-act="open-skins" title="在右侧《基米窝》切换角色立绘皮肤、壁纸与自定义替换">👗 换装/壁纸</button>
           <button class="gk-mini-chip" data-act="meme-picker">😸 表情库</button>
           <button class="gk-mini-chip" data-act="toggle-privacy-ws" title="一键替换为演示工作区与假会话，方便脱敏截图晒主题（快捷键 Alt+Shift+H）">🎭 脱敏演示</button>
           <button class="gk-mini-chip" data-act="toggle-dock-lock" title="锁定或解锁主窗口小猫挂件拖动位置">🔓 解锁</button>
@@ -575,9 +575,9 @@ export function getThemeBridgeInteractionsSnippet() {
         } else if (act === 'open-workshop') {
           bar.classList.remove('is-open');
           openNativeSidecarWorkshop('store');
-        } else if (act === 'open-achievements') {
+        } else if (act === 'open-skins') {
           bar.classList.remove('is-open');
-          openNativeSidecarWorkshop('achievements');
+          openNativeSidecarWorkshop('widgets');
         }
       });
       document.body?.appendChild(bar);
@@ -686,7 +686,7 @@ export function getThemeBridgeInteractionsSnippet() {
         if (!document.querySelector('[data-testid="sidecar-iframe"]')) {
           const hint = document.createElement('div');
           hint.id = FIRST_RUN_HINT_ID;
-          hint.innerHTML = '<div>✨ 点击旁边 <strong>🎨</strong> 可快切主题；右侧原生 <strong>《基米窝》</strong> 侧边栏内有完整<strong>主题商店</strong>、<strong>成就皮肤</strong>与全部设置喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 展开商店与设置</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>';
+          hint.innerHTML = '<div>✨ 点击旁边 <strong>🎨</strong> 可快切主题；右侧原生 <strong>《基米窝》</strong> 侧边栏内有完整<strong>主题商店</strong>、<strong>控件换装</strong>与全部设置喵～</div><div class="gk-hint-actions"><button type="button" class="gk-hint-btn is-primary" data-hint-act="open-store">🏪 展开商店与设置</button><button type="button" class="gk-hint-btn" data-hint-act="dismiss">知道了</button></div>';
           hint.addEventListener('click', (ev) => {
             const btn = ev.target.closest('button');
             if (!btn) return;
@@ -734,7 +734,7 @@ export function getThemeBridgeInteractionsSnippet() {
 
     function showSidecarGuide(tab = 'store') {
       dismissSidecarGuide();
-      const tabLabel = tab === 'achievements' ? '成就殿堂 / 皮肤' : (tab === 'workshop' ? '精细工坊' : '主题商店 / 设置');
+      const tabLabel = tab === 'widgets' ? '控件商店 / 换装' : (tab === 'workshop' ? '精细工坊' : '主题商店 / 设置');
       const guide = document.createElement('div');
       guide.id = SIDECAR_GUIDE_ID;
       guide.innerHTML = '<div>🏪 点右上角面板图标打开 <strong>「Gemineko Hive · 基米窝」</strong> 侧边栏，即可使用<strong>' + tabLabel + '</strong>（已同步就绪 ✨）</div><div class="gk-guide-actions"><button type="button" class="gk-guide-btn" data-guide-dismiss="1">知道了</button></div>';
@@ -1055,7 +1055,7 @@ export function getThemeBridgeInteractionsSnippet() {
         entry.setAttribute('data-gk-unified-entry', '1');
         entry.setAttribute('data-gemineko-own', '1');
         entry.setAttribute('role', pluginsRow.getAttribute('role') || 'menuitem');
-        entry.title = isZh ? '直达合体「基米窝 · Swarm」面板（蜂巢 + 主题商店 + 工坊 + 成就，绝不双开）' : 'Open unified Gemineko Hive · Swarm panel';
+        entry.title = isZh ? '直达合体「基米窝 · Swarm」面板（蜂巢 + 主题商店 + 控件商店 + 工坊，绝不双开）' : 'Open unified Gemineko Hive · Swarm panel';
         const iconHtml = iconUrl
           ? '<img class="gk-uh-icon" src="' + iconUrl + '" alt="" draggable="false" />'
           : '<span class="gk-uh-icon" aria-hidden="true">✦</span>';
@@ -1091,8 +1091,10 @@ export function getThemeBridgeInteractionsSnippet() {
     }
 
     function openHomeRightWorkshop(tab = 'store') {
-      const allowedTabs = new Set(['store', 'widgets', 'workshop', 'achievements']);
-      const cleanTab = allowedTabs.has(String(tab || '').toLowerCase()) ? String(tab).toLowerCase() : 'store';
+      const allowedTabs = new Set(['store', 'widgets', 'workshop']);
+      const rawTab = String(tab || '').toLowerCase();
+      const mappedTab = rawTab === 'achievements' ? 'widgets' : rawTab;
+      const cleanTab = allowedTabs.has(mappedTab) ? mappedTab : 'store';
       if (!ctx.server) {
         showSpeechBubble('主题服务尚未就绪，请稍后再试✨', 2400);
         return;
@@ -1167,8 +1169,10 @@ export function getThemeBridgeInteractionsSnippet() {
     }
 
     async function openNativeSidecarWorkshop(tab = 'store') {
-      const allowedTabs = new Set(['hive', 'store', 'widgets', 'workshop', 'achievements']);
-      const cleanTab = allowedTabs.has(String(tab || '').toLowerCase()) ? String(tab).toLowerCase() : 'store';
+      const allowedTabs = new Set(['hive', 'store', 'widgets', 'workshop']);
+      const rawTab = String(tab || '').toLowerCase();
+      const mappedTab = rawTab === 'achievements' ? 'widgets' : rawTab;
+      const cleanTab = allowedTabs.has(mappedTab) ? mappedTab : 'store';
       dismissFirstRunHint(true);
       const miniBar = document.getElementById(MINI_BAR_ID);
       if (miniBar) miniBar.classList.remove('is-open');

@@ -16,7 +16,7 @@
 
 <p align="center">
   面向 <strong>Google Antigravity</strong> 的开源主题引擎与交互控件插件。<br />
-  将配色主题与 <strong>14 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供无框全息数据观测台（含 5 角色星轨光雕立绘）、伴侣台自由拖拽与隐私脱敏、电脑端移动桥、5 角色动态立绘与情境语音、插件内一键自动更新以及随时可逆的无损还原。
+  将配色主题与 <strong>17 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供无框全息数据观测台（含 5 角色星轨光雕立绘）、开放立绘皮肤/壁纸自定义替换、伴侣台自由拖拽与隐私脱敏、电脑端移动桥、5 角色动态立绘与情境语音、插件内一键自动更新以及随时可逆的无损还原。
 </p>
 
 <p align="center">
@@ -58,12 +58,12 @@
     </td>
     <td width="50%" align="center">
       <img src="docs/showcase/08-static-widget-store-13-slots.webp" alt="控件商店交互槽位与内置控件" /><br />
-      <sub><strong>控件商店（Widget Store）</strong>（现已扩展至 14 槽位 × 38 款内置控件与 <code>GWIDGET1</code> 口令）</sub>
+      <sub><strong>控件商店（Widget Store）</strong>（现已扩展至 17 槽位与 <code>GWIDGET1</code> 口令分享）</sub>
     </td>
   </tr>
 </table>
 
-### 静态细节（双主打首页 × 精细工坊 × 成就皮肤）
+### 静态细节（双主打首页 × 精细工坊 × 换装与壁纸）
 
 <table>
   <tr>
@@ -83,7 +83,7 @@
     </td>
     <td width="50%" align="center">
       <img src="docs/showcase/10-static-achievements-3d-skins.webp" alt="基米窝成就殿堂与 3 套动态皮肤" /><br />
-      <sub><strong>成就殿堂</strong>（17 项成长成就 × 3 套动态换装皮肤）</sub>
+      <sub><strong>立绘换装与壁纸控件</strong>（全部官方皮肤/壁纸/私房话语音默认开放，支持本地目录与自定义贴图替换）</sub>
     </td>
   </tr>
 </table>
@@ -92,23 +92,24 @@
 
 ## ✨ 它能做什么
 
-1. **主题包与 14 槽位控件解耦（`GHIVE1` / `GWIDGET1`）**
+1. **主题包与 17 槽位开放控件解耦（`GHIVE1` / `GWIDGET1`）**
    - 主题包负责配色与视觉氛围（内置星云冷白、奶油暖纸、星空猫窝深色、碳晶黑曜与社区示例包）；
-   - **控件商店（Widget Store）** 将界面拆为 **14 个独立槽位、38 款内置控件**，可跨主题自由混搭或单槽位一键还原原生：
-     - `model-selector`（4 套面板：猫娘点将编队台 / 元素晶格舱 / 星系跃迁图 / 棱镜光卡扇）
+   - **控件商店（Widget Store）** 将界面拆为 **17 个独立槽位、56 款内置控件包**，全部立绘皮肤、壁纸、配色预设与隐藏台词零门槛开放，可跨主题自由混搭、选择本地立绘目录/图片自用替换或单槽位一键还原原生：
+     - `model-selector`（4 套面板：猫娘点将编队台 / 元素晶格舱 / 星系跃迁图 / 棱镜光卡扇，兼容 `Gemini API Key` 模式提示）
      - `reasoning-control`（北斗星穹 / 星盘弧 / 引力共振环 / 算力晶簇阵，支持悬停滚轮切档）
-     - `telemetry-deck`（无框全息光学数据观测台：光锥悬浮投影仪 `holo-cone` 含 5 角色星轨光雕破框立绘 / 佩珀尔全息棱锥 `holo-prism` / 激光干涉星云场 `holo-nebula` / 猫窝星穹档案馆 `archive-console`；支持 5h/周双池配额与用量预测、Tok 速率折线图、上下文与缓存命中率、18 周热力图、5 角色出勤榜及本地战报 PNG 导出）
+     - `telemetry-deck`（无框全息光学数据观测台：光锥悬浮投影仪 `holo-cone` 含 5 角色星轨光雕破框立绘 / 佩珀尔全息棱锥 `holo-prism` / 激光干涉星云场 `holo-nebula` / 猫窝星穹档案馆 `archive-console`；支持 5h/周双池配额与用量预测、Tok 速率 `/m` 与 `/s` 双档折线图、上下文与缓存命中率、18 周热力图、5 角色出勤榜及本地战报 PNG 导出）
      - `turn-navigator`（轮次导航栏）、`thinking-card`（思考折叠卡）、`home-emblem`（首页星钻）、`chrome-controls`（外框微控件，默认原生）
      - `composer-dock`（输入栏小猫，支持全屏自由拖拽、磁吸网格对齐与位置持久化）、`inline-cat`（行内活跃小猫）、`home-stage`（首页舞台）、`ask-stage`（提问舞台）、`corner-watermark`（角落立绘含 `heroic-live` 全身动态立绘）、`startup-stage`（开屏动画 / 自定义本地 MP4/WebM 视频）、`voice-pack`（语音包总控）
+     - `character-skin`（立绘皮肤：默认 / 王冠 / 睡衣 / 终极 / 自定义目录与单图替换）、`stage-wallpaper`（背景壁纸：6 套内置壁纸 + 本地图片视频/HTTPS）、`theme-atmosphere`（6 套开放配色氛围）
    - 支持 `GHIVE1:...` / `GWIDGET1:...` 口令码与本地 JSON 拖入安装，详见 [主题创作与上架指南](docs/THEME_AUTHORING.md)。
 
 2. **对话式定制：Theme Studio MCP（11 工具）**
    - 内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
-   - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 14 个交互槽位，并自动生成分享口令或投稿内容。
+   - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 17 个交互槽位，并自动生成分享口令或投稿内容。
 
-3. **5 角色动态立绘、摸头语音、17 成就、12 彩蛋与隐私脱敏**
+3. **5 角色动态立绘、摸头语音、12 彩蛋与隐私脱敏**
    - 覆盖 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位角色（含 25 态 4 帧透明 APNG、星穹飒影全身动态立绘与全息观测台专属 5 角色「星轨光雕」独立动作立绘），实时跟随 `transcript.jsonl` 与底栏模型切换动作与强调色；
-   - 点击角色触发专属摸头语音（15 条内置音频不连重轮播，内置并发音频池防炸麦与人声压低闪避）；内置 17 项成长成就（解锁 3 套换装皮肤）与 12 控件互动彩蛋，支持静音、仅字幕或关闭动效（专注模式）；
+   - 点击角色触发专属摸头语音（15 条内置音频不连重轮播，内置并发音频池防炸麦与人声压低闪避）；全部 3 套换装皮肤、私房话与大合唱语音直接开放试用，并保留 12 枚互动彩蛋收集；
    - 新增 **隐私工作区一键脱敏**，可隐藏侧栏敏感项目名与会话上下文，便于录屏与展示。
 
 4. **双通道挂载、可选汉化、电脑端移动桥与插件内一键自动更新**
@@ -152,7 +153,7 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 
 ## 🚀 日常使用与 CLI 命令
 
-- **侧边栏主入口**：打开右侧原生 **Swarm** 面板（已合体升级为《基米窝 × Swarm》）或 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，可切换 **蜂巢实况 / 📊 观测台 / 主题商店 / 控件商店 / 精细工坊 / 成就皮肤**；
+- **侧边栏主入口**：打开右侧原生 **Swarm** 面板（已合体升级为《基米窝 × Swarm》）或 `[Gemineko Hive · 基米窝](sidecar://gemineko-hive/hive_board/)`，可切换 **蜂巢实况 / 📊 观测台 / 主题商店 / 控件商店 / 精细工坊**；
 - **主窗口快捷入口**：空白首页右上角「主题商店 / 控件商店」按钮，或对话页输入栏小猫旁的 `🎨` / 空白处右键菜单；
 - **可选 CLI 控制**：
   ```bash

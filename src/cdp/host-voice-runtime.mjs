@@ -452,7 +452,7 @@ ${audioHelpersSnippet}
         }
         for (let s = 0; s < scopes.length; s += 1) {
           const root = scopes[s];
-          const nodes = root.querySelectorAll('button, [role="button"], [role="progressbar"], [aria-label], [title]');
+          const nodes = root.querySelectorAll('button, [role="button"], [role="progressbar"], [aria-label], [title], [data-testid="context-usage-indicator"], [data-testid="context-usage-panel"]');
           for (let i = 0; i < nodes.length; i += 1) {
             const el = nodes[i];
             if (!el || isOwnInjectedNode(el)) continue;
@@ -488,7 +488,7 @@ ${audioHelpersSnippet}
 
     function scanHostQuotaPanel() {
       try {
-        const sel = '[role="dialog"], [data-radix-popper-content-wrapper], [role="menu"], [data-testid*="settings" i], [data-testid*="usage" i]';
+        const sel = '[role="dialog"], [data-radix-popper-content-wrapper], [role="menu"], [data-testid*="settings" i], [data-testid*="usage" i], [data-testid="model-quota-panel"], [data-testid="context-usage-panel"]';
         const candidates = Array.from(document.querySelectorAll(sel));
         if (isSettingsOrUsageRoute() && !document.querySelector('[data-testid="conversation-view"]')) {
           const mainEl = document.querySelector('main');
@@ -502,7 +502,7 @@ ${audioHelpersSnippet}
           // 优先 innerText 保留块级换行，防止整页粘成单行导致分组标题失效与文案误判
           const raw = String((typeof el.innerText === 'string' && el.innerText.trim()) ? el.innerText : (el.textContent || ''));
           if (raw.length < 24 || raw.length > 14000) continue;
-          if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|模型与配额|模型与猫粮配额|每周剩余|本周剩余|5\\s*小时剩余|当前方案：|当前猫窝方案：|可用\\s*AI\\s*额度)/i.test(raw)) {
+          if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|\\bUsage\\b[\\s\\S]{0,160}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*left\\b|(?:Gemini\\s+Models|Claude\\s+and\\s+GPT\\s+models|Orchestrator)[\\s\\S]{0,120}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*(?:left|remaining)|模型与配额|模型与猫粮配额|每周剩余|本周剩余|5\\s*小时剩余|当前方案：|当前猫窝方案：|可用\\s*AI\\s*额度)/i.test(raw)) {
             continue;
           }
           const snap = parseQuotaPanelSnapshot(raw, Date.now());
@@ -860,46 +860,19 @@ ${audioHelpersSnippet}
       return { role: safeRole, voiceId, subtitle };
     }
 
-    function reportAchievementEvent(payload) {
-      if (stopped) return Promise.resolve(null);
-      const headers = { 'Content-Type': 'application/json' };
-      if (ctx.sideToken) headers['X-Sidecar-Token'] = ctx.sideToken;
-      return fetch(ctx.server + '/api/achievements/event', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload || {}),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((res) => {
-          if (res?.newlyUnlocked?.length) {
-            const firstId = res.newlyUnlocked[0];
-            const specificMap = {
-              'ach-error-10': 'ach-error-10',
-              'ach-night-owl': 'ach-night-owl',
-              'ach-conv-1000': 'ach-conv-1000',
-              'ach-streak-30': 'ach-streak-30',
-              'ach-platinum': 'ach-all-chorus',
-            };
-            const voiceId = specificMap[firstId] || pickVariant('ach-unlock');
-            playVoice({ triggerKind: 'achievement', role: activeRole, voiceId, bypassCooldown: true, mode: 'queue' });
-          }
-          return res;
-        })
-        .catch(() => null);
+    // 成就系统已下线：保留向后兼容空方法，不再上报解锁事件或弹窗广播
+    function reportAchievementEvent() {
+      return Promise.resolve(null);
     }
 
     function matchAndHandleUserText(rawText) {
       const text = String(rawText || '').trim();
       if (!text) return;
-      reportAchievementEvent({ type: 'conversation', hour: new Date().getHours() });
       const rules = catalog?.keywordRules || [];
       const low = text.toLowerCase();
       for (const rule of rules) {
         if (Array.isArray(rule.patterns) && rule.patterns.some((p) => p && low.includes(String(p).toLowerCase()))) {
-          const hit = playVoice({ triggerKind: 'keyword', role: activeRole, voiceId: rule.id, groupKey: rule.groupKey });
-          if (hit) {
-            reportAchievementEvent({ type: 'keyword', groupKey: rule.groupKey });
-          }
+          playVoice({ triggerKind: 'keyword', role: activeRole, voiceId: rule.id, groupKey: rule.groupKey });
           break;
         }
       }
@@ -1059,7 +1032,6 @@ ${audioHelpersSnippet}
       })
       .catch(() => {});
 
-    reportAchievementEvent({ type: 'active', hour: new Date().getHours() });
     let festTimer = null;
     let statusTimer = null;
     let quotaWatchTimer = null;
@@ -1271,7 +1243,6 @@ ${audioHelpersSnippet}
             headers,
             body: JSON.stringify({ voice: { lastRole: nextRole } }),
           }).catch(() => {});
-          reportAchievementEvent({ type: 'role', role: nextRole });
           const outPlayed = playVoice({ triggerKind: 'event', role: oldRole, voiceId: pickVariant('switch-out'), mode: 'interrupt' });
           if (outPlayed) {
             playVoice({ triggerKind: 'event', role: nextRole, voiceId: pickVariant('switch-in'), bypassCooldown: true, mode: 'queue' });
@@ -1283,12 +1254,10 @@ ${audioHelpersSnippet}
         if (activity.hasError && activity.errorSeq && activity.errorSeq !== lastErrorSeq) {
           lastErrorSeq = activity.errorSeq;
           playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('tool-error') });
-          reportAchievementEvent({ type: 'error' });
         }
 
         if (askNow && !lastAskActive) {
           playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('ask-question') });
-          reportAchievementEvent({ type: 'ask' });
         }
         lastAskActive = askNow;
 
@@ -1300,7 +1269,6 @@ ${audioHelpersSnippet}
           if (elapsed >= 4000 && !activity.hasError && activity.turnSignature && activity.turnSignature !== lastTurnSig) {
             lastTurnSig = activity.turnSignature;
             playVoice({ triggerKind: 'event', role: activeRole, voiceId: pickVariant('task-done') });
-            reportAchievementEvent({ type: 'error-reset' });
           }
         }
         prevActive = isActive;

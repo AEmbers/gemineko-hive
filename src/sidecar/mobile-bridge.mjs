@@ -4,7 +4,7 @@
  * 1. 本机受限一次性 6 位配对码签发、防爆破令牌交换、256-bit Bearer Token 恒定时间鉴权与设备吊销；
  * 2. 独立移动 SSE 连接池（上限 16、20s 心跳、与桌面 sseClients 彻底隔离）；
  * 3. 只读脱敏状态摘要（绝不触碰任何 OAuth / Keyring / Cookie / 上游凭据）；
- * 4. 主题（GHIVE1:）、14 槽位控件（GWIDGET1:）、17 项成就/亲密度/彩蛋幂等双向同步；
+ * 4. 主题（GHIVE1:）、17 槽位控件（GWIDGET1:）、开放资源与彩蛋图鉴双向同步；
  * 5. 支持 mtime+size 缓存的资产清单扫描与 HTTP 206 Partial Content (Range) / 416 / ETag 高速局域网分发。
  */
 
@@ -17,7 +17,6 @@ import {
   ACHIEVEMENT_CATALOG,
   ALLOWED_ACHIEVEMENT_IDS,
   collectUnlockedRewards,
-  evaluateAchievements,
 } from '../theme/achievement-catalog.mjs';
 import {
   ALLOWED_EASTER_EGG_IDS,
@@ -670,6 +669,13 @@ function stripUnsafeDesktopPathsFromPatch(rawPatch) {
     delete st.customVideoPath;
     if (st.style === 'custom-video') delete st.style;
     out.startup = st;
+  }
+  if (out.voice && typeof out.voice === 'object') {
+    const vc = { ...out.voice };
+    delete vc.customSkinDir;
+    delete vc.customSkinFilePath;
+    if (vc.activeSkin === 'custom') delete vc.activeSkin;
+    out.voice = vc;
   }
   // 禁止通过主题同步接口覆盖外部凭据类或未白名单敏感键
   delete out.__proto__;
@@ -1332,15 +1338,9 @@ export function createMobileBridge(deps = {}) {
   }
 
   function buildAchievementsSnapshot(cfg = getEnrichedThemeConfig()) {
-    const unlocked = Array.isArray(cfg?.achievements?.unlocked) ? cfg.achievements.unlocked : [];
+    const unlocked = Array.from(ALLOWED_ACHIEVEMENT_IDS);
     const stats = cfg?.achievements?.stats || {};
     const eggUnlocked = Array.isArray(cfg?.easterEggs?.unlocked) ? cfg.easterEggs.unlocked : [];
-    const achUnlockedAt = {};
-    for (const id of unlocked) {
-      if (persisted.achievementUnlockedAt[id]) {
-        achUnlockedAt[id] = persisted.achievementUnlockedAt[id];
-      }
-    }
     const eggUnlockedAt = {};
     for (const id of eggUnlocked) {
       if (persisted.easterEggUnlockedAt[id]) {
@@ -1348,9 +1348,10 @@ export function createMobileBridge(deps = {}) {
       }
     }
     return {
+      retired: true,
       unlocked,
       total: ACHIEVEMENT_CATALOG.length,
-      unlockedAt: achUnlockedAt,
+      unlockedAt: {},
       stats,
       rewards: collectUnlockedRewards(unlocked),
       easterEggs: {
@@ -2261,7 +2262,7 @@ export function createMobileBridge(deps = {}) {
       return true;
     }
 
-    // 12. POST /api/mobile/sync/achievements（幂等合并：unlocked 并集 + 计数器 Math.max + 较早解锁时间保留）
+    // 12. POST /api/mobile/sync/achievements（成就系统已下线：仅保留彩蛋图鉴幂等合并与兼容快照）
     if (req.method === 'POST' && pathname === '/api/mobile/sync/achievements') {
       const body = await readJsonBody(req);
       const incoming = body?.achievements && typeof body.achievements === 'object' ? body.achievements : (body || {});
@@ -2270,66 +2271,14 @@ export function createMobileBridge(deps = {}) {
       const curStats = curCfg?.achievements?.stats || {};
       const inStats = incoming?.stats && typeof incoming.stats === 'object' ? incoming.stats : {};
 
-      const mergedSeenRoles = Array.from(
-        new Set([
-          ...(Array.isArray(curStats.seenRoles) ? curStats.seenRoles : []),
-          ...(Array.isArray(inStats.seenRoles) ? inStats.seenRoles : []),
-        ]
-          .map((r) => String(r || '').trim().toLowerCase())
-          .filter((r) => ALLOWED_VOICE_ROLES.has(r))),
-      );
-
-      const mergedSeenKeywords = Array.from(
-        new Set([
-          ...(Array.isArray(curStats.seenKeywords) ? curStats.seenKeywords : []),
-          ...(Array.isArray(inStats.seenKeywords) ? inStats.seenKeywords : []),
-        ]
-          .map((k) => String(k || '').trim().toLowerCase().slice(0, 24))
-          .filter(Boolean)),
-      );
-
-      const mergedConsecutiveErrors = Math.max(
-        Math.max(0, Math.round(Number(curStats.consecutiveErrors) || 0)),
-        Math.max(0, Math.round(Number(inStats.consecutiveErrors) || 0)),
-      );
-
       const mergedStats = {
-        conversations: Math.max(
-          Math.max(0, Math.round(Number(curStats.conversations) || 0)),
-          Math.max(0, Math.round(Number(inStats.conversations) || 0)),
-        ),
-        streakDays: Math.max(
-          Math.max(0, Math.round(Number(curStats.streakDays) || 0)),
-          Math.max(0, Math.round(Number(inStats.streakDays) || 0)),
-        ),
-        lastActiveDate: pickLaterIsoDate(curStats.lastActiveDate, inStats.lastActiveDate),
-        seenRoles: mergedSeenRoles,
-        seenKeywords: mergedSeenKeywords,
-        consecutiveErrors: mergedConsecutiveErrors,
-        maxConsecutiveErrors: Math.max(
-          Math.max(0, Math.round(Number(curStats.maxConsecutiveErrors) || 0)),
-          Math.max(0, Math.round(Number(inStats.maxConsecutiveErrors) || 0)),
-          mergedConsecutiveErrors,
-        ),
+        ...curStats,
         intimacyTotal: Math.max(
           Math.max(0, Math.round(Number(curStats.intimacyTotal) || 0)),
           Math.max(0, Math.round(Number(inStats.intimacyTotal) || 0)),
           Math.max(0, Math.round(Number(incoming?.intimacyTotal) || 0)),
         ),
-        hasSwarm: Boolean(curStats.hasSwarm || inStats.hasSwarm),
-        hasAskQuestion: Boolean(curStats.hasAskQuestion || inStats.hasAskQuestion),
-        hasNightOwl: Boolean(curStats.hasNightOwl || inStats.hasNightOwl),
       };
-
-      const unionUnlockedInput = Array.from(
-        new Set([
-          ...(Array.isArray(curCfg?.achievements?.unlocked) ? curCfg.achievements.unlocked : []),
-          ...(Array.isArray(incoming?.unlocked) ? incoming.unlocked : []),
-        ].filter((id) => ALLOWED_ACHIEVEMENT_IDS.has(id))),
-      );
-
-      const evaluated = evaluateAchievements(mergedStats, unionUnlockedInput);
-      const nextAchUnlocked = evaluated.nextUnlocked;
 
       const rawInEggs = Array.isArray(incoming?.easterEggs?.unlocked)
         ? incoming.easterEggs.unlocked
@@ -2341,18 +2290,11 @@ export function createMobileBridge(deps = {}) {
         ].filter((id) => ALLOWED_EASTER_EGG_IDS.has(id))),
       );
 
-      const inAchTimestamps = normalizeTimestampMap(incoming?.unlockedAt, ALLOWED_ACHIEVEMENT_IDS);
       const inEggTimestamps = normalizeTimestampMap(
         incoming?.easterEggs?.unlockedAt || incoming?.easterEggUnlockedAt,
         ALLOWED_EASTER_EGG_IDS,
       );
 
-      persisted.achievementUnlockedAt = mergeEarlierTimestamps(
-        persisted.achievementUnlockedAt,
-        inAchTimestamps,
-        nextAchUnlocked,
-        now,
-      );
       persisted.easterEggUnlockedAt = mergeEarlierTimestamps(
         persisted.easterEggUnlockedAt,
         inEggTimestamps,
@@ -2364,7 +2306,7 @@ export function createMobileBridge(deps = {}) {
       const nextCfg = getEnrichedThemeConfig(
         themeStore.update({
           achievements: {
-            unlocked: nextAchUnlocked,
+            unlocked: Array.isArray(curCfg?.achievements?.unlocked) ? curCfg.achievements.unlocked : [],
             stats: mergedStats,
           },
           easterEggs: {
@@ -2374,8 +2316,6 @@ export function createMobileBridge(deps = {}) {
         }),
       );
       prevAchJson = JSON.stringify({
-        u: nextCfg.achievements?.unlocked || [],
-        s: nextCfg.achievements?.stats || {},
         e: nextCfg.easterEggs?.unlocked || [],
       });
       broadcastThemeConfig(nextCfg);
@@ -2383,13 +2323,15 @@ export function createMobileBridge(deps = {}) {
       const snapshot = buildAchievementsSnapshot(nextCfg);
       broadcast('achievements', {
         source: 'mobile-sync',
-        newlyUnlocked: evaluated.newlyUnlocked,
+        retired: true,
+        newlyUnlocked: [],
         achievements: snapshot,
       });
 
       sendJson(res, 200, {
         ok: true,
-        newlyUnlocked: evaluated.newlyUnlocked,
+        retired: true,
+        newlyUnlocked: [],
         achievements: snapshot,
       });
       return true;
@@ -2971,8 +2913,6 @@ export function createMobileBridge(deps = {}) {
    */
   let prevSlotsJson = JSON.stringify(themeStore?.get?.()?.widgetSlots || {});
   let prevAchJson = JSON.stringify({
-    u: themeStore?.get?.()?.achievements?.unlocked || [],
-    s: themeStore?.get?.()?.achievements?.stats || {},
     e: themeStore?.get?.()?.easterEggs?.unlocked || [],
   });
 
@@ -2987,20 +2927,12 @@ export function createMobileBridge(deps = {}) {
     }
 
     const nextAchJson = JSON.stringify({
-      u: nextCfg.achievements?.unlocked || [],
-      s: nextCfg.achievements?.stats || {},
       e: nextCfg.easterEggs?.unlocked || [],
     });
     if (nextAchJson !== prevAchJson) {
       prevAchJson = nextAchJson;
       const now = nowFn();
       let tsTouched = false;
-      for (const id of nextCfg.achievements?.unlocked || []) {
-        if (ALLOWED_ACHIEVEMENT_IDS.has(id) && !persisted.achievementUnlockedAt[id]) {
-          persisted.achievementUnlockedAt[id] = now;
-          tsTouched = true;
-        }
-      }
       for (const id of nextCfg.easterEggs?.unlocked || []) {
         if (ALLOWED_EASTER_EGG_IDS.has(id) && !persisted.easterEggUnlockedAt[id]) {
           persisted.easterEggUnlockedAt[id] = now;
@@ -3010,6 +2942,7 @@ export function createMobileBridge(deps = {}) {
       if (tsTouched) savePersistedState();
       broadcast('achievements', {
         source: 'desktop',
+        retired: true,
         achievements: buildAchievementsSnapshot(nextCfg),
       });
     }
@@ -3018,11 +2951,6 @@ export function createMobileBridge(deps = {}) {
   function notifyDesktopEvent(evt) {
     if (!evt || typeof evt !== 'object') return;
     if (evt.type === 'achievement-unlocked') {
-      broadcast('achievements', {
-        source: 'desktop-event',
-        newlyUnlocked: Array.isArray(evt.ids) ? evt.ids : [],
-        achievements: buildAchievementsSnapshot(),
-      });
       return;
     }
     broadcast('state', {

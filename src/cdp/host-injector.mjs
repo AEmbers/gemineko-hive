@@ -9,6 +9,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { buildHostDockGeometrySnippet } from './dock-drag-geometry.mjs';
 import { buildHostEasterEggsRuntimeSnippet } from './host-easter-eggs-runtime.mjs';
@@ -288,17 +289,43 @@ function isLoopbackHost(host) {
 }
 
 /**
- * 从环境变量路径中寻找 DevToolsActivePort 端口信息。
+ * 按 Electron app.getPath('userData') 规则跨平台搜寻 Antigravity DevToolsActivePort 端口文件。
+ * 兼容 Windows（APPDATA / LOCALAPPDATA）、macOS（~/Library/Application Support）与 Linux（$XDG_CONFIG_HOME / ~/.config）。
+ * @param {{ platform?: string, env?: NodeJS.ProcessEnv, homeDir?: string }} [opts]
  * @returns {{ port: number, path: string }|null}
  */
-export function readDevToolsActivePort() {
-  const candidates = [];
-  if (process.env.APPDATA) {
-    candidates.push(join(process.env.APPDATA, 'Antigravity', 'DevToolsActivePort'));
+export function readDevToolsActivePort(opts = {}) {
+  const platform = opts.platform || process.platform;
+  const env = opts.env || process.env;
+  const home = opts.homeDir || env.HOME || env.USERPROFILE || homedir();
+  const rawCandidates = [];
+
+  if (platform === 'win32') {
+    if (env.APPDATA) rawCandidates.push(join(env.APPDATA, 'Antigravity', 'DevToolsActivePort'));
+    if (env.LOCALAPPDATA) rawCandidates.push(join(env.LOCALAPPDATA, 'Antigravity', 'DevToolsActivePort'));
+  } else if (platform === 'darwin') {
+    if (home) {
+      rawCandidates.push(join(home, 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort'));
+      rawCandidates.push(join(home, 'Library', 'Application Support', 'antigravity', 'DevToolsActivePort'));
+    }
+  } else {
+    if (env.XDG_CONFIG_HOME) {
+      rawCandidates.push(join(env.XDG_CONFIG_HOME, 'Antigravity', 'DevToolsActivePort'));
+      rawCandidates.push(join(env.XDG_CONFIG_HOME, 'antigravity', 'DevToolsActivePort'));
+    }
+    if (home) {
+      rawCandidates.push(join(home, '.config', 'Antigravity', 'DevToolsActivePort'));
+      rawCandidates.push(join(home, '.config', 'antigravity', 'DevToolsActivePort'));
+    }
   }
-  if (process.env.LOCALAPPDATA) {
-    candidates.push(join(process.env.LOCALAPPDATA, 'Antigravity', 'DevToolsActivePort'));
+
+  // 兜底保留显式传入的 Windows 环境变量（兼容模拟/容器测试）
+  if (platform !== 'win32') {
+    if (env.APPDATA) rawCandidates.push(join(env.APPDATA, 'Antigravity', 'DevToolsActivePort'));
+    if (env.LOCALAPPDATA) rawCandidates.push(join(env.LOCALAPPDATA, 'Antigravity', 'DevToolsActivePort'));
   }
+
+  const candidates = [...new Set(rawCandidates)];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
     try {
@@ -2115,7 +2142,9 @@ ${dockGeometrySnippet}
   function getHostSkinParam() {
     const cfgObj = window.__GEMINEKO_THEME_API__?.getConfig?.() || latestThemeConfig || INITIAL_THEME_CONFIG || {};
     const s = String(cfgObj?.voice?.activeSkin || 'default').trim().toLowerCase();
-    return s && s !== 'default' ? '&skin=' + encodeURIComponent(s) : '';
+    if (!s || s === 'default') return '';
+    const sv = s === 'custom' && Number(cfgObj?.updatedAt || 0) > 0 ? '&sv=' + encodeURIComponent(String(cfgObj.updatedAt)) : '';
+    return '&skin=' + encodeURIComponent(s) + sv;
   }
 
   function bindImgFallback(imgEl, role) {

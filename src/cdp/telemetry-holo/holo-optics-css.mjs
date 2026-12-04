@@ -957,10 +957,44 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 /* 科技感近期 Tok 速率折线图 */
 .gk-holo-vel-stats {
   display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   white-space: nowrap;
+}
+.gk-holo-vel-unit-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid var(--holo-hairline);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-vel-unit-tabs {
+  background: rgba(15, 23, 42, 0.06);
+}
+.gk-holo-vtab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--holo-ink-dim);
+  font-family: var(--holo-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-vtab:hover {
+  color: var(--holo-ink);
+}
+.gk-holo-vtab.is-on {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--holo-cyan), var(--holo-violet));
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 0 8px var(--holo-cyan-soft);
 }
 .gk-holo-vel-stage {
   position: relative;
