@@ -899,6 +899,9 @@ export async function createHiveSidecarServer(options = {}) {
   const mobileAssetsDir = options.mobileAssetsDir
     ? path.resolve(options.mobileAssetsDir)
     : path.join(REPO_ROOT, 'assets');
+  const defaultProductionMobileStorePath = (!options.mobileStorePath && !options.themeConfigPath)
+    ? path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive', 'mobile-bridge-state.json')
+    : options.mobileStorePath;
   let mobileConnectManager = null;
   mobileBridge = createMobileBridge({
     themeStore,
@@ -920,7 +923,7 @@ export async function createHiveSidecarServer(options = {}) {
     serverVersion: options.currentVersion || BRAND_META.version,
     assetsDir: mobileAssetsDir,
     voicePackDir: options.voicePackDir !== undefined ? options.voicePackDir : assetPackManager.voicePackDir,
-    storePath: options.mobileStorePath,
+    storePath: defaultProductionMobileStorePath,
     resolveClientIp: resolveServerClientIp,
     readJsonBody,
     ...(options.mobileBridgeOptions && typeof options.mobileBridgeOptions === 'object'
