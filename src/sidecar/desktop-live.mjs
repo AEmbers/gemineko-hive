@@ -1679,19 +1679,43 @@ export function createDesktopLiveService(deps = {}) {
           return true;
         }
 
+        let model = '';
+        if (body?.model !== undefined && body?.model !== null && String(body.model).trim() !== '') {
+          model = String(body.model).trim();
+          if (!MODEL_ID_RE.test(model)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid model identifier' });
+            return true;
+          }
+        }
+
         const env = getEnv();
-        const resRun = await runAgentApiCommand(
-          ['send-message', '--title=Gemineko 手机端', '--', convId, text],
-          {
-            env,
-            appDataDirs: resolveCandidateAppDataDirs(),
-            fsExists,
-            fsReadFile,
-            platform,
-            spawnFn,
-            timeoutMs: DEFAULT_AGENTAPI_TIMEOUT_MS,
-          },
-        );
+        const agentApiOpts = {
+          env,
+          appDataDirs: resolveCandidateAppDataDirs(),
+          fsExists,
+          fsReadFile,
+          platform,
+          spawnFn,
+          timeoutMs: DEFAULT_AGENTAPI_TIMEOUT_MS,
+        };
+
+        const userArgs = ['send-message', '--as-user'];
+        if (model) {
+          userArgs.push(`--model=${model}`);
+        }
+        userArgs.push('--', convId, text);
+
+        let deliveredAsUser = true;
+        let resRun = await runAgentApiCommand(userArgs, agentApiOpts);
+
+        // 非 Sidecar 宿主环境不支持 --as-user 时，自动降级为带标题的常规消息通道
+        if (!resRun.ok && /sidecar|unknown flag|unrecognized/i.test(resRun.reason || '')) {
+          deliveredAsUser = false;
+          resRun = await runAgentApiCommand(
+            ['send-message', '--title=Gemineko 手机端', '--', convId, text],
+            agentApiOpts,
+          );
+        }
 
         if (!resRun.ok) {
           sendJson(res, 503, {
@@ -1706,6 +1730,7 @@ export function createDesktopLiveService(deps = {}) {
           ok: true,
           conversationId: convId,
           delivered: true,
+          deliveredAsUser,
         });
         return true;
       }
