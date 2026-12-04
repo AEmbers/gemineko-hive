@@ -431,11 +431,48 @@ export function normalizeTranscriptRow(row, fallbackStepIndex = 0) {
     };
   }
 
+function extractAskQuestionsFromToolCalls(toolCalls) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return [];
+  const out = [];
+  for (const call of toolCalls) {
+    if (!call || typeof call !== 'object') continue;
+    if (String(call.name || '').toLowerCase() !== 'ask_question') continue;
+    const rawQuestions = call.args?.questions;
+    let parsedList = null;
+    if (Array.isArray(rawQuestions)) {
+      parsedList = rawQuestions;
+    } else if (typeof rawQuestions === 'string' && rawQuestions.trim()) {
+      try {
+        const val = JSON.parse(rawQuestions);
+        if (Array.isArray(val)) parsedList = val;
+      } catch {
+        // 忽略非法 JSON
+      }
+    }
+    if (!Array.isArray(parsedList)) continue;
+    for (const q of parsedList) {
+      if (!q || typeof q !== 'object') continue;
+      const question = String(q.question || '').trim();
+      const options = Array.isArray(q.options)
+        ? q.options.map((o) => String(o || '').trim()).filter(Boolean)
+        : [];
+      if (!question || options.length === 0) continue;
+      out.push({
+        question,
+        options,
+        multiSelect: Boolean(q.is_multi_select ?? q.multiSelect),
+      });
+    }
+  }
+  return out;
+}
+
   // 3. MODEL + PLANNER_RESPONSE
   if (source === 'MODEL' && type === 'PLANNER_RESPONSE') {
     const content = typeof row.content === 'string' ? row.content.trim() : '';
-    if (!content) return null;
-    return {
+    const askQuestions = extractAskQuestionsFromToolCalls(row.tool_calls);
+    if (!content && askQuestions.length === 0) return null;
+    const entry = {
       stepIndex,
       role: 'assistant',
       kind: 'text',
@@ -446,6 +483,10 @@ export function normalizeTranscriptRow(row, fallbackStepIndex = 0) {
       cacheReadTokens: Number.isFinite(Number(row.cache_read_tokens)) ? Number(row.cache_read_tokens) : 0,
       createdAt,
     };
+    if (askQuestions.length > 0) {
+      entry.askQuestions = askQuestions;
+    }
+    return entry;
   }
 
   // 4. MODEL + GENERIC（工具执行摘要）
