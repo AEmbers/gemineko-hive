@@ -910,7 +910,7 @@ export async function createHiveSidecarServer(options = {}) {
     getEnrichedThemeConfig,
     broadcastThemeConfig,
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
-    getSwarmSnapshot: () => readReadOnlySwarmSnapshot('', options.appDataDirs),
+    getSwarmSnapshot: (convId = '') => readReadOnlySwarmSnapshot(convId, options.appDataDirs),
     getQuotaOverview: () => telemetryAggregator.getOverview({})?.quota || null,
     getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
     getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
