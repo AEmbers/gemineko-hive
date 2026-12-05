@@ -1119,17 +1119,26 @@ export function createTelemetryAggregator(options = {}) {
       const gKey = incomingKeys[i];
       const nextG = incomingGroups[gKey];
       const prevG = mergedGroups[gKey] || null;
-      // 保留部分缺省字段（如本次仅更新 5h 池，不抹掉已知 weekly 池）
+      // 保留部分缺省字段（如本次仅更新 5h 池，不抹掉已知未过期的 weekly 池）；
+      // 若旧窗口的 resetAtMs 已经过期（<= nowMs），说明配额窗口已重置，绝不沿用上周/上周期的僵尸余量！
+      const prev5hExpired =
+        prevG?.fiveHourResetAtMs && Number.isFinite(prevG.fiveHourResetAtMs) && prevG.fiveHourResetAtMs <= nowMs;
+      const prevWeeklyExpired =
+        prevG?.weeklyResetAtMs && Number.isFinite(prevG.weeklyResetAtMs) && prevG.weeklyResetAtMs <= nowMs;
+      const fallback5hPct = prev5hExpired ? null : (prevG?.fiveHourRemainingPct ?? null);
+      const fallback5hReset = prev5hExpired ? null : (prevG?.fiveHourResetAtMs ?? null);
+      const fallbackWeeklyPct = prevWeeklyExpired ? null : (prevG?.weeklyRemainingPct ?? null);
+      const fallbackWeeklyReset = prevWeeklyExpired ? null : (prevG?.weeklyResetAtMs ?? null);
       const combined = normalizeQuotaGroupEntry({
-        fiveHourRemainingPct: nextG.fiveHourRemainingPct ?? prevG?.fiveHourRemainingPct ?? null,
-        weeklyRemainingPct: nextG.weeklyRemainingPct ?? prevG?.weeklyRemainingPct ?? null,
+        fiveHourRemainingPct: nextG.fiveHourRemainingPct ?? fallback5hPct,
+        weeklyRemainingPct: nextG.weeklyRemainingPct ?? fallbackWeeklyPct,
         effectiveRemainingPct:
           nextG.fiveHourRemainingPct !== null || nextG.weeklyRemainingPct !== null
             ? undefined
             : nextG.effectiveRemainingPct,
-        fiveHourResetAtMs: nextG.fiveHourResetAtMs ?? prevG?.fiveHourResetAtMs ?? null,
-        weeklyResetAtMs: nextG.weeklyResetAtMs ?? prevG?.weeklyResetAtMs ?? null,
-        resetAtMs: nextG.resetAtMs ?? prevG?.resetAtMs ?? null,
+        fiveHourResetAtMs: nextG.fiveHourResetAtMs ?? fallback5hReset,
+        weeklyResetAtMs: nextG.weeklyResetAtMs ?? fallbackWeeklyReset,
+        resetAtMs: nextG.resetAtMs ?? (prev5hExpired && prevWeeklyExpired ? null : (prevG?.resetAtMs ?? null)),
       });
       mergedGroups[gKey] = combined || nextG;
 

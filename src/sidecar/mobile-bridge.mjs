@@ -1447,12 +1447,27 @@ export function createMobileBridge(deps = {}) {
     const resolvedRole = authedDevice ? normalizeDeviceRole(authedDevice.role) : 'member';
     const mapQuotaPoolEntry = (groupObj, observedAtMs) => {
       if (!groupObj || typeof groupObj !== 'object') return null;
+      const now = nowFn();
+      const fiveHourExpired =
+        Number.isFinite(Number(groupObj.fiveHourResetAtMs)) &&
+        Number(groupObj.fiveHourResetAtMs) > 0 &&
+        Number(groupObj.fiveHourResetAtMs) <= now;
+      const weeklyExpired =
+        Number.isFinite(Number(groupObj.weeklyResetAtMs)) &&
+        Number(groupObj.weeklyResetAtMs) > 0 &&
+        Number(groupObj.weeklyResetAtMs) <= now;
       const fiveHourRemainingPct =
-        groupObj.fiveHourRemainingPct !== null && groupObj.fiveHourRemainingPct !== undefined && Number.isFinite(Number(groupObj.fiveHourRemainingPct))
+        !fiveHourExpired &&
+        groupObj.fiveHourRemainingPct !== null &&
+        groupObj.fiveHourRemainingPct !== undefined &&
+        Number.isFinite(Number(groupObj.fiveHourRemainingPct))
           ? Math.max(0, Math.min(100, Math.round(Number(groupObj.fiveHourRemainingPct))))
           : null;
       const weeklyRemainingPct =
-        groupObj.weeklyRemainingPct !== null && groupObj.weeklyRemainingPct !== undefined && Number.isFinite(Number(groupObj.weeklyRemainingPct))
+        !weeklyExpired &&
+        groupObj.weeklyRemainingPct !== null &&
+        groupObj.weeklyRemainingPct !== undefined &&
+        Number.isFinite(Number(groupObj.weeklyRemainingPct))
           ? Math.max(0, Math.min(100, Math.round(Number(groupObj.weeklyRemainingPct))))
           : null;
       const windowCandidates = [fiveHourRemainingPct, weeklyRemainingPct].filter((v) => v !== null);
