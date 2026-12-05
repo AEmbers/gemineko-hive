@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1] - 2026-12-05
+
+### Fixed
+- **修复手机端流式预览（`live_preview`）误采整轮顶层容器导致工具记录与步骤清单文本粘连的问题（[host-injector.mjs](src/cdp/host-injector.mjs)、[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - 将 `extractLiveAssistantPreviewText()` 的候选选择器从整轮顶层容器 `[data-testid="agent-response"]` 收敛为纯正文叶子节点 `[data-testid="planner-response-text"]`（排除工具分组、运行面板、变更文件卡片与步骤清单容器），并增加 DOM 粘连噪声拦截守卫；
+  - 在 `normalizeTranscriptRow()` 的 `MODEL + GENERIC` 分支剔除 `Created At` / `Completed At` 元信息后仅剩纯 `OK` 的 `update_steps` / `update_focus` 确认回执，避免移动端出现无意义工具卡片。
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

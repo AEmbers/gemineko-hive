@@ -532,7 +532,16 @@ function extractStepsFromToolCalls(toolCalls) {
 
   // 4. MODEL + GENERIC（工具执行摘要）
   if (source === 'MODEL' && type === 'GENERIC') {
-    const summary = truncateToolSummary(row.content);
+    const rawStr = String(row.content || '');
+    const cleanedBody = rawStr
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*(?:Created|Completed)\s+At\s*:/i.test(line))
+      .join('\n')
+      .trim();
+    if (/^ok$/i.test(cleanedBody)) {
+      return null;
+    }
+    const summary = truncateToolSummary(rawStr);
     if (!summary) return null;
     return {
       stepIndex,

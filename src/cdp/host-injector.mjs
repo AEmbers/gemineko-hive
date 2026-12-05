@@ -2711,31 +2711,41 @@ ${dockGeometrySnippet}
         return Boolean(lastUserBubble.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
       };
 
-      const candidates = scope.querySelectorAll(
-        '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid*="assistant"] .prose, .prose',
-      );
-      let targetEl = null;
-      for (let i = candidates.length - 1; i >= 0; i -= 1) {
-        const el = candidates[i];
-        if (!el || !el.isConnected) continue;
-        if (typeof el.closest === 'function' && el.closest(SELF_MUTATION_SEL)) continue;
-        if (el.closest('aside.bg-sidebar, [data-testid="conversation-row-sidebar"], [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"]')) continue;
-        if (!isAfterLastUser(el)) continue;
-        targetEl = el;
-        break;
-      }
+      const excludedAncestorSelector =
+        'aside.bg-sidebar, [data-testid="conversation-row-sidebar"], [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"], [data-testid="running-items-panel"], [data-testid="changed-files-card"], [data-testid*="tool-call"], [data-testid*="step-list"]';
+      const pickLastValid = (selector) => {
+        const list = scope.querySelectorAll(selector);
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          const el = list[i];
+          if (!el || !el.isConnected) continue;
+          if (typeof el.closest === 'function' && el.closest(SELF_MUTATION_SEL)) continue;
+          if (typeof el.closest === 'function' && el.closest(excludedAncestorSelector)) continue;
+          if (!isAfterLastUser(el)) continue;
+          return el;
+        }
+        return null;
+      };
+      // 严禁直接选择顶层容器 [data-testid="agent-response"]（内含工具执行列表与步骤清单 DOM），只采真正的纯正文节点
+      const targetEl =
+        pickLastValid('[data-testid="planner-response-text"]') ||
+        pickLastValid('[data-testid*="assistant"] .prose, .prose');
       if (!targetEl) return { text: '', thinking: '' };
 
       const clone = targetEl.cloneNode(true);
       clone.querySelectorAll(
-        SELF_MUTATION_SEL + ', style, script, noscript, template, svg, button, [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"]',
+        SELF_MUTATION_SEL +
+          ', style, script, noscript, template, svg, button, [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"], [data-testid="running-items-panel"], [data-testid="changed-files-card"]',
       ).forEach((n) => n.remove());
       const rawText = String(clone.innerText || clone.textContent || '')
         .replace(/\\/\\*[\\s\\S]*?remark-github-blockquote-alert[\\s\\S]*?\\*\\/[\\s\\S]*$/i, '')
         .replace(/\\r\\n/g, '\\n')
         .replace(/\\n{3,}/g, '\\n\\n')
         .trim();
-      if (!rawText || /^@media\\s*\\(|^\\.markdown-alert\\b/i.test(rawText)) {
+      if (
+        !rawText ||
+        /^@media\\s*\\(|^\\.markdown-alert\\b/i.test(rawText) ||
+        /(?:AnalyzedAnalyzed|Edited[+-]\\d+[+-]\\d+|(?:Done|In progress|Not started)(?:Ran|Analyzed|Edited))/.test(rawText)
+      ) {
         return { text: '', thinking: '' };
       }
       return { text: rawText.slice(0, 65000), thinking: '' };

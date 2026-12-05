@@ -1746,3 +1746,32 @@ test('normalizeTranscriptRow: 解析 PLANNER_RESPONSE 中的 update_steps（JSON
     { title: '提交推送', status: 'pending' },
   ]);
 });
+
+test('normalizeTranscriptRow: 过滤 MODEL+GENERIC 中的纯 OK 工具确认回执', () => {
+  assert.equal(
+    normalizeTranscriptRow({
+      step_index: 50,
+      source: 'MODEL',
+      type: 'GENERIC',
+      content: 'Created At: 2026-12-05T09:30:00Z\nCompleted At: 2026-12-05T09:30:01Z\n\nOK\n',
+    }),
+    null,
+  );
+  assert.equal(
+    normalizeTranscriptRow({
+      step_index: 51,
+      source: 'MODEL',
+      type: 'GENERIC',
+      content: 'ok',
+    }),
+    null,
+  );
+  const meaningfulTool = normalizeTranscriptRow({
+    step_index: 52,
+    source: 'MODEL',
+    type: 'GENERIC',
+    content: 'Created At: 2026-12-05T09:30:02Z\nRan npm test -> 14 passed',
+  });
+  assert.ok(meaningfulTool);
+  assert.equal(meaningfulTool.kind, 'tool');
+});
