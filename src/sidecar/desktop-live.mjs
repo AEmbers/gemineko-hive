@@ -1195,6 +1195,13 @@ export function createDesktopLiveService(deps = {}) {
       return { exists: false, entries: [], lastStepIndex: -1, totalEntries: 0 };
     }
     const { entries, lastStepIndex } = parseTranscriptText(content);
+    let activeModel = null;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      if (typeof entries[i]?.model === 'string' && entries[i].model.trim()) {
+        activeModel = entries[i].model.trim();
+        break;
+      }
+    }
     const totalEntries = entries.length;
     let filtered = entries.filter((e) => e.stepIndex > afterStep);
     if (afterStep < 0) {
@@ -1204,7 +1211,13 @@ export function createDesktopLiveService(deps = {}) {
     } else if (filtered.length > limit) {
       filtered = filtered.slice(0, limit);
     }
-    return { exists: true, entries: redactTranscriptEntries(filtered), lastStepIndex, totalEntries };
+    return {
+      exists: true,
+      entries: redactTranscriptEntries(filtered),
+      lastStepIndex,
+      totalEntries,
+      activeModel,
+    };
   }
 
   function handleTranscriptStream(req, res, conversationId, afterStep, context = {}) {
@@ -1752,6 +1765,15 @@ export function createDesktopLiveService(deps = {}) {
         }
         flags.push(`--model=${model}`);
       }
+      let effort = '';
+      if (body?.effort !== undefined && body?.effort !== null && String(body.effort).trim() !== '') {
+        effort = String(body.effort).trim().toLowerCase();
+        if (!/^(low|medium|high|xhigh|max)$/.test(effort)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid reasoning effort' });
+          return true;
+        }
+        flags.push(`--effort=${effort}`);
+      }
 
       const rawProjectId = body?.projectId !== undefined && body?.projectId !== null
         ? String(body.projectId).trim()
@@ -1896,6 +1918,14 @@ export function createDesktopLiveService(deps = {}) {
             return true;
           }
         }
+        let effort = '';
+        if (body?.effort !== undefined && body?.effort !== null && String(body.effort).trim() !== '') {
+          effort = String(body.effort).trim().toLowerCase();
+          if (!/^(low|medium|high|xhigh|max)$/.test(effort)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid reasoning effort' });
+            return true;
+          }
+        }
 
         const env = getEnv();
         const agentApiOpts = {
@@ -1912,10 +1942,21 @@ export function createDesktopLiveService(deps = {}) {
         if (model) {
           userArgs.push(`--model=${model}`);
         }
+        if (effort) {
+          userArgs.push(`--effort=${effort}`);
+        }
         userArgs.push('--', convId, text);
 
         let deliveredAsUser = true;
         let resRun = await runAgentApiCommand(userArgs, agentApiOpts);
+
+        // 若当前版本 agentapi 不识别 --effort，先去掉 --effort 保留 --model 重试
+        if (!resRun.ok && effort && /unknown flag|unrecognized/i.test(resRun.reason || '')) {
+          const retryArgs = ['send-message', '--as-user'];
+          if (model) retryArgs.push(`--model=${model}`);
+          retryArgs.push('--', convId, text);
+          resRun = await runAgentApiCommand(retryArgs, agentApiOpts);
+        }
 
         // 非 Sidecar 宿主环境不支持 --as-user 时，自动降级为带标题的常规消息通道
         if (!resRun.ok && /sidecar|unknown flag|unrecognized/i.test(resRun.reason || '')) {
