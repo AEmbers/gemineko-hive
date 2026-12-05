@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **移动端工作区浏览、Git Diff/PR 与受控终端接口（[mobile-workspace.mjs](src/sidecar/mobile-workspace.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-workspace.test.mjs](tests/mobile-workspace.test.mjs)）**：
+  - 补齐 `GET /api/mobile/workspace/tree`（支持目录树浏览、跳过构建/依赖目录、阻断路径穿越与敏感目录）、`GET /api/mobile/workspace/git`（Git 状态、单文件 Diff、可选 PR 列表与敏感凭据拦截）及 `POST /api/mobile/terminal/exec`（限定 `admin` 配对设备、15~20s 超时与 64 KiB 输出截断），与 `Gemineko App v0.7.0-beta.3` 配套打通。
+
 ## [1.2.3] - 2026-12-06
 
 ### Added

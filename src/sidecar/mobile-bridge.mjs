@@ -34,6 +34,11 @@ import {
 } from '../theme/widget-store.mjs';
 import { createDesktopLiveService } from './desktop-live.mjs';
 import { createDesktopControl, GLOBAL_RULES_MAX_BYTES } from './desktop-control.mjs';
+import {
+  execTerminalCommand,
+  inspectWorkspaceGit,
+  listWorkspaceTree,
+} from './mobile-workspace.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -2773,6 +2778,57 @@ export function createMobileBridge(deps = {}) {
         displayName: clean.safeName,
         sizeBytes: payloadBuf.length,
       });
+      return true;
+    }
+
+    // 16c. GET /api/mobile/workspace/tree?root=...&subpath=...
+    if (req.method === 'GET' && pathname === '/api/mobile/workspace/tree') {
+      const root = urlObj.searchParams.get('root') || '';
+      const subpath = urlObj.searchParams.get('subpath') || '';
+      try {
+        sendJson(res, 200, listWorkspaceTree({ root, subpath, isSensitivePath: isSensitiveReadablePath }));
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16d. GET /api/mobile/workspace/git?root=...&file=...&includePr=1
+    if (req.method === 'GET' && pathname === '/api/mobile/workspace/git') {
+      const root = urlObj.searchParams.get('root') || '';
+      const file = urlObj.searchParams.get('file') || '';
+      const includePr = urlObj.searchParams.get('includePr') === '1' || urlObj.searchParams.get('includePr') === 'true';
+      try {
+        sendJson(res, 200, await inspectWorkspaceGit({ root, file, includePr, isSensitivePath: isSensitiveReadablePath }));
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16e. POST /api/mobile/terminal/exec（强制 admin 权限设备，受限超时与输出截断）
+    if (req.method === 'POST' && pathname === '/api/mobile/terminal/exec') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readJsonBody(req);
+      try {
+        const result = await execTerminalCommand({
+          cwd: body?.cwd || '',
+          command: body?.command || '',
+          timeoutMs: body?.timeoutMs,
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       return true;
     }
 
