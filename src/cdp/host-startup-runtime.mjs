@@ -27,7 +27,7 @@ ${canvasPerfSnippet}
     const canvasPerf = createGkCanvasPerfHelpers();
     const STAGE_ID = 'gemineko-startup-stage';
     const STYLE_ID = 'gemineko-startup-style';
-    const STYLE_VERSION = '2026-11-30-dock-optical-canvas-v4';
+    const STYLE_VERSION = '2026-12-06-startup-4k-perf-v5';
     const DOCK_FX_CLASS = 'gk-st-dock-fx';
     const SESSION_KEY = '__gemineko_startup_played_v1__';
     let stopDockOpticalFx = null;
@@ -42,6 +42,8 @@ ${canvasPerfSnippet}
     let activeRun = null;
     let unmounted = false;
     let cancelPendingWait = null;
+    let cachedNebulaByTheme = { indigo: null, obsidian: null };
+    let cachedStarSprites = null;
 
     function nowMs() {
       return typeof performance !== 'undefined' && typeof performance.now === 'function'
@@ -131,7 +133,7 @@ ${canvasPerfSnippet}
 #\${STAGE_ID} {
   position: fixed;
   inset: 0;
-  z-index: 2147483646;
+  z-index: var(--gk-z-stage, 2147483645);
   isolation: isolate;
   overflow: hidden;
   display: flex;
@@ -203,8 +205,7 @@ ${canvasPerfSnippet}
   object-fit: contain;
   opacity: 0;
   pointer-events: none;
-  filter: drop-shadow(0 0 10px rgba(165, 180, 252, 0.65)) drop-shadow(0 0 22px rgba(129, 140, 248, 0.30));
-  will-change: opacity, filter;
+  will-change: opacity;
 }
 #\${STAGE_ID}.is-illuminated .gk-sk-lineart {
   opacity: 0 !important;
@@ -218,8 +219,7 @@ ${canvasPerfSnippet}
   object-fit: contain;
   opacity: 0;
   pointer-events: none;
-  filter: drop-shadow(0 0 24px rgba(165, 180, 252, 0.32));
-  will-change: opacity, filter;
+  will-change: transform, opacity;
 }
 #\${STAGE_ID}.is-illuminated .gk-sk-color {
   opacity: 1;
@@ -232,11 +232,9 @@ ${canvasPerfSnippet}
 @keyframes gkSkHeroBreath {
   0%, 100% {
     transform: translate3d(0, 0, 0) scale(1);
-    filter: drop-shadow(0 0 24px rgba(165, 180, 252, 0.32));
   }
   50% {
     transform: translate3d(0, -4px, 0) scale(1.009);
-    filter: drop-shadow(0 0 32px rgba(196, 181, 253, 0.48));
   }
 }
 #\${STAGE_ID} .gk-st-gem-overlay {
@@ -257,7 +255,6 @@ ${canvasPerfSnippet}
   height: 100%;
   object-fit: contain;
   display: block;
-  filter: drop-shadow(0 0 22px rgba(147, 197, 253, 0.78)) drop-shadow(0 0 12px rgba(244, 114, 182, 0.45));
 }
 
 /* 保留温和柔光核心节点（克制、通透，不再使用刺眼长条硬光束） */
@@ -336,8 +333,8 @@ ${canvasPerfSnippet}
 #\${STAGE_ID}.is-docking .gk-sk-color,
 #\${STAGE_ID}.is-docking .gk-sk-lineart {
   opacity: 0 !important;
-  filter: blur(6px) brightness(1.2);
-  transition: opacity 420ms ease, filter 420ms ease !important;
+  transform: translate3d(0, 0, 0) scale(0.985);
+  transition: opacity 360ms ease, transform 360ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 #\${STAGE_ID}.is-disperse .gk-sk-backdrop,
 #\${STAGE_ID}.is-disperse .gk-sk-bg-canvas,
@@ -381,16 +378,15 @@ ${canvasPerfSnippet}
   letter-spacing: 0.06em;
   padding: 3px 12px;
   border-radius: 999px;
-  color: rgba(226, 232, 240, 0.72);
-  background: rgba(15, 23, 42, 0.42);
-  border: 1px solid rgba(165, 180, 252, 0.18);
-  backdrop-filter: blur(8px);
+  color: rgba(226, 232, 240, 0.78);
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(165, 180, 252, 0.22);
   transition: opacity 240ms ease;
 }
 
 @keyframes gkLineartBreath {
-  0%, 100% { filter: drop-shadow(0 0 12px rgba(129, 140, 248, 0.68)) drop-shadow(0 0 24px rgba(96, 165, 250, 0.32)); }
-  50% { filter: drop-shadow(0 0 18px rgba(165, 180, 252, 0.92)) drop-shadow(0 0 36px rgba(96, 165, 250, 0.56)); }
+  0%, 100% { opacity: 0.86; }
+  50% { opacity: 1; }
 }
 @keyframes gkCrossBeamH {
   0% { opacity: 0; transform: translate(-50%, -50%) scaleX(0.02) scaleY(0.5); }
@@ -421,7 +417,7 @@ ${canvasPerfSnippet}
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  z-index: 2147483647;
+  z-index: var(--gk-z-stage, 2147483645);
   display: block;
 }
 html[data-gk-startup-playing="1"] #gemineko-reasoning-pill-trigger,
@@ -432,6 +428,24 @@ html[data-gk-startup-playing="1"] #gemineko-dock-minibar {
 }
 html[data-gk-motion="off"] .gk-st-dock-fx {
   display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #\${STAGE_ID},
+  #\${STAGE_ID} .gk-sk-backdrop,
+  #\${STAGE_ID} .gk-sk-bg-canvas,
+  #\${STAGE_ID} .gk-st-canvas,
+  #\${STAGE_ID} .gk-sk-lineart,
+  #\${STAGE_ID} .gk-sk-color,
+  #\${STAGE_ID} .gk-st-gem-overlay,
+  #\${STAGE_ID} .gk-sk-flare-core,
+  #\${STAGE_ID} .gk-sk-subtitles,
+  #\${STAGE_ID} .gk-cv-wrap,
+  #\${STAGE_ID} .gk-st-skip-hint {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0.01ms !important;
+  }
 }
 \`;
       if (!existing) document.head?.appendChild(st);
@@ -481,8 +495,12 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const vw = Math.max(320, window.innerWidth || 1280);
       const vh = Math.max(240, window.innerHeight || 800);
       const dark = isDarkScheme();
-      // 限制 DPR 上限 1.5（基于统一 <=2 钳位）：既保持 Retina 锐度又将画布像素吞吐压到极致丝滑
-      const dpr = Math.min(1.5, canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1));
+      // 限制 DPR 上限 1.5 且受 1080p 像素预算封顶：4K 125% 下避免全屏 3840x2160 逐帧填充
+      const cappedDpr = Math.min(1.5, canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1));
+      const dockMetrics = canvasPerf.computeBoundedCanvasSize(vw, vh, cappedDpr, {
+        maxDpr: 1.5,
+        maxPixels: canvasPerf.MAX_STAGE_CANVAS_PIXELS,
+      });
 
       // 联动星钻背后双环光晕，模拟晶石轻点水面的受压回弹波源（放进 rAF 避免第 0ms 同步强回流）
       const haloEl = document.querySelector('#gemineko-home-emblem .gk-he-constellation');
@@ -514,8 +532,8 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
 
       const canvas = document.createElement('canvas');
       canvas.className = 'gk-st-dock-canvas ' + DOCK_FX_CLASS;
-      canvas.width = Math.round(vw * dpr);
-      canvas.height = Math.round(vh * dpr);
+      canvas.width = dockMetrics.bufferWidth;
+      canvas.height = dockMetrics.bufferHeight;
       document.body.appendChild(canvas);
 
       const g = canvas.getContext ? canvas.getContext('2d') : null;
@@ -535,13 +553,29 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
         { kind: 'trailing', delay: 340, dur: 2580, r0: 30, r1: fullExitR * 1.05, band: 134, peak: dark ? 0.58 : 0.48, exp: 1.80 },
       ];
 
-      // 9 颗 360° 极细腻光学微尘与针状四芒微闪
+      // 9 颗 360° 极细腻光学微尘与针状四芒微闪（离屏预烘焙微尘光晕 Sprite，消除主循环渐变分配）
       const motePalette = [cPrimary, cAccent2, cAccent3];
+      const moteGlowSprites = motePalette.map((col) => {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+        const sc = document.createElement('canvas');
+        sc.width = 32;
+        sc.height = 32;
+        const sctx = sc.getContext && sc.getContext('2d');
+        if (!sctx || typeof sctx.createRadialGradient !== 'function') return null;
+        const mg = sctx.createRadialGradient(16, 16, 0, 16, 16, 15);
+        mg.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+        mg.addColorStop(0.42, rgba(col, 0.62));
+        mg.addColorStop(1, rgba(col, 0));
+        sctx.fillStyle = mg;
+        sctx.fillRect(0, 0, 32, 32);
+        return sc;
+      });
       const motes = [];
       const moteCount = 9;
       for (let i = 0; i < moteCount; i++) {
         const isGlint = i % 3 === 0;
         const ang = (Math.PI * 2 * i) / moteCount + (Math.random() - 0.5) * 0.42;
+        const colIdx = i % motePalette.length;
         motes.push({
           isGlint,
           ang,
@@ -550,7 +584,8 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           size: isGlint ? 5.2 + Math.random() * 2.2 : 1.7 + Math.random() * 1.2,
           dur: 1350 + Math.random() * 480,
           delay: 30 + Math.random() * 110,
-          col: motePalette[i % motePalette.length],
+          colIdx,
+          col: motePalette[colIdx],
           peak: isGlint ? (dark ? 0.90 : 0.82) : (dark ? 0.80 : 0.70),
         });
       }
@@ -560,6 +595,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       let elapsed = 0;
       let rafId = 0;
       let stopped = false;
+      const dockPacing = canvasPerf.createFramePacingGuard();
       const isDockHidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
 
       const onDockVisibility = () => {
@@ -570,8 +606,10 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
             rafId = 0;
           }
           prevTs = null;
+          dockPacing.reset();
         } else if (!rafId && typeof requestAnimationFrame === 'function') {
           prevTs = null;
+          dockPacing.reset();
           rafId = requestAnimationFrame(renderFrame);
         }
       };
@@ -629,6 +667,11 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           return;
         }
         const curTs = Number.isFinite(ts) ? ts : nowMs();
+        if (!dockPacing.shouldRender(curTs)) {
+          rafId = requestAnimationFrame(renderFrame);
+          return;
+        }
+        const frameStartTs = nowMs();
         const dtMs = prevTs === null ? 0 : canvasPerf.clampFrameDt((curTs - prevTs) * 0.001) * 1000;
         prevTs = curTs;
         elapsed += dtMs;
@@ -637,7 +680,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           return;
         }
 
-        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.setTransform(dockMetrics.scaleX, 0, 0, dockMetrics.scaleY, 0, 0);
         g.clearRect(0, 0, vw, vh);
         g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
 
@@ -769,17 +812,23 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
             g.fill();
           } else {
             const rGlow = m.size * 2.6;
-            const mg = g.createRadialGradient(mx, my, 0, mx, my, rGlow);
-            mg.addColorStop(0, \`rgba(255, 255, 255, \${(0.95 * mAlpha).toFixed(4)})\`);
-            mg.addColorStop(0.42, rgba(m.col, 0.62 * mAlpha));
-            mg.addColorStop(1, rgba(m.col, 0));
-            g.fillStyle = mg;
-            g.beginPath();
-            g.arc(mx, my, rGlow, 0, Math.PI * 2);
-            g.fill();
+            const mSprite = moteGlowSprites[m.colIdx];
+            if (mSprite) {
+              const drawHalf = rGlow * (16 / 15);
+              const prevA = g.globalAlpha;
+              g.globalAlpha = prevA * Math.max(0, Math.min(1, mAlpha));
+              g.drawImage(mSprite, mx - drawHalf, my - drawHalf, drawHalf * 2, drawHalf * 2);
+              g.globalAlpha = prevA;
+            } else {
+              g.fillStyle = rgba(m.col, 0.72 * mAlpha);
+              g.beginPath();
+              g.arc(mx, my, m.size, 0, Math.PI * 2);
+              g.fill();
+            }
           }
         }
 
+        dockPacing.recordFrame(curTs, nowMs() - frameStartTs);
         rafId = requestAnimationFrame(renderFrame);
       };
 
@@ -939,10 +988,14 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const ctx2d = canvas.getContext('2d');
       if (!ctx2d) return () => {};
 
-      const dpr = canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+      // 限制单层 DPR <= 2 并按 1080p 级像素预算封顶，避免 4K 125% 全屏 3840x2160 逐帧重算
+      const cappedDpr = canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
       let w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
       let h = (typeof window !== 'undefined' && window.innerHeight) || 720;
       let heroSize = Math.min(740, h * 0.84, w * 0.92);
+      let canvasMetrics = canvasPerf.computeBoundedCanvasSize(w, h, cappedDpr, {
+        maxPixels: canvasPerf.MAX_STAGE_CANVAS_PIXELS,
+      });
 
       const { bgCanvas, heroEl, lineartEl, colorEl } = domRefs || {};
       const hasBgCanvas = Boolean(bgCanvas && typeof bgCanvas.getContext === 'function');
@@ -1014,13 +1067,17 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       const resize = () => {
         w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
         h = (typeof window !== 'undefined' && window.innerHeight) || 720;
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-        ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const liveDpr = canvasPerf.clampCanvasDpr(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+        canvasMetrics = canvasPerf.computeBoundedCanvasSize(w, h, liveDpr, {
+          maxPixels: canvasPerf.MAX_STAGE_CANVAS_PIXELS,
+        });
+        if (canvas.width !== canvasMetrics.bufferWidth) canvas.width = canvasMetrics.bufferWidth;
+        if (canvas.height !== canvasMetrics.bufferHeight) canvas.height = canvasMetrics.bufferHeight;
+        ctx2d.setTransform(canvasMetrics.scaleX, 0, 0, canvasMetrics.scaleY, 0, 0);
         if (separateBg && bgCanvas) {
-          bgCanvas.width = Math.round(w * dpr);
-          bgCanvas.height = Math.round(h * dpr);
-          bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (bgCanvas.width !== canvasMetrics.bufferWidth) bgCanvas.width = canvasMetrics.bufferWidth;
+          if (bgCanvas.height !== canvasMetrics.bufferHeight) bgCanvas.height = canvasMetrics.bufferHeight;
+          bgCtx.setTransform(canvasMetrics.scaleX, 0, 0, canvasMetrics.scaleY, 0, 0);
         }
         syncHeroBox();
       };
@@ -1202,7 +1259,81 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
         });
         return { milky, flow, auroraBlobs };
       };
-      const nebulaTex = buildNebulaTextures();
+      const skyCacheKey = isObsidian ? 'obsidian' : 'indigo';
+      const nebulaTex = cachedNebulaByTheme[skyCacheKey] || (cachedNebulaByTheme[skyCacheKey] = buildNebulaTextures());
+
+      // === 离屏预烘焙 1 等灵魂主星光晕 + 八芒星芒 Sprite（按 10 色调色板缓存，主循环零渐变分配） ===
+      const STAR_HALO_SPRITE_SIZE = 96;
+      const STAR_HALO_HALF = 48;
+      const STAR_HALO_REF_R = 44;
+      const STAR_SPIKE_SPRITE_SIZE = 128;
+      const STAR_SPIKE_HALF = 64;
+      const STAR_SPIKE_REF_LEN = 58;
+      const buildStarSprites = () => {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+          return { haloSprites: [], spikeSprites: [] };
+        }
+        const haloSprites = starPalette.map((tint) => {
+          const hc = document.createElement('canvas');
+          hc.width = STAR_HALO_SPRITE_SIZE;
+          hc.height = STAR_HALO_SPRITE_SIZE;
+          const hctx = hc.getContext && hc.getContext('2d');
+          if (!hctx || typeof hctx.createRadialGradient !== 'function') return null;
+          const grad = hctx.createRadialGradient(
+            STAR_HALO_HALF,
+            STAR_HALO_HALF,
+            0,
+            STAR_HALO_HALF,
+            STAR_HALO_HALF,
+            STAR_HALO_REF_R,
+          );
+          grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+          grad.addColorStop(0.24, \`rgba(\${tint},0.52)\`);
+          grad.addColorStop(0.62, \`rgba(\${tint},0.16)\`);
+          grad.addColorStop(1, \`rgba(\${tint},0)\`);
+          hctx.fillStyle = grad;
+          hctx.beginPath();
+          hctx.arc(STAR_HALO_HALF, STAR_HALO_HALF, STAR_HALO_REF_R, 0, Math.PI * 2);
+          hctx.fill();
+          return hc;
+        });
+
+        const spikeSprites = starPalette.map((tint) => {
+          const sc = document.createElement('canvas');
+          sc.width = STAR_SPIKE_SPRITE_SIZE;
+          sc.height = STAR_SPIKE_SPRITE_SIZE;
+          const sctx = sc.getContext && sc.getContext('2d');
+          if (!sctx || typeof sctx.createLinearGradient !== 'function') return null;
+          sctx.lineCap = 'round';
+          const bakeSpike = (dx, dy, len, lw, op) => {
+            const g = sctx.createLinearGradient(
+              STAR_SPIKE_HALF - dx * len,
+              STAR_SPIKE_HALF - dy * len,
+              STAR_SPIKE_HALF + dx * len,
+              STAR_SPIKE_HALF + dy * len,
+            );
+            g.addColorStop(0, \`rgba(\${tint},0)\`);
+            g.addColorStop(0.36, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
+            g.addColorStop(0.5, \`rgba(255,255,255,\${op.toFixed(3)})\`);
+            g.addColorStop(0.64, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
+            g.addColorStop(1, \`rgba(\${tint},0)\`);
+            sctx.strokeStyle = g;
+            sctx.lineWidth = lw;
+            sctx.beginPath();
+            sctx.moveTo(STAR_SPIKE_HALF - dx * len, STAR_SPIKE_HALF - dy * len);
+            sctx.lineTo(STAR_SPIKE_HALF + dx * len, STAR_SPIKE_HALF + dy * len);
+            sctx.stroke();
+          };
+          bakeSpike(1, 0, STAR_SPIKE_REF_LEN, 4.6, 1);
+          bakeSpike(0, 1, STAR_SPIKE_REF_LEN * 0.88, 4.6, 1);
+          bakeSpike(0.707, 0.707, STAR_SPIKE_REF_LEN * 0.44, 2.6, 0.62);
+          bakeSpike(0.707, -0.707, STAR_SPIKE_REF_LEN * 0.44, 2.6, 0.62);
+          return sc;
+        });
+
+        return { haloSprites, spikeSprites };
+      };
+      const starSprites = cachedStarSprites || (cachedStarSprites = buildStarSprites());
 
       // === 1250 颗真实星河级多彩深空繁星（每颗星亮度不一、颜色各异，56% 沿银河带绵密汇聚） ===
       const bgStars = Array.from({ length: 1250 }, (_, i) => {
@@ -1473,45 +1604,43 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           return;
         }
 
-        // 1 等灵魂主星：炫彩光学空气色散晕 + 八芒渐隐彩锋针尖星芒 + 骤亮扩散星环
+        // 1 等灵魂主星：离屏预烘焙光晕 + 八芒星芒 drawImage + 纯白星核 + 扩散星环
         const pop = birthAge < 0.26 ? (1 + 0.62 * Math.sin((birthAge / 0.26) * Math.PI)) : 1;
         const coreR = 1.88 * starScale * (0.92 + magJit * 0.12) * (1 + localPulse * 0.44);
         const haloR = coreR * 6.0 * pop;
         const rayLen = 14.5 * starScale * pop * (1 + localPulse * 0.88);
+        const haloSprite = starSprites.haloSprites[cIdx];
+        const spikeSprite = starSprites.spikeSprites[cIdx];
 
-        const grad = ctx2d.createRadialGradient(px, py, 0, px, py, haloR);
-        grad.addColorStop(0, \`rgba(255,255,255,\${(0.95 * aBase).toFixed(3)})\`);
-        grad.addColorStop(0.24, \`rgba(\${tint},\${(0.52 * aBase).toFixed(3)})\`);
-        grad.addColorStop(0.62, \`rgba(\${tint},\${(0.16 * aBase).toFixed(3)})\`);
-        grad.addColorStop(1, \`rgba(\${tint},0)\`);
-        ctx2d.fillStyle = grad;
-        ctx2d.beginPath();
-        ctx2d.arc(px, py, haloR, 0, Math.PI * 2);
-        ctx2d.fill();
-
-        if (rayLen > 2.2) {
-          ctx2d.save();
-          ctx2d.lineCap = 'round';
-          const drawSpike = (dx, dy, len, lw, op) => {
-            const g = ctx2d.createLinearGradient(px - dx * len, py - dy * len, px + dx * len, py + dy * len);
-            g.addColorStop(0, \`rgba(\${tint},0)\`);
-            g.addColorStop(0.36, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
-            g.addColorStop(0.5, \`rgba(255,255,255,\${op.toFixed(3)})\`);
-            g.addColorStop(0.64, \`rgba(\${tint},\${(op * 0.58).toFixed(3)})\`);
-            g.addColorStop(1, \`rgba(\${tint},0)\`);
-            ctx2d.strokeStyle = g;
-            ctx2d.lineWidth = lw;
-            ctx2d.beginPath();
-            ctx2d.moveTo(px - dx * len, py - dy * len);
-            ctx2d.lineTo(px + dx * len, py + dy * len);
-            ctx2d.stroke();
-          };
-          const spikeOp = Math.min(1, 0.88 * aBase * (1 + localPulse * 0.52));
-          drawSpike(1, 0, rayLen, 1.15, spikeOp);
-          drawSpike(0, 1, rayLen * 0.88, 1.15, spikeOp);
-          drawSpike(0.707, 0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
-          drawSpike(0.707, -0.707, rayLen * 0.44, 0.65, spikeOp * 0.62);
-          ctx2d.restore();
+        if (haloSprite) {
+          const prevAlpha = ctx2d.globalAlpha;
+          const haloDrawHalf = haloR * (STAR_HALO_HALF / STAR_HALO_REF_R);
+          ctx2d.globalAlpha = prevAlpha * aBase;
+          ctx2d.drawImage(
+            haloSprite,
+            px - haloDrawHalf,
+            py - haloDrawHalf,
+            haloDrawHalf * 2,
+            haloDrawHalf * 2,
+          );
+          if (rayLen > 2.2 && spikeSprite) {
+            const spikeOp = Math.min(1, 0.88 * aBase * (1 + localPulse * 0.52));
+            const spikeDrawHalf = rayLen * (STAR_SPIKE_HALF / STAR_SPIKE_REF_LEN);
+            ctx2d.globalAlpha = prevAlpha * spikeOp;
+            ctx2d.drawImage(
+              spikeSprite,
+              px - spikeDrawHalf,
+              py - spikeDrawHalf,
+              spikeDrawHalf * 2,
+              spikeDrawHalf * 2,
+            );
+          }
+          ctx2d.globalAlpha = prevAlpha;
+        } else {
+          ctx2d.fillStyle = \`rgba(\${tint},\${(0.32 * aBase).toFixed(3)})\`;
+          ctx2d.beginPath();
+          ctx2d.arc(px, py, haloR * 0.72, 0, Math.PI * 2);
+          ctx2d.fill();
         }
 
         ctx2d.fillStyle = \`rgba(255,255,255,\${Math.min(1, aBase * (0.96 + localPulse * 0.18)).toFixed(3)})\`;
@@ -1547,10 +1676,12 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       let stopped = false;
       let rafId = 0;
       let prevZoom = startZoom;
-      // 零跳帧时钟：跳过首帧 GPU 纹理上传热身后再锚定，并对单帧 dt 做 <= 0.05s 钳位与切后台暂停
+      // 零跳帧时钟：跳过首帧 GPU 纹理上传热身后再锚定，并对单帧 dt 做 <= 0.05s 钳位、高刷步进护栏与切后台暂停
       let warmupLeft = 1;
       let prevTs = null;
       let sec = 0;
+      let lastMaskStr = '';
+      const stagePacing = canvasPerf.createFramePacingGuard();
       const isStageHidden = () => typeof document !== 'undefined' && Boolean(document.hidden);
 
       const tick = (now) => {
@@ -1558,6 +1689,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
         if (isStageHidden()) {
           rafId = 0;
           prevTs = null;
+          stagePacing.reset();
           return;
         }
         const curTs = Number.isFinite(now) ? now : nowMs();
@@ -1567,6 +1699,11 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           if (typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
           return;
         }
+        if (!stagePacing.shouldRender(curTs)) {
+          if (typeof requestAnimationFrame === 'function' && !isStageHidden()) rafId = requestAnimationFrame(tick);
+          return;
+        }
+        const frameStartTs = nowMs();
         const dtSec = prevTs === null ? 0 : canvasPerf.clampFrameDt((curTs - prevTs) * 0.001);
         prevTs = curTs;
         sec += dtSec;
@@ -1626,14 +1763,18 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
         if (colorEl && sec >= tReveal && sec < tDock) {
           const rp = clamp01((sec - tReveal) / 0.72);
           const re = easeOutCubic(rp);
-          colorEl.style.opacity = '1';
+          if (colorEl.style.opacity !== '1') colorEl.style.opacity = '1';
           if (rp < 0.995) {
             const inner = (re * 112).toFixed(1);
             const outer = (re * 145 + 14).toFixed(1);
             const maskStr = \`radial-gradient(circle at \${(SISTER_GEM_ANCHOR.cx * 100).toFixed(1)}% \${(SISTER_GEM_ANCHOR.cy * 100).toFixed(1)}%, #000 0%, #000 \${inner}%, rgba(0,0,0,0) \${outer}%)\`;
-            colorEl.style.webkitMaskImage = maskStr;
-            colorEl.style.maskImage = maskStr;
-          } else if (colorEl.style.maskImage) {
+            if (maskStr !== lastMaskStr) {
+              lastMaskStr = maskStr;
+              colorEl.style.webkitMaskImage = maskStr;
+              colorEl.style.maskImage = maskStr;
+            }
+          } else if (lastMaskStr || colorEl.style.maskImage) {
+            lastMaskStr = '';
             colorEl.style.webkitMaskImage = '';
             colorEl.style.maskImage = '';
           }
@@ -1802,15 +1943,23 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
             bgCtx.arc(0, 0, rMid, 0, Math.PI * 2);
             bgCtx.stroke();
             bgCtx.setLineDash([]);
-            for (let k = 0; k < 24; k++) {
+            bgCtx.strokeStyle = \`rgba(224,231,255,\${(astroOp * 1.1).toFixed(3)})\`;
+            bgCtx.beginPath();
+            for (let k = 0; k < 24; k += 6) {
               const rad = (k * 15 * Math.PI) / 180;
-              const tLen = k % 6 === 0 ? 14 : 6;
-              bgCtx.strokeStyle = \`rgba(224,231,255,\${(astroOp * (k % 6 === 0 ? 1.1 : 0.65)).toFixed(3)})\`;
-              bgCtx.beginPath();
-              bgCtx.moveTo(Math.cos(rad) * (rOuter - tLen), Math.sin(rad) * (rOuter - tLen));
+              bgCtx.moveTo(Math.cos(rad) * (rOuter - 14), Math.sin(rad) * (rOuter - 14));
               bgCtx.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
-              bgCtx.stroke();
             }
+            bgCtx.stroke();
+            bgCtx.strokeStyle = \`rgba(224,231,255,\${(astroOp * 0.65).toFixed(3)})\`;
+            bgCtx.beginPath();
+            for (let k = 0; k < 24; k++) {
+              if (k % 6 === 0) continue;
+              const rad = (k * 15 * Math.PI) / 180;
+              bgCtx.moveTo(Math.cos(rad) * (rOuter - 6), Math.sin(rad) * (rOuter - 6));
+              bgCtx.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
+            }
+            bgCtx.stroke();
             bgCtx.restore();
           }
         }
@@ -2071,6 +2220,7 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           }
         }
 
+        stagePacing.recordFrame(curTs, nowMs() - frameStartTs);
         if (typeof requestAnimationFrame === 'function' && !isStageHidden()) rafId = requestAnimationFrame(tick);
       };
       const onVisibility = () => {
@@ -2079,8 +2229,10 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
           rafId = 0;
           prevTs = null;
+          stagePacing.reset();
         } else if (!rafId && typeof requestAnimationFrame === 'function') {
           prevTs = null;
+          stagePacing.reset();
           rafId = requestAnimationFrame(tick);
         }
       };
@@ -2370,9 +2522,9 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
           showEl();
         }, delayMs);
       };
-      hydrateHeroImage('.gk-sk-lineart', lineartSrc, manual ? 40 : 180);
-      hydrateHeroImage('.gk-sk-color', sisterSrc, manual ? 120 : 460);
-      hydrateHeroImage('.gk-st-gem-img', gemSrc, manual ? 200 : 760);
+      hydrateHeroImage('.gk-sk-lineart', lineartSrc, manual ? 70 : 180);
+      hydrateHeroImage('.gk-sk-color', sisterSrc, manual ? 280 : 460);
+      hydrateHeroImage('.gk-st-gem-img', gemSrc, manual ? 520 : 760);
 
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => { if (!run.stopped) stage.classList.add('is-visible'); });
@@ -2629,6 +2781,8 @@ html[data-gk-motion="off"] .gk-st-dock-fx {
       }
       stopActiveRun(true, false);
       clearDockingOpticalFx();
+      cachedNebulaByTheme = { indigo: null, obsidian: null };
+      cachedStarSprites = null;
       window.__GEMINEKO_STARTUP_PLAYING__ = false;
       const st = document.getElementById(STYLE_ID);
       if (st) st.remove();
