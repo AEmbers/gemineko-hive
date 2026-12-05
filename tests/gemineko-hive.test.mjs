@@ -1138,13 +1138,16 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
     assert.equal(fallbackSprite.headers['content-type'], 'image/png');
     assert.equal(fallbackSprite.headers['x-gemineko-fallback'], '1');
 
-    // Bug #2 回归验证：无 Swarm 的对话回退历史 Swarm 时保留请求 conversationId
+    // Bug #2 回归验证：显式指定未开启 Swarm 的对话 ID 时按会话隔离，严禁跨会话串台展示历史 Swarm
     const fallbackConv = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const fbSwarmRes = await srv.inject({ url: `/api/swarm?conversationId=${fallbackConv}` });
     assert.equal(fbSwarmRes.statusCode, 200);
     assert.equal(fbSwarmRes.json().conversationId, fallbackConv);
-    assert.equal(fbSwarmRes.json().isFallbackSwarm, true);
-    assert.equal(fbSwarmRes.json().swarm, sb.convId);
+    assert.equal(fbSwarmRes.json().swarm, null);
+    // 未指定 conversationId 时仍可发现最近活跃的历史 Swarm
+    const anySwarmRes = await srv.inject({ url: '/api/swarm' });
+    assert.equal(anySwarmRes.statusCode, 200);
+    assert.equal(anySwarmRes.json().swarm, sb.convId);
   } finally {
     await srv.close();
     fs.rmSync(sb.root, { recursive: true, force: true });

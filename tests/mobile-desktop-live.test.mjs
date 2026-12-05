@@ -786,6 +786,7 @@ test('desktop-live 全链路：sessions 排序、transcript 分页、agentapi.ba
       entries: [],
       lastStepIndex: -1,
       totalEntries: 0,
+      activeModel: null,
       runState: 'RUN_STATE_IDLE',
     });
 
