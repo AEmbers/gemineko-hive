@@ -783,6 +783,50 @@ export function createDesktopLiveService(deps = {}) {
   const livePreviewSubscribers = new Map();
   let cachedStatusProbe = null;
   let cachedStatusProbeAt = 0;
+  /** @type {Map<string, { open: boolean, title: string, messages: Array<{ role: string, text: string }>, streaming: boolean, updatedAt: string }>} */
+  const sideQuestionStates = new Map();
+  /** @type {Map<string, Array<{ id: string, text: string, createdAt: string }>>} */
+  const sideQuestionPendingSends = new Map();
+
+  /**
+   * 接收桌面端宿主注入器上报的当前会话「侧边栏快问（Side Question）」状态与消息列表，
+   * 并返回待桌面端执行的手机端续聊消息队列（零额外端口，复用同源 HTTP）。
+   */
+  function syncSideQuestionFromHost(payload) {
+    const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : '';
+    if (!isValidConversationId(conversationId)) {
+      return { ok: false, error: 'invalid_conversation_id', pendingSends: [] };
+    }
+    const env = getEnv();
+    const open = Boolean(payload?.open);
+    const title = redactSensitiveText(
+      typeof payload?.title === 'string' ? payload.title.trim().slice(0, 80) : '支线快问',
+      env,
+    ) || '支线快问';
+    const rawMsgs = Array.isArray(payload?.messages) ? payload.messages : [];
+    const messages = rawMsgs
+      .slice(-60)
+      .map((m) => ({
+        role: m?.role === 'user' ? 'user' : 'assistant',
+        text: redactSensitiveText(typeof m?.text === 'string' ? m.text.slice(0, 12_000) : '', env).trim(),
+      }))
+      .filter((m) => m.text.length > 0);
+    const streaming = Boolean(payload?.streaming);
+    const updatedAt = nowFn();
+
+    sideQuestionStates.set(conversationId, { open, title, messages, streaming, updatedAt });
+    // 控制内存缓存上限
+    if (sideQuestionStates.size > 32) {
+      const oldestKey = sideQuestionStates.keys().next().value;
+      if (oldestKey) sideQuestionStates.delete(oldestKey);
+    }
+
+    const queued = sideQuestionPendingSends.get(conversationId) || [];
+    if (queued.length > 0) {
+      sideQuestionPendingSends.delete(conversationId);
+    }
+    return { ok: true, conversationId, pendingSends: queued };
+  }
 
   /**
    * 由 CDP 主窗口实时采集器注入的逐字流式预览分片，立即广播至当前对话所有已订阅的 L1 SSE 连接。
@@ -1779,8 +1823,8 @@ export function createDesktopLiveService(deps = {}) {
       return true;
     }
 
-    // 4-6. /api/mobile/desktop/sessions/:id/{transcript|stream|message}
-    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message)$/.exec(pathname);
+    // 4-9. /api/mobile/desktop/sessions/:id/{transcript|stream|message|side-question|side-question-send}
+    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message|side-question|side-question-send)$/.exec(pathname);
     if (sessionMatch) {
       let convId = '';
       try {
@@ -1899,6 +1943,56 @@ export function createDesktopLiveService(deps = {}) {
         });
         return true;
       }
+
+      // 8. GET /api/mobile/desktop/sessions/:id/side-question（读取桌面版已打开的侧边栏快问记录）
+      if (req.method === 'GET' && action === 'side-question') {
+        const snap = sideQuestionStates.get(convId) || {
+          open: false,
+          title: '支线快问',
+          messages: [],
+          streaming: false,
+          updatedAt: null,
+        };
+        sendJson(res, 200, {
+          ok: true,
+          conversationId: convId,
+          ...snap,
+        });
+        return true;
+      }
+
+      // 9. POST /api/mobile/desktop/sessions/:id/side-question-send（手机端续聊桌面侧边栏快问）
+      if (req.method === 'POST' && action === 'side-question-send') {
+        const body = await readJsonBody(req);
+        const text = typeof body?.text === 'string' ? body.text.trim() : '';
+        if (!text) {
+          sendJson(res, 400, { ok: false, error: 'side_question_text_required' });
+          return true;
+        }
+        const safeText = text.slice(0, 8000);
+        const queue = sideQuestionPendingSends.get(convId) || [];
+        queue.push({
+          id: `sq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          text: safeText,
+          createdAt: nowFn(),
+        });
+        sideQuestionPendingSends.set(convId, queue.slice(-10));
+        // 乐观追加用户消息到当前缓存，手机端立刻可见
+        const existing = sideQuestionStates.get(convId) || {
+          open: true,
+          title: '支线快问',
+          messages: [],
+          streaming: true,
+          updatedAt: nowFn(),
+        };
+        existing.open = true;
+        existing.streaming = true;
+        existing.updatedAt = nowFn();
+        existing.messages = [...existing.messages.slice(-59), { role: 'user', text: safeText }];
+        sideQuestionStates.set(convId, existing);
+        sendJson(res, 200, { ok: true, conversationId: convId, queued: true });
+        return true;
+      }
     }
 
     sendJson(res, 404, { ok: false, error: `Unknown desktop live endpoint: ${req.method} ${pathname}` });
@@ -1911,6 +2005,8 @@ export function createDesktopLiveService(deps = {}) {
     }
     activeStreamCleanups.clear();
     livePreviewSubscribers.clear();
+    sideQuestionStates.clear();
+    sideQuestionPendingSends.clear();
   }
 
   return {
@@ -1918,6 +2014,7 @@ export function createDesktopLiveService(deps = {}) {
     getStatusSummary,
     handleDesktopRequest,
     publishLivePreview,
+    syncSideQuestionFromHost,
     getActiveStreamCount: () => activeStreamCleanups.size,
     close,
   };

@@ -2805,6 +2805,150 @@ ${dockGeometrySnippet}
     }
   }
 
+  // ---- 桌面端「侧边栏快问（Side Question / 支线快问喵）」DOM 采集与手机续聊投递 ----
+  let sideQuestionLastSyncAt = 0;
+
+  function findSideQuestionPanelRoot() {
+    try {
+      const titleRe = /^(?:Side\s*Question|支线快问(?:喵)?|侧边快问)$/i;
+      const candidates = document.querySelectorAll('h1, h2, h3, h4, span, div, p');
+      for (let i = 0; i < candidates.length; i += 1) {
+        const el = candidates[i];
+        if (!el || el.children.length > 2) continue;
+        const txt = String(el.textContent || '').trim();
+        if (!titleRe.test(txt)) continue;
+        // 向上寻找包含输入框或消息流的独立侧栏根容器（绝不能命中主对话容器）
+        let cur = el.parentElement;
+        for (let depth = 0; depth < 8 && cur && cur !== document.body; depth += 1) {
+          if (cur.querySelector('[data-testid="conversation-view"]')) break;
+          const hasInput = Boolean(cur.querySelector('textarea, [contenteditable="true"], input[type="text"]'));
+          const rect = cur.getBoundingClientRect?.();
+          if (hasInput && rect && rect.width >= 220 && rect.width <= 760 && rect.height >= 160) {
+            return cur;
+          }
+          cur = cur.parentElement;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function extractSideQuestionMessages(panel) {
+    if (!panel) return [];
+    const results = [];
+    const seen = new Set();
+    try {
+      const blocks = panel.querySelectorAll(
+        '[data-testid*="message"], [data-testid*="turn"], [data-message-role], .prose, .markdown-body, [class*="message"], [class*="bubble"]',
+      );
+      const list = blocks.length > 0 ? Array.from(blocks) : Array.from(panel.querySelectorAll('p, pre'));
+      for (let i = 0; i < list.length; i += 1) {
+        const node = list[i];
+        if (!node || node.closest('textarea, [contenteditable="true"], button, header, nav')) continue;
+        // 跳过包含其他命中块的外层父节点，防止重复采集
+        if (blocks.length > 0 && Array.from(blocks).some((other) => other !== node && node.contains(other))) continue;
+        const text = String(node.innerText || node.textContent || '').trim();
+        if (!text || text.length < 2) continue;
+        if (/^(?:Side\s*Question|支线快问(?:喵)?|Ask a quick question.*|输入支线问题.*|New|Close|关闭)$/i.test(text)) continue;
+        const sig = text.slice(0, 120);
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        const attrRole = String(node.getAttribute('data-message-role') || node.getAttribute('data-testid') || node.className || '').toLowerCase();
+        const role = /(?:user|human|prompt|question)/.test(attrRole) ? 'user' : 'assistant';
+        results.push({ role, text: text.slice(0, 8000) });
+      }
+    } catch {}
+    return results.slice(-40);
+  }
+
+  function dispatchTextToSideQuestionPanel(panel, text) {
+    if (!panel || !text) return false;
+    try {
+      const input = panel.querySelector('textarea, [contenteditable="true"], input[type="text"]');
+      if (!input) return false;
+      input.focus();
+      if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+        const proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
+        const setter = proto && Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(input, text);
+        else input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        document.execCommand('selectAll', false);
+        document.execCommand('insertText', false, text);
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
+      }
+      setTimeout(() => {
+        try {
+          const sendBtn = panel.querySelector('button[type="submit"], button[aria-label*="Send" i], button[aria-label*="发送"]');
+          if (sendBtn && !sendBtn.disabled) {
+            sendBtn.click();
+          } else {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          }
+        } catch {}
+      }, 60);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function pollSideQuestionBridge() {
+    if (stopped || document.hidden) return;
+    const now = Date.now();
+    if (now - sideQuestionLastSyncAt < 1100) return;
+    const convId = getCurrentConversationId();
+    if (!convId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/.test(convId)) return;
+    sideQuestionLastSyncAt = now;
+    const panel = findSideQuestionPanelRoot();
+    const open = Boolean(panel);
+    const messages = open ? extractSideQuestionMessages(panel) : [];
+    const streaming = open && Boolean(panel.querySelector('[class*="spinner"], [class*="loading"], button[aria-label*="Stop" i], button[aria-label*="停止"]'));
+    try {
+      fetch(SERVER + '/api/desktop/side-question/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sidecar-Token': SIDE_TOKEN,
+        },
+        body: JSON.stringify({
+          conversationId: convId,
+          open,
+          title: '支线快问喵',
+          messages,
+          streaming,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const pending = Array.isArray(data?.pendingSends) ? data.pendingSends : [];
+          if (pending.length === 0) return;
+          let targetPanel = findSideQuestionPanelRoot();
+          if (!targetPanel) {
+            // 若面板未打开，尝试自动点击「Side Question / 支线快问」按钮将其展开
+            const btns = document.querySelectorAll('button, [role="button"]');
+            for (let i = 0; i < btns.length; i += 1) {
+              const t = String(btns[i].textContent || btns[i].getAttribute('aria-label') || '').trim();
+              if (/^(?:Side\s*Question|支线快问(?:喵)?)$/i.test(t)) {
+                btns[i].click();
+                break;
+              }
+            }
+            setTimeout(() => {
+              const p2 = findSideQuestionPanelRoot();
+              if (p2) pending.forEach((item) => dispatchTextToSideQuestionPanel(p2, item.text));
+            }, 260);
+          } else {
+            pending.forEach((item) => dispatchTextToSideQuestionPanel(targetPanel, item.text));
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }
+
+  const sideQuestionBridgeInterval = setInterval(pollSideQuestionBridge, 1400);
+
   function scheduleLiveStreamPreviewSync() {
     if (stopped || document.hidden) return;
     const generating = isHostCurrentlyGenerating();
