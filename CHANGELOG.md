@@ -1,10 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.4] - 2026-12-06
 
 ### Added
 - **移动端工作区浏览、Git Diff/PR 与受控终端接口（[mobile-workspace.mjs](src/sidecar/mobile-workspace.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-workspace.test.mjs](tests/mobile-workspace.test.mjs)）**：
-  - 补齐 `GET /api/mobile/workspace/tree`（支持目录树浏览、跳过构建/依赖目录、阻断路径穿越与敏感目录）、`GET /api/mobile/workspace/git`（Git 状态、单文件 Diff、可选 PR 列表与敏感凭据拦截）及 `POST /api/mobile/terminal/exec`（限定 `admin` 配对设备、15~20s 超时与 64 KiB 输出截断），与 `Gemineko App v0.7.0-beta.3` 配套打通。
+  - 补齐 `GET /api/mobile/workspace/tree`（支持目录树浏览、跳过构建/依赖目录、阻断路径穿越与敏感目录）、`GET /api/mobile/workspace/git`（Git 状态、单文件 Diff、可选 PR 列表与敏感凭据拦截）及 `POST /api/mobile/terminal/exec`（限定 `admin` 配对设备、15~20s 超时与 64 KiB 输出截断），与 `Gemineko App v0.7.0-beta.4` 配套打通；
+- **桌面直连会话模型同步与推理强度透传（[desktop-live.mjs](src/sidecar/desktop-live.mjs)）**：
+  - `/transcript` 快照返回 `activeModel` 供手机端同步当前会话模型，新建会话与桌面续聊支持接收并透传 `--effort`（并在旧版 `agentapi` 不支持 `--effort` 时自动回退保留 `--model` 重试）。
 
 ## [1.2.3] - 2026-12-06
 
