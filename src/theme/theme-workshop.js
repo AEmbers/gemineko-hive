@@ -4217,7 +4217,7 @@ export function createThemeWorkshopController(deps) {
           <div class="gn-mc-form-grid">
             <label class="gn-mc-field">
               <span>服务器公网 IP / 域名</span>
-              <input type="text" data-ws-mc-input="host" value="${escWorkshopHtml(draft.host ?? relay.host ?? '')}" placeholder="例如 118.89.153.195" />
+              <input type="text" data-ws-mc-input="host" value="${escWorkshopHtml(draft.host ?? relay.host ?? '')}" placeholder="例如 203.0.113.10 或 relay.example.com" />
             </label>
             <label class="gn-mc-field">
               <span>SSH 端口</span>
@@ -4333,6 +4333,8 @@ export function createThemeWorkshopController(deps) {
     const preserveSearchFocus = Boolean(activeEl && root.contains(activeEl) && activeEl.getAttribute?.('data-ws-widget-search') === '1');
     const prevSelStart = preserveSearchFocus ? activeEl.selectionStart : null;
     const prevSelEnd = preserveSearchFocus ? activeEl.selectionEnd : null;
+    const prevRenderedTab = root.getAttribute?.('data-ws-rendered-tab') || '';
+    const prevScrollTop = prevRenderedTab === state.tab ? Number(root.scrollTop || 0) : 0;
 
     const pendingAttr = state.actionPending ? 'disabled' : '';
     const confirmReset = state.confirmKey === 'reset';
@@ -4387,6 +4389,12 @@ export function createThemeWorkshopController(deps) {
         </div>
       </div>
     `;
+    root.setAttribute?.('data-ws-rendered-tab', state.tab);
+    if (prevRenderedTab === state.tab && prevScrollTop > 0) {
+      root.scrollTop = prevScrollTop;
+    } else if (prevRenderedTab && prevRenderedTab !== state.tab) {
+      root.scrollTop = 0;
+    }
 
     if (preserveSearchFocus) {
       const nextSearchInp = root.querySelector('[data-ws-widget-search="1"]');

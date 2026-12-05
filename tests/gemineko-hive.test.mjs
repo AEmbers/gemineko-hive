@@ -5063,7 +5063,22 @@ test('全槽位开放单控件包（Widget Pack）生态 × 4 套模型选择器
     assert.equal(unResp.statusCode, 200);
     const unJson = unResp.json();
     assert.equal(unJson.ok, true);
-    assert.equal(unJson.config.widgetSlots['model-selector'], 'official-ms-character-roster');
+    assert.equal(unJson.config.widgetSlots['model-selector'], 'official-ms-constellation-tree');
+    const regCheck = await srv.inject({ method: 'GET', url: '/api/widgets/registry', headers });
+    const msEntries = regCheck.json().registry.filter((w) => w.slot === 'model-selector');
+    assert.deepEqual(
+      msEntries.slice(0, 5).map((w) => w.id),
+      [
+        'official-ms-constellation-tree',
+        'official-ms-celestial-arc',
+        'official-ms-floating-silk',
+        'official-ms-orbital-halo',
+        'official-ms-aurora-stream',
+      ],
+      '5 套新模型选择器必须在分类内整体前置，且星座跃迁光树排在首位',
+    );
+    assert.ok(msEntries.every((w) => !String(w.name || '').includes('无容器')), '模型选择器名称不得附带（无容器）字样');
+    assert.match(msEntries[0].name, /官方默认/, '星座跃迁光树必须标明官方默认');
   } finally {
     await srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

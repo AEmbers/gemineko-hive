@@ -142,7 +142,7 @@ export function createMobileConnectManager(options = {}) {
   const externalRelayManaged = options.externalRelayManaged !== undefined
     ? Boolean(options.externalRelayManaged)
     : String(process.env.GEMINEKO_EXTERNAL_RELAY_MANAGED || '').trim() === '1';
-  const getServerVersion = typeof options.getServerVersion === 'function' ? options.getServerVersion : () => '1.1.4';
+  const getServerVersion = typeof options.getServerVersion === 'function' ? options.getServerVersion : () => '1.2.0';
   const getNetworkInterfaces = typeof options.getNetworkInterfaces === 'function'
     ? options.getNetworkInterfaces
     : os.networkInterfaces;

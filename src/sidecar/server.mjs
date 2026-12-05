@@ -1916,6 +1916,17 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'POST' && pathname === '/api/desktop/live-stream-chunk') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const pubRes = mobileBridge?.desktopLive?.publishLivePreview?.(body) || { ok: false, delivered: 0 };
+      sendJson(res, 200, pubRes);
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/telemetry/quota-snapshot') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });

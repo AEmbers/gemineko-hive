@@ -28,7 +28,7 @@ export const TOOL_SUMMARY_MAX_CHARS = 600;
 export const DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS = 15_000;
 export const DEFAULT_CAPABILITIES_PROBE_TIMEOUT_MS = 2_500;
 export const DEFAULT_AGENTAPI_TIMEOUT_MS = 15_000;
-export const DEFAULT_TRANSCRIPT_POLL_MS = 1_000;
+export const DEFAULT_TRANSCRIPT_POLL_MS = 200;
 export const DEFAULT_STATUS_CACHE_TTL_MS = 5_000;
 export const MAX_AGENTAPI_OUTPUT_BYTES = 1024 * 1024;
 
@@ -467,11 +467,49 @@ function extractAskQuestionsFromToolCalls(toolCalls) {
   return out;
 }
 
+function extractStepsFromToolCalls(toolCalls) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return [];
+  let latestSteps = [];
+  for (const call of toolCalls) {
+    if (!call || typeof call !== 'object') continue;
+    if (String(call.name || '').toLowerCase() !== 'update_steps') continue;
+    const rawSteps = call.args?.steps;
+    let parsedList = null;
+    if (Array.isArray(rawSteps)) {
+      parsedList = rawSteps;
+    } else if (typeof rawSteps === 'string' && rawSteps.trim()) {
+      try {
+        const val = JSON.parse(rawSteps);
+        if (Array.isArray(val)) parsedList = val;
+      } catch {
+        // 忽略非法 JSON
+      }
+    }
+    if (!Array.isArray(parsedList)) continue;
+    const normalized = [];
+    for (const item of parsedList) {
+      if (!item || typeof item !== 'object') continue;
+      const title = String(item.title || '').trim();
+      if (!title) continue;
+      const rawStatus = String(item.status || 'pending').trim().toLowerCase();
+      const status = ['pending', 'in_progress', 'done', 'skipped', 'failed'].includes(rawStatus)
+        ? rawStatus
+        : 'pending';
+      normalized.push({ title, status });
+    }
+    if (normalized.length > 0) {
+      latestSteps = normalized;
+    }
+  }
+  return latestSteps;
+}
+
   // 3. MODEL + PLANNER_RESPONSE
   if (source === 'MODEL' && type === 'PLANNER_RESPONSE') {
     const content = typeof row.content === 'string' ? row.content.trim() : '';
     const askQuestions = extractAskQuestionsFromToolCalls(row.tool_calls);
-    if (!content && askQuestions.length === 0) return null;
+    const steps = extractStepsFromToolCalls(row.tool_calls);
+    if (!content && askQuestions.length === 0 && steps.length === 0) return null;
     const entry = {
       stepIndex,
       role: 'assistant',
@@ -485,6 +523,9 @@ function extractAskQuestionsFromToolCalls(toolCalls) {
     };
     if (askQuestions.length > 0) {
       entry.askQuestions = askQuestions;
+    }
+    if (steps.length > 0) {
+      entry.steps = steps;
     }
     return entry;
   }
@@ -729,8 +770,49 @@ export function createDesktopLiveService(deps = {}) {
 
   /** @type {Set<() => void>} */
   const activeStreamCleanups = new Set();
+  /** @type {Map<string, Set<(frame: string) => void>>} */
+  const livePreviewSubscribers = new Map();
   let cachedStatusProbe = null;
   let cachedStatusProbeAt = 0;
+
+  /**
+   * 由 CDP 主窗口实时采集器注入的逐字流式预览分片，立即广播至当前对话所有已订阅的 L1 SSE 连接。
+   * @param {{ conversationId?: string, text?: string, thinking?: string, streaming?: boolean, seq?: number }} payload
+   */
+  function publishLivePreview(payload) {
+    const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : '';
+    if (!isValidConversationId(conversationId)) {
+      return { ok: false, error: 'invalid_conversation_id', delivered: 0 };
+    }
+    const env = getEnv();
+    const rawText = typeof payload?.text === 'string' ? payload.text.slice(0, MAX_MESSAGE_BYTES) : '';
+    const rawThinking = typeof payload?.thinking === 'string' ? payload.thinking.slice(0, 16_384) : '';
+    const text = redactSensitiveText(rawText, env);
+    const thinking = redactSensitiveText(rawThinking, env);
+    const streaming = Boolean(payload?.streaming);
+    const rawSeq = Number(payload?.seq);
+    const seq = Number.isFinite(rawSeq) && rawSeq >= 0 ? Math.floor(rawSeq) : 0;
+
+    const subs = livePreviewSubscribers.get(conversationId);
+    if (!subs || subs.size === 0) {
+      return { ok: true, delivered: 0 };
+    }
+    const frame = `event: live_preview\ndata: ${JSON.stringify({
+      conversationId,
+      text,
+      thinking,
+      streaming,
+      seq,
+    })}\n\n`;
+    let delivered = 0;
+    for (const sendFn of Array.from(subs)) {
+      try {
+        sendFn(frame);
+        delivered += 1;
+      } catch {}
+    }
+    return { ok: true, delivered };
+  }
 
   function resolveProjectsDir() {
     if (typeof injectedProjectsDir === 'string' && injectedProjectsDir.trim()) {
@@ -1095,6 +1177,7 @@ export function createDesktopLiveService(deps = {}) {
     let pollTimer = null;
     let heartbeatTimer = null;
     let checking = false;
+    let runStateInFlight = false;
     let watchedTargetPath = '';
     let byteOffset = 0;
     let lineRemainder = '';
@@ -1123,6 +1206,13 @@ export function createDesktopLiveService(deps = {}) {
       if (closed) return;
       closed = true;
       activeStreamCleanups.delete(cleanup);
+      const subs = livePreviewSubscribers.get(conversationId);
+      if (subs) {
+        subs.delete(writeFrame);
+        if (subs.size === 0) {
+          livePreviewSubscribers.delete(conversationId);
+        }
+      }
       closeWatcher();
       if (pollTimer) {
         clearInterval(pollTimer);
@@ -1144,6 +1234,12 @@ export function createDesktopLiveService(deps = {}) {
 
     cleanupRef = cleanup;
     activeStreamCleanups.add(cleanup);
+    let convSubs = livePreviewSubscribers.get(conversationId);
+    if (!convSubs) {
+      convSubs = new Set();
+      livePreviewSubscribers.set(conversationId, convSubs);
+    }
+    convSubs.add(writeFrame);
 
     req.on('close', cleanup);
     res.on('close', cleanup);
@@ -1236,17 +1332,36 @@ export function createDesktopLiveService(deps = {}) {
         const env = getEnv();
         const hasLs = Boolean(normalizeLsBaseUrl(env?.ANTIGRAVITY_LS_ADDRESS) && env?.ANTIGRAVITY_CSRF_TOKEN);
         if (delta.length > 0) {
-          const runState = hasLs ? await fetchConversationRunState(conversationId) : (lastRunState || 'RUN_STATE_IDLE');
-          if (closed) return;
-          lastRunState = runState;
+          const immediateRunState = lastRunState || 'RUN_STATE_RUNNING';
+          lastRunState = immediateRunState;
           writeFrame(
             `event: transcript_delta\ndata: ${JSON.stringify({
               conversationId,
               entries: delta,
               lastStepIndex: lastSentStep,
-              runState,
+              runState: immediateRunState,
             })}\n\n`,
           );
+          if (hasLs && !runStateInFlight) {
+            runStateInFlight = true;
+            void fetchConversationRunState(conversationId)
+              .then((actualRunState) => {
+                if (closed) return;
+                if (actualRunState !== lastRunState) {
+                  lastRunState = actualRunState;
+                  writeFrame(
+                    `event: run_state\ndata: ${JSON.stringify({
+                      conversationId,
+                      runState: actualRunState,
+                    })}\n\n`,
+                  );
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                runStateInFlight = false;
+              });
+          }
         } else if (hasLs) {
           const runState = await fetchConversationRunState(conversationId);
           if (closed) return;
@@ -1786,12 +1901,14 @@ export function createDesktopLiveService(deps = {}) {
       try { cleanup(); } catch {}
     }
     activeStreamCleanups.clear();
+    livePreviewSubscribers.clear();
   }
 
   return {
     probeCapabilities,
     getStatusSummary,
     handleDesktopRequest,
+    publishLivePreview,
     getActiveStreamCount: () => activeStreamCleanups.size,
     close,
   };

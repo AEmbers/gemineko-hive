@@ -416,22 +416,29 @@ html[data-gk-theme] :is([data-side-panel-body], [data-testid="overview-panel"]) 
 html[data-gk-theme] :is([role="menu"], [role="listbox"]):not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"]) {
   border-radius: var(--nux-radius-lg, 14px) !important;
 }
-html[data-gk-theme] :is([role="menu"], [role="listbox"]):not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"]):not(.absolute):not(.fixed):not(.sticky):not([style*="position"]) {
+html[data-gk-theme] [role="menu"]:not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.absolute):not(.fixed):not(.sticky):not([style*="position"]) {
   position: relative;
 }
 html[data-gk-theme][data-gk-scheme="dark"] :is([role="menu"], [role="listbox"]):not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"]) {
-  background: linear-gradient(172deg, color-mix(in srgb, var(--gk-popover-bg, #15192e) 94%, var(--gk-role-primary, #38BDF8) 6%) 0%, color-mix(in srgb, var(--gk-popover-bg, #111426) 96%, #090b16 4%) 100%) !important;
+  background: linear-gradient(172deg, color-mix(in srgb, #14182c 96%, var(--gk-role-primary, #38BDF8) 4%) 0%, color-mix(in srgb, #101324 98%, #090b16 2%) 100%) !important;
   border: 1px solid color-mix(in srgb, var(--gk-role-primary, #38BDF8) 34%, rgba(255, 255, 255, 0.14)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 18px 44px -12px rgba(3, 5, 16, 0.72), 0 0 24px -12px var(--gk-role-glow, rgba(56, 189, 248, 0.36)) !important;
-  backdrop-filter: blur(20px) saturate(148%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 44px -12px rgba(3, 5, 16, 0.78), 0 0 24px -12px var(--gk-role-glow, rgba(56, 189, 248, 0.32)) !important;
+  backdrop-filter: blur(10px) saturate(125%) !important;
 }
 html[data-gk-theme][data-gk-scheme="light"] :is([role="menu"], [role="listbox"]):not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"]) {
-  background: linear-gradient(176deg, rgba(255, 255, 255, 0.97) 0%, rgba(249, 252, 255, 0.94) 100%) !important;
+  background: linear-gradient(176deg, rgba(255, 255, 255, 0.985) 0%, rgba(248, 251, 255, 0.975) 100%) !important;
   border: 1px solid color-mix(in srgb, var(--gk-role-primary, #0EA5E9) 24%, rgba(15, 23, 42, 0.10)) !important;
-  box-shadow: inset 0 1.5px 0 #FFFFFF, 0 16px 38px -12px rgba(30, 58, 138, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.06) !important;
-  backdrop-filter: blur(18px) saturate(155%) !important;
+  box-shadow: inset 0 1.5px 0 #FFFFFF, 0 16px 38px -12px rgba(30, 58, 138, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08) !important;
+  backdrop-filter: blur(10px) saturate(130%) !important;
 }
-html[data-gk-theme]:not([data-gk-intensity="minimal"]):not([data-gk-focus="1"]) :is([role="menu"], [role="listbox"]):not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"])::before {
+/* 当外层已有 .agy-overlay / .surface-glass / [role="dialog"] 容器边框时，内层 [role="listbox"] 剥离重复描边与阴影，杜绝斜杠菜单双边框套娃及底部裁切 */
+html[data-gk-theme] :is(.agy-overlay, .surface-glass, [role="dialog"]) [role="listbox"]:not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop):not(.monaco-editor [role="listbox"]) {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+html[data-gk-theme]:not([data-gk-intensity="minimal"]):not([data-gk-focus="1"]) [role="menu"]:not(#\${CTX_MENU_ID}):not(#\${MINI_BAR_ID}):not(#gemineko-model-selector-pop)::before {
   content: "";
   position: absolute;
   left: 12px;

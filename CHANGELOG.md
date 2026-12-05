@@ -1,8 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-05
 
 ### Added
+- **L1 桌面原生实时流式直连与交互增强（[host-injector.mjs](src/cdp/host-injector.mjs)、[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - 在宿主注入层新增 `90 ms` 实时助手正文分片采集并上报 `/api/desktop/live-stream-chunk`，由 `desktop-live.mjs` 通过 `event: live_preview` SSE 零延迟广播至已连接的 Gemineko App，并将底层 transcript 轮询缩至 `200 ms`、解析 `PLANNER_RESPONSE` 中的 `ask_question` 问题及 `update_steps` 任务步骤进度清单并透传至移动端、桌面续聊统一走 `agentapi send-message --as-user`；
+  - 过滤 `remark-github-blockquote-alert` 内联 `<style>` CSS 文本避免实时流漏字污染，放宽 `ConversationService` 超时至 `15s`，并自动过滤 VPN/虚拟网卡 IPv4 避免下发不可达局域网地址；
 - **基米窝引擎内置「📱 手机互联」（桌面直连桥接 + 零暴露远程服务器中继可视化配置 + 开机常驻守护）（#38，[mobile-connect-manager.mjs](src/sidecar/mobile-connect-manager.mjs)、[server.mjs](src/sidecar/server.mjs)、[start-desktop-relay.ps1](scripts/start-desktop-relay.ps1)、[theme-workshop.js](src/theme/theme-workshop.js)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[mobile-connect-manager.test.mjs](tests/mobile-connect-manager.test.mjs)）**：
   - 新增 `mobile-connect-manager.mjs`：在 Sidecar 内自动托管固定端口（默认 `28016`）伴生移动桥 HTTP/WebSocket 监听器，并在绑定前先行回环探测 `/healthz` 优雅让渡并兼容外部开机常驻守护（`external-daemon`），同时支持在引擎内直接托管远程服务器 SSH `-R` 反向隧道（指数退避重连、专用 Ed25519 密钥一键生成与最小权限 `authorized_keys` 部署命令、服务器指纹自动探测，严禁向前端泄露私钥）；
   - 升级 `scripts/start-desktop-relay.ps1` 自动读取 `mobile-connect-config.json` 与 `relay-config.json` 并支持配置变更热重连；支持在 Windows 下通过 `GeminekoHiveDesktopBridge` 计划任务一键安装/启停开机常驻守护；
@@ -15,6 +18,10 @@
   - 速率折线图标题栏新增 `/m` 与 `/s` 实时切换开关，支持状态持久化与折线图 Hover Tooltip 秒级速率换算展示，并修复 `holo-prism` 切面切换配额分组时局部刷新覆盖速率区的问题。
 
 ### Fixed
+- **修复主窗口斜杠（`/`）指令弹层重影透字/双边框截断与「📱 手机互联」面板滚轮失效问题（[theme-css-controls.mjs](src/cdp/theme/theme-css-controls.mjs)、[theme-css-base.mjs](src/cdp/theme/theme-css-base.mjs)、[gemineko-theme.css](src/theme/gemineko-theme.css)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - 提高 `[role="listbox"]` / `[role="menu"]` / `.agy-overlay` 不透明度并收敛 `backdrop-filter`，移除对 `[role="listbox"]` 强制加上的 `position: relative`、顶部发光条伪元素与内外层双边框套娃，消除背景透字和底部选项截断；
+  - 为 `.gn-workshop-drawer > *`、`.gn-mc-wrap`、`.gn-mc-card` 补齐 `flex-shrink: 0` 与滚动容器属性，并在同 Tab 异步重绘前后保持 `scrollTop`，彻底修复「📱 手机互联」鼠标滚轮无响应与跳回顶部的问题；
+  - 清理面板示例占位符与单元测试中的隐私 IP/指纹为标准 RFC 5737 示例值。
 - **适配 Google Antigravity `v2.38.0`（含 `v2.36`–`v2.37` DOM 与 API Key 模式变化）（[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[host-i18n-runtime.mjs](src/cdp/host-i18n-runtime.mjs)）**：
   - 支持开启 Gemini API Key 模式时原生隐藏 `Orchestrator`/第三方模型与配额面板的真实状态同步：过滤 `Using your Gemini API key`、`Manage API Key`、`Upgrade to AI Pro/Ultra` 等非模型行避免误分类，在浮层提供简洁模式提示与原生「管理 API Key」直达入口；
   - 适配新版 `[data-model-label]`、`[data-effort]`、`[data-testid="model-quota-panel"]`（`% left` 格式）、`[data-testid="context-usage-panel"]` 与动态 `Gemini 3.8/3.7/3.6 Flash` / `Gemini 3.1 Pro` 识别；修复未同步配额 `remainingPct === null` 被 `Number(null)` 强转导致假报 `余 0%` 的缺陷，并补充新版设置、配额与 API Key 英文词条汉化。

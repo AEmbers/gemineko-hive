@@ -1639,3 +1639,110 @@ test('POST /api/mobile/desktop/sessions/:id/message 支持 --model 与 --as-user
     sb.cleanup();
   }
 });
+
+test('desktop-live publishLivePreview: 按 conversationId 零延迟推送 live_preview 帧并脱敏敏感凭据', async () => {
+  const sb = makeTempSandbox();
+  const convId = 'conv-live-preview-1234';
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-preview-secret',
+      },
+      appDataDirs: [sb.appDataDir],
+    },
+  });
+  let sse = null;
+  try {
+    const paired = await pairMobileClient(srv);
+    sse = await openSseStream(
+      `${srv.origin}/api/mobile/desktop/sessions/${convId}/stream?afterStep=-1`,
+      paired.authHeader,
+    );
+    await sse.waitForEvent((e) => e.event === 'ready');
+
+    // 其他 conversationId 不得投递到当前订阅
+    const missRes = srv.mobileBridge.desktopLive.publishLivePreview({
+      conversationId: 'conv-other-99999999',
+      text: 'unrelated',
+      streaming: true,
+      seq: 1,
+    });
+    assert.deepEqual(missRes, { ok: true, delivered: 0 });
+
+    const hitRes = srv.mobileBridge.desktopLive.publishLivePreview({
+      conversationId: convId,
+      text: '正在逐字生成... token=csrf-preview-secret',
+      thinking: '',
+      streaming: true,
+      seq: 7,
+    });
+    assert.deepEqual(hitRes, { ok: true, delivered: 1 });
+
+    const evt = await sse.waitForEvent((e) => e.event === 'live_preview');
+    assert.equal(evt.data.conversationId, convId);
+    assert.equal(evt.data.text, '正在逐字生成... token=[REDACTED]');
+    assert.equal(evt.data.streaming, true);
+    assert.equal(evt.data.seq, 7);
+  } finally {
+    sse?.close();
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('normalizeTranscriptRow: 解析 PLANNER_RESPONSE 中的 update_steps（JSON 字符串与数组格式）', () => {
+  const fromJsonStr = normalizeTranscriptRow({
+    step_index: 42,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: '',
+    tool_calls: [
+      {
+        name: 'update_steps',
+        args: {
+          steps: JSON.stringify([
+            { title: '隔离基米窝分支', status: 'done' },
+            { title: '发布双端测试版', status: 'in_progress' },
+            { title: '', status: 'pending' },
+          ]),
+        },
+      },
+    ],
+  });
+  assert.ok(fromJsonStr, '仅含 update_steps 且 content 为空时仍应保留条目');
+  assert.equal(fromJsonStr.text, '');
+  assert.deepEqual(fromJsonStr.steps, [
+    { title: '隔离基米窝分支', status: 'done' },
+    { title: '发布双端测试版', status: 'in_progress' },
+  ]);
+
+  const fromArray = normalizeTranscriptRow({
+    step_index: 43,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: '继续执行下一步。',
+    tool_calls: [
+      {
+        name: 'update_steps',
+        args: {
+          steps: [{ title: '老步骤', status: 'pending' }],
+        },
+      },
+      {
+        name: 'update_steps',
+        args: {
+          steps: [
+            { title: '校验构建产物', status: 'done' },
+            { title: '提交推送', status: 'unknown_status' },
+          ],
+        },
+      },
+    ],
+  });
+  assert.ok(fromArray);
+  assert.equal(fromArray.text, '继续执行下一步。');
+  assert.deepEqual(fromArray.steps, [
+    { title: '校验构建产物', status: 'done' },
+    { title: '提交推送', status: 'pending' },
+  ]);
+});

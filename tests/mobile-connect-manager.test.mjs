@@ -30,7 +30,7 @@ function makeTempSandbox() {
 }
 
 test('校验函数与服务器一键部署命令防注入与最小权限拼接', () => {
-  assert.equal(isValidRelayHost('118.89.153.195'), true);
+  assert.equal(isValidRelayHost('203.0.113.10'), true);
   assert.equal(isValidRelayHost('relay.example.com'), true);
   assert.equal(isValidRelayHost('bad host;rm -rf'), false);
   assert.equal(isValidRelayHost('-oProxyCommand=evil'), false);
@@ -40,7 +40,7 @@ test('校验函数与服务器一键部署命令防注入与最小权限拼接',
   assert.equal(isValidRelayUsername('bad user'), false);
   assert.equal(isValidRelayUsername('-root'), false);
 
-  assert.equal(isValidHostFingerprint('SHA256:VR7U/sTRpQRDwDhqQm442c9WkCiZkJE08xjCyITFolc'), true);
+  assert.equal(isValidHostFingerprint('SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), true);
   assert.equal(isValidHostFingerprint(''), true);
   assert.equal(isValidHostFingerprint('MD5:bad'), false);
 
@@ -143,7 +143,7 @@ test('mobile-connect-manager：持久化配置、伴生固定端口桥接与私�
     headers: authHdr,
     body: JSON.stringify({
       enabled: true,
-      host: '118.89.153.195',
+      host: '203.0.113.10',
       port: 22,
       username: 'ubuntu',
       remotePort: 28016,
@@ -241,7 +241,7 @@ test('mobile-connect-manager：内置 SSH 反向隧道参数构造（shell: fals
     path.join(sb.sidecarDataDir, 'relay-config.json'),
     JSON.stringify({
       enabled: true,
-      host: '118.89.153.195',
+      host: '203.0.113.10',
       port: 2222,
       username: 'ubuntu',
       remotePort: 28016,
@@ -270,7 +270,7 @@ test('mobile-connect-manager：内置 SSH 反向隧道参数构造（shell: fals
   assert.equal(spawnedCalls[0].cmd, 'ssh');
   assert.equal(spawnedCalls[0].opts.shell, false);
   assert.ok(spawnedCalls[0].args.includes('127.0.0.1:28016:127.0.0.1:28016'));
-  assert.ok(spawnedCalls[0].args.includes('ubuntu@118.89.153.195'));
+  assert.ok(spawnedCalls[0].args.includes('ubuntu@203.0.113.10'));
   assert.ok(spawnedCalls[0].args.includes('2222'));
 
   mgr.disconnectRelay();

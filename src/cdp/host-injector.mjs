@@ -2690,8 +2690,127 @@ ${dockGeometrySnippet}
     });
   }
 
+  let livePreviewSeq = 0;
+  let livePreviewTimer = null;
+  let livePreviewPumpTimer = null;
+  let lastLivePreviewSig = '';
+  let lastLivePreviewStreaming = false;
+  let lastLivePreviewSentAt = 0;
+
+  function extractLiveAssistantPreviewText() {
+    try {
+      const scope = document.querySelector('[data-testid="conversation-view"]') || document.body;
+      if (!scope) return { text: '', thinking: '' };
+
+      // 定位最后一个用户气泡，只采集它之后的当前回复内容，避免混入上一轮旧回复
+      const userBubbles = scope.querySelectorAll('[data-testid="user-message-bubble"], .agy-user-bubble');
+      const lastUserBubble = userBubbles.length > 0 ? userBubbles[userBubbles.length - 1] : null;
+      const isAfterLastUser = (el) => {
+        if (!lastUserBubble) return true;
+        if (lastUserBubble.contains(el)) return false;
+        return Boolean(lastUserBubble.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      };
+
+      const candidates = scope.querySelectorAll(
+        '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid*="assistant"] .prose, .prose',
+      );
+      let targetEl = null;
+      for (let i = candidates.length - 1; i >= 0; i -= 1) {
+        const el = candidates[i];
+        if (!el || !el.isConnected) continue;
+        if (typeof el.closest === 'function' && el.closest(SELF_MUTATION_SEL)) continue;
+        if (el.closest('aside.bg-sidebar, [data-testid="conversation-row-sidebar"], [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"]')) continue;
+        if (!isAfterLastUser(el)) continue;
+        targetEl = el;
+        break;
+      }
+      if (!targetEl) return { text: '', thinking: '' };
+
+      const clone = targetEl.cloneNode(true);
+      clone.querySelectorAll(
+        SELF_MUTATION_SEL + ', style, script, noscript, template, svg, button, [data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"]',
+      ).forEach((n) => n.remove());
+      const rawText = String(clone.innerText || clone.textContent || '')
+        .replace(/\\/\\*[\\s\\S]*?remark-github-blockquote-alert[\\s\\S]*?\\*\\/[\\s\\S]*$/i, '')
+        .replace(/\\r\\n/g, '\\n')
+        .replace(/\\n{3,}/g, '\\n\\n')
+        .trim();
+      if (!rawText || /^@media\\s*\\(|^\\.markdown-alert\\b/i.test(rawText)) {
+        return { text: '', thinking: '' };
+      }
+      return { text: rawText.slice(0, 65000), thinking: '' };
+    } catch {
+      return { text: '', thinking: '' };
+    }
+  }
+
+  function flushLiveStreamPreviewSync() {
+    if (stopped || document.hidden) return;
+    const convId = getCurrentConversationId();
+    if (!convId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/.test(convId)) return;
+    const generating = isHostCurrentlyGenerating();
+    if (!generating && !lastLivePreviewStreaming) {
+      return;
+    }
+
+    const { text, thinking } = extractLiveAssistantPreviewText();
+    const streaming = Boolean(generating);
+    const sig = convId + '|' + (streaming ? '1' : '0') + '|' + text + '|' + thinking;
+    if (sig !== lastLivePreviewSig) {
+      lastLivePreviewSig = sig;
+      lastLivePreviewSentAt = Date.now();
+      lastLivePreviewStreaming = streaming;
+      livePreviewSeq += 1;
+      try {
+        fetch(SERVER + '/api/desktop/live-stream-chunk', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Sidecar-Token': SIDE_TOKEN,
+          },
+          body: JSON.stringify({
+            conversationId: convId,
+            text,
+            thinking,
+            streaming,
+            seq: livePreviewSeq,
+          }),
+        }).catch(() => {});
+      } catch {}
+    } else if (!streaming) {
+      lastLivePreviewStreaming = false;
+    }
+
+    if (streaming && !livePreviewPumpTimer) {
+      livePreviewPumpTimer = setTimeout(() => {
+        livePreviewPumpTimer = null;
+        flushLiveStreamPreviewSync();
+      }, 90);
+    }
+  }
+
+  function scheduleLiveStreamPreviewSync() {
+    if (stopped || document.hidden) return;
+    const generating = isHostCurrentlyGenerating();
+    if (!generating && !lastLivePreviewStreaming) return;
+    const elapsed = Date.now() - lastLivePreviewSentAt;
+    if (elapsed >= 90) {
+      if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
+      flushLiveStreamPreviewSync();
+      return;
+    }
+    if (livePreviewTimer) return;
+    livePreviewTimer = setTimeout(() => {
+      livePreviewTimer = null;
+      flushLiveStreamPreviewSync();
+    }, Math.max(16, 90 - elapsed));
+  }
+
   function scheduleDomSync(convOnly = false) {
     if (stopped) return;
+    if (convOnly || isHostCurrentlyGenerating() || lastLivePreviewStreaming) {
+      scheduleLiveStreamPreviewSync();
+    }
     if (!convOnly) domSyncNeedsFull = true;
     if (domSyncTimer) return;
     const delayMs = (convOnly && !domSyncNeedsFull && (latestState.active || isHostCurrentlyGenerating())) ? 360 : 180;
@@ -2702,6 +2821,7 @@ ${dockGeometrySnippet}
       domSyncNeedsFull = false;
       scheduleSync(isConvOnly);
       themeSuite?.onDomChanged?.({ convOnly: isConvOnly });
+      scheduleLiveStreamPreviewSync();
     }, delayMs);
   }
 
@@ -2764,6 +2884,7 @@ ${dockGeometrySnippet}
             rawActivityState = { ...rawActivityState, ...data.activity };
           }
           reconcileDockActivity(true);
+          scheduleLiveStreamPreviewSync();
         }
         recoverBrokenSprites();
       } else {
@@ -3277,6 +3398,10 @@ ${dockGeometrySnippet}
     while (deferredSliceTimers.length) { clearTimeout(deferredSliceTimers.pop()); }
     if (routeI18nTimer) { clearTimeout(routeI18nTimer); routeI18nTimer = null; }
     if (domSyncTimer) { clearTimeout(domSyncTimer); domSyncTimer = null; }
+    if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
+    if (livePreviewPumpTimer) { clearTimeout(livePreviewPumpTimer); livePreviewPumpTimer = null; }
+    lastLivePreviewSig = '';
+    lastLivePreviewStreaming = false;
     if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = null; }
     if (scrollDockRaf) { cancelAnimationFrame(scrollDockRaf); scrollDockRaf = null; }
     if (smoothFollowRaf) { cancelAnimationFrame(smoothFollowRaf); smoothFollowRaf = 0; }

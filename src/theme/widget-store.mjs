@@ -33,8 +33,8 @@ export const WIDGET_SLOT_CATALOG = Object.freeze([
     label: '模型选择器',
     icon: '🤖',
     desc: '底栏模型按钮点击弹出的交互式模型选择面板（支持北斗共鸣与一步切档）',
-    defaultPackId: 'official-ms-character-roster',
-    allowedRenderers: Object.freeze(['character-roster', 'element-matrix', 'galaxy-map', 'prism-fan', 'custom-css', 'native']),
+    defaultPackId: 'official-ms-constellation-tree',
+    allowedRenderers: Object.freeze(['constellation-tree', 'celestial-arc', 'floating-silk', 'orbital-halo', 'aurora-stream', 'character-roster', 'element-matrix', 'galaxy-map', 'prism-fan', 'custom-css', 'native']),
   },
   {
     id: 'reasoning-control',
@@ -174,6 +174,11 @@ export const DEFAULT_WIDGET_SLOTS = Object.freeze(
 
 /** 官方内置保留控件包 ID（不可被第三方覆盖或卸载） */
 export const OFFICIAL_BUILTIN_WIDGET_IDS = new Set([
+  'official-ms-constellation-tree',
+  'official-ms-celestial-arc',
+  'official-ms-floating-silk',
+  'official-ms-orbital-halo',
+  'official-ms-aurora-stream',
   'official-ms-character-roster',
   'official-ms-element-matrix',
   'official-ms-galaxy-map',

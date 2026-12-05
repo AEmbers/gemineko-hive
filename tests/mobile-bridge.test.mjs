@@ -893,7 +893,7 @@ function rawHttpRequest({ host = '127.0.0.1', port, method = 'GET', path: reqPat
 
 test('安全回归 1 (Blocker 2)：非回环访问桌面 Sidecar 路由一律 403 且绝不泄露 __SIDECAR_TOKEN__', async () => {
   const sb = makeTempSandbox();
-  let simulatedIp = '192.168.31.112';
+  let simulatedIp = '192.168.1.100';
   const srv = await startIsolatedServer(sb, {
     enableMobileLan: true,
     resolveClientIp: () => simulatedIp,
