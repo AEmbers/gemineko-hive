@@ -68,6 +68,7 @@ export function getThemeConfigStateSnippet({
     let firstRunHintTimer = 0;
     let firstRunAutoHideTimer = 0;
     let sidecarGuideTimer = 0;
+    let miniBarHoverTimer = 0;
     let openingSidecarBusy = false;
     let activeBubbleCleanup = null;
 

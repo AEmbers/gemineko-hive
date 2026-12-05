@@ -955,6 +955,15 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 }
 
 /* 科技感近期 Tok 速率折线图 */
+.gk-holo-vel-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 5px;
+  white-space: nowrap;
+}
 .gk-holo-vel-stats {
   display: inline-flex;
   align-items: center;
@@ -963,6 +972,11 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   white-space: nowrap;
 }
 .gk-holo-vel-unit-tabs {
+  position: relative;
+  z-index: 16;
+  flex-shrink: 0;
+  pointer-events: auto;
+  transform: translateZ(14px);
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -975,6 +989,9 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   background: rgba(15, 23, 42, 0.06);
 }
 .gk-holo-vtab {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
   border: 1px solid transparent;
   background: transparent;
   color: var(--holo-ink-dim);

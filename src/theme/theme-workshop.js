@@ -4334,7 +4334,9 @@ export function createThemeWorkshopController(deps) {
     const prevSelStart = preserveSearchFocus ? activeEl.selectionStart : null;
     const prevSelEnd = preserveSearchFocus ? activeEl.selectionEnd : null;
     const prevRenderedTab = root.getAttribute?.('data-ws-rendered-tab') || '';
-    const prevScrollTop = prevRenderedTab === state.tab ? Number(root.scrollTop || 0) : 0;
+    const prevScrollTop = prevRenderedTab === state.tab
+      ? Math.max(Number(root.scrollTop || 0), Number(typeof window !== 'undefined' ? window.scrollY : 0) || 0)
+      : 0;
 
     const pendingAttr = state.actionPending ? 'disabled' : '';
     const confirmReset = state.confirmKey === 'reset';
@@ -4392,8 +4394,14 @@ export function createThemeWorkshopController(deps) {
     root.setAttribute?.('data-ws-rendered-tab', state.tab);
     if (prevRenderedTab === state.tab && prevScrollTop > 0) {
       root.scrollTop = prevScrollTop;
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try { window.scrollTo(0, prevScrollTop); } catch {}
+      }
     } else if (prevRenderedTab && prevRenderedTab !== state.tab) {
       root.scrollTop = 0;
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try { window.scrollTo(0, 0); } catch {}
+      }
     }
 
     if (preserveSearchFocus) {

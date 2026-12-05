@@ -4,7 +4,36 @@
  */
 
 export function getThemeLifecycleSnippet() {
-  return `    function toggleMiniBar(anchorBtn) {
+  return `    function cancelCloseMiniBar() {
+      if (miniBarHoverTimer) {
+        clearTimeout(miniBarHoverTimer);
+        miniBarHoverTimer = 0;
+      }
+    }
+
+    function openMiniBar(anchorBtn) {
+      cancelCloseMiniBar();
+      dismissFirstRunHint(true);
+      const bar = ensureMiniBar();
+      syncMiniBarState();
+      if (!bar.classList.contains('is-open')) {
+        bar.classList.add('is-open');
+      }
+      positionMiniBar(anchorBtn);
+    }
+
+    function scheduleCloseMiniBar(delayMs = 260) {
+      cancelCloseMiniBar();
+      miniBarHoverTimer = setTimeout(() => {
+        miniBarHoverTimer = 0;
+        if (stopped) return;
+        const bar = document.getElementById(MINI_BAR_ID);
+        if (bar) bar.classList.remove('is-open');
+      }, Math.max(80, Number(delayMs) || 260));
+    }
+
+    function toggleMiniBar(anchorBtn) {
+      cancelCloseMiniBar();
       dismissFirstRunHint(true);
       const bar = ensureMiniBar();
       syncMiniBarState();
@@ -455,6 +484,9 @@ export function getThemeLifecycleSnippet() {
       onActivityUpdate,
       onDockPoke,
       triggerEvent,
+      openMiniBar,
+      scheduleCloseMiniBar,
+      cancelCloseMiniBar,
       toggleMiniBar,
       togglePrivacyHideWorkspaces,
       openNativeSidecarWorkshop,
@@ -487,6 +519,7 @@ export function getThemeLifecycleSnippet() {
       if (firstRunHintTimer) { clearTimeout(firstRunHintTimer); firstRunHintTimer = 0; }
       if (firstRunAutoHideTimer) { clearTimeout(firstRunAutoHideTimer); firstRunAutoHideTimer = 0; }
       if (sidecarGuideTimer) { clearTimeout(sidecarGuideTimer); sidecarGuideTimer = 0; }
+      if (miniBarHoverTimer) { clearTimeout(miniBarHoverTimer); miniBarHoverTimer = 0; }
       if (workbenchSyncTimer) { clearTimeout(workbenchSyncTimer); workbenchSyncTimer = 0; }
       if (workbenchSyncRaf) { cancelAnimationFrame(workbenchSyncRaf); workbenchSyncRaf = 0; }
       if (globalClickSyncTimer) { clearTimeout(globalClickSyncTimer); globalClickSyncTimer = 0; }

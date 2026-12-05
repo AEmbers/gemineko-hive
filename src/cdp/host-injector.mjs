@@ -1205,6 +1205,12 @@ ${dockGeometrySnippet}
       themeSuite?.onDockPoke?.(latestState.role || 'neon', e.clientX, e.clientY, catEl);
     });
 
+    themeBtn?.addEventListener('mouseenter', () => {
+      themeSuite?.openMiniBar?.(themeBtn);
+    });
+    themeBtn?.addEventListener('mouseleave', () => {
+      themeSuite?.scheduleCloseMiniBar?.(260);
+    });
     themeBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       themeSuite?.toggleMiniBar?.(themeBtn);

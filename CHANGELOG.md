@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **修复全息数据观测台「吞吐猫速」`/m` `/s` 切换按钮点击失效、调色板悬停弹出、废弃白色商店抽屉及 Sidecar 滚轮卡死问题（[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[gemineko-theme.css](src/theme/gemineko-theme.css)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - 将「吞吐猫速」`/m` `/s` 按钮组抽离到 `.gk-holo-kicker` 顶行右侧、速率数值下移至独立 `.gk-holo-vel-meta-row`，并提升 `.gk-holo-vel-unit-tabs` 的 3D 景深与 `z-index: 16`，避免左翼宽行穿透右翼 3D 面板背面遮挡点击；
+  - 为主窗口 `.gk-dock-theme-btn` 与 `#gemineko-dock-minibar` 补齐 `mouseenter` / `mouseleave` 联动（`openMiniBar` / `scheduleCloseMiniBar` / `cancelCloseMiniBar`），鼠标悬停即可直接弹出调色板并支持点选、离开自动收起；
+  - 彻底移除 `openNativeSidecarWorkshop()` 对已淘汰白色 `#gemineko-home-workshop` 浮层的首页/兜底触发，并将汉化标签 `哈基米蜂巢` 纳入 `UNIFIED_SWARM_TAB_RE` 与直达查找链路，从调色板打开商店默认直接切入原生《基米窝 · Swarm》Sidecar；
+  - 解除 `.gn-workshop-drawer` 的 `max-height: calc(100vh - 96px)` 内滚锁定与 `html`/`body` 上的 `overflow-x: clip`，改由页面主视口自然流式上下滚动并兼容 `window.scrollY` 位置保持，修复 Sidecar 面板上下滚轮无效问题。
+
 ## [1.2.2] - 2026-12-05
 
 ### Added
