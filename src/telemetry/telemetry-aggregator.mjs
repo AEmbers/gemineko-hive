@@ -628,8 +628,15 @@ function normalizeQuotaGroupEntry(rawGroup) {
     for (let i = 1; i < candidates.length; i += 1) {
       if (candidates[i].pct < minItem.pct) minItem = candidates[i];
     }
-    if (effectiveRemainingPct === null) effectiveRemainingPct = minItem.pct;
-    if (!bottleneck || bottleneck === 'unknown') bottleneck = minItem.kind;
+    // 当存在精确的 5h / weekly 窗口数据时，有效剩余配额必须严格取二者最小值，
+    // 绝不允许被过期的单值或页面杂项百分比抬高。
+    if (fiveHourRemainingPct !== null || weeklyRemainingPct !== null) {
+      effectiveRemainingPct = minItem.pct;
+      bottleneck = minItem.kind;
+    } else {
+      if (effectiveRemainingPct === null) effectiveRemainingPct = minItem.pct;
+      if (!bottleneck || bottleneck === 'unknown') bottleneck = minItem.kind;
+    }
   }
 
   const limitWindow =

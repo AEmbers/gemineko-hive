@@ -1430,21 +1430,44 @@ export function createMobileBridge(deps = {}) {
     const resolvedRole = authedDevice ? normalizeDeviceRole(authedDevice.role) : 'member';
     const mapQuotaPoolEntry = (groupObj, observedAtMs) => {
       if (!groupObj || typeof groupObj !== 'object') return null;
+      const fiveHourRemainingPct =
+        groupObj.fiveHourRemainingPct !== null && groupObj.fiveHourRemainingPct !== undefined && Number.isFinite(Number(groupObj.fiveHourRemainingPct))
+          ? Math.max(0, Math.min(100, Math.round(Number(groupObj.fiveHourRemainingPct))))
+          : null;
+      const weeklyRemainingPct =
+        groupObj.weeklyRemainingPct !== null && groupObj.weeklyRemainingPct !== undefined && Number.isFinite(Number(groupObj.weeklyRemainingPct))
+          ? Math.max(0, Math.min(100, Math.round(Number(groupObj.weeklyRemainingPct))))
+          : null;
+      const windowCandidates = [fiveHourRemainingPct, weeklyRemainingPct].filter((v) => v !== null);
       const rawPct =
-        Number.isFinite(Number(groupObj.effectiveRemainingPct)) && groupObj.effectiveRemainingPct !== null
-          ? Number(groupObj.effectiveRemainingPct)
-          : Number.isFinite(Number(groupObj.fiveHourRemainingPct)) && groupObj.fiveHourRemainingPct !== null
-            ? Number(groupObj.fiveHourRemainingPct)
-            : Number.isFinite(Number(groupObj.weeklyRemainingPct)) && groupObj.weeklyRemainingPct !== null
-              ? Number(groupObj.weeklyRemainingPct)
-              : null;
+        windowCandidates.length > 0
+          ? Math.min(...windowCandidates)
+          : Number.isFinite(Number(groupObj.effectiveRemainingPct)) && groupObj.effectiveRemainingPct !== null
+            ? Number(groupObj.effectiveRemainingPct)
+            : null;
       if (rawPct === null) return null;
       const remainingPct = Math.max(0, Math.min(100, Math.round(rawPct)));
+      const bottleneck =
+        fiveHourRemainingPct !== null && weeklyRemainingPct !== null
+          ? (fiveHourRemainingPct <= weeklyRemainingPct ? '5h' : 'weekly')
+          : fiveHourRemainingPct !== null
+            ? '5h'
+            : weeklyRemainingPct !== null
+              ? 'weekly'
+              : (typeof groupObj.bottleneck === 'string' ? groupObj.bottleneck : null);
       const resetAtMs = Number(groupObj.resetAtMs || groupObj.fiveHourResetAtMs || groupObj.weeklyResetAtMs || 0);
       const resetAt = resetAtMs > 0 ? new Date(resetAtMs).toISOString() : null;
       const state = remainingPct <= 0 ? 'exhausted' : remainingPct <= 20 ? 'low' : 'ok';
       const updatedAt = observedAtMs > 0 ? new Date(observedAtMs).toISOString() : null;
-      return { remainingPct, resetAt, state, updatedAt };
+      return {
+        remainingPct,
+        ...(fiveHourRemainingPct !== null ? { fiveHourRemainingPct } : {}),
+        ...(weeklyRemainingPct !== null ? { weeklyRemainingPct } : {}),
+        ...(bottleneck ? { bottleneck } : {}),
+        resetAt,
+        state,
+        updatedAt,
+      };
     };
     let quotaPools = null;
     try {
