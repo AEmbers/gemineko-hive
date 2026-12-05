@@ -391,7 +391,7 @@ test('mobile-bridge 配对权限隔离、一次性配对码、防爆破作废、
     assert.equal(stJson.ok, true);
     assert.equal(stJson.activeCharacter, 'neon');
     assert.equal(stJson.activeThemeId, 'official-gemineko');
-    assert.equal(stJson.widgetSlotCount, 14);
+    assert.equal(stJson.widgetSlotCount, 17);
     assert.ok(Array.isArray(stJson.activeSessions));
     assert.ok(!JSON.stringify(stJson).includes(token2));
 
@@ -467,7 +467,7 @@ test('mobile-bridge 独立移动 SSE 池：hello/实时广播、桌面池彻底�
     const themeEvt = await mobileSse.waitForEvent((e) => e.event === 'theme' && e.data?.preset === 'starry-nest');
     assert.equal(themeEvt.data.accentMode, 'claude');
 
-    // 桌面触发成就 -> 移动 SSE 实时收到 achievements 事件
+    // 成就系统已下线：/api/achievements/event 不再发新解锁；触发公开彩蛋或切换皮肤控件时移动 SSE 实时收到更新
     const deskAchRes = await srv.inject({
       method: 'POST',
       url: '/api/achievements/event',
@@ -475,10 +475,21 @@ test('mobile-bridge 独立移动 SSE 池：hello/实时广播、桌面池彻底�
       body: JSON.stringify({ type: 'conversation', delta: 1 }),
     });
     assert.equal(deskAchRes.statusCode, 200);
+    assert.equal(deskAchRes.json().retired, true);
+    assert.deepEqual(deskAchRes.json().newlyUnlocked, []);
+
+    const deskEggRes = await srv.inject({
+      method: 'POST',
+      url: '/api/theme/egg/unlock',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': srv.sideToken },
+      body: JSON.stringify({ id: 'dock-spinosaurus' }),
+    });
+    assert.equal(deskEggRes.statusCode, 200);
     const achEvt = await mobileSse.waitForEvent(
-      (e) => e.event === 'achievements' && e.data?.achievements?.unlocked?.includes('ach-conv-1'),
+      (e) => e.event === 'achievements' && e.data?.achievements?.easterEggs?.unlocked?.includes('dock-spinosaurus'),
     );
-    assert.ok(achEvt.data.achievements.unlocked.includes('ach-conv-1'));
+    assert.equal(achEvt.data.retired, true);
+    assert.ok(achEvt.data.achievements.easterEggs.unlocked.includes('dock-spinosaurus'));
 
     // ?token=... 查询参数方式也支持纯 SSE 客户端
     const queryMobileSse = await openSseStream(
@@ -531,7 +542,7 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
     assert.equal(getTheme0.activeThemeId, 'official-gemineko');
     assert.ok(getTheme0.shareCode.startsWith('GHIVE1:'));
 
-    // patch 更新并验证危险桌面本地路径被剥离
+    // patch 更新并验证危险桌面本地路径（壁纸与自定义皮肤路径）被剥离
     const putThemePatch = await srv.inject({
       method: 'PUT',
       url: '/api/mobile/sync/theme',
@@ -542,6 +553,7 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
           accentMode: 'hydrogen',
           ambientIntensity: 66,
           wallpaper: { mode: 'custom', filePath: 'C:\\Windows\\System32\\drivers\\etc\\hosts' },
+          voice: { activeSkin: 'custom', customSkinDir: 'C:\\Windows\\System32', customSkinFilePath: 'C:\\secret.png' },
         },
       }),
     });
@@ -553,6 +565,9 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
     assert.equal(desktopCfgAfterPatch.ambientIntensity, 66);
     assert.equal(desktopCfgAfterPatch.wallpaper.filePath, '');
     assert.equal(desktopCfgAfterPatch.wallpaper.mode, 'off');
+    assert.equal(desktopCfgAfterPatch.voice.customSkinDir, '');
+    assert.equal(desktopCfgAfterPatch.voice.customSkinFilePath, '');
+    assert.notEqual(desktopCfgAfterPatch.voice.activeSkin, 'custom');
 
     // GHIVE1 分享口令同步安装并激活
     const encodedTheme = encodeThemeShareCode({
@@ -578,7 +593,7 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
     // ---------- 2. Widgets Sync ----------
     const getWidgets0 = (await srv.inject({ method: 'GET', url: '/api/mobile/sync/widgets', headers: paired.authHeader })).json();
     assert.equal(getWidgets0.ok, true);
-    assert.equal(getWidgets0.slotCount, 14);
+    assert.equal(getWidgets0.slotCount, 17);
     assert.ok(getWidgets0.shareCode.startsWith('GWIDGET1:'));
 
     // 单槽位切换
@@ -629,20 +644,17 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
     assert.equal(putWidgetCode.statusCode, 200);
     assert.equal(putWidgetCode.json().slots['turn-navigator'], 'mobile-custom-nav');
 
-    // ---------- 3. Achievements / Intimacy / EasterEggs Idempotent Merge ----------
-    // 先在桌面侧制造初始状态
-    await srv.inject({
+    // ---------- 3. Retired Achievements Compatibility & EasterEggs Idempotent Merge ----------
+    // 桌面侧即使上报成就事件也不会解锁新成就；仅彩蛋收集与亲密度兼容计数保留幂等合并
+    const evtRes = (await srv.inject({
       method: 'POST',
       url: '/api/achievements/event',
       headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': srv.sideToken },
       body: JSON.stringify({ type: 'conversation', delta: 5, nowIso: '2026-11-28T10:00:00Z' }),
-    });
-    await srv.inject({
-      method: 'POST',
-      url: '/api/achievements/event',
-      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': srv.sideToken },
-      body: JSON.stringify({ type: 'intimacy', total: 12 }),
-    });
+    })).json();
+    assert.equal(evtRes.retired, true);
+    assert.deepEqual(evtRes.newlyUnlocked, []);
+
     await srv.inject({
       method: 'POST',
       url: '/api/theme/egg/unlock',
@@ -651,19 +663,8 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
     });
 
     const firstMobilePayload = {
-      unlocked: ['ach-conv-1', 'ach-streak-3'],
-      unlockedAt: {
-        'ach-conv-1': 1_600_000_000_000, // 更早时间戳应被保留
-        'ach-streak-3': 1_700_000_000_500,
-      },
       stats: {
-        conversations: 100,
-        streakDays: 3,
-        lastActiveDate: '2026-12-01',
-        seenRoles: ['neon', 'claude', 'gpt'],
-        seenKeywords: ['mambo'],
         intimacyTotal: 55,
-        hasSwarm: true,
       },
       easterEggs: {
         unlocked: ['stage-mambo-choir'],
@@ -680,43 +681,37 @@ test('mobile-bridge 双向同步：theme (GHIVE1/patch)、widgets (GWIDGET1/slot
       body: JSON.stringify(firstMobilePayload),
     });
     assert.equal(merge1.statusCode, 200);
+    assert.equal(merge1.json().retired, true);
+    assert.deepEqual(merge1.json().newlyUnlocked, []);
     const snap1 = merge1.json().achievements;
+    assert.equal(snap1.retired, true);
     assert.equal(snap1.total, 17);
-    assert.equal(snap1.stats.conversations, 100);
     assert.equal(snap1.stats.intimacyTotal, 55);
-    assert.equal(snap1.stats.streakDays, 3);
-    assert.equal(snap1.stats.lastActiveDate, '2026-12-01');
-    assert.equal(snap1.stats.hasSwarm, true);
-    assert.ok(snap1.unlocked.includes('ach-conv-1'));
-    assert.ok(snap1.unlocked.includes('ach-conv-100'));
-    assert.ok(snap1.unlocked.includes('ach-streak-3'));
-    assert.ok(snap1.unlocked.includes('ach-intimacy-1'));
-    assert.ok(snap1.unlocked.includes('ach-intimacy-2'));
-    assert.ok(snap1.unlocked.includes('ach-first-swarm'));
-    assert.equal(snap1.unlockedAt['ach-conv-1'], 1_600_000_000_000);
-    assert.equal(snap1.unlockedAt['ach-streak-3'], 1_700_000_000_500);
+    assert.ok(snap1.rewards.skins.includes('crown'));
+    assert.ok(snap1.rewards.skins.includes('pajama'));
+    assert.ok(snap1.rewards.skins.includes('ultimate'));
     assert.ok(snap1.easterEggs.unlocked.includes('dock-spinosaurus'));
     assert.ok(snap1.easterEggs.unlocked.includes('stage-mambo-choir'));
     assert.equal(snap1.easterEggs.unlockedAt['stage-mambo-choir'], 1_650_000_000_000);
 
-    // 再次提交较低计数器 + 较晚时间戳 -> 严格幂等且保留较早时间与较大计数
+    // 再次提交较低亲密度与较晚时间戳 -> 严格保留较早彩蛋时间与较大兼容计数
     const merge2 = await srv.inject({
       method: 'POST',
       url: '/api/mobile/sync/achievements',
       headers: jsonHeaders,
       body: JSON.stringify({
-        unlocked: ['ach-conv-1'],
-        unlockedAt: { 'ach-conv-1': 1_999_999_999_999 },
-        stats: { conversations: 3, intimacyTotal: 1, streakDays: 1, lastActiveDate: '2026-01-01' },
+        stats: { intimacyTotal: 1 },
+        easterEggs: {
+          unlocked: ['stage-mambo-choir'],
+          unlockedAt: { 'stage-mambo-choir': 1_999_999_999_999 },
+        },
       }),
     });
     assert.equal(merge2.statusCode, 200);
     const snap2 = merge2.json().achievements;
-    assert.deepEqual(snap2.unlocked.slice().sort(), snap1.unlocked.slice().sort());
-    assert.equal(snap2.stats.conversations, 100);
     assert.equal(snap2.stats.intimacyTotal, 55);
-    assert.equal(snap2.stats.lastActiveDate, '2026-12-01');
-    assert.equal(snap2.unlockedAt['ach-conv-1'], 1_600_000_000_000);
+    assert.equal(snap2.easterEggs.unlockedAt['stage-mambo-choir'], 1_650_000_000_000);
+    assert.deepEqual(snap2.easterEggs.unlocked.slice().sort(), snap1.easterEggs.unlocked.slice().sort());
   } finally {
     await srv.close();
     sb.cleanup();
@@ -898,7 +893,7 @@ function rawHttpRequest({ host = '127.0.0.1', port, method = 'GET', path: reqPat
 
 test('安全回归 1 (Blocker 2)：非回环访问桌面 Sidecar 路由一律 403 且绝不泄露 __SIDECAR_TOKEN__', async () => {
   const sb = makeTempSandbox();
-  let simulatedIp = '192.168.31.112';
+  let simulatedIp = '192.168.1.100';
   const srv = await startIsolatedServer(sb, {
     enableMobileLan: true,
     resolveClientIp: () => simulatedIp,

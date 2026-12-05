@@ -17,7 +17,15 @@ import {
   ALLOWED_ACHIEVEMENT_IDS,
 } from './achievement-catalog.mjs';
 import { sanitizeThemePack } from './theme-store.mjs';
-import { normalizeTelemetryDeckPackId } from './widget-store.mjs';
+import {
+  ATMOSPHERE_PACK_TO_PRESET,
+  CHARACTER_SKIN_ID_TO_PACK,
+  CHARACTER_SKIN_PACK_TO_ID,
+  normalizeTelemetryDeckPackId,
+  PRESET_TO_ATMOSPHERE_PACK,
+  WALLPAPER_MODE_TO_PACK,
+  WALLPAPER_PACK_TO_MODE,
+} from './widget-store.mjs';
 
 export const ALLOWED_PRESETS = new Set([
   'auto',
@@ -272,7 +280,7 @@ export const ALLOWED_WALLPAPER_MODES = new Set([
   ...Object.keys(ACHIEVEMENT_WALLPAPERS),
   'custom',
 ]);
-export const ALLOWED_VOICE_SKINS = new Set(Object.keys(ACHIEVEMENT_SKINS));
+export const ALLOWED_VOICE_SKINS = new Set([...Object.keys(ACHIEVEMENT_SKINS), 'custom']);
 export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
 export const ALLOWED_STARTUP_STYLES = new Set(['starlight-sketch', 'custom-video']);
 
@@ -694,6 +702,9 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     'startup-stage': 'official-ss-starlight-sketch',
     'voice-pack': 'official-vp-full-cast',
     'telemetry-deck': 'official-td-holo-cone',
+    'character-skin': 'official-skin-default',
+    'stage-wallpaper': 'native',
+    'theme-atmosphere': 'native',
   },
   lightCrystalStyle: 'liquid',
   askStageEnabled: true,
@@ -774,6 +785,8 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     lastRole: 'neon',
     activeSkin: 'default',
     activeTitle: '',
+    customSkinDir: '',
+    customSkinFilePath: '',
   },
   achievements: {
     unlocked: [],
@@ -952,6 +965,75 @@ export function validateWatermarkImagePath(rawPath) {
     return { ok: false, path: '', error: '角落水印仅支持透明/静态图片格式（PNG/WebP/GIF/AVIF/JPG）' };
   }
   return check;
+}
+
+/**
+ * 校验本地自定义立绘皮肤单张图片路径（仅放行静态/动图，拒绝视频、UNC 及目录穿越）。
+ * @param {string} rawPath
+ */
+export function validateSkinImagePath(rawPath) {
+  const check = validateWallpaperFilePath(rawPath);
+  if (!check.ok) return check;
+  if (check.isVideo) {
+    return { ok: false, path: '', error: '自定义立绘贴图仅支持图片格式（PNG/WebP/GIF/AVIF/JPG）' };
+  }
+  return check;
+}
+
+/**
+ * 校验本地自定义立绘皮肤目录路径（拒绝 UNC、设备前缀、相对路径、.. 遍历与受保护凭据目录）。
+ * @param {string} rawPath
+ * @returns {{ ok: boolean, path: string, error?: string }}
+ */
+export function validateSkinDirPath(rawPath) {
+  const trimmed = String(rawPath || '').trim().replace(/^["']+|["']+$/g, '');
+  if (!trimmed) {
+    return { ok: false, path: '', error: '立绘皮肤目录路径为空' };
+  }
+  if (trimmed.startsWith('\\\\') || trimmed.startsWith('//')) {
+    return { ok: false, path: '', error: '安全限制：拒绝 UNC 网络路径或设备路径' };
+  }
+  if (/[\0<>|?*]/.test(trimmed)) {
+    return { ok: false, path: '', error: '目录路径包含非法字符' };
+  }
+  if (!path.isAbsolute(trimmed)) {
+    return { ok: false, path: '', error: '自定义立绘目录必须使用本机绝对路径' };
+  }
+  const normalized = path.normalize(trimmed);
+  const segs = normalized.split(/[\\/]+/).filter(Boolean).map((s) => s.toLowerCase());
+  if (segs.includes('..')) {
+    return { ok: false, path: '', error: '安全限制：禁止目录穿越路径' };
+  }
+  let real = normalized;
+  try {
+    if (!existsSync(normalized)) {
+      return { ok: false, path: '', error: '指定的立绘目录不存在' };
+    }
+    real = realpathSync(normalized);
+  } catch (err) {
+    return { ok: false, path: '', error: err?.message || '无法访问立绘目录' };
+  }
+  const realLow = real.toLowerCase().replace(/\\/g, '/');
+  const blockedPatterns = [
+    '/.ssh/',
+    '/.aws/',
+    '/.gnupg/',
+    '/.gemini/antigravity/',
+    '/appdata/roaming/antigravity/',
+    '/windows/system32/',
+  ];
+  if (blockedPatterns.some((pat) => realLow.includes(pat))) {
+    return { ok: false, path: '', error: '安全限制：禁止读取受保护系统或凭据目录' };
+  }
+  try {
+    const st = statSync(real);
+    if (!st.isDirectory()) {
+      return { ok: false, path: '', error: '目标路径不是目录' };
+    }
+    return { ok: true, path: real };
+  } catch (err) {
+    return { ok: false, path: '', error: err?.message || '读取立绘目录元信息失败' };
+  }
 }
 
 /**
@@ -1153,9 +1235,23 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const lastRole = ALLOWED_VOICE_ROLES.has(srcVoice.lastRole)
     ? srcVoice.lastRole
     : (ALLOWED_VOICE_ROLES.has(bVoice.lastRole) ? bVoice.lastRole : 'neon');
-  const activeSkin = ALLOWED_VOICE_SKINS.has(srcVoice.activeSkin)
+  let activeSkin = ALLOWED_VOICE_SKINS.has(srcVoice.activeSkin)
     ? srcVoice.activeSkin
     : (ALLOWED_VOICE_SKINS.has(bVoice.activeSkin) ? bVoice.activeSkin : 'default');
+  let customSkinDir = typeof srcVoice.customSkinDir === 'string'
+    ? srcVoice.customSkinDir.trim()
+    : (typeof bVoice.customSkinDir === 'string' ? bVoice.customSkinDir.trim() : '');
+  if (customSkinDir) {
+    const dirCheck = validateSkinDirPath(customSkinDir);
+    customSkinDir = dirCheck.ok ? dirCheck.path : '';
+  }
+  let customSkinFilePath = typeof srcVoice.customSkinFilePath === 'string'
+    ? srcVoice.customSkinFilePath.trim()
+    : (typeof bVoice.customSkinFilePath === 'string' ? bVoice.customSkinFilePath.trim() : '');
+  if (customSkinFilePath) {
+    const fileCheck = validateSkinImagePath(customSkinFilePath);
+    customSkinFilePath = fileCheck.ok ? fileCheck.path : '';
+  }
   const activeTitle = (typeof srcVoice.activeTitle === 'string'
     ? srcVoice.activeTitle
     : (typeof bVoice.activeTitle === 'string' ? bVoice.activeTitle : ''))
@@ -1235,6 +1331,9 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     'startup-stage': pickSlotPack('startup-stage'),
     'voice-pack': pickSlotPack('voice-pack'),
     'telemetry-deck': normalizeTelemetryDeckPackId(pickSlotPack('telemetry-deck')),
+    'character-skin': pickSlotPack('character-skin'),
+    'stage-wallpaper': pickSlotPack('stage-wallpaper'),
+    'theme-atmosphere': pickSlotPack('theme-atmosphere'),
   };
   // 历史字段与单控件包槽位双向平滑联动（仅当显式传旧字段且未显式传对应槽位时反推）
   const rcLegacyToPack = {
@@ -1328,6 +1427,50 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     }
   }
 
+  // 开放立绘皮肤控件槽位 <-> voice.activeSkin 双向平滑联动
+  if (typeof srcSlots['character-skin'] === 'string') {
+    const mappedSkin = CHARACTER_SKIN_PACK_TO_ID[widgetSlots['character-skin']];
+    if (mappedSkin && ALLOWED_VOICE_SKINS.has(mappedSkin)) {
+      activeSkin = mappedSkin;
+    }
+  } else if (typeof srcVoice.activeSkin === 'string' && CHARACTER_SKIN_ID_TO_PACK[activeSkin]) {
+    widgetSlots['character-skin'] = CHARACTER_SKIN_ID_TO_PACK[activeSkin];
+  }
+  if (activeSkin === 'custom' && !customSkinDir && !customSkinFilePath) {
+    // 自定义本地皮肤尚未配置目录或单图时安全回退默认，但允许用户保留槽位标记待选路径
+    activeSkin = 'default';
+    if (widgetSlots['character-skin'] === 'official-skin-custom' && typeof srcSlots['character-skin'] !== 'string') {
+      widgetSlots['character-skin'] = 'official-skin-default';
+    }
+  }
+
+  // 开放壁纸控件槽位 <-> wallpaper.mode 双向平滑联动
+  if (typeof srcSlots['stage-wallpaper'] === 'string') {
+    const mappedWpMode = WALLPAPER_PACK_TO_MODE[widgetSlots['stage-wallpaper']];
+    if (mappedWpMode && ALLOWED_WALLPAPER_MODES.has(mappedWpMode)) {
+      wpMode = (mappedWpMode === 'custom' && !wpPath) ? 'off' : mappedWpMode;
+    }
+  } else if (typeof srcWp.mode === 'string' && WALLPAPER_MODE_TO_PACK[wpMode]) {
+    widgetSlots['stage-wallpaper'] = WALLPAPER_MODE_TO_PACK[wpMode];
+  }
+
+  // 专属配色氛围控件槽位 <-> preset 双向平滑联动
+  let syncedPreset = preset;
+  if (typeof srcSlots['theme-atmosphere'] === 'string') {
+    const atId = widgetSlots['theme-atmosphere'];
+    if (ATMOSPHERE_PACK_TO_PRESET[atId]) {
+      syncedPreset = ATMOSPHERE_PACK_TO_PRESET[atId];
+    } else if (atId === 'native' && Object.prototype.hasOwnProperty.call(ACHIEVEMENT_PRESETS, syncedPreset)) {
+      syncedPreset = 'auto';
+    }
+  } else if (typeof src.preset === 'string') {
+    if (PRESET_TO_ATMOSPHERE_PACK[syncedPreset]) {
+      widgetSlots['theme-atmosphere'] = PRESET_TO_ATMOSPHERE_PACK[syncedPreset];
+    } else {
+      widgetSlots['theme-atmosphere'] = 'native';
+    }
+  }
+
   let safeActiveThemePack;
   if (src.activeThemePack && typeof src.activeThemePack === 'object' && typeof src.activeThemePack.id === 'string') {
     const sanitizedPackRes = sanitizeThemePack(src.activeThemePack, { allowOfficial: true });
@@ -1338,7 +1481,7 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
 
   return {
     enabled: asBool(src.enabled, asBool(b.enabled, true)),
-    preset,
+    preset: syncedPreset,
     activeThemePackId,
     ...(safeActiveThemePack ? { activeThemePack: safeActiveThemePack } : {}),
     widgetSlots,
@@ -1436,6 +1579,8 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
       lastRole,
       activeSkin,
       activeTitle,
+      customSkinDir,
+      customSkinFilePath,
     },
     achievements: {
       unlocked: Array.from(achUnlockedSet),

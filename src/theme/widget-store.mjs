@@ -1,7 +1,8 @@
 /**
  * @file Gemineko Hive 开放控件商店（Widget Store）与单控件安全消毒引擎（零外部依赖）。
  * 核心设计：将「全局主题包（氛围/配色）」与「单控件（单个交互槽位的独立形态与样式替换）」彻底解耦，
- * 支持全量 14 大槽位独立装卸、跨主题自由混搭、深/浅色双态自适配、GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
+ * 支持全量 17 大槽位（含立绘皮肤、背景壁纸、专属配色氛围）独立装卸、跨主题自由混搭、深/浅色双态自适配、
+ * GitHub Raw 远程拉取与 GWIDGET1: 分享口令。
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,8 +33,8 @@ export const WIDGET_SLOT_CATALOG = Object.freeze([
     label: '模型选择器',
     icon: '🤖',
     desc: '底栏模型按钮点击弹出的交互式模型选择面板（支持北斗共鸣与一步切档）',
-    defaultPackId: 'official-ms-character-roster',
-    allowedRenderers: Object.freeze(['character-roster', 'element-matrix', 'galaxy-map', 'prism-fan', 'custom-css', 'native']),
+    defaultPackId: 'official-ms-constellation-tree',
+    allowedRenderers: Object.freeze(['constellation-tree', 'celestial-arc', 'floating-silk', 'orbital-halo', 'aurora-stream', 'character-roster', 'element-matrix', 'galaxy-map', 'prism-fan', 'custom-css', 'native']),
   },
   {
     id: 'reasoning-control',
@@ -139,6 +140,30 @@ export const WIDGET_SLOT_CATALOG = Object.freeze([
     defaultPackId: 'official-td-holo-cone',
     allowedRenderers: Object.freeze(['holo-cone', 'holo-prism', 'holo-nebula', 'archive-console', 'custom-css', 'native']),
   },
+  {
+    id: 'character-skin',
+    label: '立绘皮肤',
+    icon: '👗',
+    desc: '全窗口 5 角色×7 动作立绘换装皮肤包（经典日常 / 星冕礼服 / 居家睡衣派对 / 星钻形态 / 自定义本地目录与贴图替换）',
+    defaultPackId: 'official-skin-default',
+    allowedRenderers: Object.freeze(['default', 'crown', 'pajama', 'ultimate', 'custom-skin', 'custom-css', 'native']),
+  },
+  {
+    id: 'stage-wallpaper',
+    label: '背景壁纸',
+    icon: '🖼️',
+    desc: '主窗口全局背景壁纸控件（星夜猫窝 / 五星星环 / 子夜小夜灯 / 粉金流心星海 / 星轨猫窝 / 极光雾幕 / 本地图片视频与 HTTPS 壁纸）',
+    defaultPackId: 'native',
+    allowedRenderers: Object.freeze(['builtin-night-nest', 'builtin-five-rings', 'builtin-midnight-lamp', 'builtin-rose-gold', 'builtin-starry', 'builtin-aurora', 'custom-media', 'custom-css', 'native']),
+  },
+  {
+    id: 'theme-atmosphere',
+    label: '专属配色氛围',
+    icon: '🎨',
+    desc: '开放自由切换的 6 套专属配色氛围控件（极光奶霜 / 星轨暮紫 / 琥珀提问珀 / 草莓牛奶桃粉 / 红温警报红 / 赛博霓虹青）与自定义调色板',
+    defaultPackId: 'native',
+    allowedRenderers: Object.freeze(['neon-cream', 'star-twilight', 'amber-stage', 'berry-milk', 'red-alert', 'cyber-cyan', 'custom-palette', 'custom-css', 'native']),
+  },
 ]);
 
 export const WIDGET_SLOT_MAP = new Map(WIDGET_SLOT_CATALOG.map((item) => [item.id, item]));
@@ -149,6 +174,11 @@ export const DEFAULT_WIDGET_SLOTS = Object.freeze(
 
 /** 官方内置保留控件包 ID（不可被第三方覆盖或卸载） */
 export const OFFICIAL_BUILTIN_WIDGET_IDS = new Set([
+  'official-ms-constellation-tree',
+  'official-ms-celestial-arc',
+  'official-ms-floating-silk',
+  'official-ms-orbital-halo',
+  'official-ms-aurora-stream',
   'official-ms-character-roster',
   'official-ms-element-matrix',
   'official-ms-galaxy-map',
@@ -187,6 +217,24 @@ export const OFFICIAL_BUILTIN_WIDGET_IDS = new Set([
   'official-td-holo-prism',
   'official-td-holo-nebula',
   'official-td-archive-console',
+  'official-skin-default',
+  'official-skin-crown',
+  'official-skin-pajama',
+  'official-skin-ultimate',
+  'official-skin-custom',
+  'official-wp-night-nest',
+  'official-wp-five-rings',
+  'official-wp-midnight-lamp',
+  'official-wp-rose-gold',
+  'official-wp-starry',
+  'official-wp-aurora',
+  'official-wp-custom',
+  'official-at-neon-cream',
+  'official-at-star-twilight',
+  'official-at-amber-stage',
+  'official-at-berry-milk',
+  'official-at-red-alert',
+  'official-at-cyber-cyan',
 ]);
 
 /** 数据观测台旧版 ID 与渲染器无损别名映射 */
@@ -272,6 +320,61 @@ export const LEGACY_STYLE_TO_NAV_PACK = Object.freeze({
   native: 'native',
 });
 
+/** 开放立绘皮肤、壁纸与配色氛围控件包 <-> 宿主核心配置字段双向映射 */
+export const CHARACTER_SKIN_PACK_TO_ID = Object.freeze({
+  'official-skin-default': 'default',
+  'official-skin-crown': 'crown',
+  'official-skin-pajama': 'pajama',
+  'official-skin-ultimate': 'ultimate',
+  'official-skin-custom': 'custom',
+  native: 'default',
+});
+export const CHARACTER_SKIN_ID_TO_PACK = Object.freeze({
+  default: 'official-skin-default',
+  crown: 'official-skin-crown',
+  pajama: 'official-skin-pajama',
+  ultimate: 'official-skin-ultimate',
+  custom: 'official-skin-custom',
+});
+
+export const WALLPAPER_PACK_TO_MODE = Object.freeze({
+  'official-wp-night-nest': 'builtin-night-nest',
+  'official-wp-five-rings': 'builtin-five-rings',
+  'official-wp-midnight-lamp': 'builtin-midnight-lamp',
+  'official-wp-rose-gold': 'builtin-rose-gold',
+  'official-wp-starry': 'builtin-starry',
+  'official-wp-aurora': 'builtin-aurora',
+  'official-wp-custom': 'custom',
+  native: 'off',
+});
+export const WALLPAPER_MODE_TO_PACK = Object.freeze({
+  'builtin-night-nest': 'official-wp-night-nest',
+  'builtin-five-rings': 'official-wp-five-rings',
+  'builtin-midnight-lamp': 'official-wp-midnight-lamp',
+  'builtin-rose-gold': 'official-wp-rose-gold',
+  'builtin-starry': 'official-wp-starry',
+  'builtin-aurora': 'official-wp-aurora',
+  custom: 'official-wp-custom',
+  off: 'native',
+});
+
+export const ATMOSPHERE_PACK_TO_PRESET = Object.freeze({
+  'official-at-neon-cream': 'neon-cream',
+  'official-at-star-twilight': 'star-twilight',
+  'official-at-amber-stage': 'amber-stage',
+  'official-at-berry-milk': 'berry-milk',
+  'official-at-red-alert': 'red-alert',
+  'official-at-cyber-cyan': 'cyber-cyan',
+});
+export const PRESET_TO_ATMOSPHERE_PACK = Object.freeze({
+  'neon-cream': 'official-at-neon-cream',
+  'star-twilight': 'official-at-star-twilight',
+  'amber-stage': 'official-at-amber-stage',
+  'berry-milk': 'official-at-berry-milk',
+  'red-alert': 'official-at-red-alert',
+  'cyber-cyan': 'official-at-cyber-cyan',
+});
+
 function sanitizeHttpsUrl(rawUrl) {
   const s = String(rawUrl || '').trim();
   if (!s) return '';
@@ -292,13 +395,19 @@ function sanitizeSafeOptions(rawOptions, warnings = []) {
   for (const [k, v] of Object.entries(rawOptions)) {
     if (count >= 16) break;
     if (!/^[a-zA-Z0-9_-]{1,32}$/.test(k)) continue;
-    if (k === 'audioBaseUrl') {
+    if (k === 'audioBaseUrl' || k === 'mediaUrl' || k === 'spriteBaseUrl') {
       const safeUrl = sanitizeHttpsUrl(v);
-      if (safeUrl && safeUrl.length <= 220) {
+      if (safeUrl && safeUrl.length <= 260) {
         out[k] = safeUrl.replace(/\/+$/, '');
         count += 1;
       } else if (String(v || '').trim()) {
-        warnings.push('options.audioBaseUrl 必须是无凭据的有效 HTTPS 链接（<=220 字符），已忽略');
+        warnings.push(`options.${k} 必须是无凭据的有效 HTTPS 链接（<=260 字符），已忽略`);
+      }
+      continue;
+    }
+    if (k === 'customSkinDir' || k === 'customSkinFilePath' || k === 'filePath' || k === 'customFilePath') {
+      if (String(v || '').trim()) {
+        warnings.push(`出于安全隔离限制，远程/口令控件包不允许携带本机路径 options.${k}，已忽略`);
       }
       continue;
     }

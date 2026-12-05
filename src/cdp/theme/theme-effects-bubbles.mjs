@@ -56,7 +56,11 @@ export function getThemeEffectsBubblesSnippet() {
 
     function syncWallpaperLayer() {
       let layer = document.getElementById(WP_LAYER_ID);
-      const mode = cfg.enabled ? (cfg.wallpaper?.mode || 'off') : 'off';
+      const wpSlotPack = cfg.activeWidgetPacks?.['stage-wallpaper'] || null;
+      const remoteMediaUrl = wpSlotPack?.renderer === 'url-wallpaper' && typeof wpSlotPack?.options?.mediaUrl === 'string' && /^https:\\/\\//i.test(wpSlotPack.options.mediaUrl)
+        ? wpSlotPack.options.mediaUrl.trim()
+        : '';
+      const mode = cfg.enabled ? (remoteMediaUrl ? 'remote-url' : (cfg.wallpaper?.mode || 'off')) : 'off';
       if (mode === 'off') {
         if (layer) layer.remove();
         return;
@@ -70,12 +74,18 @@ export function getThemeEffectsBubblesSnippet() {
       const op = Number(cfg.wallpaper?.opacity) || 0.22;
       const blur = Number(cfg.wallpaper?.blur) || 0;
       const scrim = Number(cfg.wallpaper?.scrim) || 0.35;
-      const sig = \`\${mode}|\${cfg.wallpaper?.filePath || ''}|\${cfg.updatedAt || 0}\`;
+      const sig = \`\${mode}|\${remoteMediaUrl}|\${cfg.wallpaper?.filePath || ''}|\${cfg.updatedAt || 0}\`;
 
       if (layer.getAttribute('data-sig') !== sig) {
         layer.setAttribute('data-sig', sig);
         layer.innerHTML = '';
-        if (mode === 'builtin-starry') {
+        if (mode === 'remote-url' && remoteMediaUrl) {
+          const img = document.createElement('img');
+          img.src = remoteMediaUrl;
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          layer.appendChild(img);
+        } else if (mode === 'builtin-starry') {
           const d = document.createElement('div');
           d.className = 'gk-wp-builtin-starry';
           layer.appendChild(d);

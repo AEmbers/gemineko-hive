@@ -1,7 +1,11 @@
 /**
- * @file Gemineko Hive v0.9 独立 17 项首发成就系统、4 档亲密度、专属配色/壁纸与 3 套全角色立绘变体目录。
- * 严格独立于公开 12 彩蛋图鉴计数，绝不改动 12/12 解锁规则，绝不包含任何剧透信息。
+ * @file Gemineko Hive 开放角色立绘皮肤、扩展配色、开放壁纸与隐藏语音目录。
+ * 成就系统已下线：原成就锁定的全部皮肤、配色预设、内置壁纸与 5 角色隐藏台词均已解除门槛，
+ * 零条件开放使用，并纳入开放控件（Widget Store）体系支持自由切换与自定义替换。
+ * 为保持历史模块兼容，保留原有导出符号名与安全兼容结构。
  */
+
+export const ACHIEVEMENT_SYSTEM_RETIRED = true;
 
 export const INTIMACY_MILESTONES = Object.freeze([
   { level: 1, threshold: 10, achievementId: 'ach-intimacy-1', label: 'Lv.1 初识蹭蹭' },
@@ -10,44 +14,52 @@ export const INTIMACY_MILESTONES = Object.freeze([
   { level: 4, threshold: 500, achievementId: 'ach-intimacy-4', label: 'Lv.4 本命羁绊' },
 ]);
 
-export const ACHIEVEMENT_SKINS = Object.freeze({
+export const CHARACTER_SKINS = Object.freeze({
   default: {
     id: 'default',
     name: '经典原版立绘',
     description: '基米窝 5 角色经典星轨日常装束。',
     unlockAchievementId: '',
+    unlocked: true,
     releaseAsset: '',
   },
   crown: {
     id: 'crown',
     name: '星冕礼服',
-    description: '累计 1,000 次对话解锁 · 5 角色×7 动作华丽星冕礼服全套立绘。',
-    unlockAchievementId: 'ach-conv-1000',
+    description: '5 角色×7 动作星冕礼服全套立绘变体（开放使用）。',
+    unlockAchievementId: '',
+    unlocked: true,
     releaseAsset: 'gemineko-skin-crown-v0.9.zip',
   },
   pajama: {
     id: 'pajama',
     name: '居家睡衣派对',
-    description: '连续使用 30 天解锁 · 5 角色×7 动作毛茸茸软萌居家睡衣全套立绘。',
-    unlockAchievementId: 'ach-streak-30',
+    description: '5 角色×7 动作软萌居家睡衣全套立绘变体（开放使用）。',
+    unlockAchievementId: '',
+    unlocked: true,
     releaseAsset: 'gemineko-skin-pajama-v0.9.zip',
   },
   ultimate: {
     id: 'ultimate',
     name: '反重力星钻终极形态',
-    description: '全成就达成解锁 · 5 角色×7 动作终极棱镜星钻觉醒全套立绘。',
-    unlockAchievementId: 'ach-platinum',
+    description: '5 角色×7 动作棱镜星钻觉醒全套立绘变体（开放使用）。',
+    unlockAchievementId: '',
+    unlocked: true,
     releaseAsset: 'gemineko-skin-ultimate-v0.9.zip',
   },
 });
 
-export const ACHIEVEMENT_PRESETS = Object.freeze({
+/** 兼容导出：原 ACHIEVEMENT_SKINS 已转为零门槛开放皮肤目录 */
+export const ACHIEVEMENT_SKINS = CHARACTER_SKINS;
+
+export const EXTENDED_PRESETS = Object.freeze({
   'neon-cream': {
     id: 'neon-cream',
     name: '极光奶霜 Neon Cream',
     scheme: 'light',
-    badge: '三日约定解锁',
-    unlockAchievementId: 'ach-streak-3',
+    badge: '轻盈奶霜浅色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#FAF8FF', '#F3EEFF', '#E9DDFB', '#8B5CF6'],
     vars: {
       '--background': '#FAF8FF',
@@ -76,8 +88,9 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
     id: 'star-twilight',
     name: '星轨暮紫 Twilight',
     scheme: 'dark',
-    badge: '七日星轨解锁',
-    unlockAchievementId: 'ach-streak-7',
+    badge: '暮紫星轨深色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#100C1D', '#18132B', '#251E42', '#C084FC'],
     vars: {
       '--background': '#130F24',
@@ -106,8 +119,9 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
     id: 'amber-stage',
     name: '琥珀提问珀 Amber Stage',
     scheme: 'light',
-    badge: '决断瞬间解锁',
-    unlockAchievementId: 'ach-first-ask',
+    badge: '暖琥珀浅色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#FFFBF2', '#F9EFE0', '#F2E0C4', '#D97706'],
     vars: {
       '--background': '#FFFBF2',
@@ -136,8 +150,9 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
     id: 'berry-milk',
     name: '草莓牛奶桃粉 Berry Milk',
     scheme: 'light',
-    badge: '亲密 Lv.2 解锁',
-    unlockAchievementId: 'ach-intimacy-2',
+    badge: '粉桃奶油浅色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#FFF7FA', '#FCEAF1', '#F7D4E3', '#EC4899'],
     vars: {
       '--background': '#FFF7FA',
@@ -166,8 +181,9 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
     id: 'red-alert',
     name: '红温警报红 Red Alert',
     scheme: 'dark',
-    badge: '十连红温解锁',
-    unlockAchievementId: 'ach-error-10',
+    badge: '赤红高对比深色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#15080B', '#210D13', '#36141D', '#F43F5E'],
     vars: {
       '--background': '#16090D',
@@ -196,8 +212,9 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
     id: 'cyber-cyan',
     name: '赛博霓虹青 Cyber Cyan',
     scheme: 'dark',
-    badge: '暗号大玩家解锁',
-    unlockAchievementId: 'ach-kw-all',
+    badge: '霓虹青蓝深色',
+    unlockAchievementId: '',
+    unlocked: true,
     swatches: ['#071217', '#0D1C24', '#132C38', '#22D3EE'],
     vars: {
       '--background': '#081318',
@@ -224,12 +241,27 @@ export const ACHIEVEMENT_PRESETS = Object.freeze({
   },
 });
 
-export const ACHIEVEMENT_WALLPAPERS = Object.freeze({
-  'builtin-night-nest': { id: 'builtin-night-nest', name: '星夜猫窝', unlockAchievementId: 'ach-streak-30' },
-  'builtin-five-rings': { id: 'builtin-five-rings', name: '五星星环', unlockAchievementId: 'ach-all-roles' },
-  'builtin-midnight-lamp': { id: 'builtin-midnight-lamp', name: '子夜小夜灯', unlockAchievementId: 'ach-night-owl' },
-  'builtin-rose-gold': { id: 'builtin-rose-gold', name: '粉金流心星海', unlockAchievementId: 'ach-intimacy-4' },
+/** 兼容导出：原 ACHIEVEMENT_PRESETS 已转为零门槛开放配色 */
+export const ACHIEVEMENT_PRESETS = EXTENDED_PRESETS;
+
+export const OPEN_WALLPAPERS = Object.freeze({
+  'builtin-night-nest': { id: 'builtin-night-nest', name: '星夜猫窝', unlockAchievementId: '', unlocked: true },
+  'builtin-five-rings': { id: 'builtin-five-rings', name: '五星星环', unlockAchievementId: '', unlocked: true },
+  'builtin-midnight-lamp': { id: 'builtin-midnight-lamp', name: '子夜小夜灯', unlockAchievementId: '', unlocked: true },
+  'builtin-rose-gold': { id: 'builtin-rose-gold', name: '粉金流心星海', unlockAchievementId: '', unlocked: true },
 });
+
+/** 兼容导出：原 ACHIEVEMENT_WALLPAPERS 已转为零门槛开放壁纸 */
+export const ACHIEVEMENT_WALLPAPERS = OPEN_WALLPAPERS;
+
+/** 原需成就解锁的 5 角色隐藏私房话与大合唱语音，现零门槛直接开放试听与随机触发 */
+export const SECRET_VOICE_LINES = Object.freeze([
+  { id: 'secret-line-1', label: '隐藏私房话 ① · 默契搭档', voiceId: 'secret-line-1', perRole: true },
+  { id: 'secret-line-2', label: '隐藏私房话 ② · 星轨夜谈', voiceId: 'secret-line-2', perRole: true },
+  { id: 'secret-line-3', label: '隐藏私房话 ③ · 五星同台', voiceId: 'secret-line-3', perRole: true },
+  { id: 'secret-line-4', label: '隐藏私房话 ④ · 交心贴贴', voiceId: 'secret-line-4', perRole: true },
+  { id: 'ach-all-chorus', label: '5 角色特别大合唱', voiceId: 'ach-all-chorus', perRole: false, defaultRole: 'neon' },
+]);
 
 export const ACHIEVEMENT_CATALOG = Object.freeze([
   {
@@ -439,93 +471,37 @@ export const ACHIEVEMENT_CATALOG = Object.freeze([
 export const ALLOWED_ACHIEVEMENT_IDS = new Set(ACHIEVEMENT_CATALOG.map((a) => a.id));
 
 /**
- * 基于统计状态与已解锁列表纯函数判定新解锁的成就 ID（幂等、防重、独立于彩蛋图鉴）。
- * @param {any} stats
+ * 成就系统已下线：纯函数兼容保留，不再计算或发放新成就解锁事件。
+ * @param {any} _stats
  * @param {string[]} currentUnlocked
- * @returns {{ nextUnlocked: string[], newlyUnlocked: string[] }}
+ * @returns {{ nextUnlocked: string[], newlyUnlocked: string[], retired: true }}
  */
-export function evaluateAchievements(stats = {}, currentUnlocked = []) {
+export function evaluateAchievements(_stats = {}, currentUnlocked = []) {
   const unlockedSet = new Set(
     (Array.isArray(currentUnlocked) ? currentUnlocked : []).filter((id) => ALLOWED_ACHIEVEMENT_IDS.has(id)),
   );
-  const s = stats && typeof stats === 'object' ? stats : {};
-  const conversations = Math.max(0, Number(s.conversations) || 0);
-  const streakDays = Math.max(0, Number(s.streakDays) || 0);
-  const intimacyTotal = Math.max(0, Number(s.intimacyTotal) || 0);
-  const maxErrors = Math.max(Number(s.maxConsecutiveErrors) || 0, Number(s.consecutiveErrors) || 0);
-  const seenRolesCount = Array.isArray(s.seenRoles) ? new Set(s.seenRoles).size : 0;
-  const seenKeywordsCount = Array.isArray(s.seenKeywords) ? new Set(s.seenKeywords).size : 0;
-
-  const checks = {
-    'ach-conv-1': conversations >= 1,
-    'ach-conv-100': conversations >= 100,
-    'ach-conv-1000': conversations >= 1000,
-    'ach-streak-3': streakDays >= 3,
-    'ach-streak-7': streakDays >= 7,
-    'ach-streak-30': streakDays >= 30,
-    'ach-first-swarm': Boolean(s.hasSwarm),
-    'ach-first-ask': Boolean(s.hasAskQuestion),
-    'ach-all-roles': seenRolesCount >= 5,
-    'ach-night-owl': Boolean(s.hasNightOwl),
-    'ach-intimacy-1': intimacyTotal >= 10,
-    'ach-intimacy-2': intimacyTotal >= 50,
-    'ach-intimacy-3': intimacyTotal >= 150,
-    'ach-intimacy-4': intimacyTotal >= 500,
-    'ach-error-10': maxErrors >= 10,
-    'ach-kw-all': seenKeywordsCount >= 7,
-  };
-
-  const newlyUnlocked = [];
-  for (const [id, ok] of Object.entries(checks)) {
-    if (ok && !unlockedSet.has(id)) {
-      unlockedSet.add(id);
-      newlyUnlocked.push(id);
-    }
-  }
-
-  const baseAllDone = ACHIEVEMENT_CATALOG
-    .filter((a) => a.id !== 'ach-platinum')
-    .every((a) => unlockedSet.has(a.id));
-  if (baseAllDone && !unlockedSet.has('ach-platinum')) {
-    unlockedSet.add('ach-platinum');
-    newlyUnlocked.push('ach-platinum');
-  }
-
   return {
     nextUnlocked: Array.from(unlockedSet),
-    newlyUnlocked,
+    newlyUnlocked: [],
+    retired: true,
   };
 }
 
 /**
- * 汇总某个用户当前已解锁的奖励集合（皮肤、配色、壁纸、称号、隐藏台词）。
- * @param {string[]} unlockedIds
+ * 汇总开放资源集合（成就门槛已取消，所有皮肤、配色、壁纸与隐藏台词默认全部解锁可用）。
+ * @param {string[]} [_unlockedIds]
  */
-export function collectUnlockedRewards(unlockedIds = []) {
-  const set = new Set(Array.isArray(unlockedIds) ? unlockedIds : []);
-  const skins = new Set(['default']);
-  const presets = new Set();
-  const wallpapers = new Set();
+export function collectUnlockedRewards(_unlockedIds = []) {
   const titles = new Set();
-  const secretLines = new Set();
-
   for (const ach of ACHIEVEMENT_CATALOG) {
-    if (!set.has(ach.id)) continue;
-    if (ach.rewardType === 'skin' && ach.rewardValue) skins.add(ach.rewardValue);
-    if (ach.rewardType === 'preset' && ach.rewardValue) presets.add(ach.rewardValue);
-    if (ach.rewardType === 'wallpaper' && ach.rewardValue) wallpapers.add(ach.rewardValue);
     if (ach.rewardType === 'title' && ach.rewardValue) titles.add(ach.rewardValue);
-    if (ach.rewardType === 'secret-line' && ach.rewardValue) secretLines.add(ach.rewardValue);
     if (ach.rewardTitle) titles.add(ach.rewardTitle);
-    if (ach.rewardPreset) presets.add(ach.rewardPreset);
-    if (ach.rewardWallpaper) wallpapers.add(ach.rewardWallpaper);
   }
-
   return {
-    skins: Array.from(skins),
-    presets: Array.from(presets),
-    wallpapers: Array.from(wallpapers),
+    skins: Object.keys(CHARACTER_SKINS),
+    presets: Object.keys(EXTENDED_PRESETS),
+    wallpapers: Object.keys(OPEN_WALLPAPERS),
     titles: Array.from(titles),
-    secretLines: Array.from(secretLines),
+    secretLines: ['secret-line-1', 'secret-line-2', 'secret-line-3', 'secret-line-4'],
   };
 }

@@ -766,12 +766,6 @@ export function bootGeminekoHive() {
 
   function processSwarmVoiceSignals(snap) {
     if (!snap || demoActive || !window.__GEMINEKO_SIDECAR_MODE__) return;
-    if (!reportedFirstSwarm && snap.swarm) {
-      reportedFirstSwarm = true;
-      const headers = { 'Content-Type': 'application/json' };
-      if (window.__SIDECAR_TOKEN__) headers['x-sidecar-token'] = window.__SIDECAR_TOKEN__;
-      originalFetch(resolveApiUrl('/api/achievements/event'), { method: 'POST', headers, body: JSON.stringify({ type: 'swarm' }) }).catch(() => {});
-    }
     loadSidecarVoiceCatalog();
     const msgs = Array.isArray(snap.messages) ? snap.messages : [];
     const maxSeq = msgs.reduce((mx, m) => Math.max(mx, Number(m?.seq) || 0), 0);
@@ -2877,14 +2871,10 @@ export function bootGeminekoHive() {
 
     const displayVer = lastGithubPulse?.currentVersion || (typeof GEMINEKO_VERSION === 'string' ? GEMINEKO_VERSION : '0.9.5');
     const activeTitleText = String(lastSidecarThemeConfig?.voice?.activeTitle || '').trim();
-    const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴成就称号">👑 ${activeTitleText}</span>` : '';
+    const titleBadgeHtml = activeTitleText ? `<span class="gn-title-badge" title="当前佩戴称号">👑 ${activeTitleText}</span>` : '';
 
     const wsOpen = Boolean(workshop?.isOpen?.());
     const wsTab = workshop?.getTab?.() || 'store';
-    const rawAchUnlocked = lastSidecarThemeConfig?.achievements?.unlocked;
-    const achUnlocked = Array.isArray(rawAchUnlocked)
-      ? rawAchUnlocked.length
-      : Object.keys(rawAchUnlocked || {}).length;
     const primaryNavHtml = window.__GEMINEKO_SIDECAR_MODE__
       ? `<div class="gn-primary-nav" role="tablist" aria-label="基米窝主功能导航">
           <button type="button" class="gn-nav-card ${!wsOpen ? 'is-active' : ''}" data-gn-act="nav-hive" title="查看当前蜂巢总览、成员状态与实时事件流">
@@ -2895,17 +2885,21 @@ export function bootGeminekoHive() {
             <span class="gn-nav-card-title">🏪 主题商店</span>
             <span class="gn-nav-card-sub">一键换肤 · 商店与设置</span>
           </button>
+          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'widgets' ? 'is-active' : ''}" data-gn-act="nav-widgets" title="开放控件商店：自由切换立绘皮肤、壁纸配色、自定义替换与全槽位交互">
+            <span class="gn-nav-card-title">🧩 控件商店</span>
+            <span class="gn-nav-card-sub">换装 · 壁纸 · 槽位</span>
+          </button>
           <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'workshop' ? 'is-active' : ''}" data-gn-act="nav-workshop" title="自定义背景壁纸、立绘透明、光学模式与角色语音">
             <span class="gn-nav-card-title">🎨 精细工坊</span>
             <span class="gn-nav-card-sub">壁纸 · 光学 · 语音</span>
           </button>
-          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'achievements' ? 'is-active' : ''}" data-gn-act="nav-achievements" title="查看成就徽章与已解锁专属称号皮肤">
-            <span class="gn-nav-card-title">🏆 成就皮肤</span>
-            <span class="gn-nav-card-sub">已解锁 ${achUnlocked}/17</span>
-          </button>
           <button type="button" class="gn-nav-card gn-telemetry-nav ${wsOpen && wsTab === 'telemetry' ? 'is-active' : ''}" data-gn-act="nav-telemetry" title="打开星穹观测台：双轨配额、30天趋势、18周星海图与5哈基米算力战报">
             <span class="gn-nav-card-title">📊 观测台</span>
             <span class="gn-nav-card-sub">配额 · 星海 · 战报</span>
+          </button>
+          <button type="button" class="gn-nav-card ${wsOpen && wsTab === 'mobile' ? 'is-active' : ''}" data-gn-act="nav-mobile" title="配置桌面直连桥接、手机配对码、Windows 开机守护与远程服务器零暴露 SSH 中继">
+            <span class="gn-nav-card-title">📱 手机互联</span>
+            <span class="gn-nav-card-sub">直连 · 中继 · 配对</span>
           </button>
         </div>`
       : '';
@@ -2966,12 +2960,16 @@ export function bootGeminekoHive() {
           workshop?.setTab?.('workshop');
           renderToolbar();
           return;
-        } else if (act === 'nav-achievements') {
-          workshop?.setTab?.('achievements');
+        } else if (act === 'nav-widgets' || act === 'nav-achievements') {
+          workshop?.setTab?.(act === 'nav-achievements' ? 'achievements' : 'widgets');
           renderToolbar();
           return;
         } else if (act === 'nav-telemetry') {
           workshop?.setTab?.('telemetry');
+          renderToolbar();
+          return;
+        } else if (act === 'nav-mobile') {
+          workshop?.setTab?.('mobile');
           renderToolbar();
           return;
         } else if (act === 'toggle-workshop') {
@@ -3695,23 +3693,35 @@ export function bootGeminekoHive() {
             window.top.postMessage({ type: 'gemineko:request-bridge' }, '*');
           }
         } catch {}
-        try {
-          const resp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
-          if (resp.ok) {
-            const ep = await resp.json();
-            if (ep?.ok && applyUnifiedBridgeEndpoint(ep.origin, ep.token)) {
-              return true;
+        const probeEndpointOnce = async () => {
+          try {
+            const resp = await originalFetch('/api/gemineko-endpoint', { cache: 'no-store' });
+            if (resp.ok) {
+              const ep = await resp.json();
+              const nextOrigin = typeof ep?.origin === 'string' ? ep.origin.trim().replace(/\/+$/, '') : '';
+              const nextToken = String(ep?.token || '');
+              const isNewEndpoint = Boolean(
+                ep?.ok
+                && nextOrigin
+                && (!force || !prevBase || nextOrigin !== prevBase || (nextToken && nextToken !== prevToken)),
+              );
+              if (isNewEndpoint && applyUnifiedBridgeEndpoint(nextOrigin, nextToken)) {
+                return true;
+              }
             }
-          }
-        } catch {}
+          } catch {}
+          return false;
+        };
+        if (await probeEndpointOnce()) return true;
         if (!force) return false;
-        for (let i = 0; i < 6; i++) {
-          await new Promise((r) => setTimeout(r, 75));
+        for (let i = 0; i < 8; i++) {
+          await new Promise((r) => setTimeout(r, 220));
           const curBase = String(window.__GEMINEKO_API_BASE__ || '');
           const curToken = String(window.__SIDECAR_TOKEN__ || '');
           if (curBase && (curBase !== prevBase || (curToken && curToken !== prevToken))) {
             return true;
           }
+          if (await probeEndpointOnce()) return true;
         }
         return false;
       })().finally(() => {

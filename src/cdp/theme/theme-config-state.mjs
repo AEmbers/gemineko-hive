@@ -433,7 +433,12 @@ export function getThemeConfigStateSnippet({
     }
 
     function getSkinSuffix() {
-      const s = String(cfg?.voice?.activeSkin || 'default').trim().toLowerCase();
+      const slotSkin = cfg?.widgetSlots?.['character-skin'] === 'official-skin-custom' ? 'custom' : '';
+      const s = String(slotSkin || cfg?.voice?.activeSkin || 'default').trim().toLowerCase();
+      if (s === 'custom') {
+        const rev = encodeURIComponent(String(cfg?.updatedAt || '0'));
+        return '&skin=custom&v=' + rev;
+      }
       return s && s !== 'default' ? '&skin=' + encodeURIComponent(s) : '';
     }
 

@@ -77,6 +77,26 @@ export function formatCompactTokens(n) {
 }
 
 /**
+ * 按单位（每分钟 '/m' 或每秒 '/s'）格式化吞吐速率。
+ * @param {number} tokPerMin
+ * @param {'m'|'s'} [unit='m']
+ * @returns {string}
+ */
+export function formatVelocityRate(tokPerMin, unit = 'm') {
+  const raw = Math.max(0, Number(tokPerMin) || 0);
+  if (unit === 's') {
+    const perSec = raw / 60;
+    if (!Number.isFinite(perSec) || perSec <= 0) return '0/s';
+    if (perSec >= 1_000_000_000) return (perSec / 1_000_000_000).toFixed(2).replace(/\.00$/, '') + 'B/s';
+    if (perSec >= 1_000_000) return (perSec / 1_000_000).toFixed(perSec >= 10_000_000 ? 1 : 2).replace(/\.0+$/, '') + 'M/s';
+    if (perSec >= 1_000) return (perSec / 1_000).toFixed(perSec >= 100_000 ? 0 : 1).replace(/\.0$/, '') + 'K/s';
+    if (perSec >= 10) return Math.round(perSec) + '/s';
+    return perSec.toFixed(1).replace(/\.0$/, '') + '/s';
+  }
+  return formatCompactTokens(raw) + '/m';
+}
+
+/**
  * 将剩余重置时间或耗尽 ETA（毫秒）格式化为简明倒计时。
  * @param {number|null|undefined} ms
  * @returns {string}
@@ -191,6 +211,7 @@ export function buildHostTelemetryDeckRuntimeSnippet() {
   const legacyAliasesJson = JSON.stringify(TELEMETRY_LEGACY_ALIASES);
   const normalizeRendererCode = normalizeTelemetryDeckRenderer.toString();
   const formatCompactTokensCode = formatCompactTokens.toString();
+  const formatVelocityRateCode = formatVelocityRate.toString();
   const formatDurationShortCode = formatDurationShort.toString();
   const pickNekoCommentaryCode = pickNekoCommentary.toString();
   const computeFloatingPositionCode = computeFloatingPosition.toString();
@@ -219,6 +240,7 @@ ${canvasPerfSnippet}
   const PIN_OPEN_KEY = 'gemineko_telemetry_pin_open_v1';
   const PIN_POS_KEY = 'gemineko_telemetry_pin_pos_v1';
   const ACTIVITY_RANGE_KEY = 'gemineko_telemetry_act_range_v1';
+  const VEL_UNIT_KEY = 'gemineko_telemetry_vel_unit_v1';
 
   const PACK_META = ${packMetaJson};
   const ROLE_META = ${roleMetaJson};
@@ -228,6 +250,7 @@ ${canvasPerfSnippet}
 
   ${normalizeRendererCode}
   ${formatCompactTokensCode}
+  ${formatVelocityRateCode}
   ${formatDurationShortCode}
   ${pickNekoCommentaryCode}
   ${computeFloatingPositionCode}
@@ -253,6 +276,7 @@ ${canvasPerfSnippet}
   let pinPos = null; // { left, top } | null
   let selectedQuotaGroup = ''; // '' -> follow active model group
   let activityRange = 'month'; // 'week' | 'month' | 'quarter'（默认 1 月）
+  let velUnit = 'm'; // 'm' (/min) | 's' (/sec)
   let syncingQuota = false;
   let pollTimer = null;
   let fetchAbortCtrl = null;
@@ -308,6 +332,10 @@ ${canvasPerfSnippet}
     const savedActRange = String(localStorage.getItem(ACTIVITY_RANGE_KEY) || '');
     if (savedActRange === 'week' || savedActRange === 'month' || savedActRange === 'quarter') {
       activityRange = savedActRange;
+    }
+    const savedVelUnit = String(localStorage.getItem(VEL_UNIT_KEY) || '');
+    if (savedVelUnit === 's' || savedVelUnit === 'm') {
+      velUnit = savedVelUnit;
     }
     const rawPos = localStorage.getItem(PIN_POS_KEY);
     if (rawPos) {
@@ -1489,6 +1517,13 @@ ${canvasPerfSnippet}
           switchActivityRange(actRange);
           return;
         }
+        const nextVelUnit = btn.getAttribute('data-td-vel-unit');
+        if (nextVelUnit) {
+          panelPinned = true;
+          cancelHoverClose();
+          switchVelocityUnit(nextVelUnit);
+          return;
+        }
         if (btn.getAttribute('data-td-png-download') === '1') {
           void exportBattleReportPng(ev.shiftKey ? 'copy' : 'download', btn);
           return;
@@ -1519,7 +1554,7 @@ ${canvasPerfSnippet}
       const r = resolveRenderer();
       if (r === 'holo-cone' && panelOpen && !isReducedMotion()) {
         // 指针停留在交互按钮/切换标签上时冻结 3D 倾角，避免按钮表面微动造成指针抖动或漏点
-        if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-act-range], [data-td-qgroup]')) return;
+        if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-act-range], [data-td-qgroup], [data-td-vel-unit]')) return;
         const rect = (lastPositionedGeom && lastPositionedGeom.pw > 40 && lastPositionedGeom.ph > 40)
           ? { left: lastPositionedGeom.left, top: lastPositionedGeom.top, width: lastPositionedGeom.pw, height: lastPositionedGeom.ph }
           : panel.getBoundingClientRect();
@@ -1882,7 +1917,7 @@ ${canvasPerfSnippet}
       } else if (effectiveRenderer === 'holo-prism') {
         const facet0 = bodySlot.querySelector('.gk-hp-facet[data-facet-idx="0"]');
         if (facet0) {
-          setSlotHtml(facet0, buildQuotaBlockHtml(m, scheme, zh, 120));
+          setSlotHtml(facet0, buildPrismFacetHtml(0, m, scheme, { activityRange, velUnit, pureOptics }, zh));
           lastPanelRenderSig = '';
           renderTriggerContent();
           return;
@@ -1890,6 +1925,44 @@ ${canvasPerfSnippet}
       }
     }
     renderAllVisibleViews();
+  }
+
+  function switchVelocityUnit(nextRaw) {
+    const next = nextRaw === 's' ? 's' : 'm';
+    if (next === velUnit) return;
+    velUnit = next;
+    try { localStorage.setItem(VEL_UNIT_KEY, velUnit); } catch {}
+    if (activeTooltipCell && activeTooltipCell.hasAttribute?.('data-td-vel-label')) {
+      showTooltipForCell(activeTooltipCell, lastTooltipPointer.x, lastTooltipPointer.y);
+    }
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel || !panelOpen) return;
+    const renderer = resolveRenderer();
+    const effectiveRenderer = (renderer === 'holo-prism' || renderer === 'holo-nebula') ? renderer : 'holo-cone';
+    const scheme = resolveScheme();
+    const zh = isZhUi();
+    const m = normalizedModel || buildNormalizedModel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    if (bodySlot) {
+      if (effectiveRenderer === 'holo-cone') {
+        const velEl = bodySlot.querySelector('[data-hc-slot="velocity"]');
+        if (velEl) {
+          setSlotHtml(velEl, buildVelocityChartHtml(m, scheme, zh, velUnit));
+          lastPanelRenderSig = '';
+          renderTriggerContent();
+          return;
+        }
+      } else if (effectiveRenderer === 'holo-prism') {
+        const facet0 = bodySlot.querySelector('.gk-hp-facet[data-facet-idx="0"]');
+        if (facet0) {
+          setSlotHtml(facet0, buildPrismFacetHtml(0, m, scheme, { activityRange, velUnit, pureOptics }, zh));
+          lastPanelRenderSig = '';
+          renderTriggerContent();
+          return;
+        }
+      }
+    }
+    renderMainPanel();
   }
 
   function switchActivityRange(nextRaw) {
@@ -1948,6 +2021,7 @@ ${canvasPerfSnippet}
       state.pinOpen ? 1 : 0,
       state.panelPinned ? 1 : 0,
       state.activityRange || 'month',
+      state.velUnit || 'm',
       isOffline ? 1 : 0,
       loadState,
       syncingQuota ? 1 : 0,
@@ -2024,6 +2098,7 @@ ${canvasPerfSnippet}
       prismFacet,
       prismAngleDeg,
       activityRange,
+      velUnit,
     };
 
     const isLoadingInitial = loadState === 'loading' && !overviewRaw;
@@ -2462,9 +2537,10 @@ ${canvasPerfSnippet}
       const rate = Number(cell.getAttribute('data-td-vel-rate') || 0);
       const tok = Number(cell.getAttribute('data-td-vel-tok') || 0);
       const turns = Number(cell.getAttribute('data-td-vel-turns') || 0);
+      const rateStr = formatVelocityRate(rate, velUnit);
       tip.textContent = zh
-        ? (lbl + (neko ? ' · 猫速 ' : ' · 速率 ') + formatCompactTokens(rate) + '/min · 消耗 ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮')
-        : (lbl + ' · Rate ' + formatCompactTokens(rate) + '/min · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' turns');
+        ? (lbl + (neko ? ' · 猫速 ' : ' · 速率 ') + rateStr + ' · 消耗 ' + formatCompactTokens(tok) + ' tok · ' + turns + ' 轮')
+        : (lbl + ' · Rate ' + rateStr + ' · ' + formatCompactTokens(tok) + ' tok · ' + turns + ' turns');
     } else {
       const date = cell.getAttribute('data-td-star-date') || '';
       const tok = Number(cell.getAttribute('data-td-star-tok') || 0);

@@ -305,9 +305,10 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  function buildVelocityChartHtml(m, scheme, zh) {
+  function buildVelocityChartHtml(m, scheme, zh, velUnitArg) {
     const isDark = scheme !== 'light';
     const neko = isHoloNeko(zh);
+    const unit = (typeof velUnitArg === 'object' && velUnitArg !== null ? velUnitArg.velUnit : velUnitArg) === 's' ? 's' : 'm';
     const vel = m.velocity || {};
     const series = Array.isArray(vel.series) && vel.series.length >= 2 ? vel.series : [];
     const curRate = Math.max(0, Number(vel.currentTokPerMin) || 0);
@@ -389,8 +390,12 @@ export function buildHoloRenderersSnippet() {
       <div class="gk-holo-kicker" style="margin-bottom:4px;">
         <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${neko ? '吞吐猫速' : (zh ? '近期 Tok 速率' : 'Token Velocity')}</span>
         <span class="gk-holo-vel-stats gk-holo-mono">
-          <strong style="color:\${pal[0]};">\${formatCompactTokens(curRate)}/m</strong>
-          <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatCompactTokens(peakRate)}/m · \${winLabel}</span>
+          <strong style="color:\${pal[0]};">\${formatVelocityRate(curRate, unit)}</strong>
+          <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatVelocityRate(peakRate, unit)} · \${winLabel}</span>
+          <span class="gk-holo-vel-unit-tabs" role="group" aria-label="\${zh ? '速率单位' : 'Velocity unit'}">
+            <button type="button" class="gk-holo-vtab\${unit === 'm' ? ' is-on' : ''}" data-td-vel-unit="m" title="\${zh ? '每分钟吞吐速率 (Tokens/min)' : 'Tokens per minute'}">/m</button>
+            <button type="button" class="gk-holo-vtab\${unit === 's' ? ' is-on' : ''}" data-td-vel-unit="s" title="\${zh ? '每秒吞吐速率 (Tokens/sec)' : 'Tokens per second'}">/s</button>
+          </span>
         </span>
       </div>
       <div class="gk-holo-vel-stage">
@@ -858,7 +863,7 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-hc-deck\${has3d ? ' has-3d-stage' : ''}" data-hc-deck="1">
             <div class="gk-hc-wing-left">
               <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 110)}</div>
-              <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>
               <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
             </div>
             <div class="gk-hc-wing-right">
@@ -878,7 +883,7 @@ export function buildHoloRenderersSnippet() {
   function buildPrismFacetHtml(idx, m, scheme, state, zh) {
     const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
     const actRange = normalizeActivityRange(state.activityRange);
-    if (idx === 0) return \`\${buildQuotaBlockHtml(m, scheme, zh, 112)}<div style="margin-top:8px;">\${buildVelocityChartHtml(m, scheme, zh)}</div>\`;
+    if (idx === 0) return \`\${buildQuotaBlockHtml(m, scheme, zh, 112)}<div style="margin-top:8px;">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>\`;
     if (idx === 1) {
       return \`\${buildPrismBlockHtml(m, scheme, zh)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
     }

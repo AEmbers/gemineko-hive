@@ -278,6 +278,9 @@ function createTelemetryRuntimeHarness({
         if (key === 'class') return el.className || null;
         return attrs.has(key) ? attrs.get(key) : null;
       },
+      hasAttribute(k) {
+        return el.getAttribute(k) !== null;
+      },
       removeAttribute(k) {
         attrs.delete(String(k));
       },
@@ -624,7 +627,7 @@ function createTelemetryRuntimeHarness({
 test('telemetry-deck slot metadata, registry.json and legacy ID aliases normalize losslessly', async () => {
   const tdSlot = WIDGET_SLOT_MAP.get('telemetry-deck');
   assert.ok(tdSlot, 'telemetry-deck slot must exist in WIDGET_SLOT_CATALOG');
-  assert.equal(WIDGET_SLOT_CATALOG.length, 14);
+  assert.equal(WIDGET_SLOT_CATALOG.length, 17);
   assert.equal(tdSlot.defaultPackId, 'official-td-holo-cone');
   assert.deepEqual([...tdSlot.allowedRenderers], [
     'holo-cone',
@@ -1657,6 +1660,91 @@ test('性能与稳定性回归：面板关闭走轻量快径、打开自愈断�
     const themeLifecycleSrc = readRepoFile('src/cdp/theme/theme-lifecycle-entry.mjs');
     assert.match(themeLifecycleSrc, /'data-gk-telemetry-deck'/);
     assert.match(themeLifecycleSrc, /'data-gk-slot-telemetry-deck'/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算及 localStorage 持久化', () => {
+  // 1. 纯函数边界换算校验
+  assert.equal(telemetryRuntime.formatVelocityRate(0, 'm'), '0/m');
+  assert.equal(telemetryRuntime.formatVelocityRate(0, 's'), '0/s');
+  assert.equal(telemetryRuntime.formatVelocityRate(1_110_000, 'm'), '1.11M/m');
+  assert.equal(telemetryRuntime.formatVelocityRate(1_110_000, 's'), '18.5K/s');
+  assert.equal(telemetryRuntime.formatVelocityRate(600, 's'), '10/s');
+  assert.equal(telemetryRuntime.formatVelocityRate(90, 's'), '1.5/s');
+
+  const harness = createTelemetryRuntimeHarness({
+    initialConfig: {
+      i18n: { mode: 'neko-zh', autoChineseStyle: 'neko-zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-cone' },
+    },
+    cachedOverview: {
+      current: { contextPct: 32, role: 'neon' },
+      today: { totalTokens: 1_500_000, cacheHitPct: 68, savedTokens: 800_000, turns: 16 },
+      velocity: {
+        currentTokPerMin: 1_110_000,
+        peakTokPerMin: 4_590_000,
+        windowMinutes: 120,
+        series: [
+          { label: '18:15', tokPerMin: 120_000, tokens: 360_000, turns: 3 },
+          { label: '19:15', tokPerMin: 4_590_000, tokens: 1_100_000, turns: 8 },
+          { label: '20:10', tokPerMin: 1_110_000, tokens: 320_000, turns: 5 },
+        ],
+      },
+      quota: {
+        synced: true,
+        activeGroup: 'gemini',
+        fiveHourRemainingPct: 80,
+        weeklyRemainingPct: 90,
+        groups: {
+          gemini: { synced: true, fiveHourRemainingPct: 80, weeklyRemainingPct: 90 },
+          claude_gpt: { synced: true, fiveHourRemainingPct: 100, weeklyRemainingPct: 100 },
+        },
+      },
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    const velSlot = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.ok(velSlot, '应渲染吞吐速度区块');
+    assert.match(velSlot.innerHTML, /1\.11M\/m/);
+    assert.match(velSlot.innerHTML, /4\.59M\/m/);
+    assert.match(velSlot.innerHTML, /data-td-vel-unit="m"/);
+    assert.match(velSlot.innerHTML, /data-td-vel-unit="s"/);
+
+    // 2. 点击 /s 按钮切换至每秒档位
+    const btnSec = velSlot.querySelector('button[data-td-vel-unit="s"]');
+    assert.ok(btnSec, '应存在 /s 切换按钮');
+    panel.dispatch('click', { target: btnSec });
+
+    const velSlotAfter = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotAfter.innerHTML, /18\.5K\/s/);
+    assert.match(velSlotAfter.innerHTML, /76\.5K\/s/);
+    assert.equal(harness.storage.get('gemineko_telemetry_vel_unit_v1'), 's');
+
+    // 3. 验证折线图悬停 Tooltip 在 /s 模式下同样以 /s 展示
+    const hitCols = velSlotAfter.querySelectorAll('.gk-vel-hit-col');
+    assert.ok(hitCols.length >= 3);
+    panel.dispatch('pointerover', { target: hitCols[1], clientX: 480, clientY: 500 });
+    harness.advanceTime(300);
+    const tip = harness.document.getElementById('gemineko-telemetry-tooltip');
+    assert.ok(tip, 'Tooltip 节点应创建');
+    assert.match(tip.textContent || '', /76\.5K\/s/);
+
+    // 4. 切换至 holo-prism 模式再切配额分组时，第 0 切面仍保留吞吐速度区且维持 /s 档位
+    harness.engine.applyConfig({
+      i18n: { mode: 'zh', autoChineseStyle: 'zh' },
+      widgetSlots: { 'telemetry-deck': 'official-td-holo-prism' },
+    });
+    const qTabClaude = panel.querySelector('button[data-td-qgroup="claude_gpt"]');
+    assert.ok(qTabClaude, '棱锥第 0 面应含配额分组切换按钮');
+    panel.dispatch('click', { target: qTabClaude });
+    const facet0 = panel.querySelector('.gk-hp-facet[data-facet-idx="0"]');
+    assert.ok(facet0);
+    assert.match(facet0.innerHTML, /18\.5K\/s/, '棱锥切组局部刷新后应保留速率图与 /s 档位');
   } finally {
     harness.engine.unmount();
   }

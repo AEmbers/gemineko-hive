@@ -851,12 +851,13 @@ test('desktop-live 全链路：sessions 排序、transcript 分页、agentapi.ba
       ok: true,
       conversationId: activeConvId,
       delivered: true,
+      deliveredAsUser: true,
     });
     assert.equal(spawnedCalls[0].exe, 'D:\\Tools\\Antigravity\\language_server.exe');
     assert.deepEqual(spawnedCalls[0].args, [
       'agentapi',
       'send-message',
-      '--title=Gemineko 手机端',
+      '--as-user',
       '--',
       activeConvId,
       '--flag-like-reply',
@@ -1528,4 +1529,220 @@ test('mobile-bridge 文件上传 (/api/mobile/fs/upload)：401 鉴权、合法�
     await srv.close();
     sb.cleanup();
   }
+});
+
+test('POST /api/mobile/desktop/sessions/:id/message 支持 --model 与 --as-user 非 sidecar 降级', async () => {
+  const sb = makeTempSandbox();
+  const convId = 'conv-fallback-99990000';
+  const binDir = path.join(sb.appDataDir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(binDir, 'agentapi.bat'),
+    '@echo off\r\n"D:\\Tools\\Antigravity\\language_server.exe" agentapi %*\r\n',
+    'utf8',
+  );
+
+  const calls = [];
+  let failAsUser = false;
+  const srv = await startIsolatedServer(sb, {
+    activeConversationId: convId,
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-fallback-test',
+      },
+      platform: 'win32',
+      allowNetworkWhenDisabled: true,
+      spawnFn: (exe, args, opts) => {
+        calls.push(args);
+        if (failAsUser && args.includes('--as-user')) {
+          return createFakeSpawnProcess({
+            code: 1,
+            stderr: '--as-user is only available to sidecars',
+          })(exe, args, opts);
+        }
+        return createFakeSpawnProcess({ code: 0, stdout: '' })(exe, args, opts);
+      },
+    },
+  });
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // 1. 合法 model 透传到 --as-user --model=<id>，非法 model 返回 400
+    const badModel = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convId}/message`,
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ text: 'hi', model: 'bad model;rm' }),
+    });
+    assert.equal(badModel.statusCode, 400);
+    assert.equal(calls.length, 0);
+
+    const withModel = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convId}/message`,
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ text: '继续执行', model: 'gemini-4-neon' }),
+    });
+    assert.equal(withModel.statusCode, 200);
+    assert.deepEqual(withModel.json(), {
+      ok: true,
+      conversationId: convId,
+      delivered: true,
+      deliveredAsUser: true,
+    });
+    assert.deepEqual(calls[0], [
+      'agentapi',
+      'send-message',
+      '--as-user',
+      '--model=gemini-4-neon',
+      '--',
+      convId,
+      '继续执行',
+    ]);
+
+    // 2. --as-user 因非 sidecar 环境失败时，自动降级为 --title=Gemineko 手机端
+    failAsUser = true;
+    const fallbackRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convId}/message`,
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({ text: 'fallback check', model: 'gemini-4-neon' }),
+    });
+    assert.equal(fallbackRes.statusCode, 200);
+    assert.deepEqual(fallbackRes.json(), {
+      ok: true,
+      conversationId: convId,
+      delivered: true,
+      deliveredAsUser: false,
+    });
+    assert.deepEqual(calls[1], [
+      'agentapi',
+      'send-message',
+      '--as-user',
+      '--model=gemini-4-neon',
+      '--',
+      convId,
+      'fallback check',
+    ]);
+    assert.deepEqual(calls[2], [
+      'agentapi',
+      'send-message',
+      '--title=Gemineko 手机端',
+      '--',
+      convId,
+      'fallback check',
+    ]);
+  } finally {
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('desktop-live publishLivePreview: 按 conversationId 零延迟推送 live_preview 帧并脱敏敏感凭据', async () => {
+  const sb = makeTempSandbox();
+  const convId = 'conv-live-preview-1234';
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-preview-secret',
+      },
+      appDataDirs: [sb.appDataDir],
+    },
+  });
+  let sse = null;
+  try {
+    const paired = await pairMobileClient(srv);
+    sse = await openSseStream(
+      `${srv.origin}/api/mobile/desktop/sessions/${convId}/stream?afterStep=-1`,
+      paired.authHeader,
+    );
+    await sse.waitForEvent((e) => e.event === 'ready');
+
+    // 其他 conversationId 不得投递到当前订阅
+    const missRes = srv.mobileBridge.desktopLive.publishLivePreview({
+      conversationId: 'conv-other-99999999',
+      text: 'unrelated',
+      streaming: true,
+      seq: 1,
+    });
+    assert.deepEqual(missRes, { ok: true, delivered: 0 });
+
+    const hitRes = srv.mobileBridge.desktopLive.publishLivePreview({
+      conversationId: convId,
+      text: '正在逐字生成... token=csrf-preview-secret',
+      thinking: '',
+      streaming: true,
+      seq: 7,
+    });
+    assert.deepEqual(hitRes, { ok: true, delivered: 1 });
+
+    const evt = await sse.waitForEvent((e) => e.event === 'live_preview');
+    assert.equal(evt.data.conversationId, convId);
+    assert.equal(evt.data.text, '正在逐字生成... token=[REDACTED]');
+    assert.equal(evt.data.streaming, true);
+    assert.equal(evt.data.seq, 7);
+  } finally {
+    sse?.close();
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('normalizeTranscriptRow: 解析 PLANNER_RESPONSE 中的 update_steps（JSON 字符串与数组格式）', () => {
+  const fromJsonStr = normalizeTranscriptRow({
+    step_index: 42,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: '',
+    tool_calls: [
+      {
+        name: 'update_steps',
+        args: {
+          steps: JSON.stringify([
+            { title: '隔离基米窝分支', status: 'done' },
+            { title: '发布双端测试版', status: 'in_progress' },
+            { title: '', status: 'pending' },
+          ]),
+        },
+      },
+    ],
+  });
+  assert.ok(fromJsonStr, '仅含 update_steps 且 content 为空时仍应保留条目');
+  assert.equal(fromJsonStr.text, '');
+  assert.deepEqual(fromJsonStr.steps, [
+    { title: '隔离基米窝分支', status: 'done' },
+    { title: '发布双端测试版', status: 'in_progress' },
+  ]);
+
+  const fromArray = normalizeTranscriptRow({
+    step_index: 43,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    content: '继续执行下一步。',
+    tool_calls: [
+      {
+        name: 'update_steps',
+        args: {
+          steps: [{ title: '老步骤', status: 'pending' }],
+        },
+      },
+      {
+        name: 'update_steps',
+        args: {
+          steps: [
+            { title: '校验构建产物', status: 'done' },
+            { title: '提交推送', status: 'unknown_status' },
+          ],
+        },
+      },
+    ],
+  });
+  assert.ok(fromArray);
+  assert.equal(fromArray.text, '继续执行下一步。');
+  assert.deepEqual(fromArray.steps, [
+    { title: '校验构建产物', status: 'done' },
+    { title: '提交推送', status: 'pending' },
+  ]);
 });

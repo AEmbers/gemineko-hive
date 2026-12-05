@@ -1,44 +1,167 @@
 /**
- * @file Gemineko Hive v0.9 按需语音包与 3 套成就全角色立绘皮肤下载管理及零 404 兜底路由。
+ * @file Gemineko Hive 语音包与开放角色立绘皮肤下载管理及零 404 兜底路由。
  */
 
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { ACHIEVEMENT_SKINS } from '../theme/achievement-catalog.mjs';
+import { inflateRawSync } from 'node:zlib';
+import { CHARACTER_SKINS } from '../theme/achievement-catalog.mjs';
 import { EXISTING_NEON_AUDIO_MAP } from '../theme/voice-catalog.mjs';
 
 const DEFAULT_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/download/v0.9.0';
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
 const SPRITE_FILE_RE = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
 
-function defaultExtractZip(zipPath, destDir) {
-  return new Promise((resolve, reject) => {
-    mkdirSync(destDir, { recursive: true });
-    if (process.platform === 'win32') {
-      const cmd = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-      const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
-        windowsHide: true,
-      });
-      let errText = '';
-      child.stderr?.on('data', (d) => { errText += String(d); });
-      child.on('error', reject);
-      child.on('exit', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(errText.trim() || `Expand-Archive exited with ${code}`));
-      });
-      return;
+/**
+ * 零外部依赖内置 ZIP 解压（支持 Stored=0 与 Deflate=8，含路径穿越安全校验）。
+ * 当系统缺少 unzip / bsdtar / python3 时作为最终兜底。
+ * @param {Buffer} buf
+ * @param {string} destDir
+ */
+export function extractZipBufferWithNode(buf, destDir) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) {
+    throw new Error('无效的 ZIP 压缩包：文件长度过短');
+  }
+  const absDest = path.resolve(destDir);
+  mkdirSync(absDest, { recursive: true });
+
+  // 从末尾向前查找 End of Central Directory (0x06054b50)
+  const minOff = Math.max(0, buf.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= minOff; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
     }
-    const child = spawn('unzip', ['-o', '-q', zipPath, '-d', destDir]);
+  }
+  if (eocdOffset < 0) {
+    throw new Error('无效的 ZIP 压缩包：未找到目录结束标记 (EOCD)');
+  }
+
+  const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  let cursor = cdOffset;
+  let extractedCount = 0;
+
+  for (let idx = 0; idx < totalEntries; idx += 1) {
+    if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error('无效的 ZIP 中央目录头');
+    }
+    const method = buf.readUInt16LE(cursor + 10);
+    const compSize = buf.readUInt32LE(cursor + 20);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+    const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    const normRel = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normRel || normRel.split('/').includes('..')) {
+      continue;
+    }
+    const targetPath = path.resolve(absDest, normRel);
+    if (targetPath !== absDest && !targetPath.startsWith(absDest + path.sep)) {
+      throw new Error(`ZIP 条目路径越界：${rawName}`);
+    }
+    if (rawName.endsWith('/') || rawName.endsWith('\\')) {
+      mkdirSync(targetPath, { recursive: true });
+      continue;
+    }
+
+    if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error(`无效的 ZIP 本地文件头：${rawName}`);
+    }
+    const lNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buf.length) {
+      throw new Error(`ZIP 条目数据越界：${rawName}`);
+    }
+    const compressed = buf.subarray(dataStart, dataEnd);
+    let outBuf;
+    if (method === 0) {
+      outBuf = compressed;
+    } else if (method === 8) {
+      outBuf = inflateRawSync(compressed);
+    } else {
+      throw new Error(`暂不支持的 ZIP 压缩方式 (${method})：${rawName}`);
+    }
+
+    mkdirSync(path.dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, outBuf);
+    extractedCount += 1;
+  }
+
+  return extractedCount;
+}
+
+function runSpawnExtractor(cmd, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { windowsHide: true });
     let errText = '';
     child.stderr?.on('data', (d) => { errText += String(d); });
-    child.on('error', reject);
+    child.on('error', (err) => reject(err));
     child.on('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(errText.trim() || `unzip exited with ${code}`));
+      else reject(new Error(errText.trim() || `${cmd} exited with ${code}`));
     });
   });
+}
+
+/**
+ * 跨平台解压 ZIP 资源包。
+ * Windows 使用 PowerShell Expand-Archive；Linux/macOS 依次尝试 unzip -> bsdtar -> python3 -m zipfile -> Node 内置 node:zlib 解压。
+ * @param {string} zipPath
+ * @param {string} destDir
+ * @param {{ platform?: string, spawnFn?: Function, readFileFn?: Function }} [opts]
+ */
+export async function defaultExtractZip(zipPath, destDir, opts = {}) {
+  mkdirSync(destDir, { recursive: true });
+  const platform = opts.platform || process.platform;
+  const runCmd = opts.spawnFn || runSpawnExtractor;
+  const readZip = opts.readFileFn || readFileSync;
+
+  if (platform === 'win32') {
+    const cmd = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
+    await runCmd('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd]);
+    return;
+  }
+
+  const attempts = [
+    { cmd: 'unzip', args: ['-o', '-q', zipPath, '-d', destDir] },
+    { cmd: 'bsdtar', args: ['-xf', zipPath, '-C', destDir] },
+    { cmd: 'python3', args: ['-m', 'zipfile', '-e', zipPath, destDir] },
+  ];
+  const missingCmds = [];
+  let lastCmdError = null;
+  for (const step of attempts) {
+    try {
+      await runCmd(step.cmd, step.args);
+      return;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        missingCmds.push(step.cmd);
+        continue;
+      }
+      lastCmdError = err;
+    }
+  }
+
+  // 所有外部解压命令不可用或失败时，兜底使用零外部依赖 Node.js node:zlib 解压
+  try {
+    const buf = readZip(zipPath);
+    extractZipBufferWithNode(buf, destDir);
+  } catch (nodeErr) {
+    const missingTip = missingCmds.length > 0
+      ? `（系统未安装 ${missingCmds.join(' / ')}，可先安装 unzip，内置 node:zlib 解压也失败：${nodeErr?.message || nodeErr}）`
+      : `（内置 node:zlib 解压也失败：${nodeErr?.message || nodeErr}）`;
+    const prefix = lastCmdError ? `${lastCmdError.message} ` : '未检测到可用的系统 ZIP 解压工具 ';
+    throw new Error(`${prefix}${missingTip}`.trim());
+  }
 }
 
 function defaultHomeDataDir() {
@@ -46,7 +169,7 @@ function defaultHomeDataDir() {
 }
 
 /**
- * 创建语音包与成就皮肤资源包管理器。
+ * 创建语音包与开放皮肤资源包管理器。
  * @param {{ voicePackDir?: string, skinsDir?: string, releaseBaseUrl?: string, fetchImpl?: Function, extractZipFn?: Function }} [options]
  */
 export function createAssetPackManager(options = {}) {
@@ -88,7 +211,7 @@ export function createAssetPackManager(options = {}) {
   }
 
   function isSkinInstalled(skinId) {
-    if (!ACHIEVEMENT_SKINS[skinId] || skinId === 'default') return true;
+    if (!CHARACTER_SKINS[skinId] || skinId === 'default') return true;
     const dir = path.join(skinsDir, skinId);
     return existsSync(path.join(dir, 'neon-thinking.png')) || existsSync(path.join(dir, 'manifest.json'));
   }
@@ -113,7 +236,7 @@ export function createAssetPackManager(options = {}) {
   function getSkinsStatus() {
     const out = {};
     for (const skinId of ['crown', 'pajama', 'ultimate']) {
-      const meta = ACHIEVEMENT_SKINS[skinId];
+      const meta = CHARACTER_SKINS[skinId];
       const installed = isSkinInstalled(skinId);
       const cur = skinStates[skinId] || { state: 'idle', error: '', updatedAt: 0 };
       out[skinId] = {
@@ -221,7 +344,7 @@ export function createAssetPackManager(options = {}) {
   }
 
   async function downloadSkinPack(skinId, force = false) {
-    const meta = ACHIEVEMENT_SKINS[skinId];
+    const meta = CHARACTER_SKINS[skinId];
     if (!meta || !meta.releaseAsset) {
       return { ok: false, error: `未知皮肤包: ${skinId}` };
     }
@@ -306,7 +429,7 @@ export function createAssetPackManager(options = {}) {
    */
   function resolveSkinSpriteFile(rawSkin, fileName) {
     const skin = String(rawSkin || '').trim().toLowerCase();
-    if (!skin || skin === 'default' || !ACHIEVEMENT_SKINS[skin]) return null;
+    if (!skin || skin === 'default' || !CHARACTER_SKINS[skin]) return null;
     if (!SPRITE_FILE_RE.test(String(fileName || ''))) return null;
     const candidate = path.join(skinsDir, skin, fileName.toLowerCase());
     if (existsSync(candidate) && statSync(candidate).isFile()) {

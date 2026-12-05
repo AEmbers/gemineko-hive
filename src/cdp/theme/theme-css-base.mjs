@@ -1352,10 +1352,16 @@ html[data-gk-theme] :is([data-testid="entity-pill"], .inline-pill, [data-testid=
   border: 1px solid color-mix(in srgb, var(--gk-role-primary) 26%, var(--card-border)) !important;
 }
 html[data-gk-theme] :is(.agy-overlay, .surface-glass, div[role="dialog"]:not(.agy-overlay), [role="menu"]) {
-  background-color: var(--gk-popover-bg, var(--glass)) !important;
-  backdrop-filter: blur(16px) saturate(140%) !important;
+  background-color: color-mix(in srgb, var(--gk-popover-bg, var(--glass)) 96%, var(--background) 4%) !important;
+  backdrop-filter: blur(10px) saturate(125%) !important;
   border: 1px solid color-mix(in srgb, var(--gk-role-primary) 34%, var(--glass-border)) !important;
   box-shadow: 0 16px 40px -12px var(--gk-role-glow), var(--glass-shadow) !important;
+}
+html[data-gk-theme][data-gk-scheme="dark"] :is(.agy-overlay, .surface-glass, div[role="dialog"]:not(.agy-overlay), [role="menu"]) {
+  background-color: color-mix(in srgb, #14182c 96%, var(--gk-role-primary, #38BDF8) 4%) !important;
+}
+html[data-gk-theme][data-gk-scheme="light"] :is(.agy-overlay, .surface-glass, div[role="dialog"]:not(.agy-overlay), [role="menu"]) {
+  background-color: rgba(255, 255, 255, 0.985) !important;
 }
 html[data-gk-theme] :is([data-testid="overlay-scrollbar-thumb"], [data-testid="vertical-scrollbar-thumb"], [data-testid="horizontal-scrollbar-thumb"]) {
   background-color: var(--gk-scroll-thumb) !important;

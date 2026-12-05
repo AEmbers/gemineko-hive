@@ -183,7 +183,7 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
   if (!text.trim()) return null;
 
   const hasQuotaSurface =
-    /(?:Models\s*&\s*Usage|Model\s+Quota|Weekly\s+Limit|Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|Your\s+plan:|Available\s+AI\s+credits|模型与配额|模型与猫粮配额|模型配额|每周剩余配额|本周剩余猫粮|5\s*小时剩余配额|5\s*小时剩余猫粮|当前方案：|当前猫窝方案：|可用\s*AI\s*额度)/i.test(text);
+    /(?:Models\s*&\s*Usage|Model\s+Quota|Weekly\s+Limit|Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|Your\s+plan:|Available\s+AI\s+credits|\bUsage\b[\s\S]{0,160}\d{1,3}(?:\.\d+)?\s*%\s*left\b|(?:Gemini\s+Models|Claude\s+and\s+GPT\s+models|Orchestrator)[\s\S]{0,120}\d{1,3}(?:\.\d+)?\s*%\s*(?:left|remaining)|模型与配额|模型与猫粮配额|模型配额|每周剩余配额|本周剩余猫粮|5\s*小时剩余配额|5\s*小时剩余猫粮|当前方案：|当前猫窝方案：|可用\s*AI\s*额度)/i.test(text);
   if (!hasQuotaSurface) return null;
 
   // 1. 提取当前订阅方案（Free / Plus / Pro / Ultra 5x / Ultra 20x）
@@ -300,8 +300,8 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
       continue;
     }
 
-    // 兼容精简浮层里直接写 "Model quota: 18% remaining" / "Gemini Models 15% remaining"
-    if (/(?:quota|配额|猫粮|remaining|剩余|limit)/i.test(line) && !/context|上下文|记忆/i.test(line)) {
+    // 兼容精简浮层里直接写 "Model quota: 18% remaining" / "Gemini Models 85% left"
+    if (/(?:quota|配额|猫粮|remaining|\bleft\b|剩余|剩餘|limit)/i.test(line) && !/context|上下文|记忆/i.test(line)) {
       const pct = extractPct(line);
       if (pct !== null) {
         pool.singleRemainingPct = pct;
@@ -405,9 +405,11 @@ export function createContextQuotaEvaluator(opts = {}) {
       const k = keys[i];
       const st = opts.initialPersisted.groupStates[k];
       if (st && typeof st === 'object') {
+        const rawRem = st.remainingPct;
+        const parsedRem = (rawRem !== null && rawRem !== undefined && rawRem !== '' && Number.isFinite(Number(rawRem))) ? Number(rawRem) : null;
         groupStates[k] = {
           state: st.state === 'low' ? 'low' : 'ok',
-          remainingPct: Number.isFinite(Number(st.remainingPct)) ? Number(st.remainingPct) : null,
+          remainingPct: parsedRem,
           limitWindow: String(st.limitWindow || 'unknown'),
           resetAtMs: Number(st.resetAtMs) || 0,
           lastResetAtMs: Number(st.lastResetAtMs) || 0,

@@ -39,7 +39,7 @@ function makeControlSandbox() {
     path.join(sidecarDataDir, 'relay-config.json'),
     JSON.stringify({
       enabled: true,
-      host: '118.89.153.195',
+      host: '203.0.113.10',
       port: 22,
       username: 'ubuntu',
       remotePort: 28016,
@@ -307,7 +307,7 @@ test('desktop-control enforces admin RBAC, AGENTS.md backup + 409/413 guards, re
   assert.equal(relayRes.statusCode, 200);
   const relayCfg = relayRes.json();
   assert.equal(relayCfg.configured, true);
-  assert.equal(relayCfg.host, '118.89.153.195');
+  assert.equal(relayCfg.host, '203.0.113.10');
   assert.equal(relayCfg.remotePort, 28016);
   assert.ok(relayCfg.privateKeyPem.includes('OPENSSH PRIVATE KEY'));
 

@@ -534,7 +534,7 @@ export function getThemeVisualStagesSnippet() {
             <div class="gk-home-stage-sub">✦ 欢迎回到基米窝 · 5 位哈基米已就位 ✦</div>
             <div class="gk-home-head-actions">
               <button type="button" class="gk-home-theme-btn" title="基米窝主题与汉化快切">🎨 快切</button>
-              <button type="button" class="gk-home-store-btn" title="打开主题商店、精细工坊、成就殿堂与全部设置">🏪 主题商店 / 设置</button>
+              <button type="button" class="gk-home-store-btn" title="打开主题商店、精细工坊、控件商店与全部设置">🏪 主题商店 / 设置</button>
             </div>
           </div>
           <div class="gk-home-cast">
