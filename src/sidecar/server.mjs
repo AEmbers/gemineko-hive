@@ -75,6 +75,7 @@ import {
 } from './dev-hot-reload.mjs';
 import { createGithubPulseService } from './github-pulse.mjs';
 import { createMobileBridge, isLoopbackAddress } from './mobile-bridge.mjs';
+import { createLiveQuotaPoller } from '../telemetry/ls-quota-poller.mjs';
 import { createMobileConnectManager } from './mobile-connect-manager.mjs';
 import { createSelfUpdaterService } from './self-updater.mjs';
 import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
@@ -903,6 +904,20 @@ export async function createHiveSidecarServer(options = {}) {
     ? path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive', 'mobile-bridge-state.json')
     : options.mobileStorePath;
   let mobileConnectManager = null;
+  const liveQuotaPoller = createLiveQuotaPoller({
+    telemetryAggregator,
+    disableNetwork: options.disableNetwork === true,
+  });
+  if (options.disableNetwork !== true) {
+    const initQuotaTimer = setTimeout(() => {
+      void liveQuotaPoller.refresh(true);
+    }, 2000);
+    initQuotaTimer.unref?.();
+    const periodicQuotaTimer = setInterval(() => {
+      void liveQuotaPoller.refresh(false);
+    }, 60_000);
+    periodicQuotaTimer.unref?.();
+  }
   mobileBridge = createMobileBridge({
     themeStore,
     packManager,
@@ -912,6 +927,7 @@ export async function createHiveSidecarServer(options = {}) {
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
     getSwarmSnapshot: (convId = '') => readReadOnlySwarmSnapshot(convId, options.appDataDirs),
     getQuotaOverview: () => telemetryAggregator.getOverview({})?.quota || null,
+    refreshQuotaNow: () => liveQuotaPoller.refresh(false),
     getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
     getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
     getActiveConversationId: () => options.activeConversationId || '',

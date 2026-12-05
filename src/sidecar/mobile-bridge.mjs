@@ -765,6 +765,7 @@ export function createMobileBridge(deps = {}) {
     getLiveActivity = () => null,
     getSwarmSnapshot = () => null,
     getQuotaOverview = () => null,
+    refreshQuotaNow = null,
     getPort = () => 0,
     isLanBound = () => false,
     serverVersion = '1.0.4',
@@ -1975,6 +1976,7 @@ export function createMobileBridge(deps = {}) {
       const [desktopLiveSummary, antigravityStatus] = await Promise.all([
         desktopLive.getStatusSummary(),
         desktopControl.getAntigravityStatus().catch(() => null),
+        typeof refreshQuotaNow === 'function' ? refreshQuotaNow().catch(() => false) : Promise.resolve(false),
       ]);
       sendJson(res, 200, buildSanitizedStatus(desktopLiveSummary, authedDevice, antigravityStatus));
       return true;
