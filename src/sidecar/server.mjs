@@ -239,15 +239,19 @@ function readReadOnlySwarmSnapshot(requestedConv, overrideAppDataDirs) {
   let chosen = null;
   let matchedDirect = false;
 
+  const hasExplicitConv = Boolean(requestedConv && /^[0-9a-f-]{8,}$/i.test(requestedConv));
+
   for (const appData of dirs) {
     const brainDir = path.join(appData, 'brain');
-    if (requestedConv && /^[0-9a-f-]{8,}$/i.test(requestedConv)) {
+    if (hasExplicitConv) {
       const direct = path.join(brainDir, requestedConv, '.system_generated', 'swarm');
       if (fs.existsSync(path.join(direct, 'members.json'))) {
         chosen = { conv: requestedConv, swarmDir: direct, mtimeMs: fs.statSync(path.join(direct, 'members.json')).mtimeMs };
         matchedDirect = true;
         break;
       }
+      // 显式指定了会话 ID 时，若该会话本身未开启 Swarm，严禁跨会话扫描其他会话的 Swarm 串台展示
+      continue;
     }
     for (const ent of fs.readdirSync(brainDir, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
