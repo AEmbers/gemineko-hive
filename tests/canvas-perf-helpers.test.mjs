@@ -4,11 +4,16 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  FRAME_OVERLOAD_BUDGET_MS,
   MAX_CANVAS_DPR,
   MAX_FRAME_DT_SEC,
+  MAX_STAGE_CANVAS_PIXELS,
+  MIN_FRAME_INTERVAL_MS,
   buildCanvasPerfHelpersSnippet,
   clampCanvasDpr,
   clampFrameDt,
+  computeBoundedCanvasSize,
+  createFramePacingGuard,
   createObjectPool,
   snapPixel,
 } from '../src/cdp/theme/canvas-perf-helpers.mjs';
@@ -120,6 +125,108 @@ test('buildCanvasPerfHelpersSnippet evaluates into self-contained helpers', () =
   p.release(item);
   assert.equal(p.size(), 1);
   assert.equal(item.v, 0);
+
+  assert.equal(helpers.MAX_STAGE_CANVAS_PIXELS, 1920 * 1080);
+  assert.equal(helpers.MIN_FRAME_INTERVAL_MS, 5.5);
+  assert.equal(helpers.FRAME_OVERLOAD_BUDGET_MS, 12);
+  const bounded4k = helpers.computeBoundedCanvasSize(3072, 1728, 1.25);
+  assert.equal(bounded4k.bufferWidth, 1920);
+  assert.equal(bounded4k.bufferHeight, 1080);
+  assert.equal(bounded4k.capped, true);
+
+  const guard = helpers.createFramePacingGuard();
+  assert.equal(guard.shouldRender(100), true);
+  guard.recordFrame(100, 2);
+  assert.equal(guard.shouldRender(103), false);
+  assert.equal(guard.shouldRender(107), true);
+});
+
+test('computeBoundedCanvasSize caps 4K/HiDPI stages at 1080p pixel budget while preserving lower-res sharpness', () => {
+  assert.equal(MAX_STAGE_CANVAS_PIXELS, 1920 * 1080);
+
+  // 4K 125% (3072x1728 @ 1.25x -> 3840x2160 raw) 必须精确封顶至 1920x1080
+  const uhd125 = computeBoundedCanvasSize(3072, 1728, 1.25);
+  assert.equal(uhd125.bufferWidth, 1920);
+  assert.equal(uhd125.bufferHeight, 1080);
+  assert.equal(uhd125.pixels, 1920 * 1080);
+  assert.equal(uhd125.capped, true);
+  assert.ok(Math.abs(uhd125.scaleX - 0.625) < 1e-6);
+  assert.ok(Math.abs(uhd125.scaleY - 0.625) < 1e-6);
+
+  // 4K 100% & 4K 200%
+  const uhd100 = computeBoundedCanvasSize(3840, 2160, 1);
+  assert.equal(uhd100.bufferWidth, 1920);
+  assert.equal(uhd100.bufferHeight, 1080);
+  assert.equal(uhd100.capped, true);
+
+  const uhd200 = computeBoundedCanvasSize(1920, 1080, 2);
+  assert.equal(uhd200.bufferWidth, 1920);
+  assert.equal(uhd200.bufferHeight, 1080);
+  assert.equal(uhd200.capped, true);
+
+  // 1080p 100% 不封顶，原分辨率输出
+  const fhd = computeBoundedCanvasSize(1920, 1080, 1);
+  assert.equal(fhd.bufferWidth, 1920);
+  assert.equal(fhd.bufferHeight, 1080);
+  assert.equal(fhd.capped, false);
+
+  // 720p @ 1.5x 与 @ 2x
+  const hd15 = computeBoundedCanvasSize(1280, 720, 1.5);
+  assert.equal(hd15.bufferWidth, 1920);
+  assert.equal(hd15.bufferHeight, 1080);
+  assert.equal(hd15.capped, false);
+
+  const hd2 = computeBoundedCanvasSize(1280, 720, 2);
+  assert.equal(hd2.bufferWidth, 1920);
+  assert.equal(hd2.bufferHeight, 1080);
+  assert.equal(hd2.capped, true);
+
+  // 支持 maxDpr: 1.5（如落地涟漪层）
+  const dockCap = computeBoundedCanvasSize(1280, 720, 2, { maxDpr: 1.5 });
+  assert.equal(dockCap.bufferWidth, 1920);
+  assert.equal(dockCap.bufferHeight, 1080);
+  assert.equal(dockCap.capped, false);
+
+  // 异常与极端输入兜底
+  const invalid = computeBoundedCanvasSize(-50, Number.NaN, -1);
+  assert.equal(invalid.bufferWidth, 1);
+  assert.equal(invalid.bufferHeight, 1);
+  assert.ok(invalid.pixels <= MAX_STAGE_CANVAS_PIXELS);
+
+  const extremeAspect = computeBoundedCanvasSize(4000, 1, 1, { maxPixels: 1000 });
+  assert.ok(extremeAspect.pixels <= 1000);
+});
+
+test('createFramePacingGuard allows native 144Hz, throttles sub-5.5ms spins, and backs off on overloaded frames', () => {
+  assert.equal(MIN_FRAME_INTERVAL_MS, 5.5);
+  assert.equal(FRAME_OVERLOAD_BUDGET_MS, 12);
+
+  const guard = createFramePacingGuard();
+  assert.equal(guard.shouldRender(0), true);
+  guard.recordFrame(0, 2.5);
+
+  // 240Hz/异常短间隔（<5.5ms）拦截
+  assert.equal(guard.shouldRender(4.1), false);
+  // 144Hz（6.94ms）正常放行
+  assert.equal(guard.shouldRender(6.94), true);
+  guard.recordFrame(6.94, 3.0);
+
+  // 单帧绘制耗时超 12ms 触发退避保护窗口
+  assert.equal(guard.shouldRender(13.88), true);
+  guard.recordFrame(13.88, 16);
+  // 退避期约 21.6ms 内让步不堵塞主线程
+  assert.equal(guard.shouldRender(20.82), false);
+  assert.equal(guard.shouldRender(27.76), false);
+  // 冷却期结束后恢复正常渲染
+  assert.equal(guard.shouldRender(36.0), true);
+  guard.recordFrame(36.0, 2.0);
+  assert.equal(guard.shouldRender(43.0), true);
+
+  // reset 后立即允许下一帧
+  guard.recordFrame(43.0, 20);
+  assert.equal(guard.shouldRender(50.0), false);
+  guard.reset();
+  assert.equal(guard.shouldRender(50.0), true);
 });
 
 test('pixel-sprites drawPixelSprite enforces pixelated crisp style and integer Pixel Snap', () => {
@@ -193,7 +300,22 @@ test('source regression gate: Canvas runtimes cap DPR<=2, clamp dt<=0.05s, pause
 
   const startupSrc = readRepoFile('src/cdp/host-startup-runtime.mjs');
   assert.match(startupSrc, /clampFrameDt/);
+  assert.match(startupSrc, /computeBoundedCanvasSize/);
+  assert.match(startupSrc, /createFramePacingGuard/);
+  assert.match(startupSrc, /warmupLeft/);
+  assert.match(startupSrc, /prefers-reduced-motion/);
+  assert.match(startupSrc, /var\(--gk-z-stage/);
   assert.doesNotMatch(startupSrc, /rawSec\s*-\s*lastSec\s*>\s*0\.055/);
+  assert.doesNotMatch(startupSrc, /z-index:\s*(?:99999|2147483646|2147483647)\b/);
+  assert.doesNotMatch(startupSrc, /backdrop-filter\s*:/);
+  assert.doesNotMatch(startupSrc, /filter:\s*(?:blur|drop-shadow)\(/);
+  // drawOpticalStar 主渲染路径严禁每帧新建 Radial/LinearGradient，必须改用预烘焙离屏 Sprite drawImage
+  const drawStarStart = startupSrc.indexOf('const drawOpticalStar =');
+  const drawStarEnd = startupSrc.indexOf('const BG_ALPHA_LEVELS =', drawStarStart);
+  assert.ok(drawStarStart > 0 && drawStarEnd > drawStarStart);
+  const drawStarBlock = startupSrc.slice(drawStarStart, drawStarEnd);
+  assert.doesNotMatch(drawStarBlock, /createRadialGradient|createLinearGradient/);
+  assert.match(drawStarBlock, /drawImage\(/);
 
   const liquidSrc = readRepoFile('src/cdp/light-crystal-labs/card-liquid.mjs');
   const depthSrc = readRepoFile('src/cdp/light-crystal-labs/card-depth.mjs');

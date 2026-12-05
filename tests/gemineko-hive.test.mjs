@@ -1138,13 +1138,16 @@ test('activity-tracker 报错信号与 Sidecar v0.5.0 主题/事件/Range壁纸/
     assert.equal(fallbackSprite.headers['content-type'], 'image/png');
     assert.equal(fallbackSprite.headers['x-gemineko-fallback'], '1');
 
-    // Bug #2 回归验证：无 Swarm 的对话回退历史 Swarm 时保留请求 conversationId
+    // Bug #2 回归验证：显式指定未开启 Swarm 的对话 ID 时按会话隔离，严禁跨会话串台展示历史 Swarm
     const fallbackConv = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const fbSwarmRes = await srv.inject({ url: `/api/swarm?conversationId=${fallbackConv}` });
     assert.equal(fbSwarmRes.statusCode, 200);
     assert.equal(fbSwarmRes.json().conversationId, fallbackConv);
-    assert.equal(fbSwarmRes.json().isFallbackSwarm, true);
-    assert.equal(fbSwarmRes.json().swarm, sb.convId);
+    assert.equal(fbSwarmRes.json().swarm, null);
+    // 未指定 conversationId 时仍可发现最近活跃的历史 Swarm
+    const anySwarmRes = await srv.inject({ url: '/api/swarm' });
+    assert.equal(anySwarmRes.statusCode, 200);
+    assert.equal(anySwarmRes.json().swarm, sb.convId);
   } finally {
     await srv.close();
     fs.rmSync(sb.root, { recursive: true, force: true });
@@ -2123,6 +2126,13 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(startupSnippet, /spawnStartupDockingOpticalFx/);
   assert.match(startupSnippet, /gk-st-dock-canvas/);
   assert.match(startupSnippet, /evalRippleAlpha/);
+  assert.match(startupSnippet, /computeBoundedCanvasSize/);
+  assert.match(startupSnippet, /createFramePacingGuard/);
+  assert.match(startupSnippet, /var\(--gk-z-stage/);
+  assert.match(startupSnippet, /prefers-reduced-motion/);
+  assert.doesNotMatch(startupSnippet, /backdrop-filter\s*:/);
+  assert.doesNotMatch(startupSnippet, /filter:\s*(?:blur|drop-shadow)\(/);
+  assert.doesNotMatch(startupSnippet, /z-index:\s*(?:99999|2147483646|2147483647)\b/);
   new Function(`${startupSnippet}\nreturn initHostStartupEngine;`);
 
   // 2b. 首页常驻多层旋转占星法阵与 motionLevel=off 静态规则验证
@@ -2414,6 +2424,161 @@ test('启动动画冷启门禁、未满 420ms 中断不锁死、420ms 后标记�
   assert.equal(engOff.maybeAutoPlay(), false);
   assert.equal(envOff.addedEls.length, 0);
   engOff.unmount();
+
+  // 2d. 4K 125% (3072x1728 @ 1.25x) 下启动与 replay() 均将全屏 Canvas 封顶至 <= 1080p 预算、复用离屏星芒 Sprite 且主循环零 per-star 渐变
+  {
+    const createdCanvases = [];
+    let perFrameStarGradientCalls = 0;
+    let starSpriteDrawImageCalls = 0;
+    let rafQueue = [];
+    const makeMockCtx2d = (ownerCanvas, isOffscreen) => ({
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      setTransform() {},
+      clearRect() {},
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      fill() {},
+      fillRect() {},
+      stroke() {},
+      setLineDash() {},
+      drawImage(img) {
+        if (!isOffscreen && img && img.width === 96) {
+          starSpriteDrawImageCalls += 1;
+        }
+      },
+      createRadialGradient() {
+        if (!isOffscreen) perFrameStarGradientCalls += 1;
+        return { addColorStop() {} };
+      },
+      createLinearGradient() {
+        if (!isOffscreen) perFrameStarGradientCalls += 1;
+        return { addColorStop() {} };
+      },
+    });
+    const makeMockCanvas = (isOffscreen = false) => {
+      const c = {
+        width: 0,
+        height: 0,
+        className: '',
+        style: {},
+        getContext(kind) {
+          if (kind !== '2d') return null;
+          if (!c._ctx) c._ctx = makeMockCtx2d(c, isOffscreen);
+          return c._ctx;
+        },
+      };
+      createdCanvases.push({ canvas: c, isOffscreen });
+      return c;
+    };
+    const stageBgCanvas = makeMockCanvas(false);
+    const stageFgCanvas = makeMockCanvas(false);
+    const make4kEl = (tag) => {
+      if (tag === 'canvas') return makeMockCanvas(true);
+      return {
+        id: '',
+        tagName: String(tag || 'div').toUpperCase(),
+        innerHTML: '',
+        classList: { add() {}, remove() {}, contains: () => false },
+        style: { setProperty() {} },
+        setAttribute() {},
+        getAttribute: () => null,
+        querySelector(sel) {
+          if (sel === '.gk-sk-bg-canvas') return stageBgCanvas;
+          if (sel === '.gk-st-canvas') return stageFgCanvas;
+          return make4kEl('div');
+        },
+        addEventListener() {},
+        remove() {},
+      };
+    };
+    const store4k = new Map();
+    const doc4k = {
+      readyState: 'complete',
+      visibilityState: 'visible',
+      hidden: false,
+      head: { appendChild() {} },
+      body: { appendChild() {} },
+      documentElement: {
+        dataset: {},
+        getAttribute: () => 'dark',
+        style: { colorScheme: 'dark' },
+      },
+      getElementById: (id) => (id === 'root' ? { childElementCount: 1 } : null),
+      createElement: (tag) => make4kEl(tag),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const win4k = {
+      location: { hash: '' },
+      innerWidth: 3072,
+      innerHeight: 1728,
+      devicePixelRatio: 1.25,
+      matchMedia: () => ({ matches: true }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const factory4k = new Function(
+      'window',
+      'document',
+      'sessionStorage',
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
+      `${startupSnippet}\nreturn initHostStartupEngine;`,
+    );
+    const init4k = factory4k(
+      win4k,
+      doc4k,
+      {
+        getItem: (k) => (store4k.has(k) ? store4k.get(k) : null),
+        setItem: (k, v) => store4k.set(k, String(v)),
+      },
+      (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      },
+      () => {},
+    );
+    const eng4k = init4k({ server: '', initialConfig: { enabled: true } });
+    assert.equal(eng4k.play({ manual: false }), true);
+    assert.equal(stageBgCanvas.width, 1920);
+    assert.equal(stageBgCanvas.height, 1080);
+    assert.equal(stageFgCanvas.width, 1920);
+    assert.equal(stageFgCanvas.height, 1080);
+    assert.ok(stageFgCanvas.width * stageFgCanvas.height <= 1920 * 1080);
+
+    // 推进 warmup + 多帧渲染（含高频 <5.5ms 帧步进拦截与猫耳 1 等灵魂主星点亮绘制）
+    const offscreenCountAfterBoot = createdCanvases.filter((x) => x.isOffscreen).length;
+    const frameTimestamps = [0, 16, 20];
+    for (let step = 1; step <= 24; step += 1) {
+      frameTimestamps.push(16 + step * 45);
+    }
+    for (const ts of frameTimestamps) {
+      const batch = rafQueue.splice(0);
+      for (const cb of batch) cb(ts);
+    }
+    assert.equal(perFrameStarGradientCalls, 0, '主渲染循环严禁逐帧创建星点 Gradient');
+    assert.ok(starSpriteDrawImageCalls > 0, '1 等灵魂主星应走预烘焙离屏 Sprite drawImage');
+
+    // 重播片头：应复用已烘焙的星云与星芒 Sprite 缓存（不重复新建大量离屏 Canvas）且维持 1920x1080 缓冲封顶
+    assert.equal(eng4k.replay(), true);
+    const offscreenCountAfterReplay = createdCanvases.filter((x) => x.isOffscreen).length;
+    assert.equal(offscreenCountAfterReplay, offscreenCountAfterBoot, 'replay() 应复用预烘焙离屏纹理缓存');
+    assert.equal(stageFgCanvas.width, 1920);
+    assert.equal(stageFgCanvas.height, 1080);
+    eng4k.unmount();
+  }
 
   // 3. 验证 native-asar SSE 在线时 POST /api/startup/replay 通过 SSE 广播触发
   const { outPath: bundlePath } = buildGeminekoBundle();

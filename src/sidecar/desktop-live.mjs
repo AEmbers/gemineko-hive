@@ -217,34 +217,6 @@ export function resolveAgentApiCommand(opts = {}) {
     }
   }
 
-  // 5. 错误/中断条目兜底（避免主会话执行中断在手机端静默消失）
-  const rowStatusUpper = String(row.status || '').toUpperCase();
-  const rowErrorText =
-    typeof row.error === 'string'
-      ? row.error.trim()
-      : typeof row.error?.message === 'string'
-        ? row.error.message.trim()
-        : typeof row.errorMessage === 'string'
-          ? row.errorMessage.trim()
-          : '';
-  if (
-    type.includes('ERROR') ||
-    rowStatusUpper === 'ERROR' ||
-    rowStatusUpper === 'FAILED' ||
-    rowStatusUpper === 'TERMINATED' ||
-    rowErrorText
-  ) {
-    const rawMsg = rowErrorText || String(row.content || row.message || '').trim() || `Agent 执行异常中断（${rowStatusUpper || type}）`;
-    return {
-      stepIndex,
-      role: 'assistant',
-      kind: 'error',
-      status: rowStatusUpper || 'ERROR',
-      text: rawMsg,
-      createdAt,
-    };
-  }
-
   return null;
 }
 
