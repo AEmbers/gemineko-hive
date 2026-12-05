@@ -489,6 +489,16 @@ export const READABLE_IMAGE_MIME_MAP = Object.freeze({
   '.bmp': 'image/bmp',
 });
 
+export const READABLE_AUDIO_MIME_MAP = Object.freeze({
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+});
+
 const SENSITIVE_EXACT_SEGMENTS = new Set([
   '.env',
   '.ssh',
@@ -611,6 +621,8 @@ export function isSensitiveReadablePath(targetPath) {
 function guessReadableMime(ext, isBinary) {
   const imageMime = READABLE_IMAGE_MIME_MAP[ext];
   if (imageMime) return imageMime;
+  const audioMime = READABLE_AUDIO_MIME_MAP[ext];
+  if (audioMime) return audioMime;
   if (isBinary) return 'application/octet-stream';
   if (READABLE_MARKDOWN_EXTS.has(ext)) return 'text/markdown; charset=utf-8';
   if (ext === '.json' || ext === '.jsonl') return 'application/json; charset=utf-8';
@@ -2606,7 +2618,7 @@ export function createMobileBridge(deps = {}) {
 
       const { absPath, stat } = resolved;
       const ext = path.extname(absPath).toLowerCase();
-      const mime = READABLE_IMAGE_MIME_MAP[ext];
+      const mime = READABLE_IMAGE_MIME_MAP[ext] || READABLE_AUDIO_MIME_MAP[ext];
       if (!mime) {
         sendJson(res, 415, { ok: false, error: `Unsupported media type: ${ext || '(none)'}` });
         return true;
