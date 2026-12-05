@@ -436,6 +436,9 @@ export function normalizeTranscriptRow(row, fallbackStepIndex = 0) {
   if (source === 'USER_EXPLICIT' && type === 'USER_INPUT') {
     const text = extractUserInputText(row.content);
     if (!text) return null;
+    if (/^Background command is still running after \d+s:/i.test(text.trim())) {
+      return null;
+    }
     return {
       stepIndex,
       role: 'user',
@@ -448,6 +451,9 @@ export function normalizeTranscriptRow(row, fallbackStepIndex = 0) {
   // 2. SYSTEM + SYSTEM_MESSAGE（仅保留 agentapi send-message 投递的续聊消息）
   if (source === 'SYSTEM' && type === 'SYSTEM_MESSAGE') {
     const text = extractAgentApiMessageText(row.content);
+    if (text && /^Background command is still running after \d+s:/i.test(text.trim())) {
+      return null;
+    }
     if (!text) return null;
     return {
       stepIndex,
