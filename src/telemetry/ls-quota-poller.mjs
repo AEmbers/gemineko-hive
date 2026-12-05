@@ -210,7 +210,9 @@ export function createLiveQuotaPoller({
         if (!parsed) return false;
 
         lastFetchedAt = Date.now();
-        if (telemetryAggregator && typeof telemetryAggregator.recordQuotaSnapshot === 'function') {
+        if (telemetryAggregator && typeof telemetryAggregator.saveQuotaSnapshot === 'function') {
+          telemetryAggregator.saveQuotaSnapshot(parsed);
+        } else if (telemetryAggregator && typeof telemetryAggregator.recordQuotaSnapshot === 'function') {
           telemetryAggregator.recordQuotaSnapshot(parsed);
         }
         return true;
