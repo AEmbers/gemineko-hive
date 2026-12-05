@@ -747,6 +747,7 @@ export function createMobileBridge(deps = {}) {
     broadcastThemeConfig,
     getLiveActivity = () => null,
     getSwarmSnapshot = () => null,
+    getQuotaOverview = () => null,
     getPort = () => 0,
     isLanBound = () => false,
     serverVersion = '1.0.4',
@@ -1427,6 +1428,44 @@ export function createMobileBridge(deps = {}) {
         : [];
 
     const resolvedRole = authedDevice ? normalizeDeviceRole(authedDevice.role) : 'member';
+    const mapQuotaPoolEntry = (groupObj, observedAtMs) => {
+      if (!groupObj || typeof groupObj !== 'object') return null;
+      const rawPct =
+        Number.isFinite(Number(groupObj.effectiveRemainingPct)) && groupObj.effectiveRemainingPct !== null
+          ? Number(groupObj.effectiveRemainingPct)
+          : Number.isFinite(Number(groupObj.fiveHourRemainingPct)) && groupObj.fiveHourRemainingPct !== null
+            ? Number(groupObj.fiveHourRemainingPct)
+            : Number.isFinite(Number(groupObj.weeklyRemainingPct)) && groupObj.weeklyRemainingPct !== null
+              ? Number(groupObj.weeklyRemainingPct)
+              : null;
+      if (rawPct === null) return null;
+      const remainingPct = Math.max(0, Math.min(100, Math.round(rawPct)));
+      const resetAtMs = Number(groupObj.resetAtMs || groupObj.fiveHourResetAtMs || groupObj.weeklyResetAtMs || 0);
+      const resetAt = resetAtMs > 0 ? new Date(resetAtMs).toISOString() : null;
+      const state = remainingPct <= 0 ? 'exhausted' : remainingPct <= 20 ? 'low' : 'ok';
+      const updatedAt = observedAtMs > 0 ? new Date(observedAtMs).toISOString() : null;
+      return { remainingPct, resetAt, state, updatedAt };
+    };
+    let quotaPools = null;
+    try {
+      const qOverview = typeof getQuotaOverview === 'function' ? getQuotaOverview() : null;
+      const groups = qOverview && typeof qOverview === 'object' ? qOverview.groups : null;
+      if (groups && typeof groups === 'object') {
+        const observedAtMs = Number(qOverview.observedAtMs || 0);
+        const gemini = mapQuotaPoolEntry(groups.gemini, observedAtMs);
+        const claude = mapQuotaPoolEntry(groups.claude_gpt || groups.claude, observedAtMs);
+        if (gemini || claude) {
+          quotaPools = {
+            gemini,
+            claude,
+            updatedAt: observedAtMs > 0 ? new Date(observedAtMs).toISOString() : null,
+          };
+        }
+      }
+    } catch {
+      quotaPools = null;
+    }
+
     return {
       ok: true,
       version: String(serverVersion),
@@ -1444,6 +1483,7 @@ export function createMobileBridge(deps = {}) {
       deviceRole: resolvedRole,
       isAdmin: resolvedRole === 'admin',
       relayConfigured: Boolean(desktopControl.isRelayConfigured?.()),
+      ...(quotaPools ? { quotaPools } : {}),
       ...(antigravityStatus
         ? {
             antigravity: {

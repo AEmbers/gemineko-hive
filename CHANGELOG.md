@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2] - 2026-12-05
+
+### Added
+- **手机端双池配额（Gemini / Claude）实时透传（[server.mjs](src/sidecar/server.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - `GET /api/mobile/status` 新增脱敏字段 `quotaPools`（包含 `gemini` 与 `claude` 两池的 `remainingPct`、`resetAt`、`state`、`updatedAt`），由 `telemetryAggregator.getOverview({}).quota` 自动汇总下发，配套 Gemineko App `v0.7.0-beta.2+`。
+
 ## [1.2.1] - 2026-12-05
 
 ### Fixed

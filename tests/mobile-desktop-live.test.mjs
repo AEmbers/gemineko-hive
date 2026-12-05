@@ -1775,3 +1775,44 @@ test('normalizeTranscriptRow: 过滤 MODEL+GENERIC 中的纯 OK 工具确认回�
   assert.ok(meaningfulTool);
   assert.equal(meaningfulTool.kind, 'tool');
 });
+
+test('GET /api/mobile/status 透传 quotaPools（gemini 与 claude 双池配额）', async () => {
+  const sb = makeTempSandbox();
+  const srv = await startIsolatedServer(sb, {
+    mobileBridgeOptions: {
+      getQuotaOverview: () => ({
+        observedAtMs: 1796460000000,
+        groups: {
+          gemini: {
+            effectiveRemainingPct: 86,
+            resetAtMs: 1796470000000,
+          },
+          claude_gpt: {
+            effectiveRemainingPct: 18,
+            fiveHourResetAtMs: 1796465000000,
+          },
+        },
+      }),
+    },
+  });
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+    const res = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/status',
+      headers: authHeader,
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.ok(body.quotaPools, '应返回 quotaPools');
+    assert.equal(body.quotaPools.gemini.remainingPct, 86);
+    assert.equal(body.quotaPools.gemini.state, 'ok');
+    assert.equal(body.quotaPools.claude.remainingPct, 18);
+    assert.equal(body.quotaPools.claude.state, 'low');
+    assert.ok(body.quotaPools.gemini.resetAt);
+    assert.ok(body.quotaPools.claude.resetAt);
+  } finally {
+    await srv.close();
+    sb.cleanup();
+  }
+});
