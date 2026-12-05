@@ -964,10 +964,9 @@ body.gn-poked .gn-sprite-img {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
   opacity: 1;
   transform: scale(1);
   transform-origin: center top;
@@ -3059,13 +3058,28 @@ html[data-gn-scheme="dark"] .gn-tm-mvp-tag {
   image-rendering: pixelated;
 }
 
-html,
-body,
+html {
+  overflow-y: auto;
+  overflow-x: hidden;
+  height: auto;
+  box-sizing: border-box;
+}
+body {
+  overflow-y: visible;
+  overflow-x: hidden;
+  height: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 #gemineko-sidecar-shell,
+.gn-workshop-drawer {
+  overflow-x: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 #board,
 .board,
 .pane,
-.gn-workshop-drawer,
 .gn-tm-shell {
   overflow-x: clip;
   max-width: 100%;

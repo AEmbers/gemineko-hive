@@ -489,6 +489,16 @@ export const READABLE_IMAGE_MIME_MAP = Object.freeze({
   '.bmp': 'image/bmp',
 });
 
+export const READABLE_AUDIO_MIME_MAP = Object.freeze({
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
+});
+
 const SENSITIVE_EXACT_SEGMENTS = new Set([
   '.env',
   '.ssh',
@@ -611,6 +621,8 @@ export function isSensitiveReadablePath(targetPath) {
 function guessReadableMime(ext, isBinary) {
   const imageMime = READABLE_IMAGE_MIME_MAP[ext];
   if (imageMime) return imageMime;
+  const audioMime = READABLE_AUDIO_MIME_MAP[ext];
+  if (audioMime) return audioMime;
   if (isBinary) return 'application/octet-stream';
   if (READABLE_MARKDOWN_EXTS.has(ext)) return 'text/markdown; charset=utf-8';
   if (ext === '.json' || ext === '.jsonl') return 'application/json; charset=utf-8';
@@ -2037,6 +2049,79 @@ export function createMobileBridge(deps = {}) {
       });
     }
 
+    // 5c. GET /api/mobile/swarm/state（同步桌面端真实 Swarm 蜂巢成员、任务与公告板消息）
+    if (req.method === 'GET' && pathname === '/api/mobile/swarm/state') {
+      const requestedConv = String(urlObj.searchParams.get('conversationId') || '').trim();
+      let snap = null;
+      try {
+        snap = typeof getSwarmSnapshot === 'function' ? getSwarmSnapshot(requestedConv) : null;
+      } catch {
+        snap = null;
+      }
+      const rawMembers = Array.isArray(snap?.members) ? snap.members : [];
+      const members = rawMembers.map((m) => ({
+        name: String(m?.name || ''),
+        role: String(m?.role || (m?.name === 'coordinator' ? 'coordinator' : 'worker')),
+        model: String(m?.model || ''),
+        state: String(m?.killed ? 'killed' : (m?.action || m?.status || 'idle')),
+        taskSummary: String(m?.currentTask || m?.note || '').slice(0, 240),
+      }));
+      const rawGroups = Array.isArray(snap?.view?.groups) ? snap.view.groups : [];
+      const tasks = [];
+      for (let gi = 0; gi < rawGroups.length; gi += 1) {
+        const g = rawGroups[gi];
+        const gTitle = String(g?.title || g?.name || `Group ${gi + 1}`);
+        const gItems = Array.isArray(g?.tasks) ? g.tasks : Array.isArray(g?.items) ? g.items : [];
+        if (gItems.length > 0) {
+          for (let ti = 0; ti < gItems.length; ti += 1) {
+            const it = gItems[ti];
+            tasks.push({
+              id: String(it?.id || `${gi}-${ti}`),
+              title: String(it?.title || it?.label || it?.text || gTitle).slice(0, 180),
+              status: String(it?.status || it?.state || 'pending'),
+              owner: String(it?.owner || it?.member || it?.agent || ''),
+            });
+          }
+        } else {
+          tasks.push({
+            id: String(g?.id || `group-${gi}`),
+            title: gTitle.slice(0, 180),
+            status: String(g?.status || 'in_progress'),
+            owner: String(g?.owner || ''),
+          });
+        }
+      }
+      if (tasks.length === 0) {
+        for (const m of members) {
+          if (m.name !== 'coordinator' && m.taskSummary) {
+            tasks.push({
+              id: `member-${m.name}`,
+              title: m.taskSummary,
+              status: m.state === 'killed' ? 'done' : m.state === 'waiting' || m.state === 'idle' ? 'pending' : 'in_progress',
+              owner: m.name,
+            });
+          }
+        }
+      }
+      const rawMsgs = Array.isArray(snap?.messages) ? snap.messages : [];
+      const messages = rawMsgs.slice(-40).map((msg, idx) => ({
+        seq: Number(msg?.seq) || idx + 1,
+        agent: String(msg?.agent || 'coordinator'),
+        time: String(msg?.time || ''),
+        text: String(msg?.text || '').slice(0, 1200),
+      }));
+      const hasSwarm = Boolean(snap?.swarm || members.length > 0 || messages.length > 0);
+      sendJson(res, 200, {
+        conversationId: snap?.sourceConversationId || snap?.conversationId || (requestedConv || null),
+        active: hasSwarm && !snap?.finished,
+        title: String(snap?.title || 'Gemineko Hive · 基米窝'),
+        members,
+        tasks: tasks.slice(0, 40),
+        messages,
+      });
+      return true;
+    }
+
     // 6. GET /api/mobile/events（独立移动 SSE 池，上限 16，与桌面 sseClients 彻底隔离）
     if (req.method === 'GET' && pathname === '/api/mobile/events') {
       evictExcessMobileSseClients();
@@ -2606,7 +2691,7 @@ export function createMobileBridge(deps = {}) {
 
       const { absPath, stat } = resolved;
       const ext = path.extname(absPath).toLowerCase();
-      const mime = READABLE_IMAGE_MIME_MAP[ext];
+      const mime = READABLE_IMAGE_MIME_MAP[ext] || READABLE_AUDIO_MIME_MAP[ext];
       if (!mime) {
         sendJson(res, 415, { ok: false, error: `Unsupported media type: ${ext || '(none)'}` });
         return true;

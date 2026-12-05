@@ -389,14 +389,14 @@ export function buildHoloRenderersSnippet() {
     return \`
       <div class="gk-holo-kicker" style="margin-bottom:4px;">
         <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${neko ? '吞吐猫速' : (zh ? '近期 Tok 速率' : 'Token Velocity')}</span>
-        <span class="gk-holo-vel-stats gk-holo-mono">
-          <strong style="color:\${pal[0]};">\${formatVelocityRate(curRate, unit)}</strong>
-          <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatVelocityRate(peakRate, unit)} · \${winLabel}</span>
-          <span class="gk-holo-vel-unit-tabs" role="group" aria-label="\${zh ? '速率单位' : 'Velocity unit'}">
-            <button type="button" class="gk-holo-vtab\${unit === 'm' ? ' is-on' : ''}" data-td-vel-unit="m" title="\${zh ? '每分钟吞吐速率 (Tokens/min)' : 'Tokens per minute'}">/m</button>
-            <button type="button" class="gk-holo-vtab\${unit === 's' ? ' is-on' : ''}" data-td-vel-unit="s" title="\${zh ? '每秒吞吐速率 (Tokens/sec)' : 'Tokens per second'}">/s</button>
-          </span>
+        <span class="gk-holo-vel-unit-tabs" role="group" aria-label="\${zh ? '速率单位' : 'Velocity unit'}">
+          <button type="button" class="gk-holo-vtab\${unit === 'm' ? ' is-on' : ''}" data-td-vel-unit="m" title="\${zh ? '每分钟吞吐速率 (Tokens/min)' : 'Tokens per minute'}">/m</button>
+          <button type="button" class="gk-holo-vtab\${unit === 's' ? ' is-on' : ''}" data-td-vel-unit="s" title="\${zh ? '每秒吞吐速率 (Tokens/sec)' : 'Tokens per second'}">/s</button>
         </span>
+      </div>
+      <div class="gk-holo-vel-meta-row gk-holo-mono">
+        <strong style="color:\${pal[0]};">\${formatVelocityRate(curRate, unit)}</strong>
+        <span class="gk-holo-sub">\${zh ? '峰值 ' : 'Peak '}\${formatVelocityRate(peakRate, unit)} · \${winLabel}</span>
       </div>
       <div class="gk-holo-vel-stage">
         <svg class="gk-holo-vel-svg" viewBox="0 0 \${W} \${H}" preserveAspectRatio="none" aria-hidden="true">

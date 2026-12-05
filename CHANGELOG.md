@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.3] - 2026-12-06
+
+### Added
+- **桌面端「支线快问（Side Question）」、Swarm 实时状态与移动端音频流式透传（[host-injector.mjs](src/cdp/host-injector.mjs)、[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)）**：
+  - 宿主注入器采集当前会话 Side Question DOM 状态并上报至 `/api/desktop/side-question-sync`，同时向移动端开放 `GET /api/mobile/desktop/sessions/:id/side-question` 与 `POST .../side-question-send` 续聊队列接口，配套 Gemineko App `v0.7.0-beta.3+`；
+  - 新增 `GET /api/mobile/swarm/state`（支持 `?conversationId=` 按会话查询），同步桌面端 Swarm 成员、任务组与公告板消息；
+  - `/api/mobile/fs/raw` 与 `READABLE_AUDIO_MIME_MAP` 新增 `.wav`、`.mp3`、`.m4a`、`.ogg`、`.flac`、`.aac`、`.opus` 音频 MIME 白名单流式透传，支持移动端文件预览内直接试听工作区音频产物。
+
+### Fixed
+- **修复全息数据观测台「吞吐猫速」`/m` `/s` 切换按钮点击失效、调色板悬停弹出、废弃白色商店抽屉及 Sidecar 滚轮卡死问题（[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)、[holo-optics-css.mjs](src/cdp/telemetry-holo/holo-optics-css.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[gemineko-theme.css](src/theme/gemineko-theme.css)、[theme-workshop.js](src/theme/theme-workshop.js)）**：
+  - 将「吞吐猫速」`/m` `/s` 按钮组抽离到 `.gk-holo-kicker` 顶行右侧、速率数值下移至独立 `.gk-holo-vel-meta-row`，并提升 `.gk-holo-vel-unit-tabs` 的 3D 景深与 `z-index: 16`，避免左翼宽行穿透右翼 3D 面板背面遮挡点击；
+  - 为主窗口 `.gk-dock-theme-btn` 与 `#gemineko-dock-minibar` 补齐 `mouseenter` / `mouseleave` 联动（`openMiniBar` / `scheduleCloseMiniBar` / `cancelCloseMiniBar`），鼠标悬停即可直接弹出调色板并支持点选、离开自动收起；
+  - 彻底移除 `openNativeSidecarWorkshop()` 对已淘汰白色 `#gemineko-home-workshop` 浮层的首页/兜底触发，并将汉化标签 `哈基米蜂巢` 纳入 `UNIFIED_SWARM_TAB_RE` 与直达查找链路，从调色板打开商店默认直接切入原生《基米窝 · Swarm》Sidecar；
+  - 解除 `.gn-workshop-drawer` 的 `max-height: calc(100vh - 96px)` 内滚锁定与 `html`/`body` 上的 `overflow-x: clip`，改由页面主视口自然流式上下滚动并兼容 `window.scrollY` 位置保持，修复 Sidecar 面板上下滚轮无效问题。
+
 ## [1.2.2] - 2026-12-05
 
 ### Added

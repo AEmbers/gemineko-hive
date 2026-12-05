@@ -8101,10 +8101,8 @@ test('v1.0 引擎关键 Bug 回归：startup 配置保留、allowedTabs 含 widg
     assert.equal(cfg.startup.customVideoPath, 'D:\\media\\custom-intro.mp4', 'sanitizeLocalCfg 必须保留 startup.customVideoPath');
 
     await themeApi.openNativeSidecarWorkshop('widgets');
-    const hwBox = domById.get('gemineko-home-workshop');
-    assert.ok(hwBox, '首页打开控件商店应创建 gemineko-home-workshop');
-    assert.equal(hwBox.dataset.gkTab, 'widgets', 'openHomeRightWorkshop allowedTabs 必须保留 widgets 而不回退 store');
-    assert.match(hwBox._frame?.getAttribute('src') || '', /tab=widgets/);
+    assert.equal(domById.get('gemineko-home-workshop'), undefined, '已淘汰的白色 gemineko-home-workshop 抽屉绝不应再弹出');
+    assert.ok(domById.get('gemineko-sidecar-guide'), '无可用原生 Sidecar 时仅显示轻量引导提示，不弹窗覆盖');
   } finally {
     try { themeApi?.unmount(); } catch {}
     themeTimers.clearAll();
@@ -9655,6 +9653,31 @@ test('控件商店渲染器映射严格防漂移、Sidecar 断连自愈与侧栏
     await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('全息速率 /m /s 防遮挡、调色板悬停自动弹出、商店直达原生基米窝与 Sidecar 滚轮修复回归', () => {
+  const holoRenderSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/telemetry-holo/holo-renderers.mjs'), 'utf8');
+  const holoCssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/telemetry-holo/holo-optics-css.mjs'), 'utf8');
+  assert.match(holoRenderSrc, /<div class="gk-holo-kicker"[^>]*>[\s\S]*?gk-holo-vel-unit-tabs[\s\S]*?<\/div>\s*<div class="gk-holo-vel-meta-row/);
+  assert.match(holoCssSrc, /\.gk-holo-vel-unit-tabs\s*\{[\s\S]*?z-index:\s*16;[\s\S]*?pointer-events:\s*auto;[\s\S]*?transform:\s*translateZ\(14px\)/);
+
+  const injectorSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/host-injector.mjs'), 'utf8');
+  const lifeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-lifecycle-entry.mjs'), 'utf8');
+  const interSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-bridge-interactions.mjs'), 'utf8');
+  assert.match(injectorSrc, /themeBtn\?\.addEventListener\('mouseenter'[\s\S]*?openMiniBar/);
+  assert.match(injectorSrc, /themeBtn\?\.addEventListener\('mouseleave'[\s\S]*?scheduleCloseMiniBar/);
+  assert.match(lifeSrc, /function openMiniBar\(/);
+  assert.match(lifeSrc, /function scheduleCloseMiniBar\(/);
+  assert.match(interSrc, /bar\.addEventListener\('mouseenter'[\s\S]*?cancelCloseMiniBar/);
+  assert.match(interSrc, /哈基米蜂巢/);
+  assert.doesNotMatch(interSrc.slice(interSrc.indexOf('async function openNativeSidecarWorkshop')), /openHomeRightWorkshop\s*\(/);
+
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/gemineko-theme.css'), 'utf8');
+  const wsSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/theme/theme-workshop.js'), 'utf8');
+  assert.match(cssSrc, /\.gn-workshop-drawer\s*\{[\s\S]*?max-height:\s*none;[\s\S]*?overflow-y:\s*visible;[\s\S]*?overscroll-behavior:\s*auto;/);
+  assert.match(cssSrc, /html\s*\{[\s\S]*?overflow-y:\s*auto;\s*overflow-x:\s*hidden;/);
+  assert.match(cssSrc, /body\s*\{[\s\S]*?overflow-y:\s*visible;\s*overflow-x:\s*hidden;/);
+  assert.match(wsSrc, /window\.scrollY/);
 });
 
 

@@ -580,6 +580,12 @@ export function getThemeBridgeInteractionsSnippet() {
           openNativeSidecarWorkshop('widgets');
         }
       });
+      bar.addEventListener('mouseenter', () => {
+        cancelCloseMiniBar();
+      });
+      bar.addEventListener('mouseleave', () => {
+        scheduleCloseMiniBar(260);
+      });
       document.body?.appendChild(bar);
       return bar;
     }
@@ -747,7 +753,12 @@ export function getThemeBridgeInteractionsSnippet() {
       sidecarGuideTimer = setTimeout(() => dismissSidecarGuide(), 8000);
     }
 
-    const UNIFIED_SWARM_TAB_RE = /^(?:Swarm|Gemineko\\s*Hive(?:\\s*[·•\\-]\\s*(?:基米窝|Swarm))?|基米窝(?:\\s*[·•\\-]\\s*Swarm)?)$/i;
+    const UNIFIED_SWARM_TAB_RE = /^(?:Swarm|Gemineko\\s*Hive(?:\\s*[·•\\-]\\s*(?:基米窝|Swarm))?|基米窝(?:\\s*[·•\\-]\\s*Swarm)?|哈基米蜂巢(?:\\s*[·•\\-]\\s*Swarm)?)$/i;
+    let pendingWorkshopTab = '';
+
+    function stripUiPrefixSymbol(raw) {
+      return String(raw || '').replace(/^[\\s✦💎🐝⚡✨🎮]+/, '').replace(/\\s+/g, ' ').trim();
+    }
 
     function isNativeTabSelected(el) {
       if (!el) return false;
@@ -832,7 +843,7 @@ export function getThemeBridgeInteractionsSnippet() {
       const cands = [...document.querySelectorAll('button, [role="tab"]')];
       for (const el of cands) {
         if (isSelfOverlayEl(el) || el.getAttribute('data-gk-unified-entry') === '1') continue;
-        const txt = String(el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+        const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '');
         if (!txt || !UNIFIED_SWARM_TAB_RE.test(txt)) continue;
         const r = el.getBoundingClientRect();
         if (r.width > 20 && r.height > 14 && r.left > window.innerWidth * 0.42 && r.top < 110) {
@@ -849,7 +860,7 @@ export function getThemeBridgeInteractionsSnippet() {
         const r = el.getBoundingClientRect();
         if (r.width < 32 || r.height < 18 || r.height > 64) return false;
         if (requireRightSide && r.left < window.innerWidth * 0.42 && !el.closest('[data-testid="overview-panel"]')) return false;
-        const txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || '');
         return /^(?:Plugins|插件|猫窝插件)(?:\\s*[›>▶])?$/i.test(txt);
       };
 
@@ -907,7 +918,7 @@ export function getThemeBridgeInteractionsSnippet() {
         if (el.offsetParent === null && !inFloatingMenu) continue;
         const r = el.getBoundingClientRect();
         if (r.width < 40 || r.height < 12 || r.height > 76) continue;
-        const txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || '');
         if (!txt || txt.length > 48) continue;
         if (UNIFIED_SWARM_TAB_RE.test(txt)) {
           const target = el.closest('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li') || el;
@@ -1039,7 +1050,7 @@ export function getThemeBridgeInteractionsSnippet() {
         for (const el of rows) {
           if (el.getAttribute('data-gk-unified-entry') === '1') continue;
           if (el.children.length > 5) continue;
-          const txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+          const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || '');
           if (!/^(?:Plugins|插件|猫窝插件)(?:\\s*[›>▶])?$/i.test(txt)) continue;
           const r = el.getBoundingClientRect();
           if (r.width < 48 || r.height < 18 || r.height > 64) continue;
@@ -1154,6 +1165,11 @@ export function getThemeBridgeInteractionsSnippet() {
             origin: String(ctx.server).replace(/\\/+$/, ''),
             token: String(ctx.token || ''),
           }, replyOrigin);
+          if (pendingWorkshopTab) {
+            const tabToSend = pendingWorkshopTab;
+            pendingWorkshopTab = '';
+            ev.source?.postMessage({ type: 'gemineko:open-workshop', tab: tabToSend }, replyOrigin);
+          }
         } catch {}
       }
     }
@@ -1173,26 +1189,20 @@ export function getThemeBridgeInteractionsSnippet() {
       const rawTab = String(tab || '').toLowerCase();
       const mappedTab = rawTab === 'achievements' ? 'widgets' : rawTab;
       const cleanTab = allowedTabs.has(mappedTab) ? mappedTab : 'store';
+      pendingWorkshopTab = cleanTab;
       dismissFirstRunHint(true);
       const miniBar = document.getElementById(MINI_BAR_ID);
       if (miniBar) miniBar.classList.remove('is-open');
 
       postEvent({ type: 'open-workshop', tab: cleanTab, role: lastRole || 'neon', source: 'host' });
 
-      const isHomeNoConv = Boolean(
-        document.querySelector('.agy-home, [data-testid="home-greeting"]') &&
-        !document.querySelector('[data-testid="conversation-view"]')
-      );
-      if (isHomeNoConv) {
-        dismissSidecarGuide();
-        openHomeRightWorkshop(cleanTab === 'hive' ? 'store' : cleanTab);
-        return;
-      }
+      // 彻底清理已淘汰的白色内嵌商店抽屉，始终直达原生《基米窝 · Swarm》Sidecar
       closeHomeRightWorkshop(true);
 
       const activateFrame = (fr) => {
         if (!fr) return false;
         dismissSidecarGuide();
+        pendingWorkshopTab = '';
         const targetOrigin = resolveIframeTargetOrigin(fr);
         if (targetOrigin) {
           try {
@@ -1211,7 +1221,10 @@ export function getThemeBridgeInteractionsSnippet() {
       };
 
       const activeFrame = findGeminekoSidecarIframe();
-      if (activateFrame(activeFrame)) return;
+      if (activeFrame) {
+        activateFrame(activeFrame);
+        return;
+      }
 
       const tabBtn = findNativeGeminekoTabButton();
       if (tabBtn) {
@@ -1222,6 +1235,15 @@ export function getThemeBridgeInteractionsSnippet() {
         return;
       }
 
+      const directEntryBtn = findGeminekoMenuEntry();
+      if (directEntryBtn) {
+        try { directEntryBtn.scrollIntoView?.({ block: 'nearest' }); } catch {}
+        triggerMenuElement(directEntryBtn);
+        dismissSidecarGuide();
+        const loadedFrame = await waitUntil(findGeminekoSidecarIframe, 2400, 70);
+        if (activateFrame(loadedFrame)) return;
+      }
+
       if (openingSidecarBusy) return;
       openingSidecarBusy = true;
       try {
@@ -1230,7 +1252,7 @@ export function getThemeBridgeInteractionsSnippet() {
           const panelToggle = findNativeSidePanelToggle();
           if (panelToggle) {
             panelToggle.click();
-            await waitUntil(() => findGeminekoSidecarIframe() || findNativeGeminekoTabButton() || findPluginsMenuTrigger(), 600, 60);
+            await waitUntil(() => findGeminekoSidecarIframe() || findNativeGeminekoTabButton() || findGeminekoMenuEntry() || findPluginsMenuTrigger(), 600, 60);
           }
           const afterFrame = findGeminekoSidecarIframe();
           if (activateFrame(afterFrame)) return;
@@ -1240,6 +1262,14 @@ export function getThemeBridgeInteractionsSnippet() {
             const f2 = await waitUntil(findGeminekoSidecarIframe, 900, 60);
             if (activateFrame(f2)) return;
             return;
+          }
+          const afterDirectEntry = findGeminekoMenuEntry();
+          if (afterDirectEntry) {
+            try { afterDirectEntry.scrollIntoView?.({ block: 'nearest' }); } catch {}
+            triggerMenuElement(afterDirectEntry);
+            dismissSidecarGuide();
+            const f3 = await waitUntil(findGeminekoSidecarIframe, 2400, 70);
+            if (activateFrame(f3)) return;
           }
           pluginTrigger = findPluginsMenuTrigger();
         }
@@ -1264,8 +1294,8 @@ export function getThemeBridgeInteractionsSnippet() {
         openingSidecarBusy = false;
       }
 
-      // 兜底：若当前页面未挂出原生分屏插件入口，直接无感展开右侧工坊抽屉
-      openHomeRightWorkshop(cleanTab === 'hive' ? 'store' : cleanTab);
+      // 绝不再回退开启废弃的白色浮层抽屉，仅提示打开原生《基米窝 · Swarm》面板
+      showSidecarGuide(cleanTab);
     }
 `;
 }

@@ -910,7 +910,7 @@ export async function createHiveSidecarServer(options = {}) {
     getEnrichedThemeConfig,
     broadcastThemeConfig,
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
-    getSwarmSnapshot: () => readReadOnlySwarmSnapshot('', options.appDataDirs),
+    getSwarmSnapshot: (convId = '') => readReadOnlySwarmSnapshot(convId, options.appDataDirs),
     getQuotaOverview: () => telemetryAggregator.getOverview({})?.quota || null,
     getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
     getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
@@ -1925,6 +1925,17 @@ export async function createHiveSidecarServer(options = {}) {
       const body = await readJsonBody(req);
       const pubRes = mobileBridge?.desktopLive?.publishLivePreview?.(body) || { ok: false, delivered: 0 };
       sendJson(res, 200, pubRes);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/desktop/side-question/sync') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const syncRes = mobileBridge?.desktopLive?.syncSideQuestionFromHost?.(body) || { ok: false, pendingSends: [] };
+      sendJson(res, 200, syncRes);
       return;
     }
 
