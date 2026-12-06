@@ -31,6 +31,10 @@ export const DEFAULT_AGENTAPI_TIMEOUT_MS = 15_000;
 export const DEFAULT_TRANSCRIPT_POLL_MS = 200;
 export const DEFAULT_STATUS_CACHE_TTL_MS = 5_000;
 export const DEFAULT_ASK_ANSWER_TIMEOUT_MS = 4_000;
+export const DEFAULT_SIDE_QUESTION_TIMEOUT_MS = 90_000;
+export const DEFAULT_SIDE_QUESTION_POLL_MS = 350;
+export const DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS = 12_000;
+export const SIDE_QUESTION_INTERNAL_TAG = 'gemineko-side-question';
 export const MAX_ASK_ANSWERS = 12;
 export const MAX_ASK_LABELS_PER_QUESTION = 20;
 export const MAX_ASK_LABEL_CHARS = 500;
@@ -266,6 +270,295 @@ export function redactSensitiveText(rawText, env = process.env) {
     out = out.split(csrf).join('[REDACTED]');
   }
   return out;
+}
+
+const SIDE_QUESTION_SYSTEM_CONSTRAINT =
+  '这是针对主会话的只读支线快问（Side Question）。请结合以下主会话近期上下文与支线快问历史，直接简明地回答用户新问题，不要修改文件、不要运行命令或执行任何破坏性操作。';
+
+/**
+ * 清洗支线快问上下文或输入文本：剔除控制字符、脱敏常见密钥/Token、折叠超长二进制或 Base64 载荷。
+ * @param {unknown} rawText
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
+export function sanitizeSideQuestionText(rawText, env = process.env) {
+  let text = String(rawText ?? '');
+  if (!text) return '';
+  text = redactSensitiveText(text, env);
+  text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ');
+  text = text.replace(/data:[^;\s]+;base64,[A-Za-z0-9+/=]{32,}/gi, '[二进制图片/附件载荷已省略]');
+  text = text.replace(/[A-Za-z0-9+/=]{240,}/g, '[长编码载荷已省略]');
+  text = text.replace(/(Bearer\s+)[A-Za-z0-9._-]{16,}/gi, '$1[REDACTED]');
+  text = text.replace(/\b(?:sk-|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{12,}/g, '[REDACTED]');
+  return text.trim();
+}
+
+function clipTextWithEllipsis(text, limit) {
+  if (!text) return '';
+  const max = Math.max(0, Math.trunc(limit));
+  if (max === 0) return '';
+  if (text.length <= max) return text;
+  if (max <= 3) return text.slice(0, max);
+  return `${text.slice(0, max - 3)}...`;
+}
+
+/**
+ * 从目标主会话 transcript、支线快问历史与用户新问题安全组装受长度上限约束的只读 Prompt。
+ * 保证任何正数 `maxChars` 下输出长度严格不超过 `maxChars`，空问题返回 `''`。
+ * @param {Array<any>} transcriptEntries
+ * @param {Array<any>} history
+ * @param {string} userQuestion
+ * @param {number} [maxChars]
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
+export function buildSideQuestionContextPrompt(
+  transcriptEntries = [],
+  history = [],
+  userQuestion = '',
+  maxChars = DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS,
+  env = process.env,
+) {
+  const safeQuestion = sanitizeSideQuestionText(userQuestion, env);
+  if (!safeQuestion) return '';
+
+  const hasExplicitBudget = maxChars !== undefined && maxChars !== null && Number.isFinite(Number(maxChars));
+  if (hasExplicitBudget && Math.trunc(Number(maxChars)) <= 0) {
+    return '';
+  }
+  const budget = hasExplicitBudget
+    ? Math.trunc(Number(maxChars))
+    : DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS;
+
+  if (budget < 260) {
+    const compact = `[支线快问·只读] ${safeQuestion}`;
+    return compact.length <= budget ? compact : clipTextWithEllipsis(compact, budget);
+  }
+
+  const questionHeader = '[当前支线快问]\n';
+  const maxQuestionLen = Math.max(80, Math.min(safeQuestion.length, Math.floor(budget * 0.45)));
+  const clippedQuestion = clipTextWithEllipsis(safeQuestion, maxQuestionLen);
+  const questionBlock = `${questionHeader}${clippedQuestion}`;
+  const headerBlock = `${SIDE_QUESTION_SYSTEM_CONSTRAINT}\n\n`;
+  let remaining = Math.max(0, budget - (headerBlock.length + questionBlock.length));
+
+  // 1. 优先分配给当前会话的支线快问历史（过滤错误提示条目，取最近若干轮）
+  const cleanHistory = Array.isArray(history)
+    ? history
+        .filter((m) => m && typeof m === 'object' && !m.isError)
+        .map((m) => ({
+          role: m.role === 'user' ? '用户' : '助手',
+          text: clipTextWithEllipsis(sanitizeSideQuestionText(m.text, env), 500),
+        }))
+        .filter((m) => m.text.length > 0)
+        .slice(-10)
+    : [];
+
+  let historyBlock = '';
+  if (cleanHistory.length > 0 && remaining > 40) {
+    const historyBudget = Math.min(Math.floor(budget * 0.28), Math.max(0, remaining - 24));
+    const historyPrefix = '[支线快问历史]\n';
+    const picked = [];
+    let used = historyPrefix.length;
+    for (let i = cleanHistory.length - 1; i >= 0; i -= 1) {
+      const line = `${cleanHistory[i].role}: ${cleanHistory[i].text}\n`;
+      if (used + line.length > historyBudget) break;
+      picked.unshift(line);
+      used += line.length;
+    }
+    if (picked.length > 0) {
+      historyBlock = `${historyPrefix}${picked.join('')}\n`;
+      remaining = Math.max(0, remaining - historyBlock.length);
+    }
+  }
+
+  // 2. 分配剩余预算给目标主会话近期 transcript（倒序挑选最新对话与工具结论）
+  const cleanTranscript = Array.isArray(transcriptEntries)
+    ? transcriptEntries
+        .filter((e) => e && typeof e === 'object')
+        .slice(-28)
+        .map((e) => {
+          const kind = String(e.kind || 'text').toLowerCase();
+          const role = e.role === 'user' ? 'user' : 'assistant';
+          const perLimit = kind === 'tool' ? 280 : (kind === 'error' ? 220 : 720);
+          const cleaned = clipTextWithEllipsis(sanitizeSideQuestionText(e.text, env), perLimit);
+          if (!cleaned) return '';
+          if (role === 'user') return `主会话-用户: ${cleaned}`;
+          if (kind === 'tool') return `主会话-工具结论: ${cleaned}`;
+          if (kind === 'error') return `主会话-异常记录: ${cleaned}`;
+          return `主会话-助手: ${cleaned}`;
+        })
+        .filter(Boolean)
+    : [];
+
+  let transcriptBlock = '';
+  const transcriptPrefix = '[主会话近期上下文]\n';
+  if (cleanTranscript.length > 0 && remaining > transcriptPrefix.length + 24) {
+    const picked = [];
+    let used = transcriptPrefix.length + 1;
+    for (let i = cleanTranscript.length - 1; i >= 0; i -= 1) {
+      const line = `${cleanTranscript[i]}\n`;
+      if (used + line.length > remaining) {
+        if (picked.length === 0 && remaining - used > 30) {
+          picked.unshift(`${clipTextWithEllipsis(cleanTranscript[i], remaining - used - 1)}\n`);
+        }
+        break;
+      }
+      picked.unshift(line);
+      used += line.length;
+    }
+    if (picked.length > 0) {
+      transcriptBlock = `${transcriptPrefix}${picked.join('')}\n`;
+    }
+  } else if (remaining > 40) {
+    const emptyNote = '[主会话近期上下文]\n(暂无主会话对话记录)\n\n';
+    if (emptyNote.length <= remaining) {
+      transcriptBlock = emptyNote;
+    }
+  }
+
+  const assembled = `${headerBlock}${transcriptBlock}${historyBlock}${questionBlock}`;
+  if (assembled.length <= budget) {
+    return assembled;
+  }
+  return clipTextWithEllipsis(assembled, budget);
+}
+
+/**
+ * 从 `GetCascadeModelConfigData` 响应中为支线快问选择可用且低延迟的模型标识。
+ * @param {any} modelConfigData
+ * @param {{ preferredModel?: string, targetActiveModel?: string }} [opts]
+ * @returns {string}
+ */
+export function pickSideQuestionModelId(modelConfigData, opts = {}) {
+  const preferredModel = typeof opts?.preferredModel === 'string' ? opts.preferredModel.trim() : '';
+  const targetActiveModel = typeof opts?.targetActiveModel === 'string' ? opts.targetActiveModel.trim() : '';
+  const rawConfigs = Array.isArray(modelConfigData?.clientModelConfigs)
+    ? modelConfigData.clientModelConfigs
+    : [];
+  const configs = rawConfigs
+    .map((c) => {
+      const id = String(c?.modelOrAlias?.model || c?.model || '').trim();
+      const label = String(c?.label || '').trim();
+      const fracRaw = c?.quotaInfo?.remainingFraction;
+      const frac = fracRaw === undefined || fracRaw === null ? 1 : Number(fracRaw);
+      return { id, label, hasQuota: !Number.isFinite(frac) || frac > 0 };
+    })
+    .filter((c) => c.id.length > 0);
+
+  if (preferredModel) {
+    const lowerPref = preferredModel.toLowerCase();
+    const direct = configs.find((c) => c.id.toLowerCase() === lowerPref || c.label.toLowerCase() === lowerPref);
+    if (direct) return direct.id;
+    const fuzzy = configs.find((c) => c.label.toLowerCase().includes(lowerPref));
+    if (fuzzy) return fuzzy.id;
+    if (/^MODEL_/i.test(preferredModel)) return preferredModel;
+  }
+
+  const withQuota = configs.filter((c) => c.hasQuota);
+  const pool = withQuota.length > 0 ? withQuota : configs;
+
+  // 支线快问优先挑选轻量低延迟模型（Carbon/Neon/Hydrogen Low 或 Flash），其次复用目标会话同系列或默认模型
+  const fastMatchers = [
+    /carbon.*\(low\)/i,
+    /neon.*\(low\)/i,
+    /hydrogen.*\(low\)/i,
+    /flash/i,
+    /\(low\)/i,
+    /\(medium\)/i,
+  ];
+  for (const re of fastMatchers) {
+    const hit = pool.find((c) => re.test(c.label));
+    if (hit) return hit.id;
+  }
+
+  if (targetActiveModel) {
+    const tokens = targetActiveModel
+      .toLowerCase()
+      .split(/[-_\s]+/)
+      .filter((t) => t.length >= 3 && t !== 'gemini' && t !== 'tiered');
+    if (tokens.length > 0) {
+      const matched = pool.find((c) => tokens.every((t) => c.label.toLowerCase().includes(t)));
+      if (matched) return matched.id;
+    }
+  }
+
+  const defaultId = String(modelConfigData?.defaultOverrideModelConfig?.modelOrAlias?.model || '').trim();
+  if (defaultId) return defaultId;
+  return pool[0]?.id || '';
+}
+
+/**
+ * 从 `GetCascadeTrajectory` 响应提取最新流式文本、完成状态与执行异常。
+ * @param {any} data
+ * @returns {{ done: boolean, running: boolean, text: string, error: string | null, status: string, stepStatus: string }}
+ */
+export function extractCascadeTrajectoryReply(data) {
+  const status = String(data?.status || '').trim();
+  const steps = Array.isArray(data?.trajectory?.steps)
+    ? data.trajectory.steps
+    : (Array.isArray(data?.steps) ? data.steps : []);
+
+  let error = null;
+  let text = '';
+  let stepStatus = '';
+
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || typeof step !== 'object') continue;
+    const stType = String(step.type || '').toUpperCase();
+    if (!error && (stType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' || stType.includes('ERROR'))) {
+      const errObj = step.errorMessage?.error || step.error || {};
+      const msg = String(
+        errObj.shortError ||
+        errObj.modelErrorMessage ||
+        errObj.userErrorMessage ||
+        step.errorMessage?.message ||
+        step.message ||
+        '',
+      ).trim();
+      error = msg || '模型执行异常中断';
+    }
+    if (!text && !stepStatus && stType === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') {
+      stepStatus = String(step.status || '').trim();
+      text = String(
+        step.plannerResponse?.modifiedResponse ||
+        step.plannerResponse?.response ||
+        step.content ||
+        '',
+      ).trim();
+    }
+  }
+
+  const statusUpper = status.toUpperCase();
+  const stepUpper = stepStatus.toUpperCase();
+  const statusRunning = /RUNNING|QUEUED|PENDING|GENERATING/.test(statusUpper);
+  const stepRunning = /GENERATING|RUNNING|PENDING/.test(stepUpper);
+  const statusIdle = !statusUpper || /IDLE|DONE|COMPLETED|CANCEL|STOP|FAILED|ERROR/.test(statusUpper);
+  const running = Boolean(statusRunning || stepRunning);
+
+  if (error) {
+    return { done: true, running: false, text, error, status, stepStatus };
+  }
+
+  if (/FAILED|ERROR|CANCEL/.test(statusUpper)) {
+    return {
+      done: true,
+      running: false,
+      text,
+      error: `支线快问执行未完成（${status}）`,
+      status,
+      stepStatus,
+    };
+  }
+
+  const stepDone = stepUpper === 'CORTEX_STEP_STATUS_DONE' || (!stepUpper && text.length > 0);
+  const done = Boolean(
+    (statusIdle && steps.length >= 2 && (stepDone || !statusRunning)) ||
+    (!status && stepDone && text.length > 0),
+  );
+
+  return { done, running: !done && running, text, error: null, status, stepStatus };
 }
 
 /**
@@ -1394,6 +1687,9 @@ export function createDesktopLiveService(deps = {}) {
     heartbeatMs = 20_000,
     statusCacheTtlMs = DEFAULT_STATUS_CACHE_TTL_MS,
     askAnswerTimeoutMs = DEFAULT_ASK_ANSWER_TIMEOUT_MS,
+    sideQuestionTimeoutMs = DEFAULT_SIDE_QUESTION_TIMEOUT_MS,
+    sideQuestionPollIntervalMs = DEFAULT_SIDE_QUESTION_POLL_MS,
+    sideQuestionMaxPromptChars = DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS,
     broadcastHostEvent = null,
     getHostClientCount = () => 0,
     nowFn = () => Date.now(),
@@ -1408,10 +1704,11 @@ export function createDesktopLiveService(deps = {}) {
   const livePreviewSubscribers = new Map();
   let cachedStatusProbe = null;
   let cachedStatusProbeAt = 0;
-  /** @type {Map<string, { open: boolean, title: string, messages: Array<{ role: string, text: string }>, streaming: boolean, updatedAt: string }>} */
+  /** @type {Map<string, { open: boolean, title: string, messages: Array<{ role: string, text: string, isError?: boolean }>, streaming: boolean, error: string | null, source: 'rpc' | 'host', runId: number, updatedAt: string | null }>} */
   const sideQuestionStates = new Map();
-  /** @type {Map<string, Array<{ id: string, text: string, createdAt: string }>>} */
-  const sideQuestionPendingSends = new Map();
+  /** @type {Map<string, { runId: number, abortController: AbortController, timer: ReturnType<typeof setTimeout> | null, cascadeId: string }>} */
+  const activeSideQuestionRuns = new Map();
+  let sideQuestionRunSeq = 0;
   /** @type {Map<string, { promise: Promise<object>, resolve: (val: object) => void, timer: ReturnType<typeof setTimeout> | null, conversationId: string, action: string, expectedResponders: number, broadcastCompleted: boolean, settled: boolean, mismatchResponders: Set<string>, anonymousMismatchCount: number, lastMismatchAck: object | null }>} */
   const pendingAskQuestionAcks = new Map();
 
@@ -1498,15 +1795,63 @@ export function createDesktopLiveService(deps = {}) {
     };
   }
 
+  function formatIsoNow() {
+    const raw = nowFn();
+    const ms = typeof raw === 'number' && Number.isFinite(raw) ? raw : Date.now();
+    return new Date(ms).toISOString();
+  }
+
+  function evictOldSideQuestionStates() {
+    if (sideQuestionStates.size <= 32) return;
+    for (const [key, val] of sideQuestionStates.entries()) {
+      if (sideQuestionStates.size <= 32) break;
+      if (!val?.streaming) {
+        sideQuestionStates.delete(key);
+      }
+    }
+  }
+
+  function formatSideQuestionSnapshot(entry) {
+    if (!entry) {
+      return {
+        open: false,
+        title: '支线快问',
+        messages: [],
+        streaming: false,
+        error: null,
+        updatedAt: null,
+      };
+    }
+    return {
+      open: Boolean(entry.open),
+      title: entry.title || '支线快问',
+      messages: Array.isArray(entry.messages)
+        ? entry.messages.map((m) => ({
+            role: m.role === 'user' ? 'user' : 'assistant',
+            text: String(m.text || ''),
+          }))
+        : [],
+      streaming: Boolean(entry.streaming),
+      error: entry.error ? String(entry.error) : null,
+      updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : null,
+    };
+  }
+
   /**
-   * 接收桌面端宿主注入器上报的当前会话「侧边栏快问（Side Question）」状态与消息列表，
-   * 并返回待桌面端执行的手机端续聊消息队列（零额外端口，复用同源 HTTP）。
+   * 接收桌面端宿主注入器上报的当前会话「侧边栏快问（Side Question）」DOM 状态，
+   * 严格保护已由 Sidecar RPC 生成或正在流式回复中的支线快问记录不被桌面空/闭屏 DOM 覆盖清空。
    */
   function syncSideQuestionFromHost(payload) {
     const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : '';
     if (!isValidConversationId(conversationId)) {
       return { ok: false, error: 'invalid_conversation_id', pendingSends: [] };
     }
+    const existing = sideQuestionStates.get(conversationId);
+    // 若当前会话正在通过 RPC 流式生成，或已经存在 RPC 独立生成的真实问答/报错记录，则绝不允许桌面 DOM 轮询覆盖清空
+    if (existing && (existing.streaming || existing.source === 'rpc')) {
+      return { ok: true, conversationId, pendingSends: [], preserved: true };
+    }
+
     const env = getEnv();
     const open = Boolean(payload?.open);
     const title = redactSensitiveText(
@@ -1522,20 +1867,21 @@ export function createDesktopLiveService(deps = {}) {
       }))
       .filter((m) => m.text.length > 0);
     const streaming = Boolean(payload?.streaming);
-    const updatedAt = nowFn();
+    const updatedAt = formatIsoNow();
 
-    sideQuestionStates.set(conversationId, { open, title, messages, streaming, updatedAt });
-    // 控制内存缓存上限
-    if (sideQuestionStates.size > 32) {
-      const oldestKey = sideQuestionStates.keys().next().value;
-      if (oldestKey) sideQuestionStates.delete(oldestKey);
-    }
+    sideQuestionStates.set(conversationId, {
+      open,
+      title,
+      messages,
+      streaming,
+      error: null,
+      source: 'host',
+      runId: existing?.runId || 0,
+      updatedAt,
+    });
+    evictOldSideQuestionStates();
 
-    const queued = sideQuestionPendingSends.get(conversationId) || [];
-    if (queued.length > 0) {
-      sideQuestionPendingSends.delete(conversationId);
-    }
-    return { ok: true, conversationId, pendingSends: queued };
+    return { ok: true, conversationId, pendingSends: [] };
   }
 
   /**
@@ -1706,7 +2052,7 @@ export function createDesktopLiveService(deps = {}) {
     return candidate.startsWith(brainRoot + path.sep) ? candidate : '';
   }
 
-  async function callConversationService(methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS) {
+  async function callLsService(serviceFullName, methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS, externalSignal = null) {
     const env = getEnv();
     const baseUrl = normalizeLsBaseUrl(env?.ANTIGRAVITY_LS_ADDRESS);
     const csrfToken = typeof env?.ANTIGRAVITY_CSRF_TOKEN === 'string' ? env.ANTIGRAVITY_CSRF_TOKEN.trim() : '';
@@ -1723,13 +2069,23 @@ export function createDesktopLiveService(deps = {}) {
     }
 
     const controller = new AbortController();
+    const onExternalAbort = () => {
+      try { controller.abort(externalSignal?.reason || new Error('aborted')); } catch {}
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        onExternalAbort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
     const timer = setTimeout(() => {
       try { controller.abort(new Error(`timeout after ${timeoutMs}ms`)); } catch {}
     }, Math.max(200, timeoutMs));
     timer.unref?.();
 
     try {
-      const resp = await fetchFn(`${baseUrl}/product.v1.ConversationService/${methodName}`, {
+      const resp = await fetchFn(`${baseUrl}/${serviceFullName}/${methodName}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1762,16 +2118,29 @@ export function createDesktopLiveService(deps = {}) {
       const data = await resp.json();
       return { ok: true, data };
     } catch (err) {
-      const rawMsg = err?.name === 'AbortError'
-        ? `conversation_service_timeout_${timeoutMs}ms`
-        : (err?.message || 'conversation_service_unreachable');
+      const rawMsg = externalSignal?.aborted
+        ? (externalSignal.reason?.message || 'side_question_aborted')
+        : (err?.name === 'AbortError'
+          ? `conversation_service_timeout_${timeoutMs}ms`
+          : (err?.message || 'conversation_service_unreachable'));
       return {
         ok: false,
         reason: redactSensitiveText(rawMsg, env),
       };
     } finally {
       clearTimeout(timer);
+      if (externalSignal) {
+        try { externalSignal.removeEventListener('abort', onExternalAbort); } catch {}
+      }
     }
+  }
+
+  function callConversationService(methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS) {
+    return callLsService('product.v1.ConversationService', methodName, bodyObj, timeoutMs);
+  }
+
+  function callLanguageServerService(methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS, externalSignal = null) {
+    return callLsService('exa.language_server_pb.LanguageServerService', methodName, bodyObj, timeoutMs, externalSignal);
   }
 
   async function fetchConversationState(conversationId) {
@@ -2338,6 +2707,15 @@ export function createDesktopLiveService(deps = {}) {
         .map((c) => {
           const id = String(c?.id || c?.conversationId || '').trim();
           if (!id) return null;
+          // 兜底过滤任何内部支线快问临时轨迹，防止污染用户会话列表
+          const tags = [
+            ...(Array.isArray(c?.annotations?.tags) ? c.annotations.tags : []),
+            ...(Array.isArray(c?.metadata?.tags) ? c.metadata.tags : []),
+          ];
+          const trajType = String(c?.trajectoryType || c?.metadata?.trajectoryType || '').toUpperCase();
+          if (tags.includes(SIDE_QUESTION_INTERNAL_TAG) || trajType === 'CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION') {
+            return null;
+          }
           const summary = String(c?.state?.summary || c?.summary || '');
           const rawTitle = String(c?.annotations?.title || summary || '').trim();
           const title = rawTitle || '未命名会话';
@@ -2882,15 +3260,9 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
-      // 8. GET /api/mobile/desktop/sessions/:id/side-question（读取桌面版已打开的侧边栏快问记录）
+      // 8. GET /api/mobile/desktop/sessions/:id/side-question（读取支线快问真实状态与问答记录）
       if (req.method === 'GET' && action === 'side-question') {
-        const snap = sideQuestionStates.get(convId) || {
-          open: false,
-          title: '支线快问',
-          messages: [],
-          streaming: false,
-          updatedAt: null,
-        };
+        const snap = formatSideQuestionSnapshot(sideQuestionStates.get(convId));
         sendJson(res, 200, {
           ok: true,
           conversationId: convId,
@@ -2899,36 +3271,296 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
-      // 9. POST /api/mobile/desktop/sessions/:id/side-question-send（手机端续聊桌面侧边栏快问）
+      // 9. POST /api/mobile/desktop/sessions/:id/side-question-send（脱离桌面焦点独立经 LS RPC 触发只读支线快问）
       if (req.method === 'POST' && action === 'side-question-send') {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, MAX_DESKTOP_BODY_BYTES);
+        const env = getEnv();
         const text = typeof body?.text === 'string' ? body.text.trim() : '';
         if (!text) {
           sendJson(res, 400, { ok: false, error: 'side_question_text_required' });
           return true;
         }
-        const safeText = text.slice(0, 8000);
-        const queue = sideQuestionPendingSends.get(convId) || [];
-        queue.push({
-          id: `sq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          text: safeText,
-          createdAt: nowFn(),
-        });
-        sideQuestionPendingSends.set(convId, queue.slice(-10));
-        // 乐观追加用户消息到当前缓存，手机端立刻可见
-        const existing = sideQuestionStates.get(convId) || {
+        let preferredModel = '';
+        if (body?.model !== undefined && body?.model !== null && String(body.model).trim() !== '') {
+          preferredModel = String(body.model).trim();
+          if (!MODEL_ID_RE.test(preferredModel)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid model identifier' });
+            return true;
+          }
+        }
+
+        const existing = sideQuestionStates.get(convId);
+        if (existing?.streaming) {
+          sendJson(res, 409, {
+            ok: false,
+            error: 'side_question_busy',
+            reason: '当前会话支线快问正在生成回复中，请稍候完成后再发送',
+            conversationId: convId,
+          });
+          return true;
+        }
+
+        const safeText = redactSensitiveText(text.slice(0, 8000), env);
+        const priorMessages = Array.isArray(existing?.messages) ? existing.messages : [];
+        const runId = (sideQuestionRunSeq += 1);
+        const nextState = {
           open: true,
-          title: '支线快问',
-          messages: [],
+          title: existing?.title || '支线快问',
+          messages: [...priorMessages.slice(-59), { role: 'user', text: safeText }],
           streaming: true,
-          updatedAt: nowFn(),
+          error: null,
+          source: 'rpc',
+          runId,
+          updatedAt: formatIsoNow(),
         };
-        existing.open = true;
-        existing.streaming = true;
-        existing.updatedAt = nowFn();
-        existing.messages = [...existing.messages.slice(-59), { role: 'user', text: safeText }];
-        sideQuestionStates.set(convId, existing);
-        sendJson(res, 200, { ok: true, conversationId: convId, queued: true });
+        sideQuestionStates.set(convId, nextState);
+        evictOldSideQuestionStates();
+
+        const abortController = new AbortController();
+        const totalTimeoutMs = Math.max(500, Number(sideQuestionTimeoutMs) || DEFAULT_SIDE_QUESTION_TIMEOUT_MS);
+        const pollMs = Math.max(20, Number(sideQuestionPollIntervalMs) || DEFAULT_SIDE_QUESTION_POLL_MS);
+        let timedOut = false;
+        const runCtx = {
+          runId,
+          abortController,
+          timer: null,
+          cascadeId: '',
+        };
+        runCtx.timer = setTimeout(() => {
+          timedOut = true;
+          try {
+            abortController.abort(new Error(`支线快问生成超时（${Math.round(totalTimeoutMs / 1000)}s）`));
+          } catch {}
+        }, totalTimeoutMs);
+        runCtx.timer.unref?.();
+        activeSideQuestionRuns.set(convId, runCtx);
+
+        const waitWithAbort = (ms) => new Promise((resolve) => {
+          if (abortController.signal.aborted) {
+            resolve();
+            return;
+          }
+          const t = setTimeout(() => {
+            abortController.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, ms);
+          t.unref?.();
+          const onAbort = () => {
+            clearTimeout(t);
+            resolve();
+          };
+          abortController.signal.addEventListener('abort', onAbort, { once: true });
+        });
+
+        const commitFailure = (rawReason) => {
+          const cur = sideQuestionStates.get(convId);
+          if (!cur || cur.runId !== runId) return;
+          const cleanReason = redactSensitiveText(rawReason || '支线快问请求失败，请稍后重试', env)
+            .slice(0, 320)
+            .trim() || '支线快问请求失败，请稍后重试';
+          cur.streaming = false;
+          cur.error = cleanReason;
+          cur.updatedAt = formatIsoNow();
+          const lastMsg = cur.messages[cur.messages.length - 1];
+          if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.isError && cur._assistantInsertedForRun === runId) {
+            lastMsg.text = `${lastMsg.text}\n\n⚠️ ${cleanReason}`;
+            lastMsg.isError = true;
+          } else {
+            cur.messages = [...cur.messages.slice(-59), { role: 'assistant', text: `⚠️ ${cleanReason}`, isError: true }];
+          }
+        };
+
+        void (async () => {
+          const startedAt = Date.now();
+          const remainingMs = () => Math.max(250, totalTimeoutMs - (Date.now() - startedAt));
+          let cascadeId = '';
+          let finishedSuccess = false;
+          let pendingFailureReason = '';
+          try {
+            const snap = readTranscriptSnapshot(convId, -1, 40);
+            const promptText = buildSideQuestionContextPrompt(
+              snap.entries,
+              priorMessages,
+              safeText,
+              sideQuestionMaxPromptChars,
+              env,
+            );
+            if (!promptText) {
+              pendingFailureReason = '支线快问内容为空，无法生成回答';
+              return;
+            }
+
+            const modelCfgRes = await callLanguageServerService(
+              'GetCascadeModelConfigData',
+              {},
+              Math.min(8_000, remainingMs()),
+              abortController.signal,
+            );
+            if (abortController.signal.aborted) {
+              pendingFailureReason = timedOut
+                ? `支线快问生成超时（${Math.round(totalTimeoutMs / 1000)}s），请稍后重试`
+                : '支线快问已取消';
+              return;
+            }
+            if (!modelCfgRes.ok) {
+              pendingFailureReason = modelCfgRes.reason === 'conversation_service_unconfigured'
+                ? '桌面端 Language Server 未连接，无法执行支线快问'
+                : (modelCfgRes.reason === 'conversation_service_network_disabled'
+                  ? '当前环境已禁用本地 RPC 网络调用，无法执行支线快问'
+                  : `获取模型列表失败：${modelCfgRes.reason || 'unknown_error'}`);
+              return;
+            }
+
+            const selectedModel = pickSideQuestionModelId(modelCfgRes.data, {
+              preferredModel,
+              targetActiveModel: snap.activeModel || '',
+            });
+            if (!selectedModel) {
+              pendingFailureReason = '未找到可用于支线快问的模型配置';
+              return;
+            }
+
+            const startRes = await callLanguageServerService(
+              'StartCascade',
+              {
+                trajectoryType: 'CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION',
+                source: 'CORTEX_TRAJECTORY_SOURCE_AGENT_API',
+              },
+              Math.min(10_000, remainingMs()),
+              abortController.signal,
+            );
+            if (!startRes.ok || !startRes.data?.cascadeId) {
+              pendingFailureReason = `创建支线快问会话失败：${startRes.reason || 'missing_cascade_id'}`;
+              return;
+            }
+            cascadeId = String(startRes.data.cascadeId).trim();
+            runCtx.cascadeId = cascadeId;
+
+            if (abortController.signal.aborted) {
+              pendingFailureReason = timedOut
+                ? `支线快问生成超时（${Math.round(totalTimeoutMs / 1000)}s），请稍后重试`
+                : '支线快问已取消';
+              return;
+            }
+
+            const sendRes = await callLanguageServerService(
+              'SendUserCascadeMessage',
+              {
+                cascadeId,
+                items: [{ text: promptText }],
+                cascadeConfig: {
+                  plannerConfig: {
+                    requestedModel: { model: selectedModel },
+                  },
+                },
+              },
+              Math.min(15_000, remainingMs()),
+              abortController.signal,
+            );
+            if (!sendRes.ok) {
+              pendingFailureReason = `发送支线快问失败：${sendRes.reason || 'send_failed'}`;
+              return;
+            }
+
+            // 轮询内部临时轨迹状态，实时增量同步流式文本直到完成/出错/超时
+            let consecutiveErrors = 0;
+            while (!abortController.signal.aborted) {
+              await waitWithAbort(pollMs);
+              if (abortController.signal.aborted) break;
+
+              const trajRes = await callLanguageServerService(
+                'GetCascadeTrajectory',
+                { cascadeId },
+                Math.min(8_000, remainingMs()),
+                abortController.signal,
+              );
+              if (abortController.signal.aborted) break;
+
+              if (!trajRes.ok) {
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= 3) {
+                  pendingFailureReason = `拉取支线快问回复失败：${trajRes.reason || 'trajectory_unavailable'}`;
+                  return;
+                }
+                continue;
+              }
+              consecutiveErrors = 0;
+
+              const parsed = extractCascadeTrajectoryReply(trajRes.data);
+              const cur = sideQuestionStates.get(convId);
+              if (!cur || cur.runId !== runId) return;
+
+              if (parsed.text) {
+                const cleanReply = redactSensitiveText(parsed.text, env).slice(0, 12_000);
+                if (cleanReply) {
+                  if (cur._assistantInsertedForRun === runId && cur.messages.length > 0) {
+                    cur.messages[cur.messages.length - 1].text = cleanReply;
+                  } else {
+                    cur.messages = [...cur.messages.slice(-59), { role: 'assistant', text: cleanReply }];
+                    cur._assistantInsertedForRun = runId;
+                  }
+                  cur.updatedAt = formatIsoNow();
+                }
+              }
+
+              if (parsed.error) {
+                pendingFailureReason = parsed.error;
+                return;
+              }
+              if (parsed.done) {
+                if (!parsed.text && cur._assistantInsertedForRun !== runId) {
+                  pendingFailureReason = '模型未返回有效回复内容';
+                } else {
+                  finishedSuccess = true;
+                }
+                return;
+              }
+            }
+
+            if (abortController.signal.aborted) {
+              pendingFailureReason = timedOut
+                ? `支线快问生成超时（${Math.round(totalTimeoutMs / 1000)}s），请稍后重试`
+                : '支线快问已取消';
+            }
+          } catch (err) {
+            pendingFailureReason = err?.message || '支线快问执行发生未知异常';
+          } finally {
+            if (runCtx.timer) {
+              clearTimeout(runCtx.timer);
+              runCtx.timer = null;
+            }
+            if (activeSideQuestionRuns.get(convId)?.runId === runId) {
+              activeSideQuestionRuns.delete(convId);
+            }
+            if (cascadeId) {
+              if (timedOut || abortController.signal.aborted) {
+                try {
+                  await callLanguageServerService('CancelCascadeInvocation', { cascadeId }, 1_500);
+                } catch {}
+              }
+              try {
+                await callLanguageServerService('DeleteCascadeTrajectory', { cascadeId }, 2_000);
+              } catch {}
+            }
+            const cur = sideQuestionStates.get(convId);
+            if (cur && cur.runId === runId) {
+              if (finishedSuccess) {
+                cur.streaming = false;
+                cur.error = null;
+                cur.updatedAt = formatIsoNow();
+              } else {
+                commitFailure(pendingFailureReason || '支线快问意外终止');
+              }
+            }
+          }
+        })();
+
+        sendJson(res, 200, {
+          ok: true,
+          conversationId: convId,
+          accepted: true,
+          streaming: true,
+        });
         return true;
       }
 
@@ -3103,8 +3735,14 @@ export function createDesktopLiveService(deps = {}) {
     }
     activeStreamCleanups.clear();
     livePreviewSubscribers.clear();
+    for (const runCtx of Array.from(activeSideQuestionRuns.values())) {
+      try {
+        if (runCtx.timer) clearTimeout(runCtx.timer);
+        runCtx.abortController?.abort(new Error('desktop_live_closed'));
+      } catch {}
+    }
+    activeSideQuestionRuns.clear();
     sideQuestionStates.clear();
-    sideQuestionPendingSends.clear();
     for (const [reqId, pending] of Array.from(pendingAskQuestionAcks.entries())) {
       try {
         finalizePendingAskAck(reqId, pending, {

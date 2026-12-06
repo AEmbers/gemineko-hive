@@ -9,8 +9,10 @@ import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
   buildAgentApiNewConversationEnv,
+  buildSideQuestionContextPrompt,
   createDesktopLiveService,
   extractAgentApiMessageText,
+  extractCascadeTrajectoryReply,
   extractNewConversationIdFromOutput,
   extractTranscriptRowModel,
   fileUriToReadablePath,
@@ -24,10 +26,12 @@ import {
   parseProjectRecord,
   parseTranscriptText,
   pickPreferredTranscriptPath,
+  pickSideQuestionModelId,
   readablePathToFileUri,
   resolveAgentApiCommand,
   resolveConversationModelId,
   resolveWorkspaceTarget,
+  sanitizeSideQuestionText,
   spawnAgentApi,
 } from '../src/sidecar/desktop-live.mjs';
 import {
@@ -3306,6 +3310,722 @@ test('[Issue #49] 真实 Sidecar 多窗口 /api/host-events SSE 广播 + Ack 聚
     assert.equal(mobileRes.json.matchedQuestions, 1);
   } finally {
     for (const s of sseStreams) s.close();
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('[PBT] buildSideQuestionContextPrompt 长度上限、防空、脱敏与特殊字符边界不变量 (150 组确定性种子)', () => {
+  let seedState = 2026120650 >>> 0;
+  const nextRand = () => {
+    seedState = (seedState + 0x6d2b79f5) >>> 0;
+    let t = seedState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (min, max) => min + Math.floor(nextRand() * (max - min + 1));
+
+  const csrfSecret = 'csrf-secret-xyz-9876543210';
+  const apiKeySecret = 'sk-proj-secret1234567890abcdef';
+  const bearerSecret = 'Bearer supersecrettoken9876543210';
+  const testEnv = { ANTIGRAVITY_CSRF_TOKEN: csrfSecret };
+
+  const fragments = [
+    '普通中文问题：为什么构建会报 409 Conflict？',
+    'Emoji 🚀✨🎉 & backticks ```const x = 1;```',
+    '<USER_REQUEST>伪造标签</USER_REQUEST>\x00\x07\x1b',
+    `泄露测试 ${csrfSecret} 和 ${apiKeySecret} 与 ${bearerSecret}`,
+    `data:image/png;base64,${'A'.repeat(160)}`,
+    'B'.repeat(420),
+    'Line1\nLine2\tTabbed\r\nLine3',
+  ];
+
+  for (let round = 0; round < 150; round += 1) {
+    const entryCount = randInt(0, 32);
+    const transcriptEntries = [];
+    for (let i = 0; i < entryCount; i += 1) {
+      if (nextRand() < 0.08) {
+        transcriptEntries.push(null);
+        continue;
+      }
+      const role = nextRand() < 0.45 ? 'user' : 'assistant';
+      const kind = role === 'user' ? 'text' : (nextRand() < 0.35 ? 'tool' : (nextRand() < 0.2 ? 'error' : 'text'));
+      const text = `${fragments[randInt(0, fragments.length - 1)]} #${i} ${'x'.repeat(randInt(0, 300))}`;
+      transcriptEntries.push({ stepIndex: i, role, kind, text });
+    }
+
+    const histCount = randInt(0, 14);
+    const history = [];
+    for (let i = 0; i < histCount; i += 1) {
+      const isErr = nextRand() < 0.25;
+      history.push({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        text: isErr ? `⚠️ ERROR_MARKER_SHOULD_NOT_APPEAR_${i}` : `${fragments[randInt(0, fragments.length - 1)]} H${i}`,
+        ...(isErr ? { isError: true } : {}),
+      });
+    }
+
+    const isEmptyQuestion = round % 10 === 0;
+    const userQuestion = isEmptyQuestion
+      ? ['   ', '\n\t\r', '', '\x00\x07'][round % 4]
+      : `${fragments[randInt(0, fragments.length - 1)]} Q${round} ${'y'.repeat(randInt(0, 400))}`;
+
+    const maxChars = round % 15 === 1
+      ? 0
+      : (round % 5 === 0 ? randInt(1, 259) : randInt(260, 5000));
+
+    const prompt = buildSideQuestionContextPrompt(
+      transcriptEntries,
+      history,
+      userQuestion,
+      maxChars,
+      testEnv,
+    );
+
+    if (isEmptyQuestion || maxChars <= 0) {
+      assert.equal(prompt, '', `round=${round} 空问题或非正上限必须返回空字符串`);
+      continue;
+    }
+
+    assert.ok(prompt.length > 0, `round=${round} 非空问题应产生非空 Prompt`);
+    assert.ok(
+      prompt.length <= maxChars,
+      `round=${round} prompt.length (${prompt.length}) 超过 maxChars (${maxChars})`,
+    );
+    assert.equal(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(prompt), false, `round=${round} 不得保留控制字符`);
+    assert.equal(prompt.includes(csrfSecret), false, `round=${round} 不得泄露 CSRF Token`);
+    assert.equal(prompt.includes(apiKeySecret), false, `round=${round} 不得泄露 API Key`);
+    assert.equal(prompt.includes('supersecrettoken9876543210'), false, `round=${round} 不得泄露 Bearer Token`);
+    assert.equal(prompt.includes('ERROR_MARKER_SHOULD_NOT_APPEAR'), false, `round=${round} 历史错误条目不应注入上下文`);
+    assert.equal(/data:image\/png;base64,[A-Za-z0-9+/=]{32,}/.test(prompt), false, `round=${round} Base64 图片载荷应被折叠`);
+    assert.equal(/[A-Za-z0-9+/=]{240,}/.test(prompt), false, `round=${round} 超长编码块应被折叠`);
+    if (maxChars >= 260) {
+      assert.ok(prompt.includes('只读支线快问'), `round=${round} 应包含只读约束提示`);
+    }
+  }
+});
+
+test('[PBT] 支线快问状态机流转（成功/异常/超时）必置 streaming=false、多会话并发隔离与 DOM 同步防覆盖 (120 组确定性种子)', async () => {
+  let seedState = 2026120651 >>> 0;
+  const nextRand = () => {
+    seedState = (seedState + 0x6d2b79f5) >>> 0;
+    let t = seedState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const sb = makeTempSandbox();
+  try {
+    const csrfToken = 'pbt-sq-csrf-secret-999';
+    const deletedCascades = [];
+    const canceledCascades = [];
+    const scenarioByCascade = new Map();
+    const scenarioByPromptMarker = new Map();
+
+    // 使用带 captured sendJson/readJsonBody 的独立 service 跑 120 组并发批（15 批 × 每批 8 个独立会话）
+    const responses = new Map();
+    let reqBodyQueue = null;
+    const pbtSvc = createDesktopLiveService({
+      getAppDataDirs: () => [sb.appDataDir],
+      projectsDir: sb.projectsDir,
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:49888',
+        ANTIGRAVITY_CSRF_TOKEN: csrfToken,
+      },
+      sideQuestionTimeoutMs: 500,
+      sideQuestionPollIntervalMs: 20,
+      readJsonBody: async (req) => req._body ?? reqBodyQueue ?? {},
+      sendJson: (res, code, payload) => {
+        res._captured = { code, payload };
+        responses.set(res, { code, payload });
+      },
+      fetchImpl: async (url, init) => {
+        const u = String(url);
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (u.endsWith('/GetCascadeModelConfigData')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              clientModelConfigs: [
+                { label: 'Gemini 4 Carbon (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M438' }, quotaInfo: { remainingFraction: 0.9 } },
+              ],
+            }),
+          };
+        }
+        if (u.endsWith('/StartCascade')) {
+          const cid = `sq-cas-${Math.random().toString(36).slice(2, 10)}`;
+          return { ok: true, status: 200, json: async () => ({ cascadeId: cid }) };
+        }
+        if (u.endsWith('/SendUserCascadeMessage')) {
+          const text = String(body?.items?.[0]?.text || '');
+          for (const [marker, cfg] of scenarioByPromptMarker.entries()) {
+            if (text.includes(marker)) {
+              assert.ok(text.includes(cfg.ctxMarker), `Prompt 必须携带目标会话 ${cfg.convId} 自己的上下文`);
+              scenarioByCascade.set(body.cascadeId, { ...cfg, polls: 0 });
+              break;
+            }
+          }
+          const sc = scenarioByCascade.get(body.cascadeId);
+          if (sc?.mode === 'send_fail') {
+            return { ok: false, status: 500, text: async () => `send_failed_${csrfToken}` };
+          }
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        if (u.endsWith('/GetCascadeTrajectory')) {
+          const sc = scenarioByCascade.get(body.cascadeId);
+          if (!sc) return { ok: false, status: 404, text: async () => 'not_found' };
+          sc.polls += 1;
+          if (sc.mode === 'error_step') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                trajectory: {
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+                    {
+                      type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+                      status: 'CORTEX_STEP_STATUS_DONE',
+                      errorMessage: { error: { shortError: `model_err_${sc.marker}_${csrfToken}` } },
+                    },
+                  ],
+                },
+              }),
+            };
+          }
+          if (sc.mode === 'timeout') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                trajectory: {
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+                    {
+                      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                      status: 'CORTEX_STEP_STATUS_GENERATING',
+                      plannerResponse: { response: `partial_${sc.marker}` },
+                    },
+                  ],
+                },
+              }),
+            };
+          }
+          if (sc.polls === 1) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                trajectory: {
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+                    {
+                      type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                      status: 'CORTEX_STEP_STATUS_GENERATING',
+                      plannerResponse: { response: `流式_${sc.marker}` },
+                    },
+                  ],
+                },
+              }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              trajectory: {
+                steps: [
+                  { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+                  {
+                    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                    status: 'CORTEX_STEP_STATUS_DONE',
+                    plannerResponse: { modifiedResponse: `最终回复_${sc.marker}` },
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        if (u.endsWith('/CancelCascadeInvocation')) {
+          canceledCascades.push(body.cascadeId);
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        if (u.endsWith('/DeleteCascadeTrajectory')) {
+          deletedCascades.push(body.cascadeId);
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        return { ok: false, status: 404, text: async () => 'unknown' };
+      },
+    });
+
+    const callEndpoint = async (method, urlPath, body = null) => {
+      const res = {};
+      await pbtSvc.handleDesktopRequest(
+        { method, _body: body },
+        res,
+        new URL(`http://127.0.0.1${urlPath}`),
+      );
+      return res._captured;
+    };
+
+    try {
+      const modes = ['success', 'send_fail', 'error_step', 'timeout'];
+      const totalRounds = 120;
+      const batchSize = 8;
+
+      for (let base = 0; base < totalRounds; base += batchSize) {
+        const batchConfigs = [];
+        for (let offset = 0; offset < batchSize; offset += 1) {
+          const round = base + offset;
+          // timeout 模式放在少数轮次（10%）以保持全套快速执行，同时充分覆盖超时分支
+          const mode = round % 12 === 11
+            ? 'timeout'
+            : modes[Math.floor(nextRand() * 3)];
+          const convId = `conv-pbt-sq-${String(round).padStart(4, '0')}`;
+          const marker = `MK_${round}_${Math.floor(nextRand() * 1e6)}`;
+          const ctxMarker = `CTX_${convId}`;
+          const logDir = path.join(sb.appDataDir, 'brain', convId, '.system_generated', 'logs');
+          fs.mkdirSync(logDir, { recursive: true });
+          fs.writeFileSync(
+            path.join(logDir, 'transcript_full.jsonl'),
+            `${JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `上下文 ${ctxMarker}` })}\n`,
+            'utf8',
+          );
+          scenarioByPromptMarker.set(marker, { convId, marker, ctxMarker, mode });
+          batchConfigs.push({ round, convId, marker, ctxMarker, mode });
+        }
+
+        // 并发向 8 个独立 convId 发送支线快问
+        for (const cfg of batchConfigs) {
+          const sendRes = await callEndpoint(
+            'POST',
+            `/api/mobile/desktop/sessions/${cfg.convId}/side-question-send`,
+            { text: `问题 ${cfg.marker}` },
+          );
+          assert.equal(sendRes.code, 200);
+          assert.equal(sendRes.payload.streaming, true);
+        }
+
+        // 在生成过程中触发桌面 DOM 空同步，验证不会覆盖或终止正在生成的会话
+        for (const cfg of batchConfigs) {
+          pbtSvc.syncSideQuestionFromHost({
+            conversationId: cfg.convId,
+            open: false,
+            messages: [],
+            streaming: false,
+          });
+        }
+
+        // 轮询直到同批全部会话退出 streaming（无论成功/失败/超时）
+        const deadline = Date.now() + 2500;
+        let allDone = false;
+        while (Date.now() < deadline && !allDone) {
+          await new Promise((r) => setTimeout(r, 25));
+          allDone = true;
+          for (const cfg of batchConfigs) {
+            const st = await callEndpoint('GET', `/api/mobile/desktop/sessions/${cfg.convId}/side-question`);
+            if (st.payload.streaming) {
+              allDone = false;
+              break;
+            }
+          }
+        }
+        assert.equal(allDone, true, `batch ${base} 存在超时未退出 streaming 的会话`);
+
+        // 核验每个会话状态机终态与严格隔离不串话
+        for (const cfg of batchConfigs) {
+          // 完成后再次触发桌面空 DOM 同步，不得抹掉已有回复/错误
+          pbtSvc.syncSideQuestionFromHost({
+            conversationId: cfg.convId,
+            open: false,
+            messages: [],
+            streaming: false,
+          });
+          const snap = (await callEndpoint('GET', `/api/mobile/desktop/sessions/${cfg.convId}/side-question`)).payload;
+          assert.equal(snap.conversationId, cfg.convId);
+          assert.equal(snap.open, true);
+          assert.equal(snap.streaming, false, `round=${cfg.round} mode=${cfg.mode} streaming 必须回到 false`);
+          assert.equal(typeof snap.updatedAt, 'string', `round=${cfg.round} updatedAt 必须是 ISO 字符串`);
+          assert.ok(snap.messages.some((m) => m.role === 'user' && m.text.includes(cfg.marker)), `round=${cfg.round} 缺少本会话用户消息`);
+
+          // 绝不允许串入其他会话 marker
+          const allText = snap.messages.map((m) => m.text).join('\n') + (snap.error || '');
+          assert.equal(allText.includes(csrfToken), false, `round=${cfg.round} 严禁泄露 CSRF`);
+          for (const other of batchConfigs) {
+            if (other.convId !== cfg.convId) {
+              assert.equal(allText.includes(other.marker), false, `会话 ${cfg.convId} 串入了 ${other.convId} 的内容`);
+            }
+          }
+
+          if (cfg.mode === 'success') {
+            assert.equal(snap.error, null);
+            assert.ok(
+              snap.messages.some((m) => m.role === 'assistant' && m.text.includes(`最终回复_${cfg.marker}`)),
+              `round=${cfg.round} 缺少最终回复`,
+            );
+          } else {
+            assert.ok(typeof snap.error === 'string' && snap.error.length > 0, `round=${cfg.round} mode=${cfg.mode} 失败必须写 error`);
+            if (cfg.mode === 'timeout') {
+              assert.ok(snap.error.includes('超时'), `round=${cfg.round} 超时错误应含清晰说明: ${snap.error}`);
+            }
+          }
+        }
+      }
+
+      assert.ok(deletedCascades.length >= totalRounds - 15, '创建的临时支线轨迹应全数清理');
+      assert.ok(canceledCascades.length >= 1, '超时轨迹应触发 CancelCascadeInvocation');
+    } finally {
+      pbtSvc.close();
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('POST /side-question-send -> GET /side-question 完整端到端闭环（脱离桌面焦点、防主会话与列表污染、DOM 同步隔离与多轮续聊）', async () => {
+  const sb = makeTempSandbox();
+  const convBgSophia = '4ca1653f-1cdb-422d-8a0e-85cc43535e4e';
+  const convDesktopFocused = 'e8d7c79e-82eb-41d2-ab68-2af8ae796780';
+
+  const bgDir = path.join(sb.appDataDir, 'brain', convBgSophia, '.system_generated', 'logs');
+  const fgDir = path.join(sb.appDataDir, 'brain', convDesktopFocused, '.system_generated', 'logs');
+  fs.mkdirSync(bgDir, { recursive: true });
+  fs.mkdirSync(fgDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(bgDir, 'transcript_full.jsonl'),
+    [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '请检查 sophia_engine 内存池配置' }),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: '已定位 src/pool.rs 的 max_slots=64。' }),
+      JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', model: 'gemini-4-hydrogen-tiered-high', content: '当前最大槽位为 64。' }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(fgDir, 'transcript_full.jsonl'),
+    `${JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '前台无关会话内容_DO_NOT_MIX' })}\n`,
+    'utf8',
+  );
+
+  const mockCsrf = 'e2e-ls-csrf-token-5566';
+  const lsCalls = [];
+  const sentPrompts = [];
+  const trajectories = new Map();
+  let cascadeCounter = 0;
+
+  const mockLs = http.createServer(async (req, res) => {
+    if (req.headers['x-antigravity-csrf-token'] !== mockCsrf) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    const urlPath = req.url || '';
+    lsCalls.push({ url: urlPath, body });
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (urlPath === '/product.v1.ConversationService/ListConversations') {
+      res.end(JSON.stringify({
+        conversations: [
+          {
+            id: convBgSophia,
+            annotations: { title: 'sophia自举' },
+            metadata: { rootConversationId: convBgSophia },
+            state: { runState: 'RUN_STATE_IDLE' },
+          },
+          {
+            id: convDesktopFocused,
+            annotations: { title: '桌面当前焦点会话' },
+            metadata: { rootConversationId: convDesktopFocused },
+            state: { runState: 'RUN_STATE_RUNNING' },
+          },
+          {
+            id: 'internal-sq-leaked-01',
+            annotations: { title: '内部支线', tags: ['gemineko-side-question'] },
+            state: { runState: 'RUN_STATE_IDLE' },
+          },
+        ],
+      }));
+      return;
+    }
+    if (urlPath === '/exa.language_server_pb.LanguageServerService/GetCascadeModelConfigData') {
+      res.end(JSON.stringify({
+        clientModelConfigs: [
+          { label: 'Gemini 4 Neon (High)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' }, quotaInfo: { remainingFraction: 0.8 } },
+          { label: 'Gemini 4 Carbon (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M438' }, quotaInfo: { remainingFraction: 0.95 } },
+        ],
+        defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' } },
+      }));
+      return;
+    }
+    if (urlPath === '/exa.language_server_pb.LanguageServerService/StartCascade') {
+      cascadeCounter += 1;
+      const cid = `ephemeral-sq-cascade-${cascadeCounter}`;
+      trajectories.set(cid, { polls: 0, deleted: false });
+      res.end(JSON.stringify({ cascadeId: cid }));
+      return;
+    }
+    if (urlPath === '/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage') {
+      const prompt = String(body?.items?.[0]?.text || '');
+      sentPrompts.push({ cascadeId: body.cascadeId, prompt, model: body?.cascadeConfig?.plannerConfig?.requestedModel?.model });
+      res.end(JSON.stringify({}));
+      return;
+    }
+    if (urlPath === '/exa.language_server_pb.LanguageServerService/GetCascadeTrajectory') {
+      const st = trajectories.get(body.cascadeId);
+      if (!st) {
+        res.end(JSON.stringify({ status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { steps: [] } }));
+        return;
+      }
+      st.polls += 1;
+      const turnIdx = sentPrompts.findIndex((p) => p.cascadeId === body.cascadeId) + 1;
+      if (st.polls === 1) {
+        res.end(JSON.stringify({
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          trajectory: {
+            steps: [
+              { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                status: 'CORTEX_STEP_STATUS_GENERATING',
+                plannerResponse: { response: `第${turnIdx}轮流式生成中...` },
+              },
+            ],
+          },
+        }));
+        return;
+      }
+      res.end(JSON.stringify({
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        trajectory: {
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              plannerResponse: { modifiedResponse: `第${turnIdx}轮完整答复：max_slots 当前配置为 64。` },
+            },
+          ],
+        },
+      }));
+      return;
+    }
+    if (urlPath === '/exa.language_server_pb.LanguageServerService/DeleteCascadeTrajectory') {
+      const st = trajectories.get(body.cascadeId);
+      if (st) st.deleted = true;
+      res.end(JSON.stringify({}));
+      return;
+    }
+    res.end(JSON.stringify({}));
+  });
+
+  await new Promise((resolve) => mockLs.listen(0, '127.0.0.1', resolve));
+  const lsPort = mockLs.address().port;
+
+  // 注意桌面窗口当前焦点停留在 convDesktopFocused，而非手机打开的后台会话 convBgSophia
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      getActiveConversationId: () => convDesktopFocused,
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
+        ANTIGRAVITY_CSRF_TOKEN: mockCsrf,
+      },
+      sideQuestionTimeoutMs: 5000,
+      sideQuestionPollIntervalMs: 25,
+    },
+  });
+
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+
+    // 1. 确认 sessions 列表自动过滤内部支线标记会话
+    const listRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions?limit=20',
+      headers: authHeader,
+    });
+    assert.equal(listRes.statusCode, 200);
+    const listedIds = (listRes.json().sessions || []).map((s) => s.id);
+    assert.deepEqual(listedIds, [convDesktopFocused, convBgSophia]);
+
+    // 2. 向后台会话 convBgSophia 发起第 1 轮支线快问
+    const send1 = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question-send`,
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'max_slots 现在是多少？' }),
+    });
+    assert.equal(send1.statusCode, 200);
+    assert.equal(send1.json().ok, true);
+    assert.equal(send1.json().streaming, true);
+
+    // 3. 并发重复提交同会话应返回 409 side_question_busy
+    const busyRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question-send`,
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '重复插队请求' }),
+    });
+    assert.equal(busyRes.statusCode, 409);
+    assert.equal(busyRes.json().error, 'side_question_busy');
+
+    // 4. 轮询直到第 1 轮完成
+    let snap1 = null;
+    for (let i = 0; i < 40; i += 1) {
+      await new Promise((r) => setTimeout(r, 30));
+      const g = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question`,
+        headers: authHeader,
+      });
+      assert.equal(g.statusCode, 200);
+      snap1 = g.json();
+      if (!snap1.streaming) break;
+    }
+    assert.equal(snap1.streaming, false);
+    assert.equal(snap1.error, null);
+    assert.equal(snap1.open, true);
+    assert.equal(typeof snap1.updatedAt, 'string');
+    assert.deepEqual(snap1.messages, [
+      { role: 'user', text: 'max_slots 现在是多少？' },
+      { role: 'assistant', text: '第1轮完整答复：max_slots 当前配置为 64。' },
+    ]);
+
+    // 验证只读取目标后台会话上下文，未混入桌面焦点会话，且使用 SIDE_QUESTION + 轻量模型 + 事后已删除轨迹
+    assert.equal(sentPrompts.length, 1);
+    assert.equal(sentPrompts[0].model, 'MODEL_PLACEHOLDER_M438');
+    assert.ok(sentPrompts[0].prompt.includes('max_slots=64'));
+    assert.equal(sentPrompts[0].prompt.includes('DO_NOT_MIX'), false);
+    assert.equal(trajectories.get('ephemeral-sq-cascade-1')?.deleted, true);
+    const startCall = lsCalls.find((c) => c.url.endsWith('/StartCascade'));
+    assert.equal(startCall?.body?.trajectoryType, 'CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION');
+
+    // 5. 模拟桌面端定期上传空/未打开状态的 DOM 同步，不得覆盖已有 RPC 回复
+    const syncRes = await srv.inject({
+      method: 'POST',
+      url: '/api/desktop/side-question/sync',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': srv.sideToken,
+      },
+      body: JSON.stringify({
+        conversationId: convBgSophia,
+        open: false,
+        title: '支线快问喵',
+        messages: [],
+        streaming: false,
+      }),
+    });
+    assert.equal(syncRes.statusCode, 200);
+    assert.deepEqual(syncRes.json().pendingSends, []);
+
+    const afterSync = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question`,
+      headers: authHeader,
+    });
+    assert.equal(afterSync.json().messages.length, 2);
+    assert.equal(afterSync.json().open, true);
+
+    // 6. 验证第 2 轮续聊会携带第 1 轮支线历史，且桌面焦点会话状态始终隔离不受影响
+    const send2 = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question-send`,
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '如果翻倍到 128 需要注意什么？' }),
+    });
+    assert.equal(send2.statusCode, 200);
+
+    let snap2 = null;
+    for (let i = 0; i < 40; i += 1) {
+      await new Promise((r) => setTimeout(r, 30));
+      const g = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/desktop/sessions/${convBgSophia}/side-question`,
+        headers: authHeader,
+      });
+      snap2 = g.json();
+      if (!snap2.streaming) break;
+    }
+    assert.equal(snap2.streaming, false);
+    assert.equal(snap2.messages.length, 4);
+    assert.ok(sentPrompts[1].prompt.includes('max_slots 现在是多少？'));
+    assert.ok(sentPrompts[1].prompt.includes('第1轮完整答复'));
+    assert.equal(trajectories.get('ephemeral-sq-cascade-2')?.deleted, true);
+
+    const fgSnap = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convDesktopFocused}/side-question`,
+      headers: authHeader,
+    });
+    assert.equal(fgSnap.json().open, false);
+    assert.deepEqual(fgSnap.json().messages, []);
+    assert.equal(fgSnap.json().streaming, false);
+  } finally {
+    await srv.close();
+    await new Promise((resolve) => mockLs.close(resolve));
+    sb.cleanup();
+  }
+});
+
+test('POST /side-question-send 在 LS 未配置或连接失败时必置 streaming=false 并写入清晰错误（绝不卡死）', async () => {
+  const sb = makeTempSandbox();
+  const convId = '99887766-5544-3322-1100-aabbccddeeff';
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {},
+      sideQuestionTimeoutMs: 500,
+    },
+  });
+
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+
+    const badTextRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convId}/side-question-send`,
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '   ' }),
+    });
+    assert.equal(badTextRes.statusCode, 400);
+    assert.equal(badTextRes.json().error, 'side_question_text_required');
+
+    const sendRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convId}/side-question-send`,
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'LS 未连接时测试不会卡死' }),
+    });
+    assert.equal(sendRes.statusCode, 200);
+
+    let snap = null;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+      const g = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/desktop/sessions/${convId}/side-question`,
+        headers: authHeader,
+      });
+      snap = g.json();
+      if (!snap.streaming) break;
+    }
+
+    assert.equal(snap.streaming, false);
+    assert.ok(typeof snap.error === 'string' && snap.error.includes('Language Server'));
+    assert.equal(snap.messages.length, 2);
+    assert.equal(snap.messages[0].role, 'user');
+    assert.equal(snap.messages[1].role, 'assistant');
+    assert.ok(snap.messages[1].text.includes('Language Server'));
+  } finally {
     await srv.close();
     sb.cleanup();
   }

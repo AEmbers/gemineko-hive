@@ -108,6 +108,7 @@ $backendFiles = @(
     (Join-Path $TargetDir "sidecars\hive_board\main.mjs"),
     (Join-Path $TargetDir "src\sidecar\server.mjs"),
     (Join-Path $TargetDir "src\sidecar\desktop-clipboard-image.mjs"),
+    (Join-Path $TargetDir "src\sidecar\desktop-live.mjs"),
     (Join-Path $TargetDir "src\sidecar\mobile-bridge.mjs"),
     (Join-Path $TargetDir "src\sidecar\plugin-marketplace.mjs"),
     (Join-Path $TargetDir "src\sidecar\asset-pack-manager.mjs"),
