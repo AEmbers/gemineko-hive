@@ -8,17 +8,23 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
+  buildAgentApiNewConversationEnv,
   extractAgentApiMessageText,
   extractNewConversationIdFromOutput,
   extractTranscriptRowModel,
   fileUriToReadablePath,
+  isModelResolutionRpcError,
   isValidProjectId,
   normalizeTranscriptRow,
+  normalizeWorkspacePathKey,
   parseAgentApiBatExe,
+  parseProjectRecord,
   parseTranscriptText,
   pickPreferredTranscriptPath,
   readablePathToFileUri,
   resolveAgentApiCommand,
+  resolveConversationModelId,
+  resolveWorkspaceTarget,
   spawnAgentApi,
 } from '../src/sidecar/desktop-live.mjs';
 import {
@@ -1405,6 +1411,7 @@ test('desktop-live 工作区管理 & sessions projectName 映射 & CreateConvers
       conversationId: 'conv-rpc-created-9999',
       prompt: '在指定工作区新建对话',
       projectId: existingId,
+      workspacePath: fileUriToReadablePath(readablePathToFileUri(existingWorkspaceDir)),
     });
     assert.equal(spawnedCalls.length, 0);
     assert.deepEqual(createPayloads[0], {
@@ -1426,7 +1433,13 @@ test('desktop-live 工作区管理 & sessions projectName 映射 & CreateConvers
     });
     assert.equal(fallbackNewOk.statusCode, 200);
     assert.equal(fallbackNewOk.json().conversationId, 'conv-fallback-7777');
+    assert.equal(fallbackNewOk.json().projectId, existingId);
+    assert.equal(
+      fallbackNewOk.json().workspacePath,
+      fileUriToReadablePath(readablePathToFileUri(existingWorkspaceDir)),
+    );
     assert.equal(spawnedCalls.length, 1);
+    assert.equal(spawnedCalls[0].opts.env.ANTIGRAVITY_PROJECT_ID, existingId);
   } finally {
     await srv.close();
     await new Promise((resolve) => lsServer.close(resolve));
@@ -2361,6 +2374,504 @@ test('[PBT][Issue #42] SYSTEM_MESSAGE 防冒充用户气泡不变量与白名单
         normalized,
         null,
         `seed=${SEED} round=${round} mode=${mode} 不得生成任何对话气泡 payload=${JSON.stringify(rawContent)}`,
+      );
+    }
+  }
+});
+
+test('[Issue #46] 移动端新建会话：gitFolder 解析、sidecar 过滤、workspacePath 反查、模型剥离重试与 env 隔离', async () => {
+  const sb = makeTempSandbox();
+  const gitWorkspaceDir = path.join(sb.root, 'repos', 'gemineko-hive');
+  const appWorkspaceDir = path.join(sb.root, 'repos', 'Gemineko app');
+  fs.mkdirSync(gitWorkspaceDir, { recursive: true });
+  fs.mkdirSync(appWorkspaceDir, { recursive: true });
+
+  const sidecarId = '887e0d82-f3d4-424d-ac8e-9ceafa4481dd';
+  const gitProjId = 'c40c60f5-6aec-4338-8f93-c2a009b4c3a4';
+  const appProjId = '981db918-4ef9-4dc5-81fb-2de4489f3827';
+
+  // 1. 写入 sidecar 内部项目（不应出现在 /workspaces，且不得被继承或绑定）
+  fs.writeFileSync(
+    path.join(sb.projectsDir, `${sidecarId}.json`),
+    JSON.stringify({
+      id: sidecarId,
+      name: 'gemineko-hive/hive_board',
+      sidecar: { sidecarId: 'gemineko-hive/hive_board' },
+    }),
+    'utf8',
+  );
+  // 2. 写入 gitFolder.folderUri 多根工作区
+  fs.writeFileSync(
+    path.join(sb.projectsDir, `${gitProjId}.json`),
+    JSON.stringify({
+      id: gitProjId,
+      name: 'gemineko-hive',
+      projectResources: {
+        resources: [
+          { gitFolder: { folderUri: readablePathToFileUri(gitWorkspaceDir), defaultBranch: 'main' } },
+          { gitFolder: { folderUri: readablePathToFileUri(appWorkspaceDir) } },
+        ],
+      },
+    }),
+    'utf8',
+  );
+  // 3. 写入单根普通项目
+  fs.writeFileSync(
+    path.join(sb.projectsDir, `${appProjId}.json`),
+    JSON.stringify({
+      id: appProjId,
+      name: 'Gemineko app',
+      projectResources: {
+        resources: [{ folderUri: readablePathToFileUri(appWorkspaceDir) }],
+      },
+    }),
+    'utf8',
+  );
+
+  let rpcMode = 'reject-mapped-model';
+  const createPayloads = [];
+  const spawnedCalls = [];
+
+  const lsServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (req.url === '/product.v1.ConversationService/ListConversations') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ conversations: [] }));
+        return;
+      }
+      if (req.url === '/product.v1.ConversationService/CreateConversation') {
+        createPayloads.push(body);
+        if (rpcMode === 'reject-mapped-model' && body.model) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ code: 'invalid_argument', message: `unknown model: ${body.model}` }));
+          return;
+        }
+        if (rpcMode === 'unavailable') {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'service_unavailable' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ conversationId: `conv-rpc-${createPayloads.length}-ok` }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('{}');
+    });
+  });
+  await new Promise((resolve) => lsServer.listen(0, '127.0.0.1', resolve));
+  const lsPort = lsServer.address().port;
+
+  fs.mkdirSync(path.join(sb.appDataDir, 'bin'), { recursive: true });
+  fs.writeFileSync(
+    path.join(sb.appDataDir, 'bin', 'agentapi.bat'),
+    '@echo off\r\n"D:\\Mock\\ls.exe" agentapi %*\r\n',
+    'utf8',
+  );
+  fs.writeFileSync(path.join(sb.appDataDir, 'bin', 'agentapi'), '#!/bin/sh\n', 'utf8');
+
+  // 模拟宿主 Sidecar 环境本身带有内部项目 ANTIGRAVITY_PROJECT_ID = 887e0d82-...
+  const hostEnv = {
+    ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
+    ANTIGRAVITY_CSRF_TOKEN: 'csrf-issue46-secret',
+    ANTIGRAVITY_PROJECT_ID: sidecarId,
+  };
+
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      projectsDir: sb.projectsDir,
+      env: hostEnv,
+      allowNetworkWhenDisabled: true,
+      spawnFn: (exe, args, opts) => {
+        spawnedCalls.push({ exe, args, opts });
+        return createFakeSpawnProcess({
+          code: 0,
+          stdout: JSON.stringify({ response: { newConversation: { conversationId: `conv-cli-${spawnedCalls.length}` } } }),
+        })(exe, args, opts);
+      },
+    },
+  });
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // a) GET /workspaces 过滤 data.sidecar 内部项目，并正确解析 gitFolder.folderUri
+    const wsRes = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/workspaces',
+      headers: paired.authHeader,
+    });
+    assert.equal(wsRes.statusCode, 200);
+    const workspaces = wsRes.json().workspaces;
+    assert.equal(workspaces.some((w) => w.id === sidecarId), false, 'sidecar 内部项目不得出现在 /workspaces 默认列表');
+    const gitWs = workspaces.find((w) => w.id === gitProjId);
+    assert.ok(gitWs, 'gitFolder.folderUri 项目应出现在 /workspaces');
+    assert.equal(gitWs.folderPath, fileUriToReadablePath(readablePathToFileUri(gitWorkspaceDir)));
+    assert.equal(gitWs.isSidecar, false);
+
+    // b) + c) POST /sessions/new 仅传 cwd（Windows 斜杠与大小写变体）+ 基础模型与 effort：
+    //        反查到 gitProjId，映射为 gemini-4-neon-high；首次 RPC 报模型解析错后保留 projectId 剥离 model 重试成功，不跌落 agentapi
+    const messyGitPath = process.platform === 'win32'
+      ? `${gitWorkspaceDir.replace(/\\/g, '/').toLowerCase()}/`
+      : `${gitWorkspaceDir}/`;
+    const newByCwdRes = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: '修复移动工作区路由',
+        cwd: messyGitPath,
+        model: 'gemini-4-neon',
+        effort: 'high',
+      }),
+    });
+    assert.equal(newByCwdRes.statusCode, 200);
+    assert.deepEqual(newByCwdRes.json(), {
+      ok: true,
+      conversationId: 'conv-rpc-2-ok',
+      prompt: '修复移动工作区路由',
+      projectId: gitProjId,
+      workspacePath: fileUriToReadablePath(readablePathToFileUri(gitWorkspaceDir)),
+    });
+    assert.equal(spawnedCalls.length, 0, '模型剥离重试成功时严禁跌落到 agentapi');
+    assert.equal(createPayloads.length, 2);
+    assert.deepEqual(createPayloads[0], {
+      projectId: gitProjId,
+      model: 'gemini-4-neon-high',
+      prompt: [{ text: '修复移动工作区路由' }],
+    });
+    assert.deepEqual(createPayloads[1], {
+      projectId: gitProjId,
+      prompt: [{ text: '修复移动工作区路由' }],
+    });
+
+    // c2) 多根工作区次路径 vs 单根主路径优先级：传入 appWorkspaceDir 精确命中 appProjId
+    rpcMode = 'ok';
+    const newByAppPathRes = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: '主路径优先命中',
+        workspacePath: `${appWorkspaceDir}\\`,
+      }),
+    });
+    assert.equal(newByAppPathRes.statusCode, 200);
+    assert.equal(newByAppPathRes.json().projectId, appProjId);
+    assert.equal(
+      newByAppPathRes.json().workspacePath,
+      fileUriToReadablePath(readablePathToFileUri(appWorkspaceDir)),
+    );
+
+    // d1) 回退到 agentapi 且有目标工作区（通过 workspacePath 反查）：childEnv.ANTIGRAVITY_PROJECT_ID 必须覆盖为目标 projectId
+    rpcMode = 'unavailable';
+    const fallbackWithWs = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: 'RPC 不可用回退带工作区',
+        workspacePath: gitWorkspaceDir,
+        model: 'claude-sonnet-5-5',
+        effort: 'high',
+      }),
+    });
+    assert.equal(fallbackWithWs.statusCode, 200);
+    assert.deepEqual(fallbackWithWs.json(), {
+      ok: true,
+      conversationId: 'conv-cli-1',
+      prompt: 'RPC 不可用回退带工作区',
+      projectId: gitProjId,
+      workspacePath: fileUriToReadablePath(readablePathToFileUri(gitWorkspaceDir)),
+    });
+    assert.equal(spawnedCalls.length, 1);
+    assert.equal(spawnedCalls[0].opts.env.ANTIGRAVITY_PROJECT_ID, gitProjId);
+    assert.ok(spawnedCalls[0].args.includes('--model=claude-sonnet-5-5-high'));
+
+    // d2) 回退到 agentapi 且无有效目标工作区（或故意传入 sidecar 自身 ID）：必须删除 ANTIGRAVITY_PROJECT_ID，严禁继承 887e0d82-...
+    const fallbackNoWs = await srv.inject({
+      method: 'POST',
+      url: '/api/mobile/desktop/sessions/new',
+      headers: { 'Content-Type': 'application/json', ...paired.authHeader },
+      body: JSON.stringify({
+        text: '无工作区独立新建',
+        projectId: sidecarId,
+      }),
+    });
+    assert.equal(fallbackNoWs.statusCode, 200);
+    assert.deepEqual(fallbackNoWs.json(), {
+      ok: true,
+      conversationId: 'conv-cli-2',
+      prompt: '无工作区独立新建',
+    });
+    assert.equal(spawnedCalls.length, 2);
+    assert.equal('ANTIGRAVITY_PROJECT_ID' in spawnedCalls[1].opts.env, false, '未指定有效工作区时严禁继承宿主 ANTIGRAVITY_PROJECT_ID');
+    assert.equal(hostEnv.ANTIGRAVITY_PROJECT_ID, sidecarId, '不得原地污染宿主 env 对象');
+  } finally {
+    await srv.close();
+    await new Promise((resolve) => lsServer.close(resolve));
+    sb.cleanup();
+  }
+});
+
+test('[PBT][Issue #46] parseProjectRecord 与 resolveWorkspaceTarget 路径归一化/反查与 sidecar 隔离不变量 (120 组确定性种子)', () => {
+  // 关联 Issue #46：验证 gitFolder.folderUri 解析、Windows 盘符/斜杠归一化反查、多根主路径优先级与 sidecar 隔离
+  const SEED = 2026120646 >>> 0;
+  let state = SEED;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (max) => Math.floor(nextRand() * max);
+  const pick = (arr) => arr[randInt(arr.length)];
+
+  const drives = ['C', 'c', 'D', 'd', 'E'];
+  const segments = ['dev', 'Dev', 'work space', 'gemineko-hive', 'Gemineko App', '项目A'];
+
+  const mutateWindowsPath = (canonicalWinPath) => {
+    // canonicalWinPath 形如 D:/dev/Gemineko App
+    const m = /^([a-zA-Z]):\/(.*)$/.exec(canonicalWinPath);
+    if (!m) return canonicalWinPath;
+    const drive = nextRand() > 0.5 ? m[1].toLowerCase() : m[1].toUpperCase();
+    const parts = m[2].split('/').map((seg) =>
+      nextRand() > 0.5 ? seg.toUpperCase() : (nextRand() > 0.5 ? seg.toLowerCase() : seg),
+    );
+    const sep = pick(['/', '\\', '//', '\\\\']);
+    const trailing = pick(['', '/', '\\', '///']);
+    return `${drive}:${sep}${parts.join(sep)}${trailing}`;
+  };
+
+  for (let round = 0; round < 120; round += 1) {
+    const drive = pick(drives).toUpperCase();
+    const p1 = `${drive}:/${pick(segments)}/${pick(segments)}-${round}`;
+    const p2 = `${drive}:/${pick(segments)}/${pick(segments)}-shared-${round}`;
+    const sidecarPath = `${drive}:/${pick(segments)}/internal-sidecar-${round}`;
+
+    const multiId = `multi-proj-${round}`;
+    const singleId = `single-proj-${round}`;
+    const sidecarId = `887e0d82-sidecar-${round}`;
+
+    const useGitFolder = nextRand() > 0.4;
+    const multiRecord = parseProjectRecord({
+      id: multiId,
+      name: `Multi ${round}`,
+      projectResources: {
+        resources: [
+          useGitFolder
+            ? { gitFolder: { folderUri: readablePathToFileUri(p1), defaultBranch: 'main' } }
+            : { folderUri: readablePathToFileUri(p1) },
+          { gitFolder: { folderUri: readablePathToFileUri(p2) } },
+        ],
+      },
+    });
+    const singleRecord = parseProjectRecord({
+      id: singleId,
+      name: `Single ${round}`,
+      projectResources: {
+        resources: [{ folderUri: readablePathToFileUri(p2) }],
+      },
+    });
+    const sidecarRecord = parseProjectRecord({
+      id: sidecarId,
+      name: 'gemineko-hive/hive_board',
+      sidecar: { sidecarId: 'gemineko-hive/hive_board' },
+      projectResources: {
+        resources: [{ folderUri: readablePathToFileUri(sidecarPath) }],
+      },
+    });
+
+    assert.ok(multiRecord && singleRecord && sidecarRecord, `seed=${SEED} round=${round} 解析记录不应为空`);
+    assert.equal(sidecarRecord.isSidecar, true, `seed=${SEED} round=${round} sidecar 标记缺失`);
+    assert.equal(multiRecord.isSidecar, false);
+    assert.equal(
+      normalizeWorkspacePathKey(multiRecord.folderPath, 'win32'),
+      normalizeWorkspacePathKey(p1, 'win32'),
+      `seed=${SEED} round=${round} 主路径解析不一致`,
+    );
+
+    const projects = [sidecarRecord, multiRecord, singleRecord];
+    const byId = new Map(projects.map((p) => [p.id, p]));
+
+    // 不变量 1：任意 Windows 盘符大小写/斜杠/尾斜杠变体反查 p1 必命中 multiId
+    const mutatedP1 = mutateWindowsPath(p1);
+    const useCwdField = nextRand() > 0.5;
+    const resP1 = resolveWorkspaceTarget({
+      projectId: nextRand() > 0.5 ? '' : 'outside-of-project',
+      workspacePath: useCwdField ? '' : mutatedP1,
+      cwd: useCwdField ? mutatedP1 : '',
+      projects,
+      byId,
+      platform: 'win32',
+    });
+    assert.equal(
+      resP1.projectId,
+      multiId,
+      `seed=${SEED} round=${round} mutatedP1=${mutatedP1} 反查失败 actual=${JSON.stringify(resP1)}`,
+    );
+    assert.equal(
+      normalizeWorkspacePathKey(resP1.workspacePath, 'win32'),
+      normalizeWorkspacePathKey(p1, 'win32'),
+    );
+
+    // 不变量 2：p2 既在 multiRecord 次路径又在 singleRecord 主路径，必优先精确命中 singleId
+    const mutatedP2 = mutateWindowsPath(p2);
+    const resP2 = resolveWorkspaceTarget({
+      workspacePath: mutatedP2,
+      projects,
+      byId,
+      platform: 'win32',
+    });
+    assert.equal(
+      resP2.projectId,
+      singleId,
+      `seed=${SEED} round=${round} 主路径优先级被次路径抢占 mutatedP2=${mutatedP2}`,
+    );
+
+    // 不变量 3：sidecarId 与 sidecarPath 均绝不可被选中或泄露为目标工作区
+    const resSidecarId = resolveWorkspaceTarget({
+      projectId: sidecarId,
+      projects,
+      byId,
+      platform: 'win32',
+    });
+    assert.equal(
+      resSidecarId.projectId,
+      '',
+      `seed=${SEED} round=${round} sidecarId 被错误放行: ${JSON.stringify(resSidecarId)}`,
+    );
+
+    const resSidecarPath = resolveWorkspaceTarget({
+      workspacePath: mutateWindowsPath(sidecarPath),
+      projects,
+      byId,
+      platform: 'win32',
+    });
+    assert.equal(
+      resSidecarPath.projectId,
+      '',
+      `seed=${SEED} round=${round} sidecarPath 被错误反查命中: ${JSON.stringify(resSidecarPath)}`,
+    );
+  }
+});
+
+test('[PBT][Issue #46] 模型 effort 映射、CreateConversation 模型报错判定与 agentapi 环境变量隔离不变量 (120 组确定性种子)', () => {
+  // 关联 Issue #46：验证模型+effort 映射不双拼、模型报错识别与剥离重试条件、及 childEnv 严禁继承 Sidecar ID
+  const SEED = 2026120699 >>> 0;
+  let state = SEED;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (max) => Math.floor(nextRand() * max);
+  const pick = (arr) => arr[randInt(arr.length)];
+
+  const extendableModels = [
+    'gemini-4-neon',
+    'gemini-4-hydrogen',
+    'gemini-4-hydrogen-tiered',
+    'gemini-4-carbon',
+    'gemini-3.8-flash',
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+  ];
+  const tierAliases = ['pro', 'flash', 'flash_lite', 'orchestrator'];
+  const fixedModels = ['gpt-6-2-sol', 'gpt-6-2-astra', 'o1-mini', 'o3-mini'];
+  const efforts = ['', 'low', 'medium', 'high', 'xhigh', 'max', 'extra-high'];
+  const doubleSuffixRe = /-(?:minimal|low|medium|high|xhigh|extra-high|max)-(?:minimal|low|medium|high|xhigh|extra-high|max)$/i;
+
+  for (let round = 0; round < 120; round += 1) {
+    const effort = pick(efforts);
+    const expectedNormEffort = effort === 'extra-high' ? 'xhigh' : effort;
+    const kind = round % 3;
+
+    if (kind === 0) {
+      const base = pick(extendableModels);
+      const alreadySuffixed = nextRand() > 0.5 ? `${base}-${pick(['low', 'medium', 'high'])}` : base;
+      const mapped = resolveConversationModelId(alreadySuffixed, effort);
+      assert.equal(
+        doubleSuffixRe.test(mapped),
+        false,
+        `seed=${SEED} round=${round} 模型出现双档位后缀: input=${alreadySuffixed} effort=${effort} -> ${mapped}`,
+      );
+      if (!expectedNormEffort) {
+        assert.equal(mapped, alreadySuffixed);
+      } else {
+        assert.equal(mapped, `${base}-${expectedNormEffort}`);
+      }
+    } else if (kind === 1) {
+      const alias = pick(tierAliases);
+      assert.equal(
+        resolveConversationModelId(alias, effort),
+        alias,
+        `seed=${SEED} round=${round} tier 别名不应拼接 effort 后缀`,
+      );
+    } else {
+      const fixed = pick(fixedModels);
+      assert.equal(
+        resolveConversationModelId(fixed, effort),
+        fixed,
+        `seed=${SEED} round=${round} 固定模型不应拼接 effort 后缀`,
+      );
+    }
+
+    // RPC 模型报错判定不变量
+    const sentModel = pick(extendableModels);
+    const modelErrRpc = pick([
+      { ok: false, status: 400, errorBody: '{"error":"bad_request"}', reason: 'conversation_service_http_400' },
+      { ok: false, status: 422, errorBody: '', reason: 'conversation_service_http_422' },
+      { ok: false, status: 500, errorBody: `unknown model: ${sentModel}`, reason: 'conversation_service_http_500' },
+      { ok: false, status: 500, errorBody: 'invalid_argument model not found', reason: 'conversation_service_http_500' },
+    ]);
+    assert.equal(
+      isModelResolutionRpcError(modelErrRpc, sentModel),
+      true,
+      `seed=${SEED} round=${round} 模型解析错误未被识别: ${JSON.stringify(modelErrRpc)}`,
+    );
+    assert.equal(
+      isModelResolutionRpcError(modelErrRpc, ''),
+      false,
+      `seed=${SEED} round=${round} 未传 model 时不应触发模型剥离重试`,
+    );
+
+    const nonModelErrRpc = pick([
+      { ok: false, status: 503, errorBody: 'upstream unavailable', reason: 'conversation_service_http_503' },
+      { ok: false, status: 500, errorBody: 'internal error', reason: 'conversation_service_http_500' },
+      { ok: false, reason: 'conversation_service_timeout_15000ms' },
+    ]);
+    assert.equal(
+      isModelResolutionRpcError(nonModelErrRpc, sentModel),
+      false,
+      `seed=${SEED} round=${round} 服务不可用/超时错误误判为模型错误: ${JSON.stringify(nonModelErrRpc)}`,
+    );
+
+    // agentapi 环境变量隔离不变量
+    const sidecarProjectId = '887e0d82-f3d4-424d-ac8e-9ceafa4481dd';
+    const baseEnv = {
+      ANTIGRAVITY_PROJECT_ID: sidecarProjectId,
+      ANTIGRAVITY_CSRF_TOKEN: `secret-${round}`,
+      PATH: '/usr/bin',
+    };
+    const validTarget = `proj-target-${round}`;
+    const invalidTargets = ['', '   ', '../escape', 'ab', null, undefined];
+    const target = nextRand() > 0.5 ? validTarget : pick(invalidTargets);
+    const childEnv = buildAgentApiNewConversationEnv(baseEnv, target);
+
+    assert.equal(baseEnv.ANTIGRAVITY_PROJECT_ID, sidecarProjectId, `seed=${SEED} round=${round} 不得修改原宿主 baseEnv`);
+    assert.equal(childEnv.ANTIGRAVITY_CSRF_TOKEN, baseEnv.ANTIGRAVITY_CSRF_TOKEN);
+    if (target === validTarget) {
+      assert.equal(childEnv.ANTIGRAVITY_PROJECT_ID, validTarget);
+    } else {
+      assert.equal(
+        'ANTIGRAVITY_PROJECT_ID' in childEnv,
+        false,
+        `seed=${SEED} round=${round} target=${JSON.stringify(target)} 泄漏了宿主 ANTIGRAVITY_PROJECT_ID`,
       );
     }
   }
