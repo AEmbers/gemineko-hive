@@ -11,7 +11,7 @@ export const HOLO_PARADIGM_IDS = Object.freeze(['holo-cone', 'holo-prism', 'holo
 
 /**
  * 构建可内联至宿主浏览器的全息渲染辅助代码片段（零外部依赖）。
- * 依赖宿主作用域中已定义的：escapeHtml, formatCompactTokens, formatDurationShort, getGroupLabel, PACK_META, ROLE_META, INSTANCE_ID, syncingQuota。
+ * 依赖宿主作用域中已定义的：escapeHtml, formatCompactTokens, formatDurationShort, resolveRibbonLiveSpeed, resolveDisplayPeakSpeed, getGroupLabel, PACK_META, ROLE_META, INSTANCE_ID, syncingQuota。
  * @returns {string}
  */
 export function buildHoloRenderersSnippet() {
@@ -252,6 +252,30 @@ export function buildHoloRenderersSnippet() {
     const fhRateStr = fhFc && Number(fhFc.burnRatePctPerHour) > 0.01 ? (Number(fhFc.burnRatePctPerHour).toFixed(1) + '%/h') : '';
     const wkRateStr = wkFc && Number(wkFc.burnRatePctPerHour) > 0.01 ? ((Number(wkFc.burnRatePctPerHour) * 24).toFixed(1) + (zh ? '%/天' : '%/d')) : '';
 
+    const buildPoolCycleLine = (fc) => {
+      if (!fc || typeof fc !== 'object') return '';
+      const hasPoolTok = fc.poolTokensInWindow !== null && fc.poolTokensInWindow !== undefined && Number.isFinite(Number(fc.poolTokensInWindow));
+      const poolTok = hasPoolTok ? Math.max(0, Number(fc.poolTokensInWindow)) : 0;
+      const estFull = Number(fc.estimatedFullTokens) > 0 ? Number(fc.estimatedFullTokens) : 0;
+      if (hasPoolTok && estFull > 0) {
+        return zh
+          ? ('周期用量 ' + formatCompactTokens(poolTok) + ' tok · 约 ' + formatCompactTokens(estFull) + ' 满额')
+          : ('Cycle ' + formatCompactTokens(poolTok) + ' tok · ~' + formatCompactTokens(estFull) + ' full');
+      }
+      if (hasPoolTok) {
+        return zh
+          ? ('周期用量 ' + formatCompactTokens(poolTok) + ' tok')
+          : ('Cycle ' + formatCompactTokens(poolTok) + ' tok');
+      }
+      if (estFull > 0) {
+        return (zh ? '约 ' : '~') + formatCompactTokens(estFull) + (zh ? ' 满额' : ' full');
+      }
+      return '';
+    };
+
+    const fhCycleLine = buildPoolCycleLine(fhFc);
+    const wkCycleLine = buildPoolCycleLine(wkFc);
+
     const fhMeta = [
       q.fiveHourResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.fiveHourResetInMs)) : '',
       fhRateStr ? ((zh ? '速 ' : 'Rate ') + fhRateStr) : '',
@@ -264,6 +288,24 @@ export function buildHoloRenderersSnippet() {
 
     const fhChip = synced ? formatPoolForecastChip(fhFc, false, zh) : null;
     const wkChip = synced ? formatPoolForecastChip(wkFc, true, zh) : null;
+
+    // 底部双池同屏副池速览（当前看 Gemini 时底部同屏显示 Claude/GPT，反之亦然，无需切 Tab）
+    const peerGroupKey = q.activeGroup === 'claude_gpt' ? 'gemini' : 'claude_gpt';
+    const peerPool = q.groups && q.groups[peerGroupKey] ? q.groups[peerGroupKey] : null;
+    const peerSynced = Boolean(peerPool && peerPool.synced && peerPool.effectiveRemainingPct !== null);
+    const peerFhStr = peerSynced && peerPool.fiveHourRemainingPct !== null ? (peerPool.fiveHourRemainingPct + '%') : '—';
+    const peerWkStr = peerSynced && peerPool.weeklyRemainingPct !== null ? (peerPool.weeklyRemainingPct + '%') : '—';
+    const peerPoolHtml = \`
+      <div class="gk-holo-peer-pool" data-td-peer-pool="\${peerGroupKey}">
+        <button type="button" class="gk-holo-peer-pool-btn" data-td-qgroup="\${peerGroupKey}" title="\${zh ? '点击切换至该模型配额池' : 'Switch to this quota pool'}">
+          <span>\${escapeHtml(getGroupLabel(peerGroupKey, zh))}</span>
+          <span class="gk-holo-mono" style="color:\${peerSynced ? 'var(--holo-ink)' : 'var(--holo-ink-dim)'};">5h \${peerFhStr} · \${zh ? '周' : 'Wk'} \${peerWkStr}</span>
+        </button>
+        \${peerSynced && peerPool.fiveHourForecast && Number(peerPool.fiveHourForecast.estimatedFullTokens) > 0
+          ? \`<span class="gk-holo-est-full">\${zh ? '约 ' : '~'}\${formatCompactTokens(peerPool.fiveHourForecast.estimatedFullTokens)} \${zh ? '满额' : 'full'}</span>\`
+          : \`<span class="gk-holo-sub">\${peerSynced ? (zh ? '同屏' : 'Live') : (zh ? '待同步' : 'Sync')}</span>\`}
+      </div>
+    \`;
 
     return \`
       <div class="gk-holo-kicker">
@@ -278,6 +320,7 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-holo-pool-head">
                 <span class="gk-holo-label">\${neko ? '5h 猫粮环' : (zh ? '5h 滚动环' : '5h Rolling')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(fhMeta)}</span>
+                \${fhCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="5h">\${escapeHtml(fhCycleLine)}</span>\` : ''}
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhValText}</div>
             </div>
@@ -288,6 +331,7 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-holo-pool-head">
                 <span class="gk-holo-label">\${neko ? '本周猫粮环' : (zh ? '周周期环' : 'Weekly Pool')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(wkMeta)}</span>
+                \${wkCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="weekly">\${escapeHtml(wkCycleLine)}</span>\` : ''}
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkValText}</div>
             </div>
@@ -302,13 +346,24 @@ export function buildHoloRenderersSnippet() {
           \` : ''}
         </div>
       </div>
+      \${peerPoolHtml}
     \`;
+  }
+
+  function formatTokPerSecCompact(rawVal) {
+    const v = Number(rawVal);
+    if (!Number.isFinite(v) || v <= 0) return '—';
+    if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\\.0$/, '') + 'M/s';
+    if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\\.0$/, '') + 'K/s';
+    if (v >= 10) return Math.round(v) + '/s';
+    return v.toFixed(1).replace(/\\.0$/, '') + '/s';
   }
 
   function buildVelocityChartHtml(m, scheme, zh, velUnitArg) {
     const isDark = scheme !== 'light';
     const neko = isHoloNeko(zh);
-    const unit = (typeof velUnitArg === 'object' && velUnitArg !== null ? velUnitArg.velUnit : velUnitArg) === 's' ? 's' : 'm';
+    const rawUnit = typeof velUnitArg === 'object' && velUnitArg !== null ? velUnitArg.velUnit : velUnitArg;
+    const unit = rawUnit === 'm' ? 'm' : 's';
     const vel = m.velocity || {};
     const series = Array.isArray(vel.series) && vel.series.length >= 2 ? vel.series : [];
     const curRate = Math.max(0, Number(vel.currentTokPerMin) || 0);
@@ -386,6 +441,46 @@ export function buildHoloRenderersSnippet() {
     const midLbl = series[Math.floor(series.length / 2)]?.label || '';
     const endLbl = series[series.length - 1]?.label || (zh ? '现在' : 'Now');
 
+    const sp = m?.current?.speed || {};
+    const spAvg = Math.max(0, Number(sp.avgTokPerSec) || 0);
+    const spLatest = typeof resolveRibbonLiveSpeed === 'function'
+      ? resolveRibbonLiveSpeed(sp)
+      : Math.max(0, Number(sp.latestTokPerSec) || spAvg);
+    const spPeak = typeof resolveDisplayPeakSpeed === 'function'
+      ? resolveDisplayPeakSpeed(sp)
+      : Math.max(0, Number(sp.peakTokPerSec) || spLatest);
+    const spTtft = Number(sp.latestTtftMs || sp.avgTtftMs) || 0;
+    const spSamples = Number(sp.sampleCount) || 0;
+    const spTurns = Number(sp.userTurns) || 0;
+    const spSteps = Number(sp.modelSteps || m?.current?.sessionTurns) || 0;
+    const bodyOutTok = Math.max(0, Number(sp.contentOutputTokens ?? m?.current?.outputTokens ?? 0));
+    const thinkOutTok = Math.max(0, Number(sp.thinkingOutputTokens || 0));
+    const speedTrioHtml = (spSamples > 0 || spSteps > 0 || bodyOutTok > 0 || thinkOutTok > 0) ? \`
+      <div class="gk-holo-speed-trio" data-td-speed-metrics="1">
+        <div class="gk-holo-speed-cell">
+          <span class="gk-holo-speed-k">\${zh ? '实时 / 均值' : 'Live / Avg'}</span>
+          <span class="gk-holo-speed-v" style="color:\${pal[0]};">\${spLatest > 0 ? formatTokPerSecCompact(spLatest) : '—'}</span>
+          <span class="gk-holo-speed-sub">\${zh ? '均 ' : 'Avg '}\${spAvg > 0 ? formatTokPerSecCompact(spAvg) : '—'}</span>
+        </div>
+        <div class="gk-holo-speed-cell">
+          <span class="gk-holo-speed-k">\${zh ? '首字 TTFT' : 'TTFT'}</span>
+          <span class="gk-holo-speed-v" style="color:var(--holo-violet);">\${formatMsSec(spTtft)}</span>
+        </div>
+        <div class="gk-holo-speed-cell">
+          <span class="gk-holo-speed-k">\${zh ? '输出峰值' : 'Peak tok/s'}</span>
+          <span class="gk-holo-speed-v" style="color:var(--holo-amber);">\${spPeak > 0 ? formatTokPerSecCompact(spPeak) : '—'}</span>
+        </div>
+      </div>
+      <div class="gk-holo-speed-foot">
+        <span>\${zh ? '耗时 ' : 'Dur '}\${formatMsSec(sp.totalDurationMs)} · \${zh ? '正文 ' : 'Body '}\${formatMsSec(sp.contentDurationMs)}</span>
+        <span>\${spTurns}\${zh ? '轮' : 't'} · \${spSteps}\${zh ? '步' : 's'} · \${spSamples}\${zh ? '样' : 'n'}</span>
+      </div>
+      <div class="gk-holo-speed-split gk-holo-mono" data-td-speed-split="1">
+        <span>\${zh ? '正文输出 ' : 'Body Out '}<strong style="color:var(--holo-cyan);">\${formatCompactTokens(bodyOutTok)}</strong></span>
+        <span>\${zh ? '思考输出 ' : 'Think Out '}<strong style="color:var(--holo-violet);">\${formatCompactTokens(thinkOutTok)}</strong></span>
+      </div>
+    \` : '';
+
     return \`
       <div class="gk-holo-kicker" style="margin-bottom:4px;">
         <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${pal[0]};"></span>\${neko ? '吞吐猫速' : (zh ? '近期 Tok 速率' : 'Token Velocity')}</span>
@@ -428,21 +523,40 @@ export function buildHoloRenderersSnippet() {
         <span>\${escapeHtml(midLbl)}</span>
         <span>\${escapeHtml(endLbl)}</span>
       </div>
+      \${speedTrioHtml}
     \`;
   }
 
-  function buildPrismBlockHtml(m, scheme, zh) {
+  function buildPrismBlockHtml(m, scheme, zh, opts) {
     const isDark = scheme !== 'light';
     const neko = isHoloNeko(zh);
     const isOfflineMode = Boolean(m?.isOffline);
     const ctxPct = Math.max(0, Math.min(100, Number(m.current.contextPct) || 0));
     const ctxScale = (Math.max(ctxPct > 0 ? 3 : 0, ctxPct) / 100).toFixed(4);
-    const cachePct = Math.max(0, Math.min(100, Number(m.today.cacheHitPct || m.current.cacheHitPct) || 0));
+    const cacheMode = opts?.cacheHitMode === 'latest' ? 'latest' : 'avg';
+    const avgCachePct = Math.max(0, Math.min(100, Number(m.current.avgCacheHitPct ?? m.current.cacheHitPct ?? m.today.cacheHitPct) || 0));
+    const latestCachePct = Math.max(0, Math.min(100, Number(m.current.latestCacheHitPct ?? avgCachePct) || 0));
+    const cachePct = cacheMode === 'latest' ? latestCachePct : avgCachePct;
+    const cacheModeLabel = cacheMode === 'latest'
+      ? (zh ? '最新一轮' : 'Latest')
+      : (zh ? '会话均值' : 'Session Avg');
     const usedTokens = Number(m.current.usedTokens) || 0;
     const contextLimit = Math.max(10_000, Number(m.current.contextLimit) || 500_000);
+    const windowLimit = Math.max(contextLimit, Number(m.current.contextWindowLimit) || contextLimit);
     const compressAtTokens = Math.round(contextLimit * 0.85);
     const headroomTokens = Math.max(0, compressAtTokens - usedTokens);
     const isNearCompact = ctxPct >= 85;
+    const bd = m.current.contextBreakdown || {};
+    const cacheShare = Math.max(0, Math.min(100, Number(bd.cacheSharePct) || 0));
+    const uncachedShare = Math.max(0, Math.min(100 - cacheShare, Number(bd.uncachedSharePct) || 0));
+    const split = m.current.agentSplit || {};
+    const mainTok = Number(split.mainTokens ?? m.current.sessionTotalTokens ?? 0);
+    const subTok = Number(split.subagentTokens || 0);
+    const subCnt = Number(split.subagentCount || 0);
+    const combinedTok = Math.max(mainTok + subTok, Number(m.current.sessionTotalTokens || 0));
+    const mainShare = combinedTok > 0 ? Math.round((mainTok / combinedTok) * 100) : 100;
+    const subShare = Math.max(0, 100 - mainShare);
+    const tm = m.thisMonth || {};
 
     const cCtx = isNearCompact
       ? '#FB7185'
@@ -471,20 +585,24 @@ export function buildHoloRenderersSnippet() {
       return \`<span class="\${cls}"\${col ? \` style="background:\${col};"\` : ''}></span>\`;
     }).join('');
 
+    const compactCount = Math.max(0, Number(m.current.compactionCount ?? m.current.checkpointSteps ?? 0));
     const headroomText = isNearCompact
       ? (neko
-          ? ('快触及压缩线啦 · 已压 ' + m.current.checkpointSteps + ' 次喵')
-          : (zh ? ('接近压缩线 · 已压 ' + m.current.checkpointSteps + ' 次') : ('Near compaction · ' + m.current.checkpointSteps + 'x')))
+          ? ('快触及压缩线啦 · 已压 ' + compactCount + ' 次喵')
+          : (zh ? ('接近压缩线 · 已压 ' + compactCount + ' 次') : ('Near compaction · ' + compactCount + 'x')))
       : (neko
-          ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 压 ' + m.current.checkpointSteps + ' 次')
+          ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 已压 ' + compactCount + ' 次')
           : (zh
-              ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 压 ' + m.current.checkpointSteps + ' 次')
-              : ('~' + formatCompactTokens(headroomTokens) + ' to 85% · ' + m.current.checkpointSteps + 'x')));
+              ? ('距 85% 压缩剩 ~' + formatCompactTokens(headroomTokens) + ' · 已压 ' + compactCount + ' 次')
+              : ('~' + formatCompactTokens(headroomTokens) + ' to 85% · ' + compactCount + 'x')));
 
     return \`
       <div class="gk-holo-kicker">
         <span class="gk-holo-kicker-title"><span class="gk-holo-kicker-dot" style="background:\${cCtx};"></span>\${neko ? '猫脑记忆槽' : (zh ? '上下文健康度' : 'Context Health')}</span>
-        <span class="gk-holo-sub gk-holo-mono">\${formatCompactTokens(usedTokens)} / \${formatCompactTokens(contextLimit)}</span>
+        <span class="gk-holo-act-tools">
+          <span class="gk-holo-sub gk-holo-mono">\${formatCompactTokens(usedTokens)} / \${formatCompactTokens(windowLimit)}</span>
+          <button type="button" class="gk-holo-inline-link gk-holo-inspect-btn" data-td-open-inspector="1" title="\${zh ? '打开 9 类上下文构成明细与单会话压缩曲线' : 'Open context composition & compaction curve'}">\${zh ? '构成透视 ↗' : 'Inspect ↗'}</button>
+        </span>
       </div>
       <div class="gk-holo-ctx-wrap">
         <div class="gk-holo-ctx-hero">
@@ -495,14 +613,54 @@ export function buildHoloRenderersSnippet() {
           \${segsHtml}
           <span class="gk-holo-ctx-mark" aria-hidden="true"></span>
         </div>
-        <div class="gk-holo-ctx-grid">
-          <div class="gk-holo-ctx-stat">
-            <span class="gk-holo-sub">\${neko ? '缓存折射率' : (zh ? '缓存命中率' : 'Cache Hit')}</span>
-            <div class="gk-holo-ctx-stat-row">
-              <span class="gk-holo-num-md" style="color:var(--holo-emerald);">\${cachePct}%</span>
-              <span class="gk-holo-sub gk-holo-mono">\${neko ? '省粮 ' : (zh ? '省流 ' : 'Saved ')}\${formatCompactTokens(m.today.savedTokens)}</span>
+        \${(cacheShare > 0 || uncachedShare > 0) ? \`
+          <div class="gk-holo-ctx-comp" data-td-ctx-breakdown="1">
+            <div class="gk-holo-split-bar" title="\${zh ? '当前上下文构成：缓存命中 vs 新增输入' : 'Context composition: Cached vs New'}">
+              <span class="gk-holo-split-seg" style="width:\${cacheShare}%;background:var(--holo-emerald);"></span>
+              <span class="gk-holo-split-seg" style="width:\${uncachedShare}%;background:var(--holo-cyan);"></span>
+            </div>
+            <div class="gk-holo-split-meta gk-holo-mono">
+              <span>\${zh ? '缓存构成 ' : 'Cached '}<strong style="color:var(--holo-emerald);">\${cacheShare}%</strong></span>
+              <span>\${zh ? '新增 ' : 'New '}<strong style="color:var(--holo-cyan);">\${uncachedShare}%</strong></span>
             </div>
           </div>
+        \` : ''}
+        <div class="gk-holo-agent-strip" data-td-agent-split="1">
+          <div class="gk-holo-split-meta gk-holo-mono">
+            <span>\${neko ? '主猫 ' : (zh ? '主代理 ' : 'Main ')}<strong style="color:var(--holo-cyan);">\${formatCompactTokens(mainTok)}</strong></span>
+            <span>\${neko ? '小分队(' + subCnt + ') ' : (zh ? '子代理(' + subCnt + ') ' : 'Sub(' + subCnt + ') ')}<strong style="color:var(--holo-violet);">\${formatCompactTokens(subTok)}</strong></span>
+          </div>
+          <div class="gk-holo-split-bar" title="\${zh ? '主代理 vs 子代理 Token 拆分' : 'Main vs Subagent Token split'}">
+            <span class="gk-holo-split-seg" style="width:\${mainShare}%;background:var(--holo-cyan);"></span>
+            <span class="gk-holo-split-seg" style="width:\${subShare}%;background:var(--holo-violet);"></span>
+          </div>
+        </div>
+        <div class="gk-holo-ledger-4" data-td-token-ledger="1">
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="cache-read">
+            <span class="gk-holo-speed-k">\${zh ? '缓存读取' : 'Cache Rd'}</span>
+            <span class="gk-holo-speed-v" style="color:var(--holo-emerald);">\${formatCompactTokens(m.current.cacheReadTokens || 0)}</span>
+          </div>
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="cache-write">
+            <span class="gk-holo-speed-k">\${zh ? '缓存写入' : 'Cache Wr'}</span>
+            <span class="gk-holo-speed-v" style="color:var(--holo-violet);">\${formatCompactTokens(m.current.cacheWriteTokens || 0)}</span>
+          </div>
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="uncached">
+            <span class="gk-holo-speed-k">\${zh ? '未缓存输入' : 'Uncached'}</span>
+            <span class="gk-holo-speed-v" style="color:var(--holo-cyan);">\${formatCompactTokens(m.current.inputTokens || 0)}</span>
+          </div>
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="output">
+            <span class="gk-holo-speed-k">\${zh ? '输出' : 'Output'}</span>
+            <span class="gk-holo-speed-v" style="color:var(--holo-amber);">\${formatCompactTokens(m.current.outputTokens || 0)}</span>
+          </div>
+        </div>
+        <div class="gk-holo-ctx-grid">
+          <button type="button" class="gk-holo-ctx-stat gk-holo-cache-toggle" data-td-cache-mode-toggle="1" data-cache-mode="\${cacheMode}" title="\${zh ? '点击切换：会话均值 / 最新一轮缓存命中率' : 'Click to toggle Session Avg / Latest Turn'}">
+            <span class="gk-holo-sub gk-holo-cache-head">\${neko ? '缓存折射率' : (zh ? '缓存命中率' : 'Cache Hit')} <span class="gk-holo-cache-mode-pill">\${cacheModeLabel}</span></span>
+            <div class="gk-holo-ctx-stat-row">
+              <span class="gk-holo-num-md" data-td-cache-val="1" style="color:var(--holo-emerald);">\${cachePct}%</span>
+              <span class="gk-holo-sub gk-holo-mono">\${neko ? '本月 ' : (zh ? '本月 ' : 'Mo ')}\${formatCompactTokens(tm.totalTokens || m.today.totalTokens || 0)}</span>
+            </div>
+          </button>
           <div class="gk-holo-ctx-stat is-throughput">
             <span class="gk-holo-sub">\${neko ? '今日干饭' : (zh ? '今日吞吐' : 'Today Total')}</span>
             <div class="gk-holo-ctx-stat-row">
@@ -749,6 +907,53 @@ export function buildHoloRenderersSnippet() {
     return '';
   }
 
+  function buildHoloFooterHtml(m, state, zh) {
+    const neko = isHoloNeko(zh);
+    const prefs = typeof normalizeRibbonSegmentPrefs === 'function'
+      ? normalizeRibbonSegmentPrefs(state?.ribbonPrefs)
+      : { speed: true, tokens: true, quota: true, context: true };
+    const enabledCount = ['speed', 'tokens', 'quota', 'context'].filter((k) => prefs[k] !== false).length;
+    const gearOpen = Boolean(state?.ribbonGearOpen);
+    const sessUsd = Number(m?.current?.estimatedUsd) || 0;
+    const usdTxt = sessUsd > 0 ? (' · ~$' + (sessUsd < 0.01 ? sessUsd.toFixed(4) : sessUsd.toFixed(2))) : '';
+    const modelShort = String(m?.current?.model || 'gemini-4-neon');
+
+    const segItems = [
+      { key: 'speed', label: zh ? '速度' : 'Speed' },
+      { key: 'tokens', label: zh ? '用量缓存' : 'Tokens & Cache' },
+      { key: 'quota', label: zh ? '额度' : 'Quota' },
+      { key: 'context', label: zh ? '上下文' : 'Context' },
+    ];
+    const popHtml = gearOpen ? \`
+      <div class="gk-holo-gear-pop" data-td-ribbon-popover="1" role="dialog" aria-label="\${zh ? '条形显示卡显隐设置' : 'Status ribbon visibility'}">
+        <div class="gk-holo-gear-pop-head">
+          <span>\${zh ? '条形显示卡项' : 'Ribbon Segments'}</span>
+          <span class="gk-holo-sub">\${zh ? '至少留 1 项' : 'Min 1'}</span>
+        </div>
+        <div class="gk-holo-gear-opts">
+          \${segItems.map((it) => {
+            const isOn = prefs[it.key] !== false;
+            const lockedLast = isOn && enabledCount <= 1;
+            return \`<button type="button" class="gk-holo-gear-opt\${isOn ? ' is-on' : ''}\${lockedLast ? ' is-locked' : ''}" data-td-ribbon-seg-toggle="\${it.key}" aria-pressed="\${isOn ? 'true' : 'false'}"\${lockedLast ? ' aria-disabled="true"' : ''}><span class="gk-holo-gear-chk">\${isOn ? '✓' : '○'}</span><span>\${escapeHtml(it.label)}</span></button>\`;
+          }).join('')}
+        </div>
+      </div>
+    \` : '';
+
+    return \`
+      <div class="gk-holo-foot-bar" data-td-panel-footer="1">
+        <span class="gk-holo-sub gk-holo-mono gk-holo-foot-meta">\${escapeHtml(modelShort)}\${escapeHtml(usdTxt)}</span>
+        <div class="gk-holo-foot-actions">
+          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '算力档案 ↗' : (zh ? '档案馆 ↗' : 'Archive ↗')}</button>
+          <div class="gk-holo-gear-wrap">
+            \${popHtml}
+            <button type="button" class="gk-holo-gear-btn\${gearOpen ? ' is-open' : ''}" data-td-ribbon-gear="1" aria-expanded="\${gearOpen ? 'true' : 'false'}" title="\${zh ? '配置条形显示卡单项显隐' : 'Configure ribbon segments'}">⚙ \${zh ? '显示卡' : 'Ribbon'}</button>
+          </div>
+        </div>
+      </div>
+    \`;
+  }
+
   function buildHoloLoadingHtml(scheme, zh) {
     const neko = isHoloNeko(zh);
     const c1 = scheme === 'light' ? '#0284C7' : '#38BDF8';
@@ -867,7 +1072,7 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
             </div>
             <div class="gk-hc-wing-right">
-              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh, state)}</div>
               <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
             <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" style="--ha-c1:\${curRoleMeta.c1};--ha-c2:\${curRoleMeta.c2};">\${buildHolo3dStageHtml(m, state, zh)}</div>
@@ -885,7 +1090,7 @@ export function buildHoloRenderersSnippet() {
     const actRange = normalizeActivityRange(state.activityRange);
     if (idx === 0) return \`\${buildQuotaBlockHtml(m, scheme, zh, 112)}<div style="margin-top:8px;">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>\`;
     if (idx === 1) {
-      return \`\${buildPrismBlockHtml(m, scheme, zh)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
+      return \`\${buildPrismBlockHtml(m, scheme, zh, state)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
     }
     if (idx === 2) {
       const neko = isHoloNeko(zh);
@@ -999,7 +1204,7 @@ export function buildHoloRenderersSnippet() {
         </svg>
         <div class="gk-hn-upper">
           <div class="gk-hn-wing-left" data-hn-slot="left">
-            \${buildPrismBlockHtml(m, scheme, zh)}
+            \${buildPrismBlockHtml(m, scheme, zh, state)}
           </div>
           <div class="gk-hn-center" data-hn-slot="center">
             \${buildNebulaCenterHtml(m, scheme, zh)}
@@ -1022,7 +1227,15 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  /* ==================== 7. 锁相微缩浮标 (Pin) 渲染 ==================== */
+  /* ==================== 7. 锁相微缩浮标 (Pin) 渲染与耗时格式化 ==================== */
+  function formatMsSec(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    if (n < 1000) return Math.round(n) + 'ms';
+    if (n < 60_000) return Number((n / 1000).toFixed(1)) + 's';
+    return formatDurationShort(n);
+  }
+
   function renderHoloPinBeaconHtml(m, scheme, zh) {
     const neko = isHoloNeko(zh);
     const q = m.quota || {};
@@ -1893,6 +2106,262 @@ export function buildHoloRenderersSnippet() {
     c.textAlign = 'left';
 
     return canvas;
+  }
+
+  /* ==================== 11. 上下文构成透视与单会话压缩曲线模态窗 ==================== */
+  function buildContextInspectorModalHtml(ciState, scheme, zh) {
+    const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
+    const data = ciState && ciState.data ? ciState.data : null;
+    const loading = Boolean(ciState && ciState.loading && !data);
+    const expanded = (ciState && ciState.expandedGroups) || {};
+
+    const comp = data?.composition || {};
+    const groups = Array.isArray(comp.groups) ? comp.groups : [];
+    const usedTokens = Math.max(0, Number(data?.usedTokens ?? comp.usedTokens ?? 0));
+    const maxTokens = Math.max(1, Number(data?.maxTokens ?? comp.maxTokens ?? 500_000));
+    const remainingTokens = Math.max(0, Number(data?.remainingTokens ?? comp.remainingTokens ?? Math.max(0, maxTokens - usedTokens)));
+    const usedPct = Math.min(100, Math.round((usedTokens / maxTokens) * 100));
+    const remPct = Math.max(0, 100 - usedPct);
+    const compactionCount = Math.max(0, Number(data?.compactionCount ?? data?.trend?.totalCompactions ?? 0));
+    const srcTag = data?.source === 'ls-rpc'
+      ? (zh ? 'LS 实时采样' : 'LS Live')
+      : (data?.source === 'hybrid'
+          ? (zh ? 'LS + 历史融合' : 'Hybrid')
+          : (zh ? '本地轨迹估算' : 'Transcript Est.'));
+
+    const spectrumHtml = groups.map((g) => {
+      const wPct = maxTokens > 0 ? Math.max(0, (Number(g.tokens || 0) / maxTokens) * 100) : 0;
+      if (wPct <= 0.1) return '';
+      const lbl = zh ? (g.label || g.id) : (g.labelEn || g.label || g.id);
+      return \`<span class="gk-ci-seg" style="width:\${wPct.toFixed(2)}%;background:\${g.color || '#38BDF8'};" title="\${escapeHtml(lbl + ': ' + formatCompactTokens(g.tokens) + ' (' + (g.pct || 0) + '%)')}"></span>\`;
+    }).join('') + (remPct > 0.2 ? \`<span class="gk-ci-seg is-rem" style="width:\${remPct.toFixed(2)}%;"></span>\` : '');
+
+    const groupsHtml = groups.map((g) => {
+      const items = Array.isArray(g.items) ? g.items : [];
+      const hasItems = items.length > 0;
+      const isOpen = Boolean(expanded[g.id]);
+      const tok = Math.max(0, Number(g.tokens) || 0);
+      const barScale = Math.max(tok > 0 ? 0.03 : 0, Math.min(1, usedTokens > 0 ? tok / usedTokens : 0)).toFixed(4);
+      const lbl = zh ? (g.label || g.id) : (g.labelEn || g.label || g.id);
+      const itemRowsHtml = hasItems
+        ? items.map((it, idx) => \`
+            <div class="gk-ci-drill-row">
+              <span class="gk-ci-drill-rank gk-holo-mono">#\${idx + 1}</span>
+              <span class="gk-ci-drill-name" title="\${escapeHtml(it.name)}">\${escapeHtml(it.name)}</span>
+              <span class="gk-ci-drill-tok gk-holo-mono">\${formatCompactTokens(it.tokens)}</span>
+            </div>
+          \`).join('')
+        : '';
+
+      if (!hasItems) {
+        return \`
+          <div class="gk-ci-group-row" data-td-ci-cat="\${escapeHtml(g.id)}">
+            <div class="gk-ci-group-top">
+              <span class="gk-ci-group-name"><span class="gk-ci-dot" style="background:\${g.color || '#38BDF8'};"></span>\${escapeHtml(lbl)}</span>
+              <span class="gk-ci-group-val gk-holo-mono">\${formatCompactTokens(tok)} · \${Number(g.pct || 0).toFixed(1)}%</span>
+            </div>
+            <div class="gk-ci-bar-track"><span class="gk-ci-bar-fill" style="transform:scaleX(\${barScale});background:\${g.color || '#38BDF8'};"></span></div>
+          </div>
+        \`;
+      }
+
+      return \`
+        <div class="gk-ci-group-card\${isOpen ? ' is-open' : ''}" data-td-ci-cat="\${escapeHtml(g.id)}">
+          <button type="button" class="gk-ci-group-btn" data-td-ci-group="\${escapeHtml(g.id)}" aria-expanded="\${isOpen ? 'true' : 'false'}">
+            <div class="gk-ci-group-top">
+              <span class="gk-ci-group-name">
+                <span class="gk-ci-dot" style="background:\${g.color || '#38BDF8'};"></span>
+                \${escapeHtml(lbl)}
+                <span class="gk-ci-item-badge gk-holo-mono">\${items.length}\${zh ? ' 项' : ''} \${isOpen ? '▾' : '▸'}</span>
+              </span>
+              <span class="gk-ci-group-val gk-holo-mono">\${formatCompactTokens(tok)} · \${Number(g.pct || 0).toFixed(1)}%</span>
+            </div>
+            <div class="gk-ci-bar-track"><span class="gk-ci-bar-fill" style="transform:scaleX(\${barScale});background:\${g.color || '#38BDF8'};"></span></div>
+          </button>
+          <div class="gk-collapse\${isOpen ? ' is-open' : ''}" data-open="\${isOpen ? 'true' : 'false'}">
+            <div class="gk-collapse-inner">
+              <div class="gk-ci-drill-list">\${itemRowsHtml}</div>
+            </div>
+          </div>
+        </div>
+      \`;
+    }).join('') + \`
+      <div class="gk-ci-group-row is-remaining" data-td-ci-cat="remaining">
+        <div class="gk-ci-group-top">
+          <span class="gk-ci-group-name"><span class="gk-ci-dot" style="background:var(--holo-emerald);"></span>\${zh ? '剩余空间' : 'Remaining Space'}</span>
+          <span class="gk-ci-group-val gk-holo-mono">\${formatCompactTokens(remainingTokens)} · \${remPct}%</span>
+        </div>
+        <div class="gk-ci-bar-track"><span class="gk-ci-bar-fill" style="transform:scaleX(\${(remPct / 100).toFixed(4)});background:var(--holo-emerald);"></span></div>
+      </div>
+    \`;
+
+    // 右侧：单会话上下文增长 & 压缩 SVG 趋势图
+    const trend = data?.trend || {};
+    const pts = Array.isArray(trend.points) ? trend.points : [];
+    const compactions = Array.isArray(trend.compactions) ? trend.compactions : [];
+    const W = 480;
+    const H = 200;
+    const padL = 38;
+    const padR = 14;
+    const padT = 16;
+    const padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const chartMax = Math.max(maxTokens, ...pts.map((p) => Number(p.promptTokens || p.usedTokens || 0)), 1);
+
+    const yForRatio = (r) => padT + plotH - Math.max(0, Math.min(1, r)) * plotH;
+    const y50 = yForRatio(0.5);
+    const y85 = yForRatio(0.85);
+
+    const mappedPts = pts.map((p, idx) => {
+      const tok = Math.max(0, Number(p.promptTokens ?? p.usedTokens ?? 0));
+      const x = pts.length > 1 ? padL + (idx / (pts.length - 1)) * plotW : padL + plotW * 0.5;
+      const y = yForRatio(tok / chartMax);
+      const hitRate = p.cacheHitRate !== null && p.cacheHitRate !== undefined ? Number(p.cacheHitRate) : null;
+      const yHit = hitRate !== null && Number.isFinite(hitRate) ? yForRatio(hitRate) : null;
+      return { x, y, yHit, tok, hitRate, raw: p, idx };
+    });
+
+    const ctxPathD = mappedPts.length > 0
+      ? mappedPts.map((pt, idx) => (idx === 0 ? 'M ' : 'L ') + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1)).join(' ')
+      : '';
+    const ctxAreaD = mappedPts.length > 1
+      ? ctxPathD + ' L ' + mappedPts[mappedPts.length - 1].x.toFixed(1) + ' ' + (padT + plotH).toFixed(1) + ' L ' + mappedPts[0].x.toFixed(1) + ' ' + (padT + plotH).toFixed(1) + ' Z'
+      : '';
+
+    const hitPts = mappedPts.filter((pt) => pt.yHit !== null);
+    const hitPathD = hitPts.length > 1
+      ? hitPts.map((pt, idx) => (idx === 0 ? 'M ' : 'L ') + pt.x.toFixed(1) + ' ' + pt.yHit.toFixed(1)).join(' ')
+      : '';
+
+    const compLinesHtml = compactions.map((c, idx) => {
+      const pi = Math.max(0, Math.min(mappedPts.length, Number(c.pointIndex) || 0));
+      let cxPos = padL + plotW * 0.5;
+      if (mappedPts.length > 1) {
+        if (pi <= 0) cxPos = mappedPts[0].x;
+        else if (pi >= mappedPts.length) cxPos = mappedPts[mappedPts.length - 1].x;
+        else cxPos = (mappedPts[pi - 1].x + mappedPts[pi].x) * 0.5;
+      }
+      return \`
+        <g class="gk-ci-comp-mark">
+          <line x1="\${cxPos.toFixed(1)}" y1="\${padT}" x2="\${cxPos.toFixed(1)}" y2="\${padT + plotH}" stroke="#FB7185" stroke-width="1.3" stroke-dasharray="3 3" />
+          <text x="\${cxPos.toFixed(1)}" y="\${padT - 4}" text-anchor="middle" fill="#FB7185" font-size="11" font-weight="700">⚡#\${idx + 1}</text>
+        </g>
+      \`;
+    }).join('');
+
+    const hitRectsHtml = mappedPts.map((pt) => {
+      const colW = Math.max(8, plotW / Math.max(1, mappedPts.length));
+      const rx = Math.max(padL, Math.min(padL + plotW - colW, pt.x - colW / 2));
+      const p = pt.raw || {};
+      const pct = Math.round((pt.tok / chartMax) * 100);
+      const cachePct = pt.hitRate !== null ? Math.round(pt.hitRate * 100) : '';
+      return \`<rect class="gk-ci-hit-rect" x="\${rx.toFixed(1)}" y="\${padT}" width="\${colW.toFixed(1)}" height="\${plotH}" fill="transparent" data-td-ci-pt-idx="\${pt.idx + 1}" data-td-ci-pt-prompt="\${pt.tok}" data-td-ci-pt-pct="\${pct}" data-td-ci-pt-cache="\${cachePct}" data-td-ci-pt-dur="\${p.streamingDurationMs ?? ''}" data-td-ci-pt-ttft="\${p.timeToFirstTokenMs ?? ''}" data-td-ci-pt-think="\${p.thinkingOutputTokens ?? ''}" />\`;
+    }).join('');
+
+    const lastPt = mappedPts.length > 0 ? mappedPts[mappedPts.length - 1] : null;
+    const lm = data?.latestMetrics || {};
+    const defaultReadout = lastPt
+      ? ((zh ? '最新请求 #' : 'Latest #') + (lastPt.idx + 1) + ' · ' + formatCompactTokens(lastPt.tok) + ' tok (' + Math.round((lastPt.tok / chartMax) * 100) + '%)' + (lastPt.hitRate !== null ? (' · 缓存 ' + Math.round(lastPt.hitRate * 100) + '%') : ''))
+      : (zh ? '暂无逐请求趋势采样' : 'No request trend samples yet');
+
+    const compListHtml = compactions.length > 0
+      ? compactions.map((c, idx) => {
+          const bStr = c.beforeTokens !== null && c.beforeTokens !== undefined ? formatCompactTokens(c.beforeTokens) : '—';
+          const aStr = c.afterTokens !== null && c.afterTokens !== undefined ? formatCompactTokens(c.afterTokens) : '—';
+          const fStr = c.freedTokens !== null && c.freedTokens !== undefined && c.freedTokens > 0
+            ? ((zh ? '释放 -' : 'Freed -') + formatCompactTokens(c.freedTokens) + (c.freedPct ? (' (-' + c.freedPct + '%)') : ''))
+            : (zh ? '已折叠' : 'Compacted');
+          return \`
+            <div class="gk-ci-comp-item">
+              <span class="gk-ci-comp-tag gk-holo-mono">#\${idx + 1} · \${escapeHtml(c.type || 'COMPACTION')}</span>
+              <span class="gk-ci-comp-flow gk-holo-mono">\${bStr} → \${aStr}</span>
+              <span class="gk-ci-comp-freed gk-holo-mono">\${fStr}</span>
+            </div>
+          \`;
+        }).join('')
+      : \`<div class="gk-holo-sub" style="padding:6px 0;">\${zh ? ('当前会话尚未触发压缩 · 距 85% 压缩线还剩 ' + formatCompactTokens(Math.max(0, Math.round(maxTokens * 0.85) - usedTokens))) : 'No compaction events recorded in this session'}</div>\`;
+
+    const gidCtxArea = 'gk-ci-area-' + INSTANCE_ID;
+    const gridCol = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.12)';
+    const axisInk = isDark ? '#94A3B8' : '#475569';
+
+    return \`
+      <div class="gk-ci-dialog" role="dialog" aria-modal="true" aria-labelledby="gk-ci-title-\${INSTANCE_ID}" tabindex="-1">
+        <div class="gk-ci-head">
+          <div class="gk-ci-title-wrap">
+            <span class="gk-ci-title" id="gk-ci-title-\${INSTANCE_ID}">✦ \${neko ? '猫脑上下文透视台' : (zh ? '上下文构成透视' : 'Context Composition Inspector')}</span>
+            <span class="gk-ci-pill">\${escapeHtml(srcTag)}</span>
+            \${data?.model ? \`<span class="gk-ci-pill gk-holo-mono">\${escapeHtml(data.model)}</span>\` : ''}
+            <span class="gk-ci-pill is-warn gk-holo-mono">\${zh ? ('已压 ' + compactionCount + ' 次') : (compactionCount + 'x compacted')}</span>
+          </div>
+          <div class="gk-ci-actions">
+            <button type="button" class="gk-holo-btn" data-td-ci-refresh="1" title="\${zh ? '重新拉取 LS 上下文与轨迹' : 'Refresh LS context & trajectory'}">↻ \${zh ? '刷新' : 'Refresh'}</button>
+            <button type="button" class="gk-holo-btn" data-td-ci-close="1" aria-label="\${zh ? '关闭' : 'Close'}">✕</button>
+          </div>
+        </div>
+        \${loading ? \`<div class="gk-ci-loading">\${zh ? '正在向本机 LanguageServer 采集上下文构成与轨迹…' : 'Inspecting LanguageServer context & trajectory…'}</div>\` : \`
+          <div class="gk-ci-body">
+            <div class="gk-ci-col-left" data-td-ci-left="1">
+              <div class="gk-ci-sec-head">
+                <span class="gk-ci-sec-title">\${zh ? '9 类上下文构成明细' : '9-Category Breakdown'}</span>
+                <span class="gk-holo-mono gk-holo-sub">\${formatCompactTokens(usedTokens)} / \${formatCompactTokens(maxTokens)} (\${usedPct}%)</span>
+              </div>
+              <div class="gk-ci-spectrum" aria-hidden="true">\${spectrumHtml}</div>
+              <div class="gk-ci-group-list">\${groupsHtml}</div>
+            </div>
+            <div class="gk-ci-col-right" data-td-ci-right="1">
+              <div class="gk-ci-sec-head">
+                <span class="gk-ci-sec-title">\${zh ? '单会话增长 & 压缩趋势' : 'Session Occupancy & Compactions'}</span>
+                <span class="gk-ci-legend gk-holo-mono">
+                  <span><i style="background:var(--holo-cyan);"></i>\${zh ? '上下文' : 'Prompt'}</span>
+                  <span><i style="background:var(--holo-emerald);"></i>\${zh ? '缓存%' : 'Cache%'}</span>
+                  <span><i style="background:var(--holo-rose);"></i>\${zh ? '压缩' : 'Compact'}</span>
+                </span>
+              </div>
+              <div class="gk-ci-readout gk-holo-mono" data-td-ci-readout="1">\${escapeHtml(defaultReadout)}</div>
+              <div class="gk-ci-chart-wrap">
+                <svg class="gk-ci-trend-svg" viewBox="0 0 \${W} \${H}" preserveAspectRatio="xMidYMid meet">
+                  <defs>
+                    <linearGradient id="\${gidCtxArea}" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stop-color="#38BDF8" stop-opacity="\${isDark ? '0.32' : '0.22'}" />
+                      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                  <line x1="\${padL}" y1="\${padT}" x2="\${W - padR}" y2="\${padT}" stroke="\${gridCol}" stroke-width="0.8" />
+                  <line x1="\${padL}" y1="\${padT + plotH}" x2="\${W - padR}" y2="\${padT + plotH}" stroke="\${gridCol}" stroke-width="1" />
+                  <line x1="\${padL}" y1="\${y50.toFixed(1)}" x2="\${W - padR}" y2="\${y50.toFixed(1)}" stroke="#FBBF24" stroke-width="1" stroke-dasharray="4 4" opacity="0.72" />
+                  <text x="\${padL - 4}" y="\${(y50 + 3).toFixed(1)}" text-anchor="end" fill="#FBBF24" font-size="11" font-weight="600">50%</text>
+                  <line x1="\${padL}" y1="\${y85.toFixed(1)}" x2="\${W - padR}" y2="\${y85.toFixed(1)}" stroke="#FB7185" stroke-width="1.15" stroke-dasharray="5 3" opacity="0.88" />
+                  <text x="\${padL - 4}" y="\${(y85 + 3).toFixed(1)}" text-anchor="end" fill="#FB7185" font-size="11" font-weight="700">85%</text>
+                  <text x="\${padL - 4}" y="\${(padT + 8).toFixed(1)}" text-anchor="end" fill="\${axisInk}" font-size="11">\${formatCompactTokens(chartMax)}</text>
+                  <text x="\${padL - 4}" y="\${(padT + plotH).toFixed(1)}" text-anchor="end" fill="\${axisInk}" font-size="11">0</text>
+                  \${ctxAreaD ? \`<path d="\${ctxAreaD}" fill="url(#\${gidCtxArea})" />\` : ''}
+                  \${hitPathD ? \`<path d="\${hitPathD}" fill="none" stroke="#34D399" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.85" />\` : ''}
+                  \${ctxPathD ? \`<path d="\${ctxPathD}" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />\` : ''}
+                  \${compLinesHtml}
+                  \${mappedPts.map((pt) => \`<circle cx="\${pt.x.toFixed(1)}" cy="\${pt.y.toFixed(1)}" r="\${pt === lastPt ? 3.2 : 1.8}" fill="\${pt === lastPt ? '#FFFFFF' : '#38BDF8'}" stroke="#38BDF8" stroke-width="1.2" />\`).join('')}
+                  \${hitRectsHtml}
+                </svg>
+              </div>
+              <div class="gk-ci-metrics-strip" data-td-ci-metrics="1">
+                <div class="gk-ci-metric-cell"><span>Prompt</span><strong class="gk-holo-mono">\${formatCompactTokens(lm.promptTokens || 0)}</strong></div>
+                <div class="gk-ci-metric-cell"><span>Cache Wr</span><strong class="gk-holo-mono">\${formatCompactTokens(lm.cacheWriteTokens || 0)}</strong></div>
+                <div class="gk-ci-metric-cell"><span>Thinking</span><strong class="gk-holo-mono">\${formatCompactTokens(lm.thinkingOutputTokens || 0)}</strong></div>
+                <div class="gk-ci-metric-cell"><span>\${zh ? '耗时' : 'Dur'}</span><strong class="gk-holo-mono">\${formatMsSec(lm.streamingDurationMs)}</strong></div>
+                <div class="gk-ci-metric-cell"><span>TTFT</span><strong class="gk-holo-mono">\${formatMsSec(lm.timeToFirstTokenMs)}</strong></div>
+              </div>
+              <div class="gk-ci-sec-head" style="margin-top:8px;">
+                <span class="gk-ci-sec-title">\${zh ? '压缩前后对比清单' : 'Compaction History (Before → After)'}</span>
+                <span class="gk-holo-mono gk-holo-sub">\${pts.length} \${zh ? '次请求' : 'reqs'}</span>
+              </div>
+              <div class="gk-ci-comp-list" data-td-ci-compactions="1">\${compListHtml}</div>
+            </div>
+          </div>
+        \`}
+      </div>
+    \`;
   }
 `;
 }

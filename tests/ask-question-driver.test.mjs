@@ -46,6 +46,11 @@ function createMockAskDom({
   includeWriteIn = true,
   includeSkip = true,
   includeSubmit = true,
+  skipLabel = 'Skip',
+  nextLabel = 'Next',
+  submitLabel = 'Submit',
+  submitType = '',
+  submitOrigLabel = '',
 } = {}) {
   let currentStep = activeStep;
   let closed = false;
@@ -143,7 +148,7 @@ function createMockAskDom({
     const buttons = [];
     if (includeSkip) {
       buttons.push({
-        textContent: 'Skip',
+        textContent: skipLabel,
         disabled: false,
         closest: () => null,
         getAttribute: () => null,
@@ -155,7 +160,7 @@ function createMockAskDom({
     }
     if (currentStep < questions.length - 1) {
       buttons.push({
-        textContent: 'Next',
+        textContent: nextLabel,
         disabled: false,
         closest: () => null,
         getAttribute: () => null,
@@ -166,10 +171,15 @@ function createMockAskDom({
       });
     } else if (includeSubmit) {
       buttons.push({
-        textContent: 'Submit',
+        textContent: submitLabel,
+        type: submitType,
         disabled: false,
         closest: () => null,
-        getAttribute: () => null,
+        getAttribute: (attr) => {
+          if (attr === 'type') return submitType || null;
+          if (attr === 'data-gk-orig') return submitOrigLabel || null;
+          return null;
+        },
         click: () => {
           clicks.push({ step: currentStep, type: 'submit' });
           closed = true;
@@ -716,4 +726,89 @@ test('host-injector 内联脚本语法与事件挂载完整性（Issue #43）', 
   assert.match(fullScript, /\/api\/desktop\/ask-question\/ack/);
   // 确保拼接后的浏览器脚本语法完全合法
   assert.doesNotThrow(() => new Function(fullScript));
+});
+
+test('PBT [Issue #44/ask-question]: 猫娘汉化按钮文案（拍爪提交/先跳过喵/下一步）、data-gk-orig 与 type=submit 兜底（120 组确定性种子）', async () => {
+  const sleepZero = async () => {};
+
+  // 1. 真实故障回归：neko-zh「拍爪提交」与「先跳过喵」
+  const nekoSubmit = createMockAskDom({
+    questions: [
+      { header: '步骤 1', options: [{ text: '方案 A' }, { text: '方案 B' }] },
+      { header: '步骤 2', options: [{ text: '确认部署' }, { text: '暂缓' }] },
+    ],
+    skipLabel: '先跳过喵',
+    nextLabel: '下一题喵',
+    submitLabel: '拍爪提交',
+  });
+  const rSub = await executeAskQuestionAnswerInDom(
+    nekoSubmit.doc,
+    { action: 'submit', answers: [{ selectedLabels: ['方案 A'] }, { selectedLabels: ['确认部署'] }] },
+    { win: nekoSubmit.win, sleepMs: sleepZero },
+  );
+  assert.equal(rSub.ok, true, '猫娘汉化「拍爪提交」与「下一题喵」必须成功提交');
+  assert.equal(rSub.submitted, true);
+  assert.equal(nekoSubmit.isClosed(), true);
+
+  const nekoSkip = createMockAskDom({
+    questions: [{ header: '步骤 1', options: [{ text: '方案 A' }] }],
+    skipLabel: '先跳过喵',
+    submitLabel: '拍爪提交',
+  });
+  const rSkip = await executeAskQuestionAnswerInDom(
+    nekoSkip.doc,
+    { action: 'skip' },
+    { win: nekoSkip.win, sleepMs: sleepZero },
+  );
+  assert.equal(rSkip.ok, true, '猫娘汉化「先跳过喵」必须成功跳过');
+  assert.equal(nekoSkip.isClosed(), true);
+
+  // 2. 120 组确定性种子 PRNG 属性测试：覆盖中英猫娘变体、data-gk-orig 与 button[type="submit"] 兜底
+  const SEED = 202612061;
+  const rand = createPrng(SEED);
+  const submitVariants = [
+    { label: 'Submit' },
+    { label: 'Confirm & Continue' },
+    { label: 'Done' },
+    { label: '拍爪提交' },
+    { label: '确认提交' },
+    { label: '✨ 立刻提交喵' },
+    { label: '喵呜发送' },
+    { label: '立即执行', orig: 'Submit' },
+    { label: '自定义按钮', type: 'submit' },
+  ];
+  const skipVariants = ['Skip', 'Skip all', 'Cancel', 'Dismiss', '先跳过喵', '跳过此题', '暂不处理 · 取消'];
+  const nextVariants = ['Next', 'Next step', 'Continue', '下一题', '下一步', '继续下一题喵'];
+
+  for (let trial = 0; trial < 120; trial += 1) {
+    const isSkip = rand() < 0.35;
+    const sv = submitVariants[Math.floor(rand() * submitVariants.length)];
+    const skipLbl = skipVariants[Math.floor(rand() * skipVariants.length)];
+    const nextLbl = nextVariants[Math.floor(rand() * nextVariants.length)];
+    const multiStep = !isSkip && rand() < 0.5;
+    const dom = createMockAskDom({
+      questions: multiStep
+        ? [
+            { header: 'Q1', options: [{ text: 'Opt1' }, { text: 'Opt2' }] },
+            { header: 'Q2', options: [{ text: 'OptA' }, { text: 'OptB' }] },
+          ]
+        : [{ header: 'Q1', options: [{ text: 'Opt1' }, { text: 'Opt2' }] }],
+      skipLabel: skipLbl,
+      nextLabel: nextLbl,
+      submitLabel: sv.label,
+      submitType: sv.type || '',
+      submitOrigLabel: sv.orig || '',
+    });
+    const payload = isSkip
+      ? { action: 'skip' }
+      : {
+          action: 'submit',
+          answers: multiStep ? [{ selectedIndices: [0] }, { selectedIndices: [1] }] : [{ selectedIndices: [0] }],
+        };
+    const res = await executeAskQuestionAnswerInDom(dom.doc, payload, { win: dom.win, sleepMs: sleepZero });
+    const ctx = `seed=${SEED} trial=${trial} isSkip=${isSkip} sv=${JSON.stringify(sv)} skip=${skipLbl} next=${nextLbl}`;
+    assert.equal(res.ok, true, ctx);
+    assert.equal(res.submitted, true, ctx);
+    assert.equal(dom.isClosed(), true, ctx);
+  }
 });

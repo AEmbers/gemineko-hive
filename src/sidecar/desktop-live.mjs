@@ -922,9 +922,19 @@ function sanitizeTitleForFlag(rawTitle) {
   return Array.from(cleaned).slice(0, MAX_TITLE_CHARS).join('').trim();
 }
 
-function normalizeWorkspacePathKey(rawPath, platform = process.platform) {
-  let norm = String(rawPath || '').trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+export function normalizeWorkspacePathKey(rawPath, platform = process.platform) {
+  let raw = String(rawPath || '').trim();
+  if (!raw || /[\x00-\x1f\x7f]/.test(raw)) return '';
+  if (/^file:\/\//i.test(raw)) {
+    const decoded = fileUriToReadablePath(raw);
+    if (!decoded) return '';
+    raw = decoded;
+  }
+  let norm = raw.replace(/\\/g, '/').replace(/\/+/g, '/');
   if (!norm) return '';
+  if (/^[a-zA-Z]:$/.test(norm)) {
+    norm = `${norm}/`;
+  }
   if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
     norm = norm.replace(/\/+$/, '');
   }
@@ -932,6 +942,227 @@ function normalizeWorkspacePathKey(rawPath, platform = process.platform) {
     return norm.toLowerCase();
   }
   return norm;
+}
+
+const TIER_MODEL_ALIASES = new Set(['pro', 'flash', 'flash_lite', 'flash-lite', 'auto', 'default', 'orchestrator']);
+const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|extra-high|max)$/i;
+const FIXED_EFFORT_MODEL_RE = /^(?:gpt-6-2-(?:sol|astra)|gpt-oss(?:-.+)?|o1-mini|o3-mini)$/i;
+
+/**
+ * 将手机端传入的基础模型与推理档位（effort）映射为桌面端合法模型 ID。
+ * - 未传 effort 时原样保留基础模型；
+ * - tier 别名（pro/flash/flash_lite/orchestrator）与固定档位模型（gpt-6-2-sol 等）不拼接档位后缀；
+ * - 已带档位后缀的常规模型会先剥离旧后缀再拼接新 effort，避免重复拼接。
+ * @param {string} rawModel
+ * @param {string} [rawEffort]
+ * @returns {string}
+ */
+export function resolveConversationModelId(rawModel, rawEffort = '') {
+  const model = typeof rawModel === 'string' ? rawModel.trim() : '';
+  if (!model) return '';
+
+  let effort = typeof rawEffort === 'string' ? rawEffort.trim().toLowerCase() : '';
+  if (effort === 'x-high' || effort === 'extra-high' || effort === 'extra_high') {
+    effort = 'xhigh';
+  }
+  if (!effort || !/^(minimal|low|medium|high|xhigh|max)$/.test(effort)) {
+    return model;
+  }
+
+  if (TIER_MODEL_ALIASES.has(model.toLowerCase())) {
+    return model;
+  }
+
+  const strippedBase = model.replace(EFFORT_SUFFIX_RE, '');
+  const baseModel = strippedBase || model;
+  if (FIXED_EFFORT_MODEL_RE.test(baseModel)) {
+    return baseModel;
+  }
+
+  const candidate = `${baseModel}-${effort}`;
+  return MODEL_ID_RE.test(candidate) ? candidate : model;
+}
+
+/**
+ * 判断 `CreateConversation` RPC 失败是否属于模型参数解析/校验错误（应剥离 `model` 重试，而非直接跌落到 `agentapi`）。
+ * @param {{ ok?: boolean, status?: number, errorBody?: string, reason?: string } | null | undefined} rpcResult
+ * @param {string} sentModel
+ * @returns {boolean}
+ */
+export function isModelResolutionRpcError(rpcResult, sentModel) {
+  if (!sentModel || !rpcResult || rpcResult.ok) return false;
+  if (rpcResult.status === 400 || rpcResult.status === 422) return true;
+  const detail = `${rpcResult.errorBody || ''} ${rpcResult.reason || ''}`;
+  return /\b(?:unknown|invalid|unsupported|unrecognized)\s+model\b|\bmodel\s+(?:not\s+found|invalid|unknown|unsupported|parse)\b|\binvalid_argument\b/i.test(detail);
+}
+
+/**
+ * 解析单个 `~/.gemini/config/projects/*.json` 记录，兼容 `folderUri` 与 `gitFolder.folderUri`，并识别 `data.sidecar` 内部项目。
+ * @param {any} data
+ * @param {string} [fallbackId]
+ * @returns {{ id: string, name: string, folderPath: string | null, folderPaths: string[], folderUri: string | null, builtin: boolean, isSidecar: boolean, sidecarId: string | null } | null}
+ */
+export function parseProjectRecord(data, fallbackId = '') {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const id = typeof data.id === 'string' && data.id.trim()
+    ? data.id.trim()
+    : String(fallbackId || '').trim();
+  if (!id) return null;
+
+  const resources = Array.isArray(data?.projectResources?.resources) ? data.projectResources.resources : [];
+  const uris = [];
+  const folderPaths = [];
+  for (const r of resources) {
+    if (!r || typeof r !== 'object') continue;
+    const candidates = [r.folderUri, r.gitFolder?.folderUri];
+    for (const raw of candidates) {
+      if (typeof raw !== 'string') continue;
+      const uri = raw.trim();
+      if (!uri) continue;
+      uris.push(uri);
+      const decoded = fileUriToReadablePath(uri);
+      if (decoded && !folderPaths.includes(decoded)) {
+        folderPaths.push(decoded);
+      }
+    }
+  }
+
+  const folderUri = uris[0] || null;
+  const folderPath = folderPaths[0] || (folderUri ? fileUriToReadablePath(folderUri) || null : null);
+  const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : id;
+  const builtin = BUILTIN_PROJECT_IDS.has(id);
+  const sidecarId = typeof data?.sidecar?.sidecarId === 'string' && data.sidecar.sidecarId.trim()
+    ? data.sidecar.sidecarId.trim()
+    : null;
+  const isSidecar = Boolean(
+    sidecarId ||
+    data?.sidecar === true ||
+    (data?.sidecar && typeof data.sidecar === 'object' && Object.keys(data.sidecar).length > 0),
+  );
+
+  return {
+    id,
+    name,
+    folderPath,
+    folderPaths,
+    folderUri,
+    builtin,
+    isSidecar,
+    sidecarId,
+  };
+}
+
+/**
+ * 结合请求体传入的 `projectId` 与 `workspacePath` / `cwd` 解析最终目标工作区：
+ * - 拒绝绑定 `isSidecar` 内部项目；
+ * - 未传有效 `projectId` 时通过已扫描项目反查 `projectId`（主路径优先于多根附加路径）；
+ * - 命中已有项目时补全或校准最终 `workspacePath`。
+ * @param {object} opts
+ * @returns {{ projectId: string, workspacePath: string | null }}
+ */
+export function resolveWorkspaceTarget({
+  projectId = '',
+  workspacePath = '',
+  cwd = '',
+  projects = [],
+  byId = null,
+  platform = process.platform,
+} = {}) {
+  const projectList = Array.isArray(projects) ? projects : [];
+  const lookupMap = byId instanceof Map
+    ? byId
+    : new Map(projectList.filter((p) => p && p.id).map((p) => [p.id, p]));
+
+  const rawPid = typeof projectId === 'string' ? projectId.trim() : '';
+  const rawPathInput = (typeof workspacePath === 'string' && workspacePath.trim())
+    ? workspacePath.trim()
+    : ((typeof cwd === 'string' && cwd.trim()) ? cwd.trim() : '');
+  const inputKey = rawPathInput ? normalizeWorkspacePathKey(rawPathInput, platform) : '';
+
+  const findByWorkspaceKey = (key) => {
+    if (!key) return null;
+    const candidates = projectList.filter((p) => p && !p.isSidecar);
+    // 1. 优先精确命中非内置项目的主 folderPath
+    for (const p of candidates) {
+      if (p.builtin) continue;
+      if (p.folderPath && normalizeWorkspacePathKey(p.folderPath, platform) === key) {
+        return { project: p, matchedPath: p.folderPath };
+      }
+    }
+    // 2. 其次命中多根工作区附加 folderPaths（如 gitFolder.folderUri）
+    for (const p of candidates) {
+      if (p.builtin) continue;
+      const paths = Array.isArray(p.folderPaths) ? p.folderPaths : [];
+      for (const fp of paths) {
+        if (fp && normalizeWorkspacePathKey(fp, platform) === key) {
+          return { project: p, matchedPath: fp };
+        }
+      }
+    }
+    // 3. 兜底匹配带路径的内置项目
+    for (const p of candidates) {
+      if (!p.builtin) continue;
+      const paths = Array.isArray(p.folderPaths) && p.folderPaths.length > 0
+        ? p.folderPaths
+        : (p.folderPath ? [p.folderPath] : []);
+      for (const fp of paths) {
+        if (fp && normalizeWorkspacePathKey(fp, platform) === key) {
+          return { project: p, matchedPath: fp };
+        }
+      }
+    }
+    return null;
+  };
+
+  const matchedById = rawPid ? (lookupMap.get(rawPid) || null) : null;
+  const isSidecarPid = Boolean(matchedById?.isSidecar);
+
+  if (rawPid && !isSidecarPid) {
+    if (matchedById && !matchedById.builtin) {
+      let resolvedPath = matchedById.folderPath || null;
+      if (inputKey) {
+        const paths = Array.isArray(matchedById.folderPaths) ? matchedById.folderPaths : [];
+        const exactSub = paths.find((fp) => normalizeWorkspacePathKey(fp, platform) === inputKey);
+        if (exactSub) resolvedPath = exactSub;
+      }
+      return { projectId: matchedById.id, workspacePath: resolvedPath };
+    }
+    // builtin 或未在 projects/ 建档的 ID：若请求同时带了路径且能反查到真实工作区，则优先使用反查结果
+    if (inputKey) {
+      const found = findByWorkspaceKey(inputKey);
+      if (found) {
+        return { projectId: found.project.id, workspacePath: found.matchedPath };
+      }
+    }
+    return { projectId: rawPid, workspacePath: matchedById?.folderPath || null };
+  }
+
+  if (inputKey) {
+    const found = findByWorkspaceKey(inputKey);
+    if (found) {
+      return { projectId: found.project.id, workspacePath: found.matchedPath };
+    }
+  }
+
+  return { projectId: '', workspacePath: null };
+}
+
+/**
+ * 构造 `agentapi new-conversation` 子进程的隔离环境变量副本（绝不修改宿主 `env`）。
+ * 若目标 `projectId` 有效则显式覆盖 `ANTIGRAVITY_PROJECT_ID`，否则删除以防继承 Sidecar 自身内部项目 ID（#46）。
+ * @param {Record<string, string | undefined>} baseEnv
+ * @param {string} targetProjectId
+ * @returns {Record<string, string | undefined>}
+ */
+export function buildAgentApiNewConversationEnv(baseEnv, targetProjectId) {
+  const childEnv = { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) };
+  const pid = typeof targetProjectId === 'string' ? targetProjectId.trim() : '';
+  if (pid && isValidProjectId(pid)) {
+    childEnv.ANTIGRAVITY_PROJECT_ID = pid;
+  } else {
+    delete childEnv.ANTIGRAVITY_PROJECT_ID;
+  }
+  return childEnv;
 }
 
 function validateAndResolveWorkspacePath(rawFolderPath, { platform = process.platform, fsStat = fs.statSync } = {}) {
@@ -1234,24 +1465,10 @@ export function createDesktopLiveService(deps = {}) {
         continue;
       }
       if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
-      const id = typeof data.id === 'string' && data.id.trim()
-        ? data.id.trim()
-        : path.basename(fileName, '.json');
-      if (!id) continue;
-      const rawFolderUri = data?.projectResources?.resources?.[0]?.folderUri;
-      const folderUri = typeof rawFolderUri === 'string' && rawFolderUri.trim() ? rawFolderUri.trim() : null;
-      const folderPath = folderUri ? (fileUriToReadablePath(folderUri) || null) : null;
-      const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : id;
-      const builtin = BUILTIN_PROJECT_IDS.has(id);
-      const item = {
-        id,
-        name,
-        folderPath,
-        folderUri,
-        builtin,
-      };
+      const item = parseProjectRecord(data, path.basename(fileName, '.json'));
+      if (!item) continue;
       list.push(item);
-      byId.set(id, item);
+      byId.set(item.id, item);
     }
     return { dir, list, byId };
   }
@@ -1376,9 +1593,22 @@ export function createDesktopLiveService(deps = {}) {
       });
       if (!resp || !resp.ok) {
         const statusCode = resp?.status ?? 0;
+        let errText = '';
+        try {
+          if (typeof resp?.text === 'function') {
+            errText = (await resp.text()).slice(0, 512);
+          } else if (typeof resp?.json === 'function') {
+            errText = JSON.stringify(await resp.json()).slice(0, 512);
+          }
+        } catch {}
+        const reasonBase = errText
+          ? `conversation_service_http_${statusCode}: ${errText}`
+          : `conversation_service_http_${statusCode}`;
         return {
           ok: false,
-          reason: redactSensitiveText(`conversation_service_http_${statusCode}`, env),
+          status: statusCode,
+          errorBody: redactSensitiveText(errText, env),
+          reason: redactSensitiveText(reasonBase, env),
         };
       }
       const data = await resp.json();
@@ -1958,7 +2188,9 @@ export function createDesktopLiveService(deps = {}) {
 
     // 2b. GET /api/mobile/desktop/workspaces
     if (req.method === 'GET' && pathname === '/api/mobile/desktop/workspaces') {
+      const includeSidecar = urlObj.searchParams.get('includeSidecar') === '1';
       const { list: projects } = scanProjects();
+      const visibleProjects = includeSidecar ? projects : projects.filter((p) => !p.isSidecar);
       const counts = new Map();
       const rpc = await callConversationService(
         'ListConversations',
@@ -1975,12 +2207,13 @@ export function createDesktopLiveService(deps = {}) {
         }
       }
 
-      const workspaces = projects.map((p) => ({
+      const workspaces = visibleProjects.map((p) => ({
         id: p.id,
         name: p.name,
         folderPath: p.folderPath,
         folderUri: p.folderUri,
         builtin: p.builtin,
+        isSidecar: Boolean(p.isSidecar),
         conversationCount: counts.get(p.id) || 0,
       }));
 
@@ -2152,7 +2385,6 @@ export function createDesktopLiveService(deps = {}) {
           sendJson(res, 400, { ok: false, error: 'Invalid model identifier' });
           return true;
         }
-        flags.push(`--model=${model}`);
       }
       let effort = '';
       if (body?.effort !== undefined && body?.effort !== null && String(body.effort).trim() !== '') {
@@ -2164,6 +2396,11 @@ export function createDesktopLiveService(deps = {}) {
         // agentapi new-conversation 仅支持 --model/--title/--profile，不注入 --effort 避免回退执行失败
       }
 
+      const resolvedModel = resolveConversationModelId(model, effort);
+      if (resolvedModel) {
+        flags.push(`--model=${resolvedModel}`);
+      }
+
       const rawProjectId = body?.projectId !== undefined && body?.projectId !== null
         ? String(body.projectId).trim()
         : '';
@@ -2172,33 +2409,70 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
-      if (rawProjectId) {
+      const rawWorkspacePath = body?.workspacePath !== undefined && body?.workspacePath !== null
+        ? body.workspacePath
+        : body?.cwd;
+      if (rawWorkspacePath !== undefined && rawWorkspacePath !== null) {
+        if (typeof rawWorkspacePath !== 'string' || /[\x00-\x1f\x7f]/.test(rawWorkspacePath)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid workspacePath' });
+          return true;
+        }
+      }
+
+      const { list: scannedProjects, byId: scannedById } = scanProjects();
+      const targetWorkspace = resolveWorkspaceTarget({
+        projectId: rawProjectId,
+        workspacePath: typeof body?.workspacePath === 'string' ? body.workspacePath : '',
+        cwd: typeof body?.cwd === 'string' ? body.cwd : '',
+        projects: scannedProjects,
+        byId: scannedById,
+        platform,
+      });
+      const targetProjectId = targetWorkspace.projectId;
+      const resolvedWorkspacePath = targetWorkspace.workspacePath;
+
+      if (targetProjectId) {
         const createBody = {
-          projectId: rawProjectId,
+          projectId: targetProjectId,
           ...(cleanTitle ? { title: cleanTitle } : {}),
-          ...(model ? { model } : {}),
+          ...(resolvedModel ? { model: resolvedModel } : {}),
           prompt: [{ text }],
         };
-        const createRpc = await callConversationService(
+        let createRpc = await callConversationService(
           'CreateConversation',
           createBody,
           DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
         );
+        // 若 CreateConversation 因模型解析报错，保留 projectId 剥离 model 重试一次，不再直接跌落到 agentapi
+        if (!createRpc.ok && resolvedModel && isModelResolutionRpcError(createRpc, resolvedModel)) {
+          const retryBody = {
+            projectId: targetProjectId,
+            ...(cleanTitle ? { title: cleanTitle } : {}),
+            prompt: [{ text }],
+          };
+          createRpc = await callConversationService(
+            'CreateConversation',
+            retryBody,
+            DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
+          );
+        }
         const createdId = createRpc.ok ? extractConversationIdFromRpc(createRpc.data) : '';
         if (createdId) {
           sendJson(res, 200, {
             ok: true,
             conversationId: createdId,
             prompt: text,
-            projectId: rawProjectId,
+            projectId: targetProjectId,
+            ...(resolvedWorkspacePath ? { workspacePath: resolvedWorkspacePath } : {}),
           });
           return true;
         }
       }
 
       const env = getEnv();
+      const childEnv = buildAgentApiNewConversationEnv(env, targetProjectId);
       const resRun = await runAgentApiCommand(['new-conversation', ...flags, '--', text], {
-        env,
+        env: childEnv,
         appDataDirs: resolveCandidateAppDataDirs(),
         fsExists,
         fsReadFile,
@@ -2211,7 +2485,7 @@ export function createDesktopLiveService(deps = {}) {
         sendJson(res, 503, {
           ok: false,
           error: 'desktop_live_create_failed',
-          reason: redactSensitiveText(resRun.reason || 'agentapi_failed', env),
+          reason: redactSensitiveText(resRun.reason || 'agentapi_failed', childEnv),
         });
         return true;
       }
@@ -2230,6 +2504,8 @@ export function createDesktopLiveService(deps = {}) {
         ok: true,
         conversationId,
         prompt: text,
+        ...(targetProjectId ? { projectId: targetProjectId } : {}),
+        ...(resolvedWorkspacePath ? { workspacePath: resolvedWorkspacePath } : {}),
       });
       return true;
     }

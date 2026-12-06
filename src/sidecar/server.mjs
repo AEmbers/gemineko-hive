@@ -76,6 +76,7 @@ import {
 import { createGithubPulseService } from './github-pulse.mjs';
 import { createMobileBridge, isLoopbackAddress } from './mobile-bridge.mjs';
 import { createLiveQuotaPoller } from '../telemetry/ls-quota-poller.mjs';
+import { createLsContextInspector } from '../telemetry/ls-context-inspector.mjs';
 import { createMobileConnectManager } from './mobile-connect-manager.mjs';
 import { createSelfUpdaterService } from './self-updater.mjs';
 import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
@@ -650,7 +651,10 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'theme', 'quota-context-monitor.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'achievement-catalog.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'voice-catalog.mjs'),
+    path.join(REPO_ROOT, 'src', 'telemetry', 'model-pricing.mjs'),
     path.join(REPO_ROOT, 'src', 'telemetry', 'telemetry-aggregator.mjs'),
+    path.join(REPO_ROOT, 'src', 'telemetry', 'ls-quota-poller.mjs'),
+    path.join(REPO_ROOT, 'src', 'telemetry', 'ls-context-inspector.mjs'),
   ];
   function computeBackendFingerprint() {
     return BACKEND_CORE_FILES.map((fp) => {
@@ -795,6 +799,7 @@ export async function createHiveSidecarServer(options = {}) {
     },
     quotaSnapshotPath: options.quotaSnapshotPath,
     cacheTtlMs: options.telemetryCacheTtlMs,
+    ...(typeof options.telemetryNowFn === 'function' ? { nowFn: options.telemetryNowFn } : {}),
   });
   let telemetryWarmTimer = null;
   let telemetryWarmJob = null;
@@ -912,6 +917,20 @@ export async function createHiveSidecarServer(options = {}) {
     telemetryAggregator,
     disableNetwork: options.disableNetwork === true,
   });
+  const lsContextInspector = createLsContextInspector({
+    resolveBrainDirs: () => {
+      if (typeof options.brainDir === 'string' && options.brainDir.trim()) {
+        return [path.resolve(options.brainDir)];
+      }
+      if (Array.isArray(options.brainDirs) && options.brainDirs.length) {
+        return options.brainDirs.map((d) => path.resolve(d));
+      }
+      return findAppDataDirs(options.appDataDirs).map((d) => path.join(d, 'brain'));
+    },
+    daemonDir: options.daemonDir,
+    disableNetwork: options.disableNetwork === true,
+    rpcTransport: options.lsInspectorRpcTransport,
+  });
   if (options.disableNetwork !== true) {
     const initQuotaTimer = setTimeout(() => {
       void liveQuotaPoller.refresh(true);
@@ -931,6 +950,7 @@ export async function createHiveSidecarServer(options = {}) {
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
     getSwarmSnapshot: (convId = '') => readReadOnlySwarmSnapshot(convId, options.appDataDirs),
     getQuotaOverview: () => telemetryAggregator.getOverview({})?.quota || null,
+    getTelemetryOverview: (convId = '') => telemetryAggregator.getOverview({ conversationId: convId }) || null,
     refreshQuotaNow: () => liveQuotaPoller.refresh(false),
     getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
     getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
@@ -1915,18 +1935,92 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    if (req.method === 'GET' && pathname === '/api/telemetry/overview') {
+    if (req.method === 'GET' && (pathname === '/api/telemetry/overview' || pathname === '/api/telemetry')) {
       if (!verifyAuth(req, urlObj)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;
       }
       const preferredConvId = String(urlObj.searchParams.get('conversationId') || '').trim();
       const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      const granularityParam = urlObj.searchParams.get('granularity');
+      const offsetParam = urlObj.searchParams.get('offset');
+      const yearParam = urlObj.searchParams.get('year');
+      const limitParam = urlObj.searchParams.get('limit');
+      const modelParam = urlObj.searchParams.get('model');
       const overview = telemetryAggregator.getOverview({
         conversationId: preferredConvId,
         forceRefresh,
+        ...(granularityParam !== null ? { granularity: granularityParam } : {}),
+        ...(offsetParam !== null ? { offset: Number(offsetParam) } : {}),
+        ...(yearParam !== null ? { year: Number(yearParam) } : {}),
+        ...(limitParam !== null ? { limit: Number(limitParam) } : {}),
+        ...(modelParam !== null ? { model: modelParam } : {}),
       });
-      sendJson(res, 200, overview);
+      const targetConvId = preferredConvId || overview?.current?.conversationId || '';
+      let inspectorSummary = lsContextInspector.getOverviewSummary(targetConvId);
+      if (!inspectorSummary || forceRefresh) {
+        await Promise.race([
+          lsContextInspector.inspectContext({ conversationId: targetConvId, forceRefresh }).catch(() => null),
+          new Promise((resolve) => setTimeout(resolve, options.disableNetwork ? 1500 : 450)),
+        ]);
+        inspectorSummary = lsContextInspector.getOverviewSummary(targetConvId);
+      }
+      const effCompactionCount = Math.max(
+        Number(overview?.current?.compactionCount ?? overview?.current?.checkpointCount ?? 0),
+        Number(inspectorSummary?.compactionCount ?? 0),
+      );
+      const enrichedOverview = {
+        ...overview,
+        current: {
+          ...(overview?.current || {}),
+          compactionCount: effCompactionCount,
+          checkpointCount: Math.max(Number(overview?.current?.checkpointCount || 0), effCompactionCount),
+          contextCompositionSummary: inspectorSummary?.groups || null,
+          latestMetrics: inspectorSummary?.latestMetrics || null,
+        },
+        contextInspectorSummary: inspectorSummary || null,
+      };
+      sendJson(res, 200, enrichedOverview);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/telemetry/archive') {
+      if (!verifyAuth(req, urlObj)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const granularity = String(urlObj.searchParams.get('granularity') || 'day').trim();
+      const offset = Number(urlObj.searchParams.get('offset') || '0');
+      const yearRaw = urlObj.searchParams.get('year');
+      const year = yearRaw !== null && yearRaw !== '' ? Number(yearRaw) : undefined;
+      const limitRaw = urlObj.searchParams.get('limit');
+      const limit = limitRaw !== null && limitRaw !== '' ? Number(limitRaw) : undefined;
+      const model = String(urlObj.searchParams.get('model') || '').trim();
+      const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      const archive = telemetryAggregator.getArchive({
+        granularity,
+        offset,
+        year,
+        limit,
+        model,
+        forceRefresh,
+      });
+      sendJson(res, 200, archive);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/telemetry/context-inspector') {
+      if (!verifyAuth(req, urlObj)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const preferredConvId = String(urlObj.searchParams.get('conversationId') || '').trim();
+      const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      const report = await lsContextInspector.inspectContext({
+        conversationId: preferredConvId,
+        forceRefresh,
+      });
+      sendJson(res, 200, report);
       return;
     }
 

@@ -31,6 +31,31 @@ function formatCompactTokens(val) {
   return String(Math.round(n));
 }
 
+function formatUsd(val, fallbackText = '—') {
+  if (val === null || val === undefined || val === '') return fallbackText;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallbackText;
+  if (n === 0) return '$0.00';
+  if (n < 0.01) return `$${n.toFixed(4)}`;
+  if (n < 1000) return `$${n.toFixed(2)}`;
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatThinkingBadge(level) {
+  const k = String(level || '').toLowerCase();
+  const map = {
+    minimal: '极低',
+    low: '低',
+    medium: '中',
+    high: '高',
+    xhigh: '极高',
+    max: '最高',
+    none: '关闭',
+    default: '标准',
+  };
+  return map[k] || (k ? k : '标准');
+}
+
 function formatDurationShort(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n <= 0) return '—';
@@ -60,11 +85,15 @@ function normalizePctValue(raw) {
   return Math.max(0, Math.min(100, Math.round(n > 0 && n <= 1 ? n * 100 : n)));
 }
 
-function normalizeTelemetryOverview(overview, dailyRes) {
+export function normalizeTelemetryOverview(overview, dailyRes, archiveRes = null) {
   const ov = overview && typeof overview === 'object' ? overview : {};
   const cur = ov.current && typeof ov.current === 'object' ? ov.current : {};
   const q = ov.quota && typeof ov.quota === 'object' ? ov.quota : {};
   const td = ov.today && typeof ov.today === 'object' ? ov.today : {};
+  const tw = ov.thisWeek && typeof ov.thisWeek === 'object' ? ov.thisWeek : {};
+  const tm = ov.thisMonth && typeof ov.thisMonth === 'object' ? ov.thisMonth : {};
+  const at = ov.allTime && typeof ov.allTime === 'object' ? ov.allTime : {};
+  const kpiRaw = ov.summaryKpis && typeof ov.summaryKpis === 'object' ? ov.summaryKpis : {};
 
   const usedTok = Math.max(0, Number(cur.contextTokens ?? cur.usedTokens ?? 0) || 0);
   const limitTok = Math.max(1, Number(cur.contextLimit ?? cur.limitTokens ?? 500_000) || 500_000);
@@ -105,9 +134,10 @@ function normalizeTelemetryOverview(overview, dailyRes) {
   const tdInput = Math.max(0, Number(td.inputTokens ?? 0) || 0);
   const tdOutput = Math.max(0, Number(td.outputTokens ?? 0) || 0);
   const tdCache = Math.max(0, Number(td.cacheReadTokens ?? 0) || 0);
-  const tdTotal = Math.max(0, Number(td.totalTokens ?? (tdInput + tdOutput + tdCache)) || 0);
+  const tdCacheWrite = Math.max(0, Number(td.cacheWriteTokens ?? 0) || 0);
+  const tdTotal = Math.max(0, Number(td.totalTokens ?? (tdInput + tdOutput + tdCache + tdCacheWrite)) || 0);
   const tdHitPct = normalizePctValue(td.cacheHitPct ?? td.cacheHitRate ?? td.cacheRatio)
-    ?? (tdInput + tdCache > 0 ? Math.round((tdCache / (tdInput + tdCache)) * 100) : 0);
+    ?? (tdInput + tdCache + tdCacheWrite > 0 ? Math.round((tdCache / (tdInput + tdCache + tdCacheWrite)) * 100) : 0);
 
   const rawRoles = Array.isArray(ov.roles)
     ? ov.roles
@@ -157,17 +187,95 @@ function normalizeTelemetryOverview(overview, dailyRes) {
     const inp = Math.max(0, Number(d?.inputTokens ?? 0) || 0);
     const outp = Math.max(0, Number(d?.outputTokens ?? 0) || 0);
     const cr = Math.max(0, Number(d?.cacheReadTokens ?? 0) || 0);
-    const tot = Math.max(0, Number(d?.totalTokens ?? (inp + outp + cr)) || 0);
+    const cw = Math.max(0, Number(d?.cacheWriteTokens ?? 0) || 0);
+    const tot = Math.max(0, Number(d?.totalTokens ?? (inp + outp + cr + cw)) || 0);
     const hit = normalizePctValue(d?.cacheHitPct ?? d?.cacheHitRate)
-      ?? (inp + cr > 0 ? Math.round((cr / (inp + cr)) * 100) : 0);
+      ?? (inp + cr + cw > 0 ? Math.round((cr / (inp + cr + cw)) * 100) : 0);
     return {
+      key: String(d?.date || ''),
+      label: String(d?.date?.slice(5) || d?.date || ''),
       date: String(d?.date || ''),
+      startDate: String(d?.date || ''),
+      endDate: String(d?.date || ''),
       totalTokens: tot,
       cacheReadTokens: cr,
+      cacheWriteTokens: cw,
+      estimatedUsd: Math.max(0, Number(d?.estimatedUsd ?? 0) || 0),
       turns: Math.max(0, Number(d?.turns ?? d?.rounds ?? 0) || 0),
       cacheHitPct: hit,
     };
   });
+
+  const rawArc = (archiveRes && typeof archiveRes === 'object' ? archiveRes : null) ||
+    (ov.historyBuckets && typeof ov.historyBuckets === 'object' ? ov.historyBuckets : null);
+  const archiveBucketsRaw = Array.isArray(rawArc?.buckets) ? rawArc.buckets : daily30d;
+  const archiveBuckets = archiveBucketsRaw.map((b) => {
+    const inp = Math.max(0, Number(b?.inputTokens ?? 0) || 0);
+    const outp = Math.max(0, Number(b?.outputTokens ?? 0) || 0);
+    const cr = Math.max(0, Number(b?.cacheReadTokens ?? 0) || 0);
+    const cw = Math.max(0, Number(b?.cacheWriteTokens ?? 0) || 0);
+    const tot = Math.max(0, Number(b?.totalTokens ?? (inp + outp + cr + cw)) || 0);
+    const hit = normalizePctValue(b?.cacheHitPct ?? b?.cacheHitRate)
+      ?? (inp + cr + cw > 0 ? Math.round((cr / (inp + cr + cw)) * 100) : 0);
+    return {
+      key: String(b?.key || b?.date || ''),
+      label: String(b?.label || b?.date?.slice(5) || b?.date || ''),
+      date: String(b?.date || b?.startDate || ''),
+      startDate: String(b?.startDate || b?.date || ''),
+      endDate: String(b?.endDate || b?.date || ''),
+      totalTokens: tot,
+      cacheReadTokens: cr,
+      cacheWriteTokens: cw,
+      turns: Math.max(0, Number(b?.turns ?? 0) || 0),
+      cacheHitPct: hit,
+      estimatedUsd: Math.max(0, Number(b?.estimatedUsd ?? 0) || 0),
+    };
+  });
+
+  const modelBreakdownRaw = Array.isArray(rawArc?.modelBreakdown)
+    ? rawArc.modelBreakdown
+    : (Array.isArray(ov.modelBreakdown) ? ov.modelBreakdown : []);
+  const modelBreakdown = modelBreakdownRaw.map((item) => {
+    const uncachedInput = Math.max(0, Number(item?.uncachedInput ?? item?.inputTokens ?? 0) || 0);
+    const cacheRead = Math.max(0, Number(item?.cacheRead ?? item?.cacheReadTokens ?? 0) || 0);
+    const cacheWrite = Math.max(0, Number(item?.cacheWrite ?? item?.cacheWriteTokens ?? 0) || 0);
+    const output = Math.max(0, Number(item?.output ?? item?.outputTokens ?? 0) || 0);
+    const totalTokens = Math.max(0, Number(item?.totalTokens ?? (uncachedInput + cacheRead + cacheWrite + output)) || 0);
+    const totalIn = uncachedInput + cacheRead + cacheWrite;
+    const hitPct = normalizePctValue(item?.cacheHitPct ?? item?.cacheHitRate)
+      ?? (totalIn > 0 ? Math.round((cacheRead / totalIn) * 100) : 0);
+    const modelId = String(item?.modelId || 'unknown');
+    const thinkingLevel = String(item?.thinkingLevel || 'default');
+    return {
+      modelId,
+      displayName: String(item?.displayName || modelId),
+      thinkingLevel,
+      filterKey: `${modelId}::${thinkingLevel}`,
+      role: String(item?.role || 'neon'),
+      turns: Math.max(0, Number(item?.turns ?? 0) || 0),
+      uncachedInput,
+      cacheRead,
+      cacheWrite,
+      output,
+      totalTokens,
+      cacheHitPct: hitPct,
+      estimatedUsd: Math.max(0, Number(item?.estimatedUsd ?? 0) || 0),
+    };
+  });
+
+  const summaryKpis = {
+    todayTokens: Math.max(0, Number(kpiRaw.todayTokens ?? tdTotal) || 0),
+    todayUsd: Math.max(0, Number(kpiRaw.todayUsd ?? td.estimatedUsd ?? 0) || 0),
+    weekTokens: Math.max(0, Number(kpiRaw.weekTokens ?? tw.totalTokens ?? 0) || 0),
+    weekUsd: Math.max(0, Number(kpiRaw.weekUsd ?? tw.estimatedUsd ?? 0) || 0),
+    monthTokens: Math.max(0, Number(kpiRaw.monthTokens ?? tm.totalTokens ?? 0) || 0),
+    monthUsd: Math.max(0, Number(kpiRaw.monthUsd ?? tm.estimatedUsd ?? 0) || 0),
+    totalTokens: Math.max(0, Number(kpiRaw.totalTokens ?? at.totalTokens ?? 0) || 0),
+    totalUsd: Math.max(0, Number(kpiRaw.totalUsd ?? at.estimatedUsd ?? 0) || 0),
+    totalCacheWriteTokens: Math.max(0, Number(kpiRaw.totalCacheWriteTokens ?? at.cacheWriteTokens ?? 0) || 0),
+    weightedUsdPerMillion: Math.max(0, Number(kpiRaw.weightedUsdPerMillion ?? 0) || 0),
+    predictedWeeklyQuotaUsd: toFiniteOrNull(kpiRaw.predictedWeeklyQuotaUsd),
+  };
 
   const rawHeat = ov.heatmap18w;
   const flatHeat = Array.isArray(rawHeat?.weeks)
@@ -252,8 +360,35 @@ function normalizeTelemetryOverview(overview, dailyRes) {
       turns: Math.max(0, Number(td.turns ?? td.rounds ?? 0) || 0),
       totalTokens: tdTotal,
       cacheReadTokens: tdCache,
+      cacheWriteTokens: tdCacheWrite,
       cacheHitPct: tdHitPct,
+      estimatedUsd: Math.max(0, Number(td.estimatedUsd ?? 0) || 0),
       sessionsCount: Math.max(0, Number(td.sessionsCount ?? td.activeSessions ?? 0) || 0),
+    },
+    summaryKpis,
+    modelBreakdown,
+    archive: {
+      granularity: String(rawArc?.granularity || 'day'),
+      offset: Math.max(0, Number(rawArc?.offset ?? 0) || 0),
+      year: Number(rawArc?.year || new Date().getFullYear()),
+      availableYears: Array.isArray(rawArc?.availableYears) && rawArc.availableYears.length
+        ? rawArc.availableYears
+        : [new Date().getFullYear()],
+      canGoNewer: Boolean(rawArc?.canGoNewer),
+      canGoOlder: Boolean(rawArc?.canGoOlder),
+      windowStartDate: String(rawArc?.windowStartDate || archiveBuckets[0]?.startDate || ''),
+      windowEndDate: String(rawArc?.windowEndDate || archiveBuckets[archiveBuckets.length - 1]?.endDate || ''),
+      modelFilter: String(rawArc?.modelFilter || ''),
+      buckets: archiveBuckets,
+      summary: rawArc?.summary || {
+        totalTokens: archiveBuckets.reduce((s, b) => s + b.totalTokens, 0),
+        cacheReadTokens: archiveBuckets.reduce((s, b) => s + b.cacheReadTokens, 0),
+        cacheWriteTokens: archiveBuckets.reduce((s, b) => s + b.cacheWriteTokens, 0),
+        turns: archiveBuckets.reduce((s, b) => s + b.turns, 0),
+        estimatedUsd: archiveBuckets.reduce((s, b) => s + b.estimatedUsd, 0),
+        activeBuckets: archiveBuckets.filter((b) => b.totalTokens > 0 || b.turns > 0).length,
+      },
+      yearHeatmap: rawArc?.yearHeatmap || null,
     },
     roles,
     mvpRole,
@@ -284,9 +419,10 @@ function pickCatgirlCommentary(norm) {
   return `${roleMeta.title}：今日已推进 ${norm.today.turns} 轮协作，星轨稳健运行中~`;
 }
 
-function buildTrend30dSvg(daily30d) {
-  if (!daily30d.length) {
-    return '<div class="gn-tm-empty">暂无近 30 天本地对话消耗记录</div>';
+function buildTrend30dSvg(buckets, granularity = 'day') {
+  const list = Array.isArray(buckets) ? buckets : [];
+  if (!list.length) {
+    return '<div class="gn-tm-empty">暂无对应周期本地对话消耗记录</div>';
   }
   const w = 640;
   const h = 160;
@@ -296,16 +432,16 @@ function buildTrend30dSvg(daily30d) {
   const padB = 22;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
-  const maxTok = Math.max(1, ...daily30d.map((d) => d.totalTokens));
-  const stepX = daily30d.length > 1 ? plotW / (daily30d.length - 1) : plotW;
+  const maxTok = Math.max(1, ...list.map((d) => d.totalTokens));
+  const stepX = list.length > 1 ? plotW / (list.length - 1) : plotW;
 
-  const tokPts = daily30d.map((d, idx) => {
-    const x = daily30d.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
+  const tokPts = list.map((d, idx) => {
+    const x = list.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
     const y = padT + plotH - (d.totalTokens / maxTok) * plotH;
     return { x, y, d };
   });
-  const hitPts = daily30d.map((d, idx) => {
-    const x = daily30d.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
+  const hitPts = list.map((d, idx) => {
+    const x = list.length === 1 ? padL + plotW / 2 : padL + idx * stepX;
     const y = padT + plotH - (Math.max(0, Math.min(100, d.cacheHitPct)) / 100) * plotH;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
@@ -313,16 +449,26 @@ function buildTrend30dSvg(daily30d) {
   const linePath = tokPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const areaPath = `${linePath} L${tokPts[tokPts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${tokPts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
   const dotsHtml = tokPts.map((p) => {
-    const tip = `${p.d.date || '未知日期'} · ${formatCompactTokens(p.d.totalTokens)} tokens · 缓存 ${p.d.cacheHitPct}% · ${p.d.turns} 轮`;
+    const rangeTxt = p.d.startDate && p.d.endDate && p.d.startDate !== p.d.endDate
+      ? `${p.d.startDate} ~ ${p.d.endDate}`
+      : (p.d.date || p.d.label || '未知周期');
+    const usdTxt = p.d.estimatedUsd > 0 ? ` · ${formatUsd(p.d.estimatedUsd)}` : '';
+    const tip = `${rangeTxt} · ${formatCompactTokens(p.d.totalTokens)} tokens · 缓存 ${p.d.cacheHitPct}%${usdTxt} · ${p.d.turns} 轮`;
     return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" class="gn-tm-svg-dot"><title>${escWorkshopHtml(tip)}</title></circle>`;
   }).join('');
 
-  const firstDate = escWorkshopHtml(daily30d[0]?.date?.slice(5) || '');
-  const midDate = escWorkshopHtml(daily30d[Math.floor(daily30d.length / 2)]?.date?.slice(5) || '');
-  const lastDate = escWorkshopHtml(daily30d[daily30d.length - 1]?.date?.slice(5) || '');
+  const fmtAxis = (item) => {
+    if (!item) return '';
+    if (granularity === 'month') return item.key || item.label || '';
+    if (granularity === 'week') return item.label || item.startDate?.slice(5) || '';
+    return item.date?.slice(5) || item.label || '';
+  };
+  const firstDate = escWorkshopHtml(fmtAxis(list[0]));
+  const midDate = escWorkshopHtml(fmtAxis(list[Math.floor(list.length / 2)]));
+  const lastDate = escWorkshopHtml(fmtAxis(list[list.length - 1]));
 
   return `
-    <svg class="gn-tm-trend-svg" viewBox="0 0 ${w} ${h}" width="100%" height="160" preserveAspectRatio="none" role="img" aria-label="30天Token与缓存趋势图">
+    <svg class="gn-tm-trend-svg" viewBox="0 0 ${w} ${h}" width="100%" height="160" preserveAspectRatio="none" role="img" aria-label="算力消耗与缓存趋势图">
       <defs>
         <linearGradient id="gnTmAreaGrad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.42" />
@@ -349,7 +495,55 @@ function buildTrend30dSvg(daily30d) {
   `;
 }
 
-function buildHeatmap18wSvg(heatDays) {
+function buildHeatmap18wSvg(heatDays, yearHeatmap = null) {
+  if (yearHeatmap && Array.isArray(yearHeatmap.weeks) && yearHeatmap.weeks.length > 0) {
+    const weeks = yearHeatmap.weeks;
+    const cols = weeks.length;
+    const rows = 7;
+    const cell = 12;
+    const padX = 10;
+    const padY = 10;
+    const w = padX * 2 + cols * cell;
+    const h = padY * 2 + rows * cell;
+    const colors = ['rgba(148,163,184,0.28)', '#38BDF8', '#818CF8', '#C084FC', '#FBBF24'];
+    const radii = [1.4, 2.3, 3.1, 3.8, 4.5];
+    const nodes = [];
+
+    for (let col = 0; col < cols; col += 1) {
+      const week = weeks[col] || [];
+      for (let row = 0; row < rows; row += 1) {
+        const cellData = week[row];
+        if (!cellData || cellData.inYear === false) continue;
+        const cx = padX + col * cell + cell / 2;
+        const cy = padY + row * cell + cell / 2;
+        const lv = Math.max(0, Math.min(4, Number(cellData.level) || 0));
+        const fill = colors[lv] || colors[0];
+        const r = radii[lv] || radii[0];
+        const usdPart = cellData.estimatedUsd > 0 ? ` · ${formatUsd(cellData.estimatedUsd)}` : '';
+        const tip = cellData.date
+          ? `${cellData.date} · ${formatCompactTokens(cellData.totalTokens)} tokens${usdPart} · ${cellData.turns} 轮 · 缓存 ${cellData.cacheHitPct}%`
+          : '无活动记录';
+
+        if (lv >= 3) {
+          const flare = r + 1.4;
+          nodes.push(
+            `<g class="gn-tm-star-cell"><title>${escWorkshopHtml(tip)}</title><circle cx="${cx}" cy="${cy}" r="${(r + 1.2).toFixed(1)}" fill="${fill}" opacity="0.24" /><polygon points="${cx},${cy - flare} ${cx + 1.1},${cy - 1.1} ${cx + flare},${cy} ${cx + 1.1},${cy + 1.1} ${cx},${cy + flare} ${cx - 1.1},${cy + 1.1} ${cx - flare},${cy} ${cx - 1.1},${cy - 1.1}" fill="${fill}" /><circle cx="${cx}" cy="${cy}" r="${(r * 0.42).toFixed(1)}" fill="#FFFFFF" opacity="0.9" /></g>`,
+          );
+        } else {
+          nodes.push(
+            `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${fill}" opacity="${lv === 0 ? '0.45' : '0.9'}"><title>${escWorkshopHtml(tip)}</title></circle>`,
+          );
+        }
+      }
+    }
+
+    return `
+      <svg class="gn-tm-heat-svg is-year" viewBox="0 0 ${w} ${h}" width="100%" height="128" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escWorkshopHtml(String(yearHeatmap.year || ''))}年星海活跃图">
+        ${nodes.join('')}
+      </svg>
+    `;
+  }
+
   const cols = 18;
   const rows = 7;
   const cell = 18;
@@ -598,6 +792,11 @@ export function createThemeWorkshopController(deps) {
     selfUpdatePending: false,
     telemetryData: null,
     telemetryDaily: null,
+    telemetryArchive: null,
+    telemetryGranularity: 'day',
+    telemetryOffset: 0,
+    telemetryYear: new Date().getFullYear(),
+    telemetryModelFilter: '',
     telemetryLoading: false,
     telemetryError: '',
     telemetryOffline: false,
@@ -3577,10 +3776,33 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
-  function writeTelemetryLocalCache(overview, daily) {
+  function writeTelemetryLocalCache(overview, daily, archive) {
     try {
-      localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify({ overview, daily, cachedAt: Date.now() }));
+      localStorage.setItem(TELEMETRY_CACHE_KEY, JSON.stringify({ overview, daily, archive: archive || null, cachedAt: Date.now() }));
     } catch {}
+  }
+
+  function buildArchiveQueryUrl(force = false) {
+    const params = new URLSearchParams();
+    params.set('granularity', state.telemetryGranularity || 'day');
+    params.set('offset', String(Math.max(0, Number(state.telemetryOffset) || 0)));
+    params.set('year', String(Number(state.telemetryYear) || new Date().getFullYear()));
+    if (state.telemetryModelFilter) {
+      params.set('model', state.telemetryModelFilter);
+    }
+    if (force) params.set('refresh', '1');
+    return `/api/telemetry/archive?${params.toString()}`;
+  }
+
+  async function loadTelemetryArchive(force = false) {
+    try {
+      const arcRes = await deps.hostApi(buildArchiveQueryUrl(force));
+      if (arcRes && arcRes.ok) {
+        state.telemetryArchive = arcRes;
+        writeTelemetryLocalCache(state.telemetryData, state.telemetryDaily, arcRes);
+      }
+    } catch {}
+    if (state.open && state.tab === 'telemetry') render();
   }
 
   async function loadTelemetry(force = false) {
@@ -3590,16 +3812,18 @@ export function createThemeWorkshopController(deps) {
     state.telemetryError = '';
     if (state.open && state.tab === 'telemetry') render();
     try {
-      const [ovRes, dailyRes] = await Promise.all([
+      const [ovRes, dailyRes, arcRes] = await Promise.all([
         deps.hostApi('/api/telemetry/overview'),
         deps.hostApi('/api/telemetry/daily?days=30').catch(() => null),
+        deps.hostApi(buildArchiveQueryUrl(force)).catch(() => null),
       ]);
       if (ovRes && (ovRes.ok || ovRes.current || ovRes.today || ovRes.quota)) {
         state.telemetryData = ovRes;
         if (dailyRes) state.telemetryDaily = dailyRes;
+        if (arcRes && arcRes.ok) state.telemetryArchive = arcRes;
         state.telemetryOffline = false;
         state.telemetryUpdatedAt = Date.now();
-        writeTelemetryLocalCache(ovRes, dailyRes || state.telemetryDaily);
+        writeTelemetryLocalCache(ovRes, dailyRes || state.telemetryDaily, arcRes || state.telemetryArchive);
       } else {
         throw new Error(ovRes?.error || '遥测接口暂未就绪');
       }
@@ -3608,6 +3832,7 @@ export function createThemeWorkshopController(deps) {
       if (cached?.overview) {
         state.telemetryData = cached.overview;
         state.telemetryDaily = cached.daily || state.telemetryDaily;
+        state.telemetryArchive = cached.archive || state.telemetryArchive;
         state.telemetryOffline = true;
         state.telemetryError = String(err?.message || 'Sidecar 离线，展示本地缓存快照');
       } else {
@@ -3738,15 +3963,25 @@ export function createThemeWorkshopController(deps) {
       `;
     }
 
-    const norm = normalizeTelemetryOverview(state.telemetryData, state.telemetryDaily);
+    const norm = normalizeTelemetryOverview(state.telemetryData, state.telemetryDaily, state.telemetryArchive);
     const q = norm.quota;
     const cur = norm.current;
     const td = norm.today;
+    const kpis = norm.summaryKpis;
+    const arc = norm.archive;
     const curRole = TELEMETRY_ROLE_META[cur.role] || TELEMETRY_ROLE_META.neon;
     const comment = pickCatgirlCommentary(norm);
-    const total30dTok = norm.daily30d.reduce((s, d) => s + d.totalTokens, 0);
-    const total30dCache = norm.daily30d.reduce((s, d) => s + d.cacheReadTokens, 0);
-    const activeDays30d = norm.daily30d.filter((d) => d.turns > 0 || d.totalTokens > 0).length;
+    const trendBuckets = Array.isArray(arc.buckets) && arc.buckets.length ? arc.buckets : norm.daily30d;
+    const trendTotalTok = Number(arc.summary?.totalTokens ?? trendBuckets.reduce((s, d) => s + d.totalTokens, 0));
+    const trendTotalCache = Number(arc.summary?.cacheReadTokens ?? trendBuckets.reduce((s, d) => s + d.cacheReadTokens, 0));
+    const trendTotalUsd = Number(arc.summary?.estimatedUsd ?? trendBuckets.reduce((s, d) => s + (d.estimatedUsd || 0), 0));
+    const trendActiveCount = Number(arc.summary?.activeBuckets ?? trendBuckets.filter((d) => d.turns > 0 || d.totalTokens > 0).length);
+    const granLabel = arc.granularity === 'week' ? '周' : (arc.granularity === 'month' ? '月' : '天');
+    const yearHm = arc.yearHeatmap;
+    const activeFilterKey = state.telemetryModelFilter || '';
+    const activeFilterModel = activeFilterKey
+      ? norm.modelBreakdown.find((m) => m.filterKey === activeFilterKey)
+      : null;
 
     const statusBadge = state.telemetryOffline
       ? '<span class="gn-tm-pill is-warn">⚠️ 离线缓存快照</span>'
@@ -3826,6 +4061,76 @@ export function createThemeWorkshopController(deps) {
         }).join('')
       : '<div class="gn-tm-empty">暂无历史对话上下文记录</div>';
 
+    const kpiCardsHtml = `
+      <div class="gn-tm-kpi-grid" data-ws-tm-kpis="1">
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">今日消耗</span>
+          <strong class="gn-tm-kpi-val">${formatCompactTokens(kpis.todayTokens)}</strong>
+          <span class="gn-tm-kpi-sub">${formatUsd(kpis.todayUsd)} · ${td.turns} 轮</span>
+        </div>
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">本周消耗</span>
+          <strong class="gn-tm-kpi-val">${formatCompactTokens(kpis.weekTokens)}</strong>
+          <span class="gn-tm-kpi-sub">${formatUsd(kpis.weekUsd)} · 近 7 天</span>
+        </div>
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">本月消耗</span>
+          <strong class="gn-tm-kpi-val">${formatCompactTokens(kpis.monthTokens)}</strong>
+          <span class="gn-tm-kpi-sub">${formatUsd(kpis.monthUsd)} · 本自然月</span>
+        </div>
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">累计总 Token</span>
+          <strong class="gn-tm-kpi-val">${formatCompactTokens(kpis.totalTokens)}</strong>
+          <span class="gn-tm-kpi-sub">缓存写 ${formatCompactTokens(kpis.totalCacheWriteTokens)}</span>
+        </div>
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">累计等效 USD</span>
+          <strong class="gn-tm-kpi-val is-usd">${formatUsd(kpis.totalUsd)}</strong>
+          <span class="gn-tm-kpi-sub">均价 ${formatUsd(kpis.weightedUsdPerMillion)}/1M</span>
+        </div>
+        <div class="gn-tm-kpi-card">
+          <span class="gn-tm-kpi-lbl">预测周额度价值</span>
+          <strong class="gn-tm-kpi-val is-quota">${kpis.predictedWeeklyQuotaUsd !== null ? formatUsd(kpis.predictedWeeklyQuotaUsd) : (q.synced ? '样本不足' : '待同步')}</strong>
+          <span class="gn-tm-kpi-sub">${q.synced && q.weeklyPct !== null ? `周池余 ${q.weeklyPct}%` : '同步官方配额后估算'}</span>
+        </div>
+      </div>
+    `;
+
+    const modelRowsHtml = norm.modelBreakdown.length
+      ? norm.modelBreakdown.map((m) => {
+          const isSel = activeFilterKey && activeFilterKey === m.filterKey;
+          const rm = TELEMETRY_ROLE_META[m.role] || TELEMETRY_ROLE_META.neon;
+          return `
+            <tr class="gn-tm-model-row${isSel ? ' is-selected' : ''}" data-ws-act="tm-model-filter" data-model-key="${escWorkshopHtml(m.filterKey)}" tabindex="0" title="点击按「${escWorkshopHtml(m.displayName)} (${formatThinkingBadge(m.thinkingLevel)})」筛选上方图表">
+              <td>
+                <div class="gn-tm-model-cell">
+                  <span class="gn-tm-role-dot" style="background:${rm.color};"></span>
+                  <span class="gn-tm-model-name">${escWorkshopHtml(m.displayName)}</span>
+                  <span class="gn-tm-thinking-badge">${escWorkshopHtml(formatThinkingBadge(m.thinkingLevel))}</span>
+                </div>
+              </td>
+              <td class="gn-tm-num">${formatCompactTokens(m.totalTokens)}</td>
+              <td class="gn-tm-num">${formatCompactTokens(m.uncachedInput)}</td>
+              <td class="gn-tm-num">${formatCompactTokens(m.cacheRead)}</td>
+              <td class="gn-tm-num">${formatCompactTokens(m.cacheWrite)}</td>
+              <td class="gn-tm-num">${formatCompactTokens(m.output)}</td>
+              <td>
+                <div class="gn-tm-rate-cell">
+                  <div class="gn-tm-rate-track"><div class="gn-tm-rate-fill" style="transform:scaleX(${(Math.max(0, Math.min(100, m.cacheHitPct)) / 100).toFixed(4)})"></div></div>
+                  <span class="gn-tm-num">${m.cacheHitPct}%</span>
+                </div>
+              </td>
+              <td class="gn-tm-num is-usd">${formatUsd(m.estimatedUsd)}</td>
+              <td class="gn-tm-num">${m.turns}</td>
+            </tr>
+          `;
+        }).join('')
+      : '<tr><td colspan="9" class="gn-tm-empty">暂无模型与思考档位消耗明细</td></tr>';
+
+    const yearOptsHtml = (arc.availableYears || [new Date().getFullYear()]).map((yr) => (
+      `<option value="${yr}" ${Number(yr) === Number(state.telemetryYear || arc.year) ? 'selected' : ''}>${yr} 年</option>`
+    )).join('');
+
     return `
       <div class="gn-tm-shell">
         <div class="gn-ws-card gn-tm-head">
@@ -3842,6 +4147,7 @@ export function createThemeWorkshopController(deps) {
 
         ${unsyncedBanner}
         ${offlineBanner}
+        ${kpiCardsHtml}
 
         <div class="gn-tm-bento">
           <section class="gn-ws-card gn-tm-card ${q.low ? 'is-pulse-warn' : ''}">
@@ -3907,10 +4213,24 @@ export function createThemeWorkshopController(deps) {
         <div class="gn-tm-charts-grid">
           <section class="gn-ws-card gn-tm-card">
             <div class="gn-tm-card-head">
-              <span>📈 近 30 天 Token 消耗 & 缓存折射趋势</span>
-              <span class="gn-tm-mono">累计 ${formatCompactTokens(total30dTok)} · 缓存 ${formatCompactTokens(total30dCache)} · 活跃 ${activeDays30d} 天</span>
+              <span>📈 算力消耗 & 缓存折射趋势</span>
+              <div class="gn-tm-subcontrols">
+                <div class="gn-tm-seg" role="tablist" aria-label="趋势时间粒度">
+                  <button type="button" class="gn-tm-seg-btn${arc.granularity === 'day' ? ' is-on' : ''}" data-ws-act="tm-granularity" data-granularity="day">天</button>
+                  <button type="button" class="gn-tm-seg-btn${arc.granularity === 'week' ? ' is-on' : ''}" data-ws-act="tm-granularity" data-granularity="week">周</button>
+                  <button type="button" class="gn-tm-seg-btn${arc.granularity === 'month' ? ' is-on' : ''}" data-ws-act="tm-granularity" data-granularity="month">月</button>
+                </div>
+                <div class="gn-tm-pager">
+                  <button type="button" class="gn-tm-page-btn" data-ws-act="tm-page-older" ${!arc.canGoOlder ? 'disabled' : ''} title="查看更早历史周期">&lt;</button>
+                  <button type="button" class="gn-tm-page-btn" data-ws-act="tm-page-newer" ${!arc.canGoNewer ? 'disabled' : ''} title="查看较近周期">&gt;</button>
+                </div>
+              </div>
             </div>
-            ${buildTrend30dSvg(norm.daily30d)}
+            <div class="gn-tm-submeta">
+              <span class="gn-tm-mono">${escWorkshopHtml(arc.windowStartDate || '—')} ~ ${escWorkshopHtml(arc.windowEndDate || '—')} · 累计 ${formatCompactTokens(trendTotalTok)} · ${formatUsd(trendTotalUsd)} · 缓存 ${formatCompactTokens(trendTotalCache)} · 活跃 ${trendActiveCount} ${granLabel}</span>
+              ${activeFilterKey ? `<button type="button" class="gn-tm-filter-pill" data-ws-act="tm-clear-model" title="清除模型筛选">筛选：${escWorkshopHtml(activeFilterModel ? `${activeFilterModel.displayName} (${formatThinkingBadge(activeFilterModel.thinkingLevel)})` : activeFilterKey)} ✕</button>` : ''}
+            </div>
+            ${buildTrend30dSvg(trendBuckets, arc.granularity)}
             <div class="gn-tm-legend">
               <span><i style="background:#38BDF8;"></i>总消耗 Token</span>
               <span><i style="background:#F472B6;"></i>缓存命中率 (%)</span>
@@ -3919,10 +4239,17 @@ export function createThemeWorkshopController(deps) {
 
           <section class="gn-ws-card gn-tm-card">
             <div class="gn-tm-card-head">
-              <span>✨ 18 周星海活跃阵（星等发光图）</span>
-              <span class="gn-tm-mono">悬浮星点查看当日明细</span>
+              <span>✨ ${escWorkshopHtml(String(yearHm?.year || state.telemetryYear || new Date().getFullYear()))} 年星海活跃阵</span>
+              <div class="gn-tm-subcontrols">
+                <select class="gn-tm-year-select" data-ws-tm-year="1" aria-label="选择年份">
+                  ${yearOptsHtml}
+                </select>
+              </div>
             </div>
-            ${buildHeatmap18wSvg(norm.heatDays)}
+            <div class="gn-tm-submeta">
+              <span class="gn-tm-mono">${yearHm ? `全年 ${formatCompactTokens(yearHm.totalTokens)} · ${formatUsd(yearHm.estimatedUsd)} · 活跃 ${yearHm.activeDays} 天 · 最长连击 ${yearHm.longestStreakDays} 天` : '悬浮星点查看当日明细'}</span>
+            </div>
+            ${buildHeatmap18wSvg(norm.heatDays, yearHm)}
             <div class="gn-tm-legend">
               <span>暗星</span>
               <span><i style="background:#38BDF8;"></i>微光</span>
@@ -3932,6 +4259,34 @@ export function createThemeWorkshopController(deps) {
             </div>
           </section>
         </div>
+
+        <section class="gn-ws-card gn-tm-card" data-ws-tm-models="1">
+          <div class="gn-tm-card-head">
+            <span>🧮 按模型 & Thinking 档位统计明细</span>
+            <div class="gn-tm-subcontrols">
+              ${activeFilterKey ? `<button type="button" class="gn-pill" data-ws-act="tm-clear-model">显示全部模型</button>` : ''}
+              <span class="gn-tm-tag">${norm.modelBreakdown.length} 项组合 · 点击行筛选图表</span>
+            </div>
+          </div>
+          <div class="gn-tm-model-table-wrap">
+            <table class="gn-tm-model-table">
+              <thead>
+                <tr>
+                  <th>模型 / Thinking 档位</th>
+                  <th>总 Token</th>
+                  <th>未缓存</th>
+                  <th>缓存读</th>
+                  <th>缓存写</th>
+                  <th>输出</th>
+                  <th>缓存率</th>
+                  <th>等效 USD</th>
+                  <th>轮次</th>
+                </tr>
+              </thead>
+              <tbody>${modelRowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
 
         <div class="gn-tm-charts-grid">
           <section class="gn-ws-card gn-tm-card">
@@ -4764,6 +5119,33 @@ export function createThemeWorkshopController(deps) {
           state.widgetFilterSlot = 'telemetry-deck';
           setTab('widgets');
         }
+        else if (act === 'tm-granularity') {
+          const nextGran = actBtn.getAttribute('data-granularity');
+          if (nextGran === 'day' || nextGran === 'week' || nextGran === 'month') {
+            state.telemetryGranularity = nextGran;
+            state.telemetryOffset = 0;
+            void loadTelemetryArchive(false);
+          }
+        }
+        else if (act === 'tm-page-older') {
+          state.telemetryOffset = Math.max(0, Number(state.telemetryOffset) || 0) + 1;
+          void loadTelemetryArchive(false);
+        }
+        else if (act === 'tm-page-newer') {
+          state.telemetryOffset = Math.max(0, (Number(state.telemetryOffset) || 0) - 1);
+          void loadTelemetryArchive(false);
+        }
+        else if (act === 'tm-model-filter') {
+          const nextKey = actBtn.getAttribute('data-model-key') || '';
+          state.telemetryModelFilter = state.telemetryModelFilter === nextKey ? '' : nextKey;
+          state.telemetryOffset = 0;
+          void loadTelemetryArchive(false);
+        }
+        else if (act === 'tm-clear-model') {
+          state.telemetryModelFilter = '';
+          state.telemetryOffset = 0;
+          void loadTelemetryArchive(false);
+        }
         return;
       }
       const mcCopyBtn = e.target.closest('[data-ws-mc-copy]');
@@ -5064,6 +5446,14 @@ export function createThemeWorkshopController(deps) {
     root.onchange = (e) => {
       const target = e.target;
       if (!target) return;
+      if (target.getAttribute('data-ws-tm-year') === '1') {
+        const nextYear = Number.parseInt(String(target.value || ''), 10);
+        if (Number.isFinite(nextYear) && nextYear >= 1970 && nextYear <= 2100) {
+          state.telemetryYear = nextYear;
+          void loadTelemetryArchive(false);
+        }
+        return;
+      }
       if (target.getAttribute('data-ws-import-file') === '1' && target.files?.[0]) {
         const reader = new FileReader();
         reader.onload = () => {

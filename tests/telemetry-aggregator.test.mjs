@@ -4,11 +4,25 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  computeAgentTokenSplit,
+  computeContextBreakdown,
+  computeEstimatedFullTokens,
   computeLinearDepletionEta,
   computePoolUsageForecast,
   createTelemetryAggregator,
   extractRowTokenUsage,
+  extractSubagentRefsFromRow,
+  isReasonableSpeedSample,
+  SPEED_SAMPLE_LARGE_OUTPUT_TOKENS,
+  SPEED_SAMPLE_MAX_TOK_PER_SEC,
+  SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS,
+  SPEED_SAMPLE_MIN_DT_MS,
+  SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC,
 } from '../src/telemetry/telemetry-aggregator.mjs';
+import {
+  resolveModelContextLimit,
+  resolveModelContextWindow,
+} from '../src/theme/quota-context-monitor.mjs';
 import {
   DEFAULT_HOST_THEME_CONFIG,
   sanitizeHostThemeConfig,
@@ -759,6 +773,613 @@ test('recent token velocity series and 5h/weekly usage forecast predict exhausti
     assert.ok(ov.quota.fiveHourForecast, 'fiveHourForecast must be populated even without 5h reset timer via token-pace fallback');
     assert.ok(ov.quota.weeklyForecast, 'weeklyForecast must be populated via window-avg');
     assert.equal(ov.quota.weeklyForecast.willExhaust, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ==================== Issue #44: 遥测观测台 v2 端到端与确定性种子 PBT ====================
+
+function makeMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('Issue #44: subagent split, speed/TTFT, thisMonth, real context window, and dual-pool full estimate integrate end-to-end', () => {
+  const tmp = makeTmpDir('gemineko-v2-e2e-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const nowMs = Date.parse('2026-12-06T12:00:00+08:00');
+    const subConvId = '11111111-2222-3333-4444-555555555555';
+
+    // 主代理会话：含 2 轮输出 + invoke_subagent 触发子代理 + 本月历史会话
+    writeJsonl(path.join(brainDir, 'main-conv-001', '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: new Date(nowMs - 30_000).toISOString(),
+        content: '排查遥测观测台指标',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 20_000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 10_000,
+        cache_read_tokens: 40_000,
+        output_tokens: 1_000,
+        thinking: 'Checking telemetry aggregator architecture...',
+        content: '先派发子代理检查',
+        tool_calls: [{ name: 'invoke_subagent', args: { Role: 'Investigator' } }],
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        created_at: new Date(nowMs - 18_000).toISOString(),
+        content: `Created the following subagent:\n{\n  "conversationId": "${subConvId}"\n}`,
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 8_000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 5_000,
+        cache_read_tokens: 45_000,
+        output_tokens: 1_500,
+        ttft_ms: 1200,
+        duration_ms: 10_000,
+        thinking: 'Synthesizing final plan',
+        content: '这是完整的改造方案与测试验证步骤。',
+      },
+    ]);
+
+    // 子代理会话
+    writeJsonl(path.join(brainDir, subConvId, '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 15_000).toISOString(),
+        model: 'gemini-4-hydrogen',
+        input_tokens: 8_000,
+        cache_read_tokens: 22_000,
+        output_tokens: 600,
+      },
+    ]);
+
+    // 同月更早一天（Claude 池）
+    writeJsonl(path.join(brainDir, 'claude-month-conv', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 2 * 3_600_000).toISOString(),
+        model: 'claude-sonnet-5',
+        input_tokens: 20_000,
+        cache_read_tokens: 80_000,
+        output_tokens: 2_000,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => nowMs,
+    });
+    agg.saveQuotaSnapshot({
+      observedAtMs: nowMs,
+      planTier: 'ultra-20x',
+      groups: {
+        gemini: { fiveHourRemainingPct: 80, weeklyRemainingPct: 90, fiveHourResetAtMs: nowMs + 3 * 3_600_000 },
+        // claude-month-conv 位于 nowMs - 2h，重置窗口 [resetAtMs - 5h, resetAtMs] 需覆盖该时间点
+        claude_gpt: { fiveHourRemainingPct: 75, weeklyRemainingPct: 85, fiveHourResetAtMs: nowMs + 2 * 3_600_000 },
+      },
+    }, nowMs);
+
+    const ov = agg.getOverview({ conversationId: 'main-conv-001', nowMs, forceRefresh: true });
+
+    // 1. 主代理 vs 子代理拆分
+    assert.equal(ov.current.agentSplit.subagentCount, 1);
+    assert.equal(ov.current.agentSplit.mainTokens, 102_500);
+    assert.equal(ov.current.agentSplit.subagentTokens, 30_600);
+    assert.equal(ov.current.agentSplit.combinedTotalTokens, 133_100);
+
+    // 2. 模型真实窗口上限（Gemini 4 = 1M）与构成
+    assert.equal(ov.current.contextLimit, 500_000);
+    assert.equal(ov.current.contextWindowLimit, 1_000_000);
+    assert.equal(ov.current.contextBreakdown.cacheReadTokens, 45_000);
+    assert.equal(ov.current.contextBreakdown.uncachedInputTokens, 5_000);
+    assert.equal(ov.current.contextBreakdown.cacheSharePct, 90);
+    assert.equal(ov.current.contextBreakdown.uncachedSharePct, 10);
+
+    // 3. 速度深度指标 & TTFT
+    assert.equal(ov.current.speed.sampleCount, 2);
+    assert.equal(ov.current.speed.latestTokPerSec, 150);
+    assert.equal(ov.current.speed.peakTokPerSec, 150);
+    assert.equal(ov.current.speed.latestTtftMs, 1200);
+    assert.equal(ov.current.speed.ttftSource, 'explicit');
+    assert.equal(ov.current.speed.totalOutputTokens, 2500);
+    assert.equal(ov.current.speed.thinkingOutputTokens + ov.current.speed.contentOutputTokens, 2500);
+
+    // 4. 本月用量
+    assert.equal(ov.thisMonth.month, '2026-12');
+    assert.equal(ov.thisMonth.totalTokens, 102_500 + 30_600 + 102_000);
+
+    // 5. 分池周期用量与约满额反推（Gemini 5h 已用 20%，池用量 133,100 -> 约 665,500 满额；Claude 5h 已用 25%，池用量 102,000 -> 约 408,000 满额）
+    assert.equal(ov.quota.groups.gemini.fiveHourForecast.poolTokensInWindow, 133_100);
+    assert.equal(ov.quota.groups.gemini.fiveHourForecast.estimatedFullTokens, 665_500);
+    assert.equal(ov.quota.groups.claude_gpt.fiveHourForecast.poolTokensInWindow, 102_000);
+    assert.equal(ov.quota.groups.claude_gpt.fiveHourForecast.estimatedFullTokens, 408_000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('PBT [Issue #44]: deterministic-seed property tests for agent split conservation, cycle safety, speed/TTFT bounds, full-quota safety and context window invariants', () => {
+  const SEED = 20261206;
+  const rng = makeMulberry32(SEED);
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+
+  // Property 1 (140 trials): 主/子代理图聚合守恒与防环不变量
+  for (let trial = 0; trial < 140; trial += 1) {
+    const nodeCount = randInt(1, 10);
+    const sessionById = new Map();
+    const ids = Array.from({ length: nodeCount }, (_, i) => `conv-${trial}-${i}`);
+    for (let i = 0; i < nodeCount; i += 1) {
+      const refCount = randInt(0, 4);
+      const subagentIds = [];
+      for (let r = 0; r < refCount; r += 1) {
+        const pick = rng();
+        if (pick < 0.15) subagentIds.push(ids[i]); // 自引用
+        else if (pick < 0.30) subagentIds.push(`missing-${r}`); // 缺失子会话
+        else subagentIds.push(ids[randInt(0, nodeCount - 1)]); // 含可能环路
+      }
+      sessionById.set(ids[i], {
+        conversationId: ids[i],
+        title: `T${i}`,
+        role: 'neon',
+        sessionInputTokens: randInt(0, 50_000),
+        sessionCacheReadTokens: randInt(0, 200_000),
+        sessionOutputTokens: randInt(0, 10_000),
+        sessionTurns: randInt(0, 30),
+        subagentIds,
+      });
+    }
+    const split = computeAgentTokenSplit(ids[0], sessionById);
+    const ctxMsg = `seed=${SEED} trial=${trial} split=${JSON.stringify(split)}`;
+    assert.equal(split.combinedTotalTokens, split.mainTokens + split.subagentTokens, ctxMsg);
+    assert.equal(split.mainTokens, split.mainInputTokens + split.mainCacheReadTokens + split.mainOutputTokens, ctxMsg);
+    assert.equal(split.subagentTokens, split.subagentInputTokens + split.subagentCacheReadTokens + split.subagentOutputTokens, ctxMsg);
+    assert.ok(split.subagentCount >= 0 && split.subagentCount < nodeCount, ctxMsg);
+    assert.ok(split.mainTokens >= 0 && split.subagentTokens >= 0, ctxMsg);
+  }
+
+  // Property 2 (140 trials): 双池满额反推除零安全与单调下界不变量
+  const edgePcts = [null, undefined, -10, 0, 0.5, 50, 98.9, 99, 99.5, 100, 105, Number.NaN];
+  for (let trial = 0; trial < 140; trial += 1) {
+    const rem = trial < edgePcts.length ? edgePcts[trial] : Number((rng() * 100).toFixed(2));
+    const tok = trial % 7 === 0 ? 0 : randInt(1, 5_000_000);
+    const est = computeEstimatedFullTokens(rem, tok);
+    const ctxMsg = `seed=${SEED} trial=${trial} rem=${rem} tok=${tok} est=${est}`;
+    if (rem === null || rem === undefined || !Number.isFinite(rem) || rem < 0 || rem > 100 || rem > 99 || tok <= 0 || 100 - rem < 1) {
+      assert.equal(est, null, ctxMsg);
+    } else {
+      assert.ok(Number.isFinite(est) && est >= tok, ctxMsg);
+    }
+  }
+
+  // Property 3 (120 trials): 上下文窗口上限 >= 压缩基线 & 构成占比守恒
+  const modelPool = [
+    '',
+    'gemini-4-neon-high',
+    'gemini-4-hydrogen-tiered-high',
+    'gemini-4-carbon',
+    'gemini-3-flash',
+    'gemini-3-flash-lite',
+    'claude-sonnet-5',
+    'claude-opus-5-1m',
+    'claude-3-7-sonnet',
+    'gpt-5-codex',
+    'gpt-6.2-sol',
+    'custom-unknown-model',
+  ];
+  for (let trial = 0; trial < 120; trial += 1) {
+    const model = modelPool[trial % modelPool.length];
+    const lim = resolveModelContextLimit(model);
+    const win = resolveModelContextWindow(model);
+    assert.ok(lim > 0 && win >= lim, `seed=${SEED} trial=${trial} model=${model} lim=${lim} win=${win}`);
+
+    const uncached = trial % 9 === 0 ? 0 : randInt(0, 300_000);
+    const cached = trial % 11 === 0 ? 0 : randInt(0, 600_000);
+    const output = randInt(0, 20_000);
+    const bd = computeContextBreakdown(uncached, cached, output);
+    const ctxMsg = `seed=${SEED} trial=${trial} bd=${JSON.stringify(bd)}`;
+    assert.equal(bd.totalContextTokens, uncached + cached, ctxMsg);
+    assert.ok(bd.cacheSharePct >= 0 && bd.cacheSharePct <= 100, ctxMsg);
+    assert.ok(bd.uncachedSharePct >= 0 && bd.uncachedSharePct <= 100, ctxMsg);
+    if (bd.totalContextTokens > 0) {
+      assert.equal(bd.cacheSharePct + bd.uncachedSharePct, 100, ctxMsg);
+    } else {
+      assert.equal(bd.cacheSharePct, 0, ctxMsg);
+      assert.equal(bd.uncachedSharePct, 0, ctxMsg);
+    }
+  }
+
+  // Property 4 (120 trials): 速度/TTFT 与思考/正文拆分不变量（经真实文件聚合器）
+  const tmp = makeTmpDir('gemineko-pbt-speed-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T04:00:00.000Z');
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      cacheTtlMs: 0,
+      nowFn: () => baseTs + 3_600_000,
+    });
+    for (let trial = 0; trial < 120; trial += 1) {
+      const convId = `pbt-speed-${trial}`;
+      const rows = [];
+      let t = baseTs;
+      const steps = randInt(1, 5);
+      for (let s = 0; s < steps; s += 1) {
+        t += randInt(1_000, 30_000);
+        rows.push({
+          step_index: s * 2,
+          source: 'USER',
+          type: 'USER_INPUT',
+          created_at: new Date(t).toISOString(),
+          content: `q-${s}`,
+        });
+        const dt = rng() < 0.2 ? randInt(-5_000, 200) : randInt(600, 45_000);
+        t += Math.max(0, dt);
+        const outTok = rng() < 0.15 ? 0 : randInt(10, 4_000);
+        const row = {
+          step_index: s * 2 + 1,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          created_at: new Date(t).toISOString(),
+          model: modelPool[randInt(0, modelPool.length - 1)] || 'gemini-4-neon',
+          input_tokens: randInt(0, 10_000),
+          cache_read_tokens: randInt(0, 50_000),
+          output_tokens: outTok,
+          thinking: rng() < 0.6 ? 'x'.repeat(randInt(10, 200)) : '',
+          content: 'y'.repeat(randInt(10, 300)),
+        };
+        if (rng() < 0.4) row.ttft_ms = randInt(0, 50_000);
+        rows.push(row);
+      }
+      writeJsonl(path.join(brainDir, convId, 'transcript.jsonl'), rows);
+      const ov = agg.getOverview({ conversationId: convId, forceRefresh: true });
+      const sp = ov.current.speed;
+      const ctxMsg = `seed=${SEED} trial=${trial} speed=${JSON.stringify(sp)}`;
+      assert.ok(Number.isFinite(sp.latestTokPerSec) && sp.latestTokPerSec >= 0 && sp.latestTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
+      assert.ok(Number.isFinite(sp.avgTokPerSec) && sp.avgTokPerSec >= 0 && sp.avgTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
+      assert.ok(Number.isFinite(sp.peakTokPerSec) && sp.peakTokPerSec >= sp.avgTokPerSec && sp.peakTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
+      assert.ok(sp.latestTtftMs >= 0 && sp.avgTtftMs >= 0, ctxMsg);
+      assert.ok(sp.totalDurationMs >= sp.contentDurationMs && sp.contentDurationMs >= 0, ctxMsg);
+      assert.equal(sp.thinkingOutputTokens + sp.contentOutputTokens, sp.totalOutputTokens, ctxMsg);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Sanity check on extractSubagentRefsFromRow
+  const refs = extractSubagentRefsFromRow(
+    { type: 'GENERIC', content: 'Created the following subagent:\n{"conversationId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}' },
+    null,
+    'self-conv',
+    true,
+  );
+  assert.deepEqual(refs.ids, ['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee']);
+});
+
+test('speed spike gating filters 0.5s timestamp jitter (8030/s) and satisfies deterministic-seed property invariants', () => {
+  const tmp = makeTmpDir('gemineko-speed-spike-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T08:00:00.000Z');
+    writeJsonl(path.join(brainDir, 'spike-conv', 'transcript.jsonl'), [
+      // 1. 正常短期样本：dt = 800ms, output = 120 -> 150/s（<= 500 tok 且 <= 2500/s，保留）
+      {
+        step_index: 0,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs).toISOString(),
+        content: 'step0',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 800).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 120,
+      },
+      // 2. 极短时间差大输出尖峰：dt = 500ms, output = 4015 -> 8030.0/s（必须过滤）
+      {
+        step_index: 2,
+        source: 'GENERIC',
+        type: 'GENERIC',
+        created_at: new Date(baseTs + 10_000).toISOString(),
+        content: 'tool done',
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 10_500).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 4015,
+      },
+      // 3. 显式超物理上限尖峰：duration_ms = 2000ms, output = 6000 -> 3000/s（> 2500/s，必须过滤）
+      {
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 14_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 2000,
+        input_tokens: 1000,
+        output_tokens: 6000,
+      },
+      // 4. 正常步：dt = 5000ms, output = 1000 -> 200/s（保留）
+      {
+        step_index: 5,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs + 20_000).toISOString(),
+        content: 'step4',
+      },
+      {
+        step_index: 6,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 25_000).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 1000,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => baseTs + 30_000,
+    });
+    const ov = agg.getOverview({ conversationId: 'spike-conv', forceRefresh: true });
+    const sp = ov.current.speed;
+
+    assert.equal(sp.sampleCount, 2, 'only the 2 reasonable speed samples should be counted');
+    assert.equal(sp.peakTokPerSec, 200, '8030/s & 3000/s spikes must never enter peakTokPerSec');
+    assert.equal(sp.latestTokPerSec, 200);
+    // avg = (120 + 1000) / (0.8 + 5.0) = 1120 / 5.8 = 193.1
+    assert.equal(sp.avgTokPerSec, 193.1);
+    // Total session output tokens must still conserve all 4 steps
+    assert.equal(sp.totalOutputTokens, 120 + 4015 + 6000 + 1000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Deterministic-seed PBT (120 trials) for isReasonableSpeedSample gating boundary invariants
+  const SEED = 20261207;
+  const rng = makeMulberry32(SEED);
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+  const edgeCases = [
+    [500, 4015, 8030],
+    [150, 80, 533.3],
+    [499, 100, 200.4],
+    [750, 400, 533.3],
+    [1199, 501, 417.8],
+    [1200, 501, 417.5],
+    [1199, 384, 320.3],
+    [1199, 380, 316.9],
+    [2000, 5001, 2500.5],
+    [2000, 5000, 2500],
+    [0, 100, 100],
+    [1000, 0, 0],
+  ];
+  for (let trial = 0; trial < 120; trial += 1) {
+    let dur;
+    let out;
+    let tps;
+    if (trial < edgeCases.length) {
+      [dur, out, tps] = edgeCases[trial];
+    } else {
+      dur = randInt(-100, 10_000);
+      out = randInt(-10, 8_000);
+      tps = dur > 0 ? Number((out / (dur / 1000)).toFixed(1)) : 0;
+    }
+    const ok = isReasonableSpeedSample(dur, out, tps);
+    const ctxMsg = `seed=${SEED} trial=${trial} dur=${dur} out=${out} tps=${tps} ok=${ok}`;
+    const expected =
+      dur >= SPEED_SAMPLE_MIN_DT_MS &&
+      out > 0 &&
+      tps >= 0 &&
+      tps <= SPEED_SAMPLE_MAX_TOK_PER_SEC &&
+      !(
+        dur < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS &&
+        (out > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS || tps > SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC)
+      );
+    assert.equal(ok, expected, ctxMsg);
+  }
+});
+
+test('short-step 534 tok/s tool/burst pulses over 54.5 tok/s steady sessions are filtered or smoothed', () => {
+  const tmp = makeTmpDir('gemineko-short-pulse-speed-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T09:00:00.000Z');
+    writeJsonl(path.join(brainDir, 'pulse-conv', 'transcript.jsonl'), [
+      // 稳定主步：10s 输出 545 tok -> 54.5 tok/s
+      {
+        step_index: 0,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs).toISOString(),
+        content: 'q1',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 10_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 10_000,
+        output_tokens: 545,
+      },
+      // 极短显式工具脉冲：< 500ms（150ms 输出 80 tok = 533.3 tok/s）必须被拦截
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 11_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 150,
+        output_tokens: 80,
+      },
+      // 短步高速率脉冲：750ms 输出 400 tok = 533.3 tok/s（< 1200ms 且 > 320/s）必须被拦截
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 12_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 750,
+        output_tokens: 400,
+      },
+      // 略高于 1.2s 的短步突发：1500ms 输出 801 tok = 534.0 tok/s，应回退平滑为前序稳态速率 54.5 tok/s
+      {
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 15_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 1500,
+        output_tokens: 801,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => baseTs + 20_000,
+    });
+    const ov = agg.getOverview({ conversationId: 'pulse-conv', forceRefresh: true });
+    const sp = ov.current.speed;
+    assert.equal(sp.sampleCount, 2, 'sub-500ms and <1200ms >320/s bursts must be rejected');
+    assert.equal(sp.latestTokPerSec, 54.5, 'latestTokPerSec must smooth back to steady 54.5 tok/s instead of 534');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('P1 aggregator: cacheWriteTokens across schemas, latestCacheHitRate vs avgCacheHitRate, summaryKpis, modelBreakdown & archive window', () => {
+  const tmp = makeTmpDir('gemineko-p1-agg-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const fixedNow = Date.parse('2026-12-06T12:00:00.000Z');
+
+    // Direct, Gemini, Anthropic usage extraction checks for cacheWriteTokens
+    const directRow = extractRowTokenUsage({
+      input_tokens: 1000,
+      cache_read_tokens: 4000,
+      cache_write_tokens: 500,
+      output_tokens: 200,
+    });
+    assert.equal(directRow.cacheWriteTokens, 500);
+    assert.equal(directRow.contextTokens, 5500);
+
+    const anthropicRow = extractRowTokenUsage({
+      usage: {
+        input_tokens: 2000,
+        cache_read_input_tokens: 6000,
+        cache_creation_input_tokens: 1500,
+        output_tokens: 300,
+      },
+    });
+    assert.equal(anthropicRow.cacheWriteTokens, 1500);
+    assert.equal(anthropicRow.contextTokens, 9500);
+
+    writeJsonl(path.join(brainDir, 'conv-old', 'transcript.jsonl'), [
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-11-20T10:00:00.000Z',
+        model: 'claude-sonnet-4-5',
+        thinkingLevel: 'medium',
+        input_tokens: 3000,
+        cache_read_tokens: 7000,
+        cache_write_tokens: 2000,
+        output_tokens: 800,
+      },
+    ]);
+
+    writeJsonl(path.join(brainDir, 'conv-p1', 'transcript.jsonl'), [
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-06T09:00:00.000Z',
+        model: 'gemini-4-neon',
+        thinkingLevel: 'high',
+        input_tokens: 8000,
+        cache_read_tokens: 2000,
+        cache_write_tokens: 0,
+        output_tokens: 500,
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-06T11:00:00.000Z',
+        model: 'gemini-4-neon',
+        thinkingLevel: 'high',
+        input_tokens: 1000,
+        cache_read_tokens: 8000,
+        cache_write_tokens: 1000,
+        output_tokens: 400,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => fixedNow,
+    });
+
+    const ov = agg.getOverview({ conversationId: 'conv-p1', forceRefresh: true });
+    assert.equal(ov.current.cacheWriteTokens, 1000);
+    assert.equal(ov.current.lastTurnCacheWriteTokens, 1000);
+    assert.equal(ov.today.cacheWriteTokens, 1000);
+    assert.equal(ov.thisWeek.cacheWriteTokens, 1000);
+    assert.equal(ov.thisMonth.cacheWriteTokens, 1000);
+    assert.equal(ov.allTime.cacheWriteTokens, 3000);
+
+    // Session avg: cacheRead=(2000+8000)=10000, totalIn=(8000+2000+0 + 1000+8000+1000)=20000 => 50%
+    // Latest turn: cacheRead=8000, totalIn=1000+8000+1000=10000 => 80%
+    assert.equal(ov.current.avgCacheHitRate, 0.5);
+    assert.equal(ov.current.avgCacheHitPct, 50);
+    assert.equal(ov.current.latestCacheHitRate, 0.8);
+    assert.equal(ov.current.latestCacheHitPct, 80);
+
+    assert.ok(ov.summaryKpis.totalUsd > 0);
+    assert.equal(ov.summaryKpis.predictedWeeklyQuotaUsd, null, 'unsynced weekly quota must remain null');
+    assert.equal(ov.modelBreakdown.length, 2);
+    assert.equal(ov.modelBreakdown[0].modelId, 'gemini-4-neon');
+    assert.equal(ov.modelBreakdown[0].thinkingLevel, 'high');
+    assert.equal(ov.modelBreakdown[1].modelId, 'claude-sonnet-4-5');
+    assert.equal(ov.modelBreakdown[1].thinkingLevel, 'medium');
+
+    const arcMonth = agg.getArchive({ granularity: 'month', offset: 0, year: 2026 });
+    assert.equal(arcMonth.granularity, 'month');
+    assert.equal(arcMonth.buckets.length, 12);
+    assert.equal(arcMonth.summary.totalTokens, ov.allTime.totalTokens);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

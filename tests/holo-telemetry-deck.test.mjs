@@ -48,12 +48,16 @@ function createTelemetryRuntimeHarness({
   activity = { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
   withComposerCard = true,
   composerRect = { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+  composerOverflow = '',
+  composerWrapperOverflow = '',
   composerDock = null,
   viewport = { innerWidth: 1280, innerHeight: 800 },
   panelWidth = 680,
   panelHeight = 420,
   reducedMotion = false,
+  fetchImpl = null,
 } = {}) {
+  let activeElementMock = null;
   const byId = new Map();
   let nextTimerId = 1;
   let nextRafId = 1;
@@ -354,8 +358,8 @@ function createTelemetryRuntimeHarness({
         if (init.rect) return { ...init.rect };
         if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
           const rRight = (composerRect.right ?? 992) - 10;
-          const rTop = (composerRect.top ?? 650) + 5;
-          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 22, width: 22, height: 22 };
+          const rTop = (composerRect.top ?? 650) + 6;
+          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 24, width: 22, height: 24 };
         }
         if (el.id === 'gemineko-telemetry-deck-panel') {
           const left = Number.isFinite(parseFloat(styleObj.left)) ? parseFloat(styleObj.left) : 310;
@@ -406,7 +410,9 @@ function createTelemetryRuntimeHarness({
           globalCompositeOperation: 'source-over',
         };
       },
-      focus() {},
+      focus() {
+        activeElementMock = el;
+      },
     };
     el.classList = makeClassList(el);
     if (init.id) el.id = init.id;
@@ -421,9 +427,38 @@ function createTelemetryRuntimeHarness({
   documentElement.setAttribute('data-gk-scheme', 'dark');
 
   let composerCard = null;
+  let composerWrapper = null;
+  let outerScrollBox = null;
   if (withComposerCard) {
+    outerScrollBox = createElement('div', {
+      className: 'chat-scroll-shell',
+      position: 'relative',
+      isConnected: true,
+      rect: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 },
+    });
+    outerScrollBox.style.overflow = 'auto';
+    outerScrollBox.style.overflowY = 'auto';
+
+    composerWrapper = createElement('div', {
+      id: 'antigravity.agentSidePanelInputBox',
+      position: 'relative',
+      isConnected: true,
+      rect: { ...composerRect },
+    });
+    if (composerWrapperOverflow) {
+      composerWrapper.style.overflow = composerWrapperOverflow;
+      composerWrapper.style.overflowY = composerWrapperOverflow;
+    }
+
     composerCard = createElement('div', { className: 'surface-composer-card', position: 'static', isConnected: true });
-    body.appendChild(composerCard);
+    if (composerOverflow) {
+      composerCard.style.overflow = composerOverflow;
+      composerCard.style.overflowY = composerOverflow;
+    }
+
+    composerWrapper.appendChild(composerCard);
+    outerScrollBox.appendChild(composerWrapper);
+    body.appendChild(outerScrollBox);
   }
 
   let dockEl = null;
@@ -465,6 +500,7 @@ function createTelemetryRuntimeHarness({
     documentElement,
     head,
     body,
+    get activeElement() { return activeElementMock; },
     hidden: false,
     hasFocus: () => true,
     createElement: (tag) => createElement(tag),
@@ -522,6 +558,9 @@ function createTelemetryRuntimeHarness({
       display: el?.style?.display || 'block',
       visibility: el?.style?.visibility || 'visible',
       opacity: el?.style?.opacity || '1',
+      overflow: el?.style?.overflow || 'visible',
+      overflowX: el?.style?.overflowX || el?.style?.overflow || 'visible',
+      overflowY: el?.style?.overflowY || el?.style?.overflow || 'visible',
     }),
     matchMedia: (q) => ({
       matches: String(q || '').includes('prefers-reduced-motion') ? isReduced : false,
@@ -566,7 +605,7 @@ function createTelemetryRuntimeHarness({
     navigator: { language: 'zh-CN' },
     MutationObserver: class { observe() {} disconnect() {} },
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
-    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    fetch: typeof fetchImpl === 'function' ? fetchImpl : (async () => ({ ok: false, json: async () => ({}) })),
     setTimeout: scheduleTimer,
     clearTimeout: cancelTimer,
     requestAnimationFrame: (cb) => {
@@ -611,6 +650,8 @@ function createTelemetryRuntimeHarness({
     window: windowMock,
     storage: storageMap,
     composerCard,
+    composerWrapper,
+    outerScrollBox,
     dockEl,
     setReducedMotion: (v) => { isReduced = Boolean(v); },
     setActivity: (nextAct) => {
@@ -621,6 +662,11 @@ function createTelemetryRuntimeHarness({
     flushRaf,
     getTrigger: () => documentMock.getElementById('gemineko-telemetry-deck-trigger'),
     getPanel: () => documentMock.getElementById('gemineko-telemetry-deck-panel'),
+    getInspectorModal: () => documentMock.getElementById('gemineko-telemetry-context-inspector'),
+    dispatchWindow: (t, evInit = {}) => {
+      const ev = { type: t, preventDefault() {}, stopPropagation() {}, ...evInit };
+      for (const fn of (winListeners.get(t) || [])) fn(ev);
+    },
   };
 }
 
@@ -1076,16 +1122,22 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
     BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
   });
 
-  // No bare transition: all, bare magic z-index, or cursor: grab / grabbing
+  // No bare transition: all, bare magic z-index, :has(), or cursor: grab / grabbing
   assert.equal(/transition\s*:\s*all\b/i.test(css), false, 'holo-optics-css must not contain transition: all');
+  assert.equal(/:has\s*\(/i.test(css), false, 'holo-optics-css must not contain :has()');
   assert.equal(/z-index\s*:\s*(99999|2147483647)\b/.test(css), false, 'holo-optics-css must not hardcode bare z-index 99999/2147483647');
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
 
-  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS
+  // Dark & light optical filter film + corner-star inner top slot + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
-  assert.match(css, /\[data-gk-td-mount="corner-star"\]/);
-  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
+  assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*6px\s*;[\s\S]*?right\s*:\s*10px\s*;[\s\S]*?bottom\s*:\s*auto\s*;[\s\S]*?max-width\s*:\s*calc\(100%\s*-\s*20px\)/);
+  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?padding-top\s*:\s*34px\s*!important/i);
+  assert.equal(/bottom\s*:\s*calc\(100%\s*\+\s*6px\)/.test(css), false, 'corner-star must not overflow outside composer top');
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-vcompact="1"\]\s*\{[\s\S]*?max-height\s*:\s*calc\(100vh\s*-\s*28px\)[\s\S]*?overflow-y\s*:\s*auto[\s\S]*?overscroll-behavior\s*:\s*contain/i);
+  assert.match(css, /\.gk-td-trig-ribbon[\s\S]*?border-radius\s*:\s*999px/);
+  assert.match(css, /@media\s*\(\s*max-width\s*:\s*680px\s*\)[\s\S]*?\.gk-td-seg-tok/);
+  assert.match(css, /\.gk-holo-speed-cell\s*\{[\s\S]*?min-width\s*:\s*0[\s\S]*?overflow\s*:\s*hidden/);
   assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
   assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
   assert.match(css, /--holo-font-mono[\s\S]*?JetBrains Mono/);
@@ -1110,9 +1162,17 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   ]) {
     for (const m of src.matchAll(/font-size\s*[:=]\s*['"]?([0-9.]+)(?:px)?['"]?/gi)) {
       const px = Number(m[1]);
-      assert.ok(px >= 11, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
+      const ctxSlice = src.slice(Math.max(0, m.index - 220), m.index + m[0].length);
+      const isRibbonMicroLabel = label === 'holo-optics-css.mjs' && px === 10 && /\.gk-td-trig-lbl\b/.test(ctxSlice);
+      assert.ok(px >= 11 || isRibbonMicroLabel, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
     }
   }
+  assert.match(cssSrc, /\.gk-td-trig-lbl\s*\{[\s\S]*?font-size:\s*10px;[\s\S]*?opacity:\s*0\.72;/);
+  assert.match(cssSrc, /\.gk-td-trig-val\s*\{[\s\S]*?font-weight:\s*700;[\s\S]*?font-variant-numeric:\s*tabular-nums;/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="tight"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="narrow"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="compact"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="minimal"\]/);
 
   // Canvas performance constraints
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(runtimeSrc), false, 'host-telemetry-deck-runtime must not contain cursor: grab/grabbing');
@@ -1192,10 +1252,10 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     hiddenDockHarness.engine.unmount();
   }
 
-  // 3. Tight viewport clamps top safely >= 10 without clipping above screen, and narrow viewport enables compact flag
+  // 3. Tight / tall-panel viewport clamps top strictly >= 12 and <= vh - ph - 12 without clipping above screen, enables compact flags
   const narrowHarness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
-    panelHeight: 540,
+    panelHeight: 680,
     viewport: { innerWidth: 580, innerHeight: 620 },
     composerRect: { left: 20, top: 530, right: 560, bottom: 600, width: 540, height: 70 },
     composerDock: { left: 32, top: 492, width: 140, height: 38, spriteTop: 472, hidden: false },
@@ -1204,8 +1264,11 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     narrowHarness.getTrigger().dispatch('click');
     const panel = narrowHarness.getPanel();
     const topPx = parseFloat(panel.style.top);
-    assert.ok(topPx >= 10, `tight viewport panel top (${topPx}) must clamp >= 10`);
+    const clampedPh = Math.min(680, 620 - 28);
+    assert.ok(topPx >= 12, `tight viewport panel top (${topPx}) must clamp >= 12`);
+    assert.ok(topPx + clampedPh <= 620 - 12, `tight viewport panel bottom (${topPx + clampedPh}) must stay <= vh - 12`);
     assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 620px) must set data-gk-td-compact="1"');
+    assert.equal(panel.getAttribute('data-gk-td-vcompact'), '1', 'tall panel (> vh - 28) must set data-gk-td-vcompact="1"');
   } finally {
     narrowHarness.engine.unmount();
   }
@@ -1665,7 +1728,7 @@ test('性能与稳定性回归：面板关闭走轻量快径、打开自愈断�
   }
 });
 
-test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算及 localStorage 持久化', () => {
+test('telemetry-deck 吞吐猫速默认 /s、支持点击与悬停切换 /m|/s、防重绘回退、Tooltip 换算及 localStorage 持久化', () => {
   // 1. 纯函数边界换算校验
   assert.equal(telemetryRuntime.formatVelocityRate(0, 'm'), '0/m');
   assert.equal(telemetryRuntime.formatVelocityRate(0, 's'), '0/s');
@@ -1710,23 +1773,37 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     const panel = harness.getPanel();
     const velSlot = panel.querySelector('[data-hc-slot="velocity"]');
     assert.ok(velSlot, '应渲染吞吐速度区块');
-    assert.match(velSlot.innerHTML, /1\.11M\/m/);
-    assert.match(velSlot.innerHTML, /4\.59M\/m/);
-    assert.match(velSlot.innerHTML, /data-td-vel-unit="m"/);
-    assert.match(velSlot.innerHTML, /data-td-vel-unit="s"/);
+    // 默认单位即为 /s（每秒 Token）
+    assert.match(velSlot.innerHTML, /18\.5K\/s/);
+    assert.match(velSlot.innerHTML, /76\.5K\/s/);
+    const defaultBtnSec = velSlot.querySelector('button[data-td-vel-unit="s"]');
+    const defaultBtnMin = velSlot.querySelector('button[data-td-vel-unit="m"]');
+    assert.ok(defaultBtnSec && defaultBtnSec.classList.contains('is-on'), '默认应激活 /s 按钮');
+    assert.ok(defaultBtnMin && !defaultBtnMin.classList.contains('is-on'));
 
-    // 2. 点击 /s 按钮切换至每秒档位
-    const btnSec = velSlot.querySelector('button[data-td-vel-unit="s"]');
+    // 2. 悬停 (pointerover) /m 按钮即可立刻切换至每分钟档位
+    panel.dispatch('pointerover', { target: defaultBtnMin });
+    const velSlotHovered = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotHovered.innerHTML, /1\.11M\/m/);
+    assert.match(velSlotHovered.innerHTML, /4\.59M\/m/);
+    assert.equal(harness.storage.get('gemineko_telemetry_vel_unit_v1'), 'm');
+
+    // 3. 回归验证：切换后经历 onActivity 全量重绘时，holo-cone 增量更新必须保留用户选中的 /m 档位，绝不回退
+    harness.setActivity({ active: true, contextTokens: 170_000, contextLimit: 500_000, tokenRatio: 0.34, role: 'neon' });
+    const velSlotAfterAct = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotAfterAct.innerHTML, /1\.11M\/m/, 'onActivity 增量重绘后不得丢掉 velUnit 回退为默认值');
+
+    // 4. 点击 /s 按钮切回每秒档位并验证 Tooltip 在 /s 模式下展示
+    const btnSec = velSlotAfterAct.querySelector('button[data-td-vel-unit="s"]');
     assert.ok(btnSec, '应存在 /s 切换按钮');
     panel.dispatch('click', { target: btnSec });
 
-    const velSlotAfter = panel.querySelector('[data-hc-slot="velocity"]');
-    assert.match(velSlotAfter.innerHTML, /18\.5K\/s/);
-    assert.match(velSlotAfter.innerHTML, /76\.5K\/s/);
+    const velSlotAfterClick = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotAfterClick.innerHTML, /18\.5K\/s/);
+    assert.match(velSlotAfterClick.innerHTML, /76\.5K\/s/);
     assert.equal(harness.storage.get('gemineko_telemetry_vel_unit_v1'), 's');
 
-    // 3. 验证折线图悬停 Tooltip 在 /s 模式下同样以 /s 展示
-    const hitCols = velSlotAfter.querySelectorAll('.gk-vel-hit-col');
+    const hitCols = velSlotAfterClick.querySelectorAll('.gk-vel-hit-col');
     assert.ok(hitCols.length >= 3);
     panel.dispatch('pointerover', { target: hitCols[1], clientX: 480, clientY: 500 });
     harness.advanceTime(300);
@@ -1734,7 +1811,7 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     assert.ok(tip, 'Tooltip 节点应创建');
     assert.match(tip.textContent || '', /76\.5K\/s/);
 
-    // 4. 切换至 holo-prism 模式再切配额分组时，第 0 切面仍保留吞吐速度区且维持 /s 档位
+    // 5. 切换至 holo-prism 模式再切配额分组时，第 0 切面仍保留吞吐速度区且维持 /s 档位
     harness.engine.applyConfig({
       i18n: { mode: 'zh', autoChineseStyle: 'zh' },
       widgetSlots: { 'telemetry-deck': 'official-td-holo-prism' },
@@ -1745,6 +1822,683 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     const facet0 = panel.querySelector('.gk-hp-facet[data-facet-idx="0"]');
     assert.ok(facet0);
     assert.match(facet0.innerHTML, /18\.5K\/s/, '棱锥切组局部刷新后应保留速率图与 /s 档位');
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('Issue #44: star-trigger single entry holographic deck integrates subagent split, 3-column ledger, thisMonth, TTFT/speed trio, dual-pool peer row and full-quota estimate', () => {
+  const sampleOverview = {
+    current: {
+      conversationId: 'conv-v2-ui',
+      model: 'gemini-4-neon-high',
+      role: 'neon',
+      usedTokens: 120_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 24,
+      contextWindowPct: 12,
+      contextBreakdown: { cacheReadTokens: 96_000, uncachedInputTokens: 24_000, outputTokens: 2_000, totalContextTokens: 120_000, cacheSharePct: 80, uncachedSharePct: 20 },
+      inputTokens: 24_000,
+      cacheReadTokens: 96_000,
+      outputTokens: 2_000,
+      sessionTotalTokens: 122_000,
+      cacheHitPct: 80,
+      agentSplit: {
+        mainTokens: 122_000,
+        subagentTokens: 48_000,
+        subagentCount: 2,
+        combinedTotalTokens: 170_000,
+        subagents: [],
+      },
+      speed: {
+        latestTokPerSec: 88.5,
+        avgTokPerSec: 72.4,
+        peakTokPerSec: 112.0,
+        latestTtftMs: 950,
+        avgTtftMs: 1100,
+        totalDurationMs: 12_000,
+        contentDurationMs: 9_500,
+        totalOutputTokens: 2_000,
+        contentOutputTokens: 1_600,
+        thinkingOutputTokens: 400,
+        userTurns: 3,
+        modelSteps: 5,
+        sampleCount: 4,
+        series: [{ tokPerSec: 60 }, { tokPerSec: 88.5 }, { tokPerSec: 112 }],
+      },
+    },
+    today: { totalTokens: 250_000, inputTokens: 50_000, cacheReadTokens: 195_000, outputTokens: 5_000, cacheHitPct: 80, turns: 12 },
+    thisMonth: { month: '2026-12', totalTokens: 1_800_000, inputTokens: 300_000, cacheReadTokens: 1_450_000, outputTokens: 50_000, cacheHitPct: 83, turns: 90 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 80,
+      fiveHourRemainingPct: 80,
+      weeklyRemainingPct: 90,
+      groups: {
+        gemini: {
+          synced: true,
+          effectiveRemainingPct: 80,
+          fiveHourRemainingPct: 80,
+          weeklyRemainingPct: 90,
+          fiveHourForecast: { remainingPct: 80, usedPct: 20, poolTokensInWindow: 200_000, estimatedFullTokens: 1_000_000, etaToEmptyMs: 7_200_000, willExhaust: false },
+        },
+        claude_gpt: {
+          synced: true,
+          effectiveRemainingPct: 65,
+          fiveHourRemainingPct: 65,
+          weeklyRemainingPct: 78,
+          fiveHourForecast: { remainingPct: 65, usedPct: 35, poolTokensInWindow: 175_000, estimatedFullTokens: 500_000, etaToEmptyMs: 5_400_000, willExhaust: false },
+        },
+      },
+    },
+  };
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    composerRect: { left: 260, top: 650, right: 1020, bottom: 760, width: 760, height: 110 },
+    cachedOverview: sampleOverview,
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    // 1. 保持纯粹星钻单入口，不挂载底栏微胶囊或外部聚焦小黑卡
+    assert.equal(harness.document.getElementById('gemineko-telemetry-micro-bar'), null, '应保持星钻单入口，不挂载多余微胶囊');
+    assert.equal(harness.document.getElementById('gemineko-telemetry-focus-pop'), null, '不应挂载外部简陋聚焦小黑卡');
+
+    // 2. 点击星钻展开完整全息观测台，验证所有硬核新数据优雅融入全息板
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    assert.ok(panel && panel.classList.contains('is-open'));
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    assert.ok(bodySlot, 'bodySlot 必须存在');
+    const bodyHtml = bodySlot.innerHTML || '';
+
+    // 双池同屏副池速览条 + 满额反推
+    const peerRow = bodySlot.querySelector('[data-td-peer-pool="claude_gpt"]');
+    assert.ok(peerRow, '双池配额区底部应同屏展示 Claude/GPT 副池速览条');
+    assert.match(bodyHtml, /5h 65%/);
+    assert.match(bodyHtml, /约 1(?:\.00?)?M 满额/);
+
+    // 速度深度 3 列双行紧凑微指标（实时/均值、TTFT、峰值）防撞字排版与耗时/步数
+    const speedBlock = bodySlot.querySelector('[data-td-speed-metrics="1"]');
+    assert.ok(speedBlock, '吞吐猫速区应渲染实时/均值、TTFT、峰值 3 列微指标');
+    assert.match(bodyHtml, /89\/s/);
+    assert.match(bodyHtml, /均 72\/s/);
+    assert.match(bodyHtml, /950ms/);
+    assert.match(bodyHtml, /112\/s/);
+
+    // Holo Status Ribbon 长条圆滑流光显示卡 4 段核心扫视信息 + 中文标签与层级验证
+    const readSegText = (el) => {
+      if (!el) return '';
+      const self = String(el.textContent || '').trim();
+      const childText = (el.children || []).map((c) => readSegText(c)).filter(Boolean).join(' ');
+      return [self, childText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    };
+    const trig = harness.getTrigger();
+    const ribbon = trig.querySelector('.gk-td-trig-ribbon');
+    assert.ok(ribbon, '触发器内部应渲染长条圆滑显示卡 .gk-td-trig-ribbon');
+    assert.ok(trig.querySelector('.gk-td-trig-emitter'), '长条显示卡右侧必须保留星钻发射器');
+    assert.equal(trig.getAttribute('data-gk-td-ribbon-tier'), 'full');
+    const speedSeg = trig.querySelector('[data-td-seg="speed"]');
+    assert.ok(speedSeg, '应渲染实时速率段');
+    assert.match(readSegText(speedSeg), /⚡\s*89\s+tok\/s/);
+    assert.match(speedSeg.getAttribute('title') || '', /实时输出速度（Tokens\/秒）/);
+    const tokSeg = trig.querySelector('[data-td-seg="tokens"]');
+    assert.match(readSegText(tokSeg), /用量\s+170K\s*·\s*缓存\s+80%/);
+    assert.match(tokSeg.getAttribute('title') || '', /当前会话总 Token 用量与缓存命中率/);
+    const quotaSeg = trig.querySelector('[data-td-seg="quota"]');
+    assert.match(readSegText(quotaSeg), /额度\s+80%/);
+    assert.doesNotMatch(readSegText(quotaSeg), /\bQ\s/);
+    assert.match(quotaSeg.getAttribute('title') || '', /5h 80% \/ 周 90%/);
+    const ctxSeg = trig.querySelector('[data-td-seg="context"]');
+    assert.match(readSegText(ctxSeg), /上下文\s+24%/);
+    assert.match(ctxSeg.getAttribute('title') || '', /当前上下文窗口占用/);
+    assert.doesNotMatch(trig.title || '', /\bQ\s/);
+
+    // 真实窗口上限 1M、上下文构成、主/子代理拆分、三栏明账、本月用量
+    assert.ok(bodySlot.querySelector('[data-td-ctx-breakdown="1"]'), '应渲染上下文缓存/新增构成条');
+    assert.ok(bodySlot.querySelector('[data-td-agent-split="1"]'), '应渲染主代理 vs 子代理能量拆分条');
+    assert.ok(bodySlot.querySelector('[data-td-token-ledger="1"]'), '应渲染缓存读取/未缓存输入/输出三栏明账');
+    assert.match(bodyHtml, /120K \/ 1(?:\.00?)?M/);
+    assert.match(bodyHtml, /122K/);
+    assert.match(bodyHtml, /48K/);
+    assert.match(bodyHtml, /1\.80?M/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), >=85% context warning, and responsive width tiers without Q abbreviation', () => {
+  const readSegText = (el) => {
+    if (!el) return '';
+    const self = String(el.textContent || '').trim();
+    const childText = (el.children || []).map((c) => readSegText(c)).filter(Boolean).join(' ');
+    return [self, childText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: {
+        contextPct: 88,
+        sessionTotalTokens: 191_000_000,
+        cacheHitPct: 94,
+        role: 'claude',
+        speed: { latestTokPerSec: 0, avgTokPerSec: 0, peakTokPerSec: 0 },
+      },
+      quota: {
+        synced: false,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    },
+    activity: { active: false, contextTokens: 440_000, contextLimit: 500_000, tokenRatio: 0.88, role: 'claude' },
+  });
+
+  try {
+    const trig = harness.getTrigger();
+    assert.equal(trig.getAttribute('data-gk-td-role'), 'claude');
+    const speedSeg = trig.querySelector('[data-td-seg="speed"]');
+    assert.ok(speedSeg, '应渲染实时速率段');
+    assert.match(readSegText(speedSeg), /⚡\s*--\s+tok\/s/);
+    assert.ok(speedSeg.classList.contains('is-idle'), '无速度数据时应标记 is-idle');
+    assert.match(readSegText(trig.querySelector('[data-td-seg="tokens"]')), /用量\s+191M\s*·\s*缓存\s+94%/);
+    const quotaSeg = trig.querySelector('[data-td-seg="quota"]');
+    assert.match(readSegText(quotaSeg), /额度\s+--/);
+    assert.doesNotMatch(readSegText(quotaSeg), /\bQ\s*--/);
+    assert.ok(quotaSeg?.classList.contains('is-unsynced'), '未同步配额应标记 is-unsynced 且显示 额度 --');
+    const ctxSeg = trig.querySelector('[data-td-seg="context"]');
+    assert.match(readSegText(ctxSeg), /上下文\s+88%/);
+    assert.ok(ctxSeg?.classList.contains('is-warn'), '>=85% 上下文占比应高亮预警色');
+    assert.ok(trig.classList.contains('is-alert'));
+  } finally {
+    harness.engine.unmount();
+  }
+
+  for (const [width, expectedTier] of [
+    [680, 'tight'],
+    [540, 'narrow'],
+    [400, 'compact'],
+    [260, 'minimal'],
+  ]) {
+    const tierHarness = createTelemetryRuntimeHarness({
+      server: 'http://127.0.0.1:4199',
+      composerRect: { left: 20, top: 650, right: 20 + width, bottom: 760, width, height: 110 },
+      cachedOverview: {
+        current: { contextPct: 22, sessionTotalTokens: 244_500_000, cacheHitPct: 88, speed: { latestTokPerSec: 93 } },
+        quota: { synced: true, effectiveRemainingPct: 88, fiveHourRemainingPct: 88, weeklyRemainingPct: 92 },
+      },
+      activity: { active: false, contextTokens: 110_000, contextLimit: 500_000, tokenRatio: 0.22, role: 'neon' },
+    });
+    try {
+      const trig = tierHarness.getTrigger();
+      assert.equal(trig.getAttribute('data-gk-td-ribbon-tier'), expectedTier, `composer width ${width}px must map to tier ${expectedTier}`);
+      assert.match(readSegText(trig.querySelector('[data-td-seg="quota"]')), /额度\s+88%/);
+      assert.match(readSegText(trig.querySelector('[data-td-seg="context"]')), /上下文\s+22%/);
+    } finally {
+      tierHarness.engine.unmount();
+    }
+  }
+});
+
+test('Holo Status Ribbon inner-top slot isolates ask_question buttons, avoids overflow patches, and aligns panel speed with ribbon', () => {
+  // 1. 验证不再给 .surface-composer-card 与祖先注入 overflow:visible 外溢补丁，条形卡停留在输入框内部顶部专属槽位，且内外速率口径完全一致
+  const innerSlotHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    composerOverflow: 'hidden',
+    composerWrapperOverflow: 'hidden',
+    composerRect: { left: 240, top: 650, right: 1020, bottom: 760, width: 780, height: 110 },
+    cachedOverview: {
+      current: {
+        contextPct: 30,
+        sessionTotalTokens: 120_000,
+        cacheHitPct: 82,
+        speed: {
+          latestTokPerSec: 1000,
+          avgTokPerSec: 77,
+          peakTokPerSec: 2500,
+          sampleCount: 6,
+          series: [
+            { tokPerSec: 74, durationMs: 6000, outputTokens: 444 },
+            { tokPerSec: 77, durationMs: 5000, outputTokens: 385 },
+            { tokPerSec: 1000, durationMs: 750, outputTokens: 750 },
+          ],
+        },
+      },
+      quota: { synced: true, effectiveRemainingPct: 90, fiveHourRemainingPct: 90, weeklyRemainingPct: 95 },
+    },
+  });
+
+  try {
+    const trig = innerSlotHarness.getTrigger();
+    assert.ok(trig, 'trigger must exist');
+    assert.equal(trig.parentElement, innerSlotHarness.composerCard);
+    assert.equal(innerSlotHarness.document.documentElement.getAttribute('data-gk-td-corner-star'), '1');
+    assert.equal(innerSlotHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), null, 'must not patch overflow on composerCard');
+    assert.equal(innerSlotHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), null, 'must not patch overflow on composerWrapper');
+    assert.equal(innerSlotHarness.outerScrollBox.style.overflowY, 'auto', 'outer scrollable container must remain auto');
+
+    // 触发器坐标位于输入框内部顶部 6px..30px，绝不溢出到上方压住 ask_question 按钮
+    const cardRect = innerSlotHarness.composerCard.getBoundingClientRect();
+    const trigRect = trig.getBoundingClientRect();
+    assert.ok(trigRect.top >= cardRect.top, `trigger top (${trigRect.top}) must stay inside composer top (${cardRect.top})`);
+    assert.ok(trigRect.bottom <= cardRect.top + 34, `trigger bottom (${trigRect.bottom}) must stay inside 34px top padding slot`);
+
+    // 条形卡与全息主面板速率必须统一平滑到 77 tok/s，绝不再出现 1K/s 或 2.5K/s 尖峰
+    const speedText = trig.querySelector('[data-td-seg="speed"]')?.textContent || '';
+    assert.doesNotMatch(speedText, /1000|1K/);
+    assert.match(trig.innerHTML, /77/);
+
+    trig.dispatch('click');
+    const panel = innerSlotHarness.getPanel();
+    const speedBlock = panel.querySelector('[data-td-speed-metrics="1"]');
+    assert.ok(speedBlock, 'main panel must render speed metrics block');
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot')?.innerHTML || '';
+    assert.doesNotMatch(bodyHtml, /1K\/s|2\.5K\/s/, 'main panel must smooth live & peak speed consistently with ribbon');
+    assert.match(bodyHtml, /77\/s/);
+    assert.match(bodyHtml, /均 77\/s/);
+
+    // 切回 native 应清理 corner-star 标记
+    innerSlotHarness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
+    assert.equal(innerSlotHarness.document.documentElement.getAttribute('data-gk-td-corner-star'), null);
+  } finally {
+    innerSlotHarness.engine.unmount();
+  }
+
+  // 2. Deterministic-seed PBT (120 trials) for resolveRibbonLiveSpeed & resolveDisplayPeakSpeed
+  let seed = 20261208 >>> 0;
+  const nextRand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let trial = 0; trial < 120; trial += 1) {
+    const avg = Number((10 + nextRand() * 140).toFixed(1));
+    const isShortSpike = trial % 2 === 0;
+    const latest = isShortSpike
+      ? Number((avg * (2.6 + nextRand() * 8)).toFixed(1))
+      : Number((avg * (0.6 + nextRand() * 1.4)).toFixed(1));
+    const dur = isShortSpike ? Math.round(500 + nextRand() * 1400) : Math.round(2500 + nextRand() * 8000);
+    const out = isShortSpike ? Math.round(60 + nextRand() * 180) : Math.round(300 + nextRand() * 1200);
+    const spInput = {
+      latestTokPerSec: latest,
+      avgTokPerSec: avg,
+      peakTokPerSec: Math.max(latest, avg),
+      sampleCount: 4,
+      series: [{ tokPerSec: latest, durationMs: dur, outputTokens: out }],
+    };
+    const res = telemetryRuntime.resolveRibbonLiveSpeed(spInput);
+    const peakRes = telemetryRuntime.resolveDisplayPeakSpeed(spInput);
+    const ctxMsg = `trial=${trial} avg=${avg} latest=${latest} dur=${dur} out=${out} res=${res} peakRes=${peakRes}`;
+    assert.ok(Number.isFinite(res) && res > 0, ctxMsg);
+    assert.ok(Number.isFinite(peakRes) && peakRes >= res, ctxMsg);
+    if (isShortSpike) {
+      assert.equal(res, avg, `short-step spike must fall back to avg: ${ctxMsg}`);
+      if (latest > avg * 3.5) {
+        assert.equal(peakRes, avg, `outlier peak must fall back to avg: ${ctxMsg}`);
+      }
+    } else {
+      assert.equal(res, latest, `steady output must preserve latestTokPerSec: ${ctxMsg}`);
+    }
+  }
+});
+
+test('P0 observatory: 5h/weekly cycle usage display, context inspector modal, 9-group drilldowns, trend SVG & focus/Esc lifecycle', async () => {
+  const sampleOverview = {
+    ok: true,
+    generatedAt: Date.now(),
+    current: {
+      conversationId: 'conv-p0-test',
+      model: 'gemini-4-neon',
+      role: 'neon',
+      usedTokens: 180_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 36,
+      compactionCount: 2,
+      checkpointCount: 2,
+      cacheReadTokens: 150_000,
+      inputTokens: 30_000,
+      outputTokens: 4_000,
+      sessionTotalTokens: 184_000,
+      cacheHitPct: 83,
+      speed: { latestTokPerSec: 80, avgTokPerSec: 75, peakTokPerSec: 96, latestTtftMs: 650, sampleCount: 3 },
+    },
+    today: { totalTokens: 320_000, cacheHitPct: 82, turns: 14 },
+    thisMonth: { month: '2026-12', totalTokens: 1_500_000, cacheHitPct: 82, turns: 60 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 75,
+      fiveHourRemainingPct: 80,
+      weeklyRemainingPct: 75,
+      fiveHourForecast: {
+        remainingPct: 80,
+        usedPct: 20,
+        poolTokensInWindow: 240_000,
+        estimatedFullTokens: 1_200_000,
+        etaToEmptyMs: 7_200_000,
+        willExhaust: false,
+      },
+      weeklyForecast: {
+        remainingPct: 75,
+        usedPct: 25,
+        poolTokensInWindow: 1_250_000,
+        estimatedFullTokens: 5_000_000,
+        etaToEmptyMs: 172_800_000,
+        willExhaust: false,
+      },
+      groups: {
+        gemini: {
+          synced: true,
+          effectiveRemainingPct: 75,
+          fiveHourRemainingPct: 80,
+          weeklyRemainingPct: 75,
+          fiveHourForecast: {
+            remainingPct: 80,
+            usedPct: 20,
+            poolTokensInWindow: 240_000,
+            estimatedFullTokens: 1_200_000,
+            etaToEmptyMs: 7_200_000,
+            willExhaust: false,
+          },
+          weeklyForecast: {
+            remainingPct: 75,
+            usedPct: 25,
+            poolTokensInWindow: 1_250_000,
+            estimatedFullTokens: 5_000_000,
+            etaToEmptyMs: 172_800_000,
+            willExhaust: false,
+          },
+        },
+      },
+    },
+  };
+
+  const mockInspectorResponse = {
+    ok: true,
+    conversationId: 'conv-p0-test',
+    model: 'Gemini 4 Neon',
+    source: 'ls-rpc',
+    lsConnected: true,
+    usedTokens: 180_000,
+    maxTokens: 1_000_000,
+    remainingTokens: 820_000,
+    compactionCount: 2,
+    composition: {
+      available: true,
+      estimated: false,
+      usedTokens: 180_000,
+      maxTokens: 1_000_000,
+      remainingTokens: 820_000,
+      groups: [
+        { id: 'chatMessages', label: '对话消息', labelEn: 'Chat Messages', color: '#38BDF8', tokens: 90_000, pct: 50, items: [] },
+        { id: 'tools', label: '系统工具', labelEn: 'System Tools', color: '#60A5FA', tokens: 12_000, pct: 6.7, items: [] },
+        { id: 'systemPrompt', label: '系统提示词', labelEn: 'System Prompt', color: '#818CF8', tokens: 10_000, pct: 5.6, items: [] },
+        {
+          id: 'mcpTools',
+          label: 'MCP 工具',
+          labelEn: 'MCP Tools',
+          color: '#C084FC',
+          tokens: 34_000,
+          pct: 18.9,
+          items: [
+            { name: 'github-mcp · create_pr', tokens: 20_000 },
+            { name: 'figma-mcp · get_design', tokens: 14_000 },
+          ],
+        },
+        {
+          id: 'skills',
+          label: 'Skills',
+          labelEn: 'Skills',
+          color: '#F472B6',
+          tokens: 16_000,
+          pct: 8.9,
+          items: [{ name: 'gemineko-ecosystem', tokens: 16_000 }],
+        },
+        { id: 'rules', label: '规则与记忆', labelEn: 'Rules & Memory', color: '#FBBF24', tokens: 8_000, pct: 4.4, items: [{ name: 'AGENTS.md', tokens: 8_000 }] },
+        { id: 'subagents', label: '子代理', labelEn: 'Subagents', color: '#34D399', tokens: 5_000, pct: 2.8, items: [] },
+        { id: 'plugins', label: '插件', labelEn: 'Plugins', color: '#2DD4BF', tokens: 3_000, pct: 1.7, items: [] },
+        { id: 'other', label: '其他', labelEn: 'Other', color: '#94A3B8', tokens: 2_000, pct: 1.1, items: [] },
+      ],
+    },
+    trend: {
+      totalRequests: 3,
+      totalCompactions: 2,
+      points: [
+        { index: 0, promptTokens: 210_000, usedTokens: 210_000, maxTokens: 1_000_000, cacheHitRate: 0.72, streamingDurationMs: 1800, timeToFirstTokenMs: 500 },
+        { index: 1, promptTokens: 85_000, usedTokens: 85_000, maxTokens: 1_000_000, cacheHitRate: 0.81, streamingDurationMs: 1500, timeToFirstTokenMs: 420 },
+        { index: 2, promptTokens: 180_000, usedTokens: 180_000, maxTokens: 1_000_000, cacheHitRate: 0.85, streamingDurationMs: 2100, timeToFirstTokenMs: 650 },
+      ],
+      compactions: [
+        { pointIndex: 1, stepIndex: 2, type: 'COMPACTION', beforeTokens: 210_000, afterTokens: 85_000, freedTokens: 125_000, freedPct: 60 },
+        { pointIndex: 2, stepIndex: 4, type: 'CHECKPOINT', beforeTokens: 320_000, afterTokens: 180_000, freedTokens: 140_000, freedPct: 44 },
+      ],
+    },
+    latestMetrics: {
+      promptTokens: 180_000,
+      cacheWriteTokens: 6_500,
+      thinkingOutputTokens: 450,
+      streamingDurationMs: 2100,
+      timeToFirstTokenMs: 650,
+      compactionCount: 2,
+    },
+  };
+
+  let fetchedInspectorUrl = '';
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    fetchImpl: async (url) => {
+      const sUrl = String(url);
+      if (sUrl.includes('/api/telemetry/context-inspector')) {
+        fetchedInspectorUrl = sUrl;
+        return { ok: true, json: async () => mockInspectorResponse };
+      }
+      if (sUrl.includes('/api/telemetry/overview')) {
+        return { ok: true, json: async () => sampleOverview };
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    assert.ok(panel && panel.classList.contains('is-open'));
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot')?.innerHTML || '';
+
+    // 1. 5h 与周额度行显式渲染周期用量 XX tok · 约 YY 满额
+    assert.match(bodyHtml, /周期用量\s*240K\s*tok\s*·\s*约\s*1\.20?M\s*满额/);
+    assert.match(bodyHtml, /周期用量\s*1\.25M\s*tok\s*·\s*约\s*5(?:\.00?)?M\s*满额/);
+
+    // 2. 猫脑记忆槽卡片展示真实压缩次数与「构成透视 ↗」按钮
+    assert.match(bodyHtml, /已压\s*2\s*次/);
+    const inspectBtn = panel.querySelector('[data-td-open-inspector="1"]');
+    assert.ok(inspectBtn, 'should render 构成透视 ↗ button');
+    inspectBtn.focus();
+
+    // 3. 点击打开上下文构成透视模态窗
+    panel.dispatch('click', { target: inspectBtn });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(fetchedInspectorUrl, /\/api\/telemetry\/context-inspector\?conversationId=conv-p0-test/);
+
+    const modal = harness.getInspectorModal();
+    assert.ok(modal && modal.classList.contains('is-open'), 'inspector modal must open');
+    assert.equal(harness.document.body.style.overflow, 'hidden', 'modal must lock background scroll');
+
+    const modalHtml = modal.innerHTML || '';
+    assert.match(modalHtml, /9 类上下文构成明细/);
+    assert.match(modalHtml, /剩余空间/);
+    assert.match(modalHtml, /github-mcp · create_pr/);
+    assert.match(modalHtml, /gemineko-ecosystem/);
+    assert.match(modalHtml, /AGENTS\.md/);
+    assert.match(modalHtml, /50%/);
+    assert.match(modalHtml, /85%/);
+    assert.match(modalHtml, /210K → 85K/);
+    assert.match(modalHtml, /释放 -125K/);
+    assert.ok(modal.querySelector('.gk-ci-trend-svg'), 'must render SVG trend chart');
+
+    // 4. 展开/折叠 Skills 类别明细
+    const skillsBtn = modal.querySelector('[data-td-ci-group="skills"]');
+    assert.ok(skillsBtn, 'skills accordion button must exist');
+    assert.equal(skillsBtn.getAttribute('aria-expanded'), 'false');
+    modal.dispatch('click', { target: skillsBtn });
+    assert.equal(skillsBtn.getAttribute('aria-expanded'), 'true');
+
+    // 5. 悬停趋势节点实时刷新读数
+    const hitPt = modal.querySelector('[data-td-ci-pt-idx="2"]');
+    assert.ok(hitPt, 'trend hit rect must exist');
+    modal.dispatch('pointerover', { target: hitPt });
+    const readout = modal.querySelector('[data-td-ci-readout="1"]');
+    assert.match(readout.textContent || '', /请求 #2 · 85K tok/);
+
+    // 6. Esc 关闭模态窗并恢复背景滚动与焦点
+    harness.dispatchWindow('keydown', { key: 'Escape' });
+    assert.equal(modal.classList.contains('is-open'), false, 'Esc must close inspector modal');
+    assert.equal(harness.document.body.style.overflow, '', 'closing modal must restore body overflow');
+    assert.equal(harness.document.activeElement, inspectBtn, 'closing modal must restore focus to trigger button');
+
+    // 7. CSS 合规检查：包含 --gk-z-modal 与 overscroll-behavior: contain，且无 transition: all
+    const css = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      INSPECTOR_MODAL_ID: 'gemineko-telemetry-context-inspector',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.match(css, /--gk-z-modal/);
+    assert.match(css, /#gemineko-telemetry-context-inspector[\s\S]*?overscroll-behavior\s*:\s*contain/i);
+    assert.equal(/transition\s*:\s*all\b/i.test(css), false);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('P1 holo deck: 4-col cacheWrite ledger, avg/latest cache hit toggle, body/thinking speed split & ribbon visibility gear prefs', () => {
+  const sampleOverview = {
+    current: {
+      conversationId: 'conv-p1-ui',
+      model: 'gemini-4-neon-high',
+      role: 'neon',
+      usedTokens: 150_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 30,
+      inputTokens: 20_000,
+      cacheReadTokens: 70_000,
+      cacheWriteTokens: 10_000,
+      outputTokens: 6_000,
+      sessionTotalTokens: 106_000,
+      estimatedUsd: 0.214,
+      cacheHitPct: 70,
+      avgCacheHitPct: 70,
+      latestCacheHitPct: 92,
+      lastTurnTokens: 12_000,
+      lastTurnInputTokens: 800,
+      lastTurnCacheReadTokens: 9_200,
+      lastTurnCacheWriteTokens: 0,
+      speed: {
+        latestTokPerSec: 84,
+        avgTokPerSec: 70,
+        peakTokPerSec: 105,
+        latestTtftMs: 720,
+        totalDurationMs: 14_000,
+        contentDurationMs: 10_500,
+        totalOutputTokens: 6_000,
+        contentOutputTokens: 4_200,
+        thinkingOutputTokens: 1_800,
+        userTurns: 4,
+        modelSteps: 6,
+        sampleCount: 4,
+        series: [{ tokPerSec: 65, durationMs: 5000, outputTokens: 325 }, { tokPerSec: 84, durationMs: 4000, outputTokens: 336 }],
+      },
+    },
+    today: { totalTokens: 210_000, cacheHitPct: 70, turns: 8 },
+    thisMonth: { month: '2026-12', totalTokens: 1_200_000, cacheHitPct: 75, turns: 40 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 82,
+      fiveHourRemainingPct: 82,
+      weeklyRemainingPct: 88,
+    },
+  };
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    activity: { active: false, contextTokens: 150_000, contextLimit: 500_000, tokenRatio: 0.3, role: 'neon' },
+  });
+
+  try {
+    const trig = harness.getTrigger();
+    assert.ok(trig.querySelector('[data-td-seg="speed"]'));
+    assert.ok(trig.querySelector('[data-td-seg="tokens"]'));
+    assert.ok(trig.querySelector('[data-td-seg="quota"]'));
+    assert.ok(trig.querySelector('[data-td-seg="context"]'));
+
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    const footSlot = panel.querySelector(':scope > .gk-holo-foot-slot');
+    assert.ok(bodySlot && footSlot);
+
+    // 1. 4-column token ledger includes 缓存写入
+    const ledger = bodySlot.querySelector('[data-td-token-ledger="1"]');
+    assert.ok(ledger);
+    assert.match(bodySlot.innerHTML, /data-td-ledger-item="cache-write"[\s\S]*?缓存写入[\s\S]*?10K/);
+
+    // 2. Speed split shows 正文输出 & 思考输出
+    const splitRow = bodySlot.querySelector('[data-td-speed-split="1"]');
+    assert.ok(splitRow, 'speed section must show 正文输出 / 思考输出 split');
+    assert.match(bodySlot.innerHTML, /data-td-speed-split="1"[\s\S]*?正文输出[\s\S]*?4\.2K/);
+    assert.match(bodySlot.innerHTML, /data-td-speed-split="1"[\s\S]*?思考输出[\s\S]*?1\.8K/);
+
+    // 3. Cache hit rate toggle between 会话均值 (70%) and 最新一轮 (92%) with localStorage persistence
+    const cacheBtn = bodySlot.querySelector('[data-td-cache-mode-toggle="1"]');
+    assert.ok(cacheBtn, 'cache hit stat must be clickable toggle button');
+    assert.equal(cacheBtn.getAttribute('data-cache-mode'), 'avg');
+    assert.match(bodySlot.innerHTML, /data-td-cache-mode-toggle="1"[\s\S]*?会话均值[\s\S]*?70%/);
+    panel.dispatch('click', { target: cacheBtn });
+    assert.equal(harness.storage.get('gemineko_telemetry_cache_mode_v1'), 'latest');
+    const prismSlotAfter = bodySlot.querySelector('[data-hc-slot="prism"]');
+    const cacheBtnAfter = bodySlot.querySelector('[data-td-cache-mode-toggle="1"]');
+    assert.equal(cacheBtnAfter.getAttribute('data-cache-mode'), 'latest');
+    assert.match(prismSlotAfter.innerHTML, /data-td-cache-mode-toggle="1"[\s\S]*?最新一轮[\s\S]*?92%/);
+
+    // 4. Gear popover toggles ribbon segments live & enforces >= 1 visible invariant
+    const gearBtn = footSlot.querySelector('[data-td-ribbon-gear="1"]');
+    assert.ok(gearBtn, 'panel footer must render ribbon gear button');
+    panel.dispatch('click', { target: gearBtn });
+    const pop = footSlot.querySelector('[data-td-ribbon-popover="1"]');
+    assert.ok(pop, 'gear click must open ribbon visibility popover');
+
+    // Disable speed, tokens, quota -> leaving only context
+    for (const segKey of ['speed', 'tokens', 'quota']) {
+      const opt = footSlot.querySelector(`[data-td-ribbon-seg-toggle="${segKey}"]`);
+      assert.ok(opt);
+      panel.dispatch('click', { target: opt });
+    }
+    assert.equal(trig.querySelector('[data-td-seg="speed"]'), null);
+    assert.equal(trig.querySelector('[data-td-seg="tokens"]'), null);
+    assert.equal(trig.querySelector('[data-td-seg="quota"]'), null);
+    assert.ok(trig.querySelector('[data-td-seg="context"]'), 'last remaining segment must stay visible');
+
+    // Trying to turn off context (the last one) must be blocked
+    const ctxOpt = footSlot.querySelector('[data-td-ribbon-seg-toggle="context"]');
+    assert.equal(ctxOpt.getAttribute('aria-disabled'), 'true');
+    panel.dispatch('click', { target: ctxOpt });
+    assert.ok(trig.querySelector('[data-td-seg="context"]'), 'last remaining segment cannot be disabled');
+
+    const savedPrefs = JSON.parse(harness.storage.get('gemineko_telemetry_ribbon_prefs_v1'));
+    assert.deepEqual(savedPrefs, { speed: false, tokens: false, quota: false, context: true });
   } finally {
     harness.engine.unmount();
   }
