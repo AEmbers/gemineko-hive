@@ -125,6 +125,43 @@ export function resolveRibbonLiveSpeed(sp) {
 }
 
 /**
+ * 解析全息面板展示的可靠输出峰值速率（tok/s）：
+ * 过滤短耗时脉冲与极端离群尖峰（与 resolveRibbonLiveSpeed 同源过滤规则），
+ * 优先取有效稳态采样序列最高值，确保全息面板内外速度口径完全一致。
+ * @param {any} sp
+ * @returns {number}
+ */
+export function resolveDisplayPeakSpeed(sp) {
+  const src = sp && typeof sp === 'object' ? sp : {};
+  const avg = Math.max(0, Number(src.avgTokPerSec) || 0);
+  const rawPeak = Math.max(0, Number(src.peakTokPerSec) || 0);
+  const sampleCount = Math.max(0, Number(src.sampleCount) || 0);
+  const live = resolveRibbonLiveSpeed(src);
+  const series = Array.isArray(src.series) ? src.series : [];
+  if (avg > 0) {
+    let reliableSeriesPeak = 0;
+    for (let i = 0; i < series.length; i += 1) {
+      const item = series[i];
+      const val = Math.max(0, Number(item?.tokPerSec) || 0);
+      if (!(val > 0)) continue;
+      const dur = Number(item?.durationMs) || 0;
+      const out = Number(item?.outputTokens) || 0;
+      const isShortStep = (dur > 0 && dur < 2000) || (out > 0 && out < 250);
+      if (isShortStep && val > avg * 2.5) continue;
+      if (sampleCount >= 2 && val > avg * 3.5) continue;
+      if (val > reliableSeriesPeak) reliableSeriesPeak = val;
+    }
+    if (reliableSeriesPeak > 0) {
+      return Math.max(reliableSeriesPeak, live);
+    }
+    if (sampleCount >= 2 && rawPeak > avg * 3.5) {
+      return Math.max(live, avg);
+    }
+  }
+  return Math.max(rawPeak, live);
+}
+
+/**
  * 将剩余重置时间或耗尽 ETA（毫秒）格式化为简明倒计时。
  * @param {number|null|undefined} ms
  * @returns {string}
@@ -241,6 +278,7 @@ export function buildHostTelemetryDeckRuntimeSnippet() {
   const formatCompactTokensCode = formatCompactTokens.toString();
   const formatVelocityRateCode = formatVelocityRate.toString();
   const resolveRibbonLiveSpeedCode = resolveRibbonLiveSpeed.toString();
+  const resolveDisplayPeakSpeedCode = resolveDisplayPeakSpeed.toString();
   const formatDurationShortCode = formatDurationShort.toString();
   const pickNekoCommentaryCode = pickNekoCommentary.toString();
   const computeFloatingPositionCode = computeFloatingPosition.toString();
@@ -281,6 +319,7 @@ ${canvasPerfSnippet}
   ${formatCompactTokensCode}
   ${formatVelocityRateCode}
   ${resolveRibbonLiveSpeedCode}
+  ${resolveDisplayPeakSpeedCode}
   ${formatDurationShortCode}
   ${pickNekoCommentaryCode}
   ${computeFloatingPositionCode}
@@ -1334,40 +1373,6 @@ ${canvasPerfSnippet}
           composerCard.setAttribute('data-gk-td-pos-patched', '1');
         }
       } catch {}
-      try {
-        const cardRect = composerCard.getBoundingClientRect?.();
-        let cur = composerCard;
-        for (let depth = 0; cur && cur !== document.body && cur !== document.documentElement && depth < 4; depth += 1) {
-          const cs = window.getComputedStyle?.(cur);
-          if (cs) {
-            const oy = String(cs.overflowY || '').toLowerCase();
-            const ox = String(cs.overflowX || '').toLowerCase();
-            const ov = String(cs.overflow || '').toLowerCase();
-            const isScrollable = oy === 'auto' || oy === 'scroll';
-            const hasClip = !isScrollable && (
-              oy === 'hidden' || oy === 'clip' ||
-              ox === 'hidden' || ox === 'clip' ||
-              ov === 'hidden' || ov === 'clip'
-            );
-            if (hasClip) {
-              let shouldPatch = cur === composerCard ||
-                cur.id === 'antigravity.agentSidePanelInputBox' ||
-                Boolean(cur.classList?.contains?.('surface-composer'));
-              if (!shouldPatch && cardRect && cardRect.top > 0) {
-                const ar = cur.getBoundingClientRect?.();
-                if (ar && ar.top >= cardRect.top - 36) {
-                  shouldPatch = true;
-                }
-              }
-              if (shouldPatch) {
-                cur.style.overflow = 'visible';
-                cur.setAttribute('data-gk-td-overflow-patched', '1');
-              }
-            }
-          }
-          cur = cur.parentElement;
-        }
-      } catch {}
       if (trigger.parentElement !== composerCard) {
         try { composerCard.appendChild(trigger); } catch {}
       }
@@ -2041,10 +2046,18 @@ ${canvasPerfSnippet}
       }
     }
 
+    const vh = Math.max(200, Number(safe.vh || window?.innerHeight || 800));
+    const maxPanelH = Math.max(160, vh - 28);
+
     panel.style.width = maxW + 'px';
     const pw = panel.offsetWidth || maxW;
     panel.setAttribute('data-gk-td-compact', pw < 620 ? '1' : '0');
-    const ph = panel.offsetHeight || 420;
+    const rawPh = Math.max(Number(panel.scrollHeight) || 0, Number(panel.offsetHeight) || 0) || 420;
+    const prevVCompact = panel.getAttribute('data-gk-td-vcompact') === '1';
+    const nextVCompact = prevVCompact ? (rawPh > maxPanelH - 48) : (rawPh > maxPanelH);
+    panel.setAttribute('data-gk-td-vcompact', nextVCompact ? '1' : '0');
+    const measuredPh = Number(panel.offsetHeight) || rawPh || 420;
+    const ph = Math.min(measuredPh, maxPanelH);
 
     let left;
     let top;
@@ -2066,17 +2079,13 @@ ${canvasPerfSnippet}
       const desiredBottom = hasVisibleDock
         ? Math.min(anchorBottomLine - 20, composerTop - 44)
         : (composerTop - 44);
-      top = Math.round(desiredBottom - ph);
-      if (top < safe.top + 10) {
-        top = Math.max(safe.top + 10, Math.round(anchorBottomLine - ph - 12));
-      }
-      if (top < safe.top + 10) {
-        top = safe.top + 10;
-      }
+      const desiredTop = Math.round(desiredBottom - ph);
+      top = Math.max(12, Math.min(desiredTop, vh - ph - 12));
       lastOriginRatio = Math.max(0.14, Math.min(0.96, (trigCx - left) / Math.max(120, pw)));
     } else {
       left = Math.max(safe.left + 10, Math.round(safe.left + (safe.width - pw) / 2));
-      top = Math.max(safe.top + 10, Math.round(safe.top + Math.max(0, (safe.height - ph) / 2)));
+      const desiredTop = Math.round(safe.top + Math.max(0, (safe.height - ph) / 2));
+      top = Math.max(12, Math.min(desiredTop, vh - ph - 12));
       lastOriginRatio = 0.82;
     }
 
@@ -2085,7 +2094,8 @@ ${canvasPerfSnippet}
       const dTop = Math.abs(top - lastPositionedGeom.top);
       const dLeft = Math.abs(left - lastPositionedGeom.left);
       const dW = Math.abs(pw - lastPositionedGeom.pw);
-      if (dTop <= 32 && dLeft <= 24 && dW <= 12) {
+      const dH = Math.abs(ph - (lastPositionedGeom.ph || 0));
+      if (dTop <= 32 && dLeft <= 24 && dW <= 12 && dH <= 24) {
         return;
       }
     }
@@ -2313,6 +2323,10 @@ ${canvasPerfSnippet}
       vel.currentTokPerMin || 0,
       vel.peakTokPerMin || 0,
       vel.series ? vel.series.length : 0,
+      m.current.speed?.latestTokPerSec || 0,
+      m.current.speed?.avgTokPerSec || 0,
+      m.current.speed?.peakTokPerSec || 0,
+      m.current.speed?.sampleCount || 0,
       roleSig,
       hm.length,
       lastDay ? (lastDay.date + ':' + lastDay.tokens + ':' + lastDay.level) : '',
@@ -2420,6 +2434,7 @@ ${canvasPerfSnippet}
         streaming: Boolean(m.current.streaming),
         offline: isOffline,
       });
+      positionMainPanel(panel, false);
     } else if (sameMode && modeKey === 'holo-prism' && bodySlot.querySelector('.gk-hp-carousel')) {
       // 保留 3D 棱锥当前旋转角与切面状态，仅增量刷新 4 个切面内部数据
       bodySlot.querySelectorAll('.gk-hp-facet').forEach((facetEl) => {
@@ -2435,6 +2450,7 @@ ${canvasPerfSnippet}
         streaming: Boolean(m.current.streaming),
         offline: isOffline,
       });
+      positionMainPanel(panel, false);
     } else if (sameMode && modeKey === 'holo-nebula' && bodySlot.querySelector('.gk-hn-stage')) {
       // 保留星云点阵悬停牵引线，悬停期间绝不重建星云节点
       setSlotHtml(bodySlot.querySelector('[data-hn-slot="left"]'), buildPrismBlockHtml(m, scheme, zh));
@@ -2457,6 +2473,7 @@ ${canvasPerfSnippet}
         streaming: Boolean(m.current.streaming),
         offline: isOffline,
       });
+      positionMainPanel(panel, false);
     } else {
       activeNebulaNode = null;
       let bodyHtml = '';

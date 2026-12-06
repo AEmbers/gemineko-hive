@@ -34,10 +34,8 @@ export function buildHoloOpticsCss(ids) {
 [data-gk-td-native-hidden="1"] {
   display: none !important;
 }
-html[data-gk-td-corner-star="1"] [id="antigravity.agentSidePanelInputBox"],
-html[data-gk-td-corner-star="1"] .surface-composer,
 html[data-gk-td-corner-star="1"] .surface-composer-card {
-  overflow: visible !important;
+  padding-top: 34px !important;
 }
 html[data-gk-td-corner-star="1"] .surface-composer-card::after {
   opacity: 0 !important;
@@ -144,21 +142,21 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${TRIGGER_ID}[data-gk-td-role="gpt"] { --holo-role-c1: #10B981; --holo-role-c2: #34D399; }
 #${TRIGGER_ID}[data-gk-td-mount="corner-star"] {
   position: absolute;
-  top: auto;
-  bottom: calc(100% + 6px);
+  top: 6px;
   right: 10px;
+  bottom: auto;
   z-index: 8;
-  max-width: calc(50% - 28px);
+  max-width: calc(100% - 20px);
   height: 24px;
   padding: 0;
 }
-/* 适度隐形感应热区（覆盖胶囊周边方便顺手划入，向下仅衔接到输入框顶边，不侵入输入文本点击区与居中回到底部按钮） */
+/* 适度隐形感应热区（收束在输入框内部顶部专属槽位内，不外溢压住上方按钮，也不侵入 34px 以下输入文本区） */
 #${TRIGGER_ID}[data-gk-td-mount="corner-star"]::before {
   content: "";
   position: absolute;
-  top: -10px;
-  right: -10px;
-  bottom: -6px;
+  top: -4px;
+  right: -6px;
+  bottom: -3px;
   left: -6px;
   border-radius: 999px;
   background: transparent;
@@ -2071,11 +2069,11 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-holo-3d-pop {
   position: relative;
   z-index: 4;
-  width: 166px;
-  height: 248px;
-  margin-top: -38px;
-  margin-right: -18px;
-  margin-bottom: -14px;
+  width: 146px;
+  height: 220px;
+  margin-top: -8px;
+  margin-right: 0;
+  margin-bottom: -4px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -2085,8 +2083,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   transition: transform 170ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 .gk-holo-3d-img {
-  width: 164px;
-  height: 244px;
+  width: 144px;
+  height: 216px;
   object-fit: contain;
   object-position: center bottom;
   display: block;
@@ -2715,6 +2713,82 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
     border-top: 1px solid var(--holo-hairline);
     border-bottom: 1px solid var(--holo-hairline);
   }
+}
+
+#${PANEL_ID}[data-gk-td-vcompact="1"] {
+  max-height: calc(100vh - 28px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: 22px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: radial-gradient(ellipse 88% 86% at 50% 50%, rgba(6, 11, 24, 0.96) 0%, rgba(9, 16, 35, 0.94) 82%, rgba(7, 13, 30, 0.90) 100%);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  box-shadow: 0 24px 56px -14px rgba(2, 6, 23, 0.72), 0 0 36px -10px var(--holo-cyan-soft);
+  padding: 6px 10px 8px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"][data-gk-td-scheme="light"] {
+  border-color: rgba(14, 165, 233, 0.18);
+  background: radial-gradient(ellipse 88% 86% at 50% 50%, rgba(248, 251, 255, 0.97) 0%, rgba(240, 247, 255, 0.95) 82%, rgba(238, 246, 255, 0.91) 100%);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"]::before {
+  inset: 0;
+  border-radius: 22px;
+  -webkit-mask-image: none;
+  mask-image: none;
+  background: radial-gradient(ellipse 92% 48% at 50% 0%, rgba(56, 189, 248, 0.08), transparent 64%);
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-3d-pop {
+  margin-top: -4px;
+  margin-right: 0;
+  margin-bottom: 0;
+  width: 142px;
+  height: 204px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-3d-img {
+  width: 140px;
+  height: 200px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-bar {
+  padding: 6px 12px 6px;
+  gap: 8px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-stage {
+  padding: 2px 12px 8px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-layers {
+  gap: 5px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-curve-arc-top,
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-curve-arc-bot,
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-curve-arc-svg {
+  height: 12px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-deck {
+  gap: 10px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-wing-left,
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-wing-right {
+  gap: 6px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-zone {
+  padding: 7px 10px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-ring-wrap {
+  min-height: 122px;
+  gap: 12px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-ring-svg {
+  width: 100px;
+  height: 100px;
+}
+#${PANEL_ID}[data-gk-td-vcompact="1"] .gk-hc-pedestal {
+  margin-top: 2px;
+  padding-top: 6px;
 }
 
 /* ---------- 11. 减弱动态降级 ---------- */

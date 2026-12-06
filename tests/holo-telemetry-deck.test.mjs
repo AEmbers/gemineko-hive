@@ -356,7 +356,7 @@ function createTelemetryRuntimeHarness({
         if (init.rect) return { ...init.rect };
         if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
           const rRight = (composerRect.right ?? 992) - 10;
-          const rTop = (composerRect.top ?? 650) - 30;
+          const rTop = (composerRect.top ?? 650) + 6;
           return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 24, width: 22, height: 24 };
         }
         if (el.id === 'gemineko-telemetry-deck-panel') {
@@ -1118,14 +1118,16 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   assert.equal(/z-index\s*:\s*(99999|2147483647)\b/.test(css), false, 'holo-optics-css must not hardcode bare z-index 99999/2147483647');
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
 
-  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
+  // Dark & light optical filter film + corner-star inner top slot + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
-  assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*auto\s*;[\s\S]*?bottom\s*:\s*calc\(100%\s*\+\s*6px\)[\s\S]*?right\s*:\s*10px[\s\S]*?max-width\s*:\s*calc\(50%\s*-\s*28px\)/);
+  assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*6px\s*;[\s\S]*?right\s*:\s*10px\s*;[\s\S]*?bottom\s*:\s*auto\s*;[\s\S]*?max-width\s*:\s*calc\(100%\s*-\s*20px\)/);
+  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?padding-top\s*:\s*34px\s*!important/i);
+  assert.equal(/bottom\s*:\s*calc\(100%\s*\+\s*6px\)/.test(css), false, 'corner-star must not overflow outside composer top');
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-vcompact="1"\]\s*\{[\s\S]*?max-height\s*:\s*calc\(100vh\s*-\s*28px\)[\s\S]*?overflow-y\s*:\s*auto[\s\S]*?overscroll-behavior\s*:\s*contain/i);
   assert.match(css, /\.gk-td-trig-ribbon[\s\S]*?border-radius\s*:\s*999px/);
   assert.match(css, /@media\s*\(\s*max-width\s*:\s*680px\s*\)[\s\S]*?\.gk-td-seg-tok/);
   assert.match(css, /\.gk-holo-speed-cell\s*\{[\s\S]*?min-width\s*:\s*0[\s\S]*?overflow\s*:\s*hidden/);
-  assert.match(css, /html\[data-gk-td-corner-star="1"\][\s\S]*?\[id="antigravity\.agentSidePanelInputBox"\][\s\S]*?\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
   assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
   assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
   assert.match(css, /--holo-font-mono[\s\S]*?JetBrains Mono/);
@@ -1235,15 +1237,15 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     hiddenDockHarness.getTrigger().dispatch('click');
     const panel = hiddenDockHarness.getPanel();
     const topPx = parseFloat(panel.style.top);
-    assert.equal(topPx + 340, (650 - 30) - 44, 'hidden dock should fall back to trigTop (composerTop - 30) - 44 clearance');
+    assert.equal(topPx + 340, 650 - 44, 'hidden dock should fall back to composerTop - 44 clearance');
   } finally {
     hiddenDockHarness.engine.unmount();
   }
 
-  // 3. Tight viewport clamps top safely >= 10 without clipping above screen, and narrow viewport enables compact flag
+  // 3. Tight / tall-panel viewport clamps top strictly >= 12 and <= vh - ph - 12 without clipping above screen, enables compact flags
   const narrowHarness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
-    panelHeight: 540,
+    panelHeight: 680,
     viewport: { innerWidth: 580, innerHeight: 620 },
     composerRect: { left: 20, top: 530, right: 560, bottom: 600, width: 540, height: 70 },
     composerDock: { left: 32, top: 492, width: 140, height: 38, spriteTop: 472, hidden: false },
@@ -1252,8 +1254,11 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     narrowHarness.getTrigger().dispatch('click');
     const panel = narrowHarness.getPanel();
     const topPx = parseFloat(panel.style.top);
-    assert.ok(topPx >= 10, `tight viewport panel top (${topPx}) must clamp >= 10`);
+    const clampedPh = Math.min(680, 620 - 28);
+    assert.ok(topPx >= 12, `tight viewport panel top (${topPx}) must clamp >= 12`);
+    assert.ok(topPx + clampedPh <= 620 - 12, `tight viewport panel bottom (${topPx + clampedPh}) must stay <= vh - 12`);
     assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 620px) must set data-gk-td-compact="1"');
+    assert.equal(panel.getAttribute('data-gk-td-vcompact'), '1', 'tall panel (> vh - 28) must set data-gk-td-vcompact="1"');
   } finally {
     narrowHarness.engine.unmount();
   }
@@ -2029,9 +2034,9 @@ test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), >=85% con
   }
 });
 
-test('Holo Status Ribbon top-outside mount unclips tight composer wrappers and smooths short-step tok/s spikes', () => {
-  // 1. 验证 .surface-composer-card 与紧贴父容器 overflow:hidden 被放开，外层滚动壳保持不变，切回 native 自动还原
-  const overflowHarness = createTelemetryRuntimeHarness({
+test('Holo Status Ribbon inner-top slot isolates ask_question buttons, avoids overflow patches, and aligns panel speed with ribbon', () => {
+  // 1. 验证不再给 .surface-composer-card 与祖先注入 overflow:visible 外溢补丁，条形卡停留在输入框内部顶部专属槽位，且内外速率口径完全一致
+  const innerSlotHarness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
     composerOverflow: 'hidden',
     composerWrapperOverflow: 'hidden',
@@ -2042,13 +2047,14 @@ test('Holo Status Ribbon top-outside mount unclips tight composer wrappers and s
         sessionTotalTokens: 120_000,
         cacheHitPct: 82,
         speed: {
-          latestTokPerSec: 534,
-          avgTokPerSec: 54.5,
-          peakTokPerSec: 534,
+          latestTokPerSec: 1000,
+          avgTokPerSec: 77,
+          peakTokPerSec: 2500,
           sampleCount: 6,
           series: [
-            { tokPerSec: 52, durationMs: 6000, outputTokens: 312 },
-            { tokPerSec: 534, durationMs: 750, outputTokens: 400 },
+            { tokPerSec: 74, durationMs: 6000, outputTokens: 444 },
+            { tokPerSec: 77, durationMs: 5000, outputTokens: 385 },
+            { tokPerSec: 1000, durationMs: 750, outputTokens: 750 },
           ],
         },
       },
@@ -2057,37 +2063,42 @@ test('Holo Status Ribbon top-outside mount unclips tight composer wrappers and s
   });
 
   try {
-    const trig = overflowHarness.getTrigger();
+    const trig = innerSlotHarness.getTrigger();
     assert.ok(trig, 'trigger must exist');
-    assert.equal(trig.parentElement, overflowHarness.composerCard);
-    assert.equal(overflowHarness.composerCard.style.overflow, 'visible');
-    assert.equal(overflowHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), '1');
-    assert.equal(overflowHarness.composerWrapper.style.overflow, 'visible');
-    assert.equal(overflowHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), '1');
-    assert.equal(overflowHarness.outerScrollBox.style.overflowY, 'auto', 'outer scrollable container must remain auto');
-    assert.equal(overflowHarness.outerScrollBox.getAttribute('data-gk-td-overflow-patched'), null);
+    assert.equal(trig.parentElement, innerSlotHarness.composerCard);
+    assert.equal(innerSlotHarness.document.documentElement.getAttribute('data-gk-td-corner-star'), '1');
+    assert.equal(innerSlotHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), null, 'must not patch overflow on composerCard');
+    assert.equal(innerSlotHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), null, 'must not patch overflow on composerWrapper');
+    assert.equal(innerSlotHarness.outerScrollBox.style.overflowY, 'auto', 'outer scrollable container must remain auto');
 
-    // 触发器坐标位于输入框顶边外侧且不遮挡输入区与中轴回到底部按钮
-    const cardRect = overflowHarness.composerCard.getBoundingClientRect();
+    // 触发器坐标位于输入框内部顶部 6px..30px，绝不溢出到上方压住 ask_question 按钮
+    const cardRect = innerSlotHarness.composerCard.getBoundingClientRect();
     const trigRect = trig.getBoundingClientRect();
-    assert.ok(trigRect.bottom <= cardRect.top, `trigger bottom (${trigRect.bottom}) must sit above composer top (${cardRect.top})`);
+    assert.ok(trigRect.top >= cardRect.top, `trigger top (${trigRect.top}) must stay inside composer top (${cardRect.top})`);
+    assert.ok(trigRect.bottom <= cardRect.top + 34, `trigger bottom (${trigRect.bottom}) must stay inside 34px top padding slot`);
 
-    // 条形卡速度面对短步脉冲 534 tok/s vs 54.5 avg 时应平滑至可靠速率 55 tok/s
+    // 条形卡与全息主面板速率必须统一平滑到 77 tok/s，绝不再出现 1K/s 或 2.5K/s 尖峰
     const speedText = trig.querySelector('[data-td-seg="speed"]')?.textContent || '';
-    assert.doesNotMatch(speedText, /534/, 'short-step spike 534 tok/s must not inflate ribbon display');
-    assert.match(trig.innerHTML, /55/);
+    assert.doesNotMatch(speedText, /1000|1K/);
+    assert.match(trig.innerHTML, /77/);
 
-    // 切回 native 应无损清理 overflow 补丁
-    overflowHarness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
-    assert.equal(overflowHarness.composerCard.style.overflow, '');
-    assert.equal(overflowHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), null);
-    assert.equal(overflowHarness.composerWrapper.style.overflow, '');
-    assert.equal(overflowHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), null);
+    trig.dispatch('click');
+    const panel = innerSlotHarness.getPanel();
+    const speedBlock = panel.querySelector('[data-td-speed-metrics="1"]');
+    assert.ok(speedBlock, 'main panel must render speed metrics block');
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot')?.innerHTML || '';
+    assert.doesNotMatch(bodyHtml, /1K\/s|2\.5K\/s/, 'main panel must smooth live & peak speed consistently with ribbon');
+    assert.match(bodyHtml, /77\/s/);
+    assert.match(bodyHtml, /均 77\/s/);
+
+    // 切回 native 应清理 corner-star 标记
+    innerSlotHarness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
+    assert.equal(innerSlotHarness.document.documentElement.getAttribute('data-gk-td-corner-star'), null);
   } finally {
-    overflowHarness.engine.unmount();
+    innerSlotHarness.engine.unmount();
   }
 
-  // 2. Deterministic-seed PBT (120 trials) for resolveRibbonLiveSpeed
+  // 2. Deterministic-seed PBT (120 trials) for resolveRibbonLiveSpeed & resolveDisplayPeakSpeed
   let seed = 20261208 >>> 0;
   const nextRand = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -2103,16 +2114,23 @@ test('Holo Status Ribbon top-outside mount unclips tight composer wrappers and s
       : Number((avg * (0.6 + nextRand() * 1.4)).toFixed(1));
     const dur = isShortSpike ? Math.round(500 + nextRand() * 1400) : Math.round(2500 + nextRand() * 8000);
     const out = isShortSpike ? Math.round(60 + nextRand() * 180) : Math.round(300 + nextRand() * 1200);
-    const res = telemetryRuntime.resolveRibbonLiveSpeed({
+    const spInput = {
       latestTokPerSec: latest,
       avgTokPerSec: avg,
+      peakTokPerSec: Math.max(latest, avg),
       sampleCount: 4,
       series: [{ tokPerSec: latest, durationMs: dur, outputTokens: out }],
-    });
-    const ctxMsg = `trial=${trial} avg=${avg} latest=${latest} dur=${dur} out=${out} res=${res}`;
+    };
+    const res = telemetryRuntime.resolveRibbonLiveSpeed(spInput);
+    const peakRes = telemetryRuntime.resolveDisplayPeakSpeed(spInput);
+    const ctxMsg = `trial=${trial} avg=${avg} latest=${latest} dur=${dur} out=${out} res=${res} peakRes=${peakRes}`;
     assert.ok(Number.isFinite(res) && res > 0, ctxMsg);
+    assert.ok(Number.isFinite(peakRes) && peakRes >= res, ctxMsg);
     if (isShortSpike) {
       assert.equal(res, avg, `short-step spike must fall back to avg: ${ctxMsg}`);
+      if (latest > avg * 3.5) {
+        assert.equal(peakRes, avg, `outlier peak must fall back to avg: ${ctxMsg}`);
+      }
     } else {
       assert.equal(res, latest, `steady output must preserve latestTokPerSec: ${ctxMsg}`);
     }

@@ -11,7 +11,7 @@ export const HOLO_PARADIGM_IDS = Object.freeze(['holo-cone', 'holo-prism', 'holo
 
 /**
  * 构建可内联至宿主浏览器的全息渲染辅助代码片段（零外部依赖）。
- * 依赖宿主作用域中已定义的：escapeHtml, formatCompactTokens, formatDurationShort, getGroupLabel, PACK_META, ROLE_META, INSTANCE_ID, syncingQuota。
+ * 依赖宿主作用域中已定义的：escapeHtml, formatCompactTokens, formatDurationShort, resolveRibbonLiveSpeed, resolveDisplayPeakSpeed, getGroupLabel, PACK_META, ROLE_META, INSTANCE_ID, syncingQuota。
  * @returns {string}
  */
 export function buildHoloRenderersSnippet() {
@@ -418,9 +418,13 @@ export function buildHoloRenderersSnippet() {
     const endLbl = series[series.length - 1]?.label || (zh ? '现在' : 'Now');
 
     const sp = m?.current?.speed || {};
-    const spLatest = Number(sp.latestTokPerSec) || 0;
-    const spAvg = Number(sp.avgTokPerSec) || 0;
-    const spPeak = Number(sp.peakTokPerSec) || 0;
+    const spAvg = Math.max(0, Number(sp.avgTokPerSec) || 0);
+    const spLatest = typeof resolveRibbonLiveSpeed === 'function'
+      ? resolveRibbonLiveSpeed(sp)
+      : Math.max(0, Number(sp.latestTokPerSec) || spAvg);
+    const spPeak = typeof resolveDisplayPeakSpeed === 'function'
+      ? resolveDisplayPeakSpeed(sp)
+      : Math.max(0, Number(sp.peakTokPerSec) || spLatest);
     const spTtft = Number(sp.latestTtftMs || sp.avgTtftMs) || 0;
     const spSamples = Number(sp.sampleCount) || 0;
     const spTurns = Number(sp.userTurns) || 0;
