@@ -2210,11 +2210,18 @@ ${canvasPerfSnippet}
     const mascotLeft = findRightMascotLeftEdge(safe);
     const dockTop = findComposerDockTopEdge();
 
+    const vw = Math.max(320, Number(safe.vw || window?.innerWidth || 1280));
+    const vh = Math.max(200, Number(safe.vh || window?.innerHeight || 800));
+    const minPad = 18;
+    const boundLeft = Math.max(minPad, safe.left + 8);
+    const boundRight = Math.min(vw - minPad, safe.right - 8);
+    const availSafeW = Math.max(260, boundRight - boundLeft);
+
     const activeR = resolveRenderer();
     const has3dLane = (activeR !== 'holo-prism' && activeR !== 'holo-nebula') && !pureOptics && Boolean(resolveServerOrigin());
-    const idealMaxW = has3dLane ? 812 : 740;
+    const idealMaxW = has3dLane ? 1040 : 900;
 
-    let maxW = Math.min(idealMaxW, Math.max(300, safe.width - 20));
+    let maxW = Math.min(idealMaxW, availSafeW);
     let wideTargetRight = 0;
     if (trigRect && trigRect.width > 0) {
       const trigCx = trigRect.left + trigRect.width / 2;
@@ -2222,18 +2229,22 @@ ${canvasPerfSnippet}
         Math.round(trigCx - 48),
         mascotLeft > 0 ? (mascotLeft - 12) : Infinity
       );
-      const availLeftSpan = candidateRight - (safe.left + 12);
-      if (availLeftSpan >= 520) {
+      const availLeftSpan = candidateRight - boundLeft;
+      if (availLeftSpan >= idealMaxW) {
         wideTargetRight = candidateRight;
-        maxW = Math.min(idealMaxW, availLeftSpan);
+        maxW = idealMaxW;
+      } else if (mascotLeft > 0 && (mascotLeft - 12 - boundLeft) >= 820) {
+        wideTargetRight = mascotLeft - 12;
+        maxW = Math.min(idealMaxW, wideTargetRight - boundLeft);
       }
     }
 
-    const vh = Math.max(200, Number(safe.vh || window?.innerHeight || 800));
     const maxPanelH = Math.max(160, vh - 28);
 
     panel.style.width = maxW + 'px';
     const pw = panel.offsetWidth || maxW;
+    const layoutTier = pw >= 820 ? 'ultrawide' : (pw >= 620 ? 'medium' : 'narrow');
+    panel.setAttribute('data-gk-td-layout', layoutTier);
     panel.setAttribute('data-gk-td-compact', pw < 620 ? '1' : '0');
     const rawPh = Math.max(Number(panel.scrollHeight) || 0, Number(panel.offsetHeight) || 0) || 420;
     const prevVCompact = panel.getAttribute('data-gk-td-vcompact') === '1';
@@ -2250,12 +2261,17 @@ ${canvasPerfSnippet}
       if (wideTargetRight > 0) {
         // 宽屏充裕空间：将面板右缘让出星源左侧与右侧立绘，形成显著离轴斜角光束
         preferredLeft = Math.round(wideTargetRight - pw);
+      } else if (pw >= 820) {
+        // 带鱼屏水平居中/微偏右对齐，并确保完整落在可视区内 (left >= 18px 且不超出右边界)
+        const centeredLeft = Math.round(boundLeft + (availSafeW - pw) * 0.5);
+        const trigBiasLeft = Math.round(trigCx - pw * 0.88);
+        preferredLeft = Math.max(centeredLeft, Math.min(boundRight - pw, trigBiasLeft));
       } else {
         preferredLeft = composerRect && composerRect.width > 0
           ? Math.min(Math.round(trigCx - pw * 0.88), Math.round(composerRect.left + (composerRect.width - pw) * 0.42))
           : Math.round(trigCx - pw * 0.86);
       }
-      left = Math.max(safe.left + 10, Math.min(safe.right - pw - 10, preferredLeft));
+      left = Math.max(boundLeft, Math.min(boundRight - pw, preferredLeft));
       const composerTop = composerRect && composerRect.top > 0 ? Math.min(trigRect.top, composerRect.top) : trigRect.top;
       const hasVisibleDock = dockTop > 0 && dockTop < safe.bottom;
       const anchorBottomLine = hasVisibleDock ? Math.min(composerTop, dockTop) : composerTop;
@@ -2266,7 +2282,7 @@ ${canvasPerfSnippet}
       top = Math.max(12, Math.min(desiredTop, vh - ph - 12));
       lastOriginRatio = Math.max(0.14, Math.min(0.96, (trigCx - left) / Math.max(120, pw)));
     } else {
-      left = Math.max(safe.left + 10, Math.round(safe.left + (safe.width - pw) / 2));
+      left = Math.max(boundLeft, Math.round(boundLeft + (availSafeW - pw) / 2));
       const desiredTop = Math.round(safe.top + Math.max(0, (safe.height - ph) / 2));
       top = Math.max(12, Math.min(desiredTop, vh - ph - 12));
       lastOriginRatio = 0.82;
@@ -2329,7 +2345,7 @@ ${canvasPerfSnippet}
       if (effectiveRenderer === 'holo-cone') {
         const quotaEl = bodySlot.querySelector('[data-hc-slot="quota"]');
         if (quotaEl) {
-          setSlotHtml(quotaEl, buildQuotaBlockHtml(m, scheme, zh, 110));
+          setSlotHtml(quotaEl, buildQuotaBlockHtml(m, scheme, zh, 96));
           lastPanelRenderSig = '';
           renderTriggerContent();
           return;
@@ -2619,7 +2635,7 @@ ${canvasPerfSnippet}
       }
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-top"]'), buildHoloCurveArcSvg('top', m, scheme));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-bot"]'), buildHoloCurveArcSvg('bot', m, scheme));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 110));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 96));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="velocity"]'), buildVelocityChartHtml(m, scheme, zh, velUnit));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="prism"]'), buildPrismBlockHtml(m, scheme, zh, state));
       if (!activeTooltipCell) {

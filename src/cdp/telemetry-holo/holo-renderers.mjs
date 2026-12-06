@@ -313,38 +313,48 @@ export function buildHoloRenderersSnippet() {
         <span class="gk-holo-gtabs">\${groupTabsHtml}</span>
       </div>
       <div class="gk-holo-ring-wrap">
-        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 110, zh)}
+        \${buildInterferenceQuotaSvg(m, scheme, ringSize || 96, zh)}
         <div class="gk-holo-pool-col">
           <div class="gk-holo-pool-line">
             <div class="gk-holo-pool-top">
               <div class="gk-holo-pool-head">
                 <span class="gk-holo-label">\${neko ? '5h 猫粮环' : (zh ? '5h 滚动环' : '5h Rolling')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(fhMeta)}</span>
-                \${fhCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="5h">\${escapeHtml(fhCycleLine)}</span>\` : ''}
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhValText}</div>
             </div>
-            \${fhChip ? \`<div class="gk-holo-forecast-pill is-\${fhChip.tone}" title="\${escapeHtml(fhChip.title)}">\${escapeHtml(fhChip.text)}</div>\` : ''}
           </div>
           <div class="gk-holo-pool-line is-week">
             <div class="gk-holo-pool-top">
               <div class="gk-holo-pool-head">
                 <span class="gk-holo-label">\${neko ? '本周猫粮环' : (zh ? '周周期环' : 'Weekly Pool')}</span>
                 <span class="gk-holo-sub gk-holo-mono">\${escapeHtml(wkMeta)}</span>
-                \${wkCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="weekly">\${escapeHtml(wkCycleLine)}</span>\` : ''}
               </div>
               <div class="gk-holo-num-md" style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkValText}</div>
             </div>
+          </div>
+        </div>
+      </div>
+      <div class="gk-holo-pool-details">
+        \${(fhCycleLine || fhChip) ? \`
+          <div class="gk-holo-pool-detail-row">
+            \${fhCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="5h">5h · \${escapeHtml(fhCycleLine)}</span>\` : ''}
+            \${fhChip ? \`<div class="gk-holo-forecast-pill is-\${fhChip.tone}" title="\${escapeHtml(fhChip.title)}">\${escapeHtml(fhChip.text)}</div>\` : ''}
+          </div>
+        \` : ''}
+        \${(wkCycleLine || wkChip) ? \`
+          <div class="gk-holo-pool-detail-row is-week">
+            \${wkCycleLine ? \`<span class="gk-holo-sub gk-holo-mono gk-holo-pool-cycle" data-td-pool-cycle="weekly">\${zh ? '周' : 'Wk'} · \${escapeHtml(wkCycleLine)}</span>\` : ''}
             \${wkChip ? \`<div class="gk-holo-forecast-pill is-\${wkChip.tone}" title="\${escapeHtml(wkChip.title)}">\${escapeHtml(wkChip.text)}</div>\` : ''}
           </div>
-          \${!synced ? \`
-            <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="align-self:flex-start;">
-              \${syncingQuota
-                ? (neko ? '⚡ 正在嗅探官方猫粮…' : (zh ? '⚡ 正在扫描官方配额…' : '⚡ Syncing quota…'))
-                : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
-            </button>
-          \` : ''}
-        </div>
+        \` : ''}
+        \${!synced ? \`
+          <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="align-self:flex-start;">
+            \${syncingQuota
+              ? (neko ? '⚡ 正在嗅探官方猫粮…' : (zh ? '⚡ 正在扫描官方配额…' : '⚡ Syncing quota…'))
+              : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
+          </button>
+        \` : ''}
       </div>
       \${peerPoolHtml}
     \`;
@@ -971,7 +981,7 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  /* ==================== 4. 范式 ① holo-cone（微曲环幕全息屏 + 4 层裸眼 3D + 破框立绘台） ==================== */
+  /* ==================== 4. 范式 ① holo-cone（微曲带鱼屏全息显示器 + 3 列数据舱 + 破框立绘台） ==================== */
   function buildHoloCurveArcSvg(pos, m, scheme) {
     const isDark = scheme !== 'light';
     const isOfflineMode = Boolean(m?.isOffline);
@@ -988,33 +998,32 @@ export function buildHoloRenderersSnippet() {
       : (rolePalette[roleKey] || rolePalette.neon);
     const gid = 'gk-hc-arc-' + pos + '-' + INSTANCE_ID;
     const isTop = pos === 'top';
-    const dMain = isTop ? 'M 10 3 Q 360 18 710 3' : 'M 10 15 Q 360 0 710 15';
-    const dSub = isTop ? 'M 68 6.5 Q 360 19.5 652 6.5' : 'M 68 11.5 Q 360 -1.5 652 11.5';
-    const cy = isTop ? 10.5 : 7.5;
-    const tickY1 = isTop ? 8.2 : 9.8;
-    const tickY2 = isTop ? 13.0 : 5.0;
-    const endY = isTop ? 3 : 15;
-    return \`<svg class="gk-hc-curve-arc-svg" viewBox="0 0 720 18" preserveAspectRatio="none" aria-hidden="true">
+    const dMain = isTop ? 'M 10 2 Q 500 10 990 2' : 'M 10 10 Q 500 2 990 10';
+    const dSub = isTop ? 'M 90 4.5 Q 500 11 910 4.5' : 'M 90 7.5 Q 500 1 910 7.5';
+    const cy = isTop ? 6.0 : 6.0;
+    const tickY1 = isTop ? 4.0 : 8.0;
+    const tickY2 = isTop ? 8.2 : 3.8;
+    const endY = isTop ? 2 : 10;
+    return \`<svg class="gk-hc-curve-arc-svg" viewBox="0 0 1000 12" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="\${gid}" x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stop-color="\${pal[0]}" stop-opacity="0" />
-          <stop offset="16%" stop-color="\${pal[0]}" stop-opacity="0.86" />
-          <stop offset="50%" stop-color="\${pal[1]}" stop-opacity="0.96" />
-          <stop offset="84%" stop-color="\${pal[2]}" stop-opacity="0.78" />
+          <stop offset="12%" stop-color="\${pal[0]}" stop-opacity="0.72" />
+          <stop offset="50%" stop-color="\${pal[1]}" stop-opacity="0.90" />
+          <stop offset="88%" stop-color="\${pal[2]}" stop-opacity="0.70" />
           <stop offset="100%" stop-color="\${pal[2]}" stop-opacity="0" />
         </linearGradient>
       </defs>
-      <path d="\${dMain}" fill="none" stroke="url(#\${gid})" stroke-width="4.2" opacity="\${isDark ? '0.24' : '0.18'}" stroke-linecap="round" />
-      <path d="\${dMain}" fill="none" stroke="url(#\${gid})" stroke-width="1.35" stroke-linecap="round" />
-      <path d="\${dSub}" fill="none" stroke="url(#\${gid})" stroke-width="0.75" stroke-dasharray="4 6" opacity="0.56" />
-      <line x1="336" y1="\${tickY1}" x2="336" y2="\${tickY2}" stroke="\${pal[0]}" stroke-width="1" opacity="0.72" />
-      <line x1="348" y1="\${tickY1}" x2="348" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="1" opacity="0.84" />
-      <line x1="372" y1="\${tickY1}" x2="372" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="1" opacity="0.84" />
-      <line x1="384" y1="\${tickY1}" x2="384" y2="\${tickY2}" stroke="\${pal[2]}" stroke-width="1" opacity="0.72" />
-      <polygon points="360,\${(cy - 2.6).toFixed(1)} 363.2,\${cy.toFixed(1)} 360,\${(cy + 2.6).toFixed(1)} 356.8,\${cy.toFixed(1)}" fill="\${pal[1]}" />
-      <circle cx="360" cy="\${cy.toFixed(1)}" r="1.15" fill="#FFFFFF" />
-      <circle cx="18" cy="\${endY}" r="1.4" fill="\${pal[0]}" opacity="0.65" />
-      <circle cx="702" cy="\${endY}" r="1.4" fill="\${pal[2]}" opacity="0.65" />
+      <path d="\${dMain}" fill="none" stroke="url(#\${gid})" stroke-width="1" stroke-linecap="round" />
+      <path d="\${dSub}" fill="none" stroke="url(#\${gid})" stroke-width="0.65" stroke-dasharray="4 6" opacity="0.45" />
+      <line x1="472" y1="\${tickY1}" x2="472" y2="\${tickY2}" stroke="\${pal[0]}" stroke-width="0.9" opacity="0.68" />
+      <line x1="486" y1="\${tickY1}" x2="486" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="0.9" opacity="0.80" />
+      <line x1="514" y1="\${tickY1}" x2="514" y2="\${tickY2}" stroke="\${pal[1]}" stroke-width="0.9" opacity="0.80" />
+      <line x1="528" y1="\${tickY1}" x2="528" y2="\${tickY2}" stroke="\${pal[2]}" stroke-width="0.9" opacity="0.68" />
+      <polygon points="500,\${(cy - 2.2).toFixed(1)} 503,\${cy.toFixed(1)} 500,\${(cy + 2.2).toFixed(1)} 497,\${cy.toFixed(1)}" fill="\${pal[1]}" />
+      <circle cx="500" cy="\${cy.toFixed(1)}" r="1" fill="#FFFFFF" />
+      <circle cx="22" cy="\${endY}" r="1.2" fill="\${pal[0]}" opacity="0.55" />
+      <circle cx="978" cy="\${endY}" r="1.2" fill="\${pal[2]}" opacity="0.55" />
     </svg>\`;
   }
 
@@ -1067,12 +1076,14 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-hc-curve-arc-top" data-hc-slot="arc-top" aria-hidden="true">\${buildHoloCurveArcSvg('top', m, scheme)}</div>
           <div class="gk-hc-deck\${has3d ? ' has-3d-stage' : ''}" data-hc-deck="1">
             <div class="gk-hc-wing-left">
-              <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 110)}</div>
-              <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>
-              <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
+              <div class="gk-hc-zone gk-hc-zone-full" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 96)}</div>
+            </div>
+            <div class="gk-hc-wing-center">
+              <div class="gk-hc-zone gk-hc-zone-full" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh, state)}</div>
             </div>
             <div class="gk-hc-wing-right">
-              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh, state)}</div>
+              <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>
+              <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
               <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
             <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" style="--ha-c1:\${curRoleMeta.c1};--ha-c2:\${curRoleMeta.c2};">\${buildHolo3dStageHtml(m, state, zh)}</div>
