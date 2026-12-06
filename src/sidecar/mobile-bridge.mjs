@@ -39,6 +39,10 @@ import {
   inspectWorkspaceGit,
   listWorkspaceTree,
 } from './mobile-workspace.mjs';
+import {
+  captureDesktopImage,
+  writeImageToDesktopClipboard,
+} from './desktop-clipboard-image.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -95,7 +99,7 @@ const MOBILE_CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sidecar-Token, X-File-Name, Range, If-None-Match',
-  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length, X-Image-Source, X-Image-Width, X-Image-Height, X-File-Name',
 });
 
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
@@ -794,6 +798,7 @@ export function createMobileBridge(deps = {}) {
     desktopLive: injectedDesktopLive = null,
     desktopControlOptions = null,
     desktopControl: injectedDesktopControl = null,
+    desktopClipboardExecRunner = null,
   } = deps;
 
   const effectiveWidgetPackManager = widgetPackManager || createWidgetPackManager({ disableNetwork: true });
@@ -2921,6 +2926,81 @@ export function createMobileBridge(deps = {}) {
           command: body?.command || '',
           timeoutMs: body?.timeoutMs,
         });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16f. GET /api/mobile/clipboard/image?source=auto|clipboard|screen（跨端截图/桌面剪贴板取图，强制 admin）
+    if (req.method === 'GET' && pathname === '/api/mobile/clipboard/image') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      try {
+        const source = urlObj.searchParams.get('source') || 'auto';
+        const result = await captureDesktopImage({
+          source,
+          maxBytes: MOBILE_UPLOAD_MAX_BYTES,
+          execRunner: desktopClipboardExecRunner,
+        });
+        if (!result.ok) {
+          sendJson(res, Number(result.statusCode) || 500, {
+            ok: false,
+            error: result.error || 'Desktop clipboard capture failed',
+          });
+          return true;
+        }
+        res.writeHead(200, {
+          ...MOBILE_CORS_HEADERS,
+          'Content-Type': result.mime || 'image/png',
+          'Content-Length': String(result.buffer.length),
+          'X-Image-Source': result.source,
+          'X-Image-Width': String(result.width || 0),
+          'X-Image-Height': String(result.height || 0),
+          'X-File-Name': result.fileName,
+          'Cache-Control': 'no-store',
+        });
+        res.end(result.buffer);
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16g. POST /api/mobile/clipboard/image（接收手机端图片二进制写入电脑剪贴板，上限 15 MiB，强制 admin）
+    if (req.method === 'POST' && pathname === '/api/mobile/clipboard/image') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      let payloadBuf;
+      try {
+        payloadBuf = await readBodyBufferWithLimit(req, MOBILE_UPLOAD_MAX_BYTES, { rejectOnAbort: true });
+      } catch (err) {
+        if (err?.statusCode === 413 || err?.code === 'PAYLOAD_TOO_LARGE') {
+          throw err;
+        }
+        sendJson(res, Number(err?.statusCode) || 400, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return true;
+      }
+      try {
+        const result = await writeImageToDesktopClipboard(payloadBuf, {
+          maxBytes: MOBILE_UPLOAD_MAX_BYTES,
+          execRunner: desktopClipboardExecRunner,
+        });
+        if (!result.ok) {
+          sendJson(res, Number(result.statusCode) || 400, {
+            ok: false,
+            error: result.error || 'Failed to write image to desktop clipboard',
+          });
+          return true;
+        }
         sendJson(res, 200, result);
       } catch (err) {
         sendJson(res, Number(err?.statusCode) || 500, {

@@ -635,6 +635,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'sidecar', 'dev-hot-reload.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'github-pulse.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'desktop-live.mjs'),
+    path.join(REPO_ROOT, 'src', 'sidecar', 'desktop-clipboard-image.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-bridge.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'mobile-connect-manager.mjs'),
     path.join(REPO_ROOT, 'src', 'sidecar', 'self-updater.mjs'),
