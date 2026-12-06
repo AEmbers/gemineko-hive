@@ -880,7 +880,8 @@ test('Issue #44: subagent split, speed/TTFT, thisMonth, real context window, and
       planTier: 'ultra-20x',
       groups: {
         gemini: { fiveHourRemainingPct: 80, weeklyRemainingPct: 90, fiveHourResetAtMs: nowMs + 3 * 3_600_000 },
-        claude_gpt: { fiveHourRemainingPct: 75, weeklyRemainingPct: 85, fiveHourResetAtMs: nowMs + 4 * 3_600_000 },
+        // claude-month-conv 位于 nowMs - 2h，重置窗口 [resetAtMs - 5h, resetAtMs] 需覆盖该时间点
+        claude_gpt: { fiveHourRemainingPct: 75, weeklyRemainingPct: 85, fiveHourResetAtMs: nowMs + 2 * 3_600_000 },
       },
     }, nowMs);
 

@@ -764,7 +764,14 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     ).trim();
     if (rowModel) lastModel = rowModel;
 
-    if (rowType === 'CHECKPOINT') {
+    if (
+      rowType === 'CHECKPOINT' ||
+      rowType === 'COMPACTION' ||
+      rowType === 'CONTEXT_COMPACTION' ||
+      rowType === 'CORTEX_STEP_TYPE_CHECKPOINT' ||
+      rowType === 'CORTEX_STEP_TYPE_COMPACTION' ||
+      rowType === 'CORTEX_STEP_TYPE_CONTEXT_COMPACTION'
+    ) {
       checkpointCount += 1;
       lastCheckpointStep = Number(obj.step_index ?? obj.stepIndex ?? idx) || idx;
       currentContextTokens = 0;
@@ -1191,6 +1198,51 @@ export function computeLinearDepletionEta(points, nowMs = Date.now()) {
 }
 
 /**
+ * 将配额周期用量窗口精确对齐至官方 `[resetAtMs - windowDurationMs, resetAtMs]`。
+ * 若缺少有效 `resetAtMs`（或已过期/超限），则优雅回退至 `[nowMs - windowDurationMs, nowMs]` 滚动窗口。
+ * @param {Map<number, { tokens: number, turns: number }>|Record<string, { tokens: number, turns: number }>|null|undefined} slotMap
+ * @param {{ resetAtMs?: number|null, windowDurationMs?: number, nowMs?: number }} [options]
+ * @returns {{ tokens: number, turns: number, aligned: boolean, windowStartMs: number, windowEndMs: number }}
+ */
+export function computeWindowAlignedTokens(
+  slotMap,
+  { resetAtMs = null, windowDurationMs = 5 * 3_600_000, nowMs = Date.now() } = {},
+) {
+  const safeWindowMs = Math.max(3_600_000, Number(windowDurationMs) || 5 * 3_600_000);
+  const safeNowMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const rawResetMs = Number(resetAtMs) || 0;
+  const hasValidReset = rawResetMs > safeNowMs && rawResetMs - safeNowMs <= safeWindowMs * 1.15;
+
+  const windowStartMs = hasValidReset ? rawResetMs - safeWindowMs : safeNowMs - safeWindowMs;
+  const windowEndMs = hasValidReset ? Math.min(safeNowMs, rawResetMs) : safeNowMs;
+
+  const startSlot = hasValidReset
+    ? Math.floor(windowStartMs / 300_000)
+    : Math.floor(safeNowMs / 300_000) - Math.ceil(safeWindowMs / 300_000) + 1;
+  const endSlot = Math.floor(windowEndMs / 300_000);
+
+  let tokens = 0;
+  let turns = 0;
+  if (slotMap && typeof slotMap === 'object') {
+    const entries = slotMap instanceof Map ? slotMap.entries() : Object.entries(slotMap);
+    for (const [rawKey, val] of entries) {
+      const slotIdx = Number(rawKey);
+      if (!Number.isFinite(slotIdx) || slotIdx < startSlot || slotIdx > endSlot) continue;
+      tokens += parseNonNegInt(val?.tokens);
+      turns += parseNonNegInt(val?.turns);
+    }
+  }
+
+  return {
+    tokens,
+    turns,
+    aligned: hasValidReset,
+    windowStartMs: Math.round(windowStartMs),
+    windowEndMs: Math.round(windowEndMs),
+  };
+}
+
+/**
  * 基于当前余量、重置倒计时与多级速率来源，计算单个配额池（5h 或 Weekly）的用量预测：
  * - 按当前速度还有多久用光（etaToEmptyMs）
  * - 在下次重置前是否会用光（willExhaust）
@@ -1246,6 +1298,7 @@ export function computePoolUsageForecast({
       projectedOverPct: 0,
       poolTokensInWindow: effectivePoolTokens,
       estimatedFullTokens,
+      windowAligned: hasReset,
       basis: 'exhausted',
     };
   }
@@ -1290,6 +1343,7 @@ export function computePoolUsageForecast({
       projectedOverPct: 0,
       poolTokensInWindow: effectivePoolTokens,
       estimatedFullTokens,
+      windowAligned: hasReset,
       basis: 'idle',
     };
   }
@@ -1307,6 +1361,7 @@ export function computePoolUsageForecast({
       projectedOverPct: 0,
       poolTokensInWindow: effectivePoolTokens,
       estimatedFullTokens,
+      windowAligned: hasReset,
       basis: 'idle',
     };
   }
@@ -1339,6 +1394,7 @@ export function computePoolUsageForecast({
     projectedOverPct,
     poolTokensInWindow: effectivePoolTokens,
     estimatedFullTokens,
+    windowAligned: hasReset,
     basis,
   };
 }
@@ -1666,7 +1722,7 @@ export function createTelemetryAggregator(options = {}) {
     };
   }
 
-  function buildQuotaView(persisted, activeGroup = 'gemini', nowMs = nowFn(), velocity = null) {
+  function buildQuotaView(persisted, activeGroup = 'gemini', nowMs = nowFn(), velocity = null, slotSources = null) {
     const safeActiveGroup = QUOTA_GROUPS.includes(activeGroup) ? activeGroup : 'gemini';
     const groupsOut = {
       gemini: createEmptyQuotaGroupView(),
@@ -1733,15 +1789,33 @@ export function createTelemetryAggregator(options = {}) {
       const gTok5h = groupVel ? Number(groupVel.tokensLast5h) || 0 : velTokens5h;
       const gTok7d = groupVel ? Number(groupVel.tokensLast7d) || 0 : velTokens7d;
 
+      const targetSlotMap = (gKey && slotSources?.groupSlot5m?.[gKey]) || slotSources?.globalSlot5m || null;
+      const aligned5h = targetSlotMap
+        ? computeWindowAlignedTokens(targetSlotMap, {
+            resetAtMs: effFiveHourResetAtMs,
+            windowDurationMs: 5 * 3_600_000,
+            nowMs,
+          })
+        : null;
+      const aligned7d = targetSlotMap
+        ? computeWindowAlignedTokens(targetSlotMap, {
+            resetAtMs: effWeeklyResetAtMs,
+            windowDurationMs: 7 * 86_400_000,
+            nowMs,
+          })
+        : null;
+      const pool5hTokens = aligned5h ? aligned5h.tokens : gTok5h;
+      const pool7dTokens = aligned7d ? aligned7d.tokens : gTok7d;
+
       const fiveHourForecast = computePoolUsageForecast({
         remainingPct: rawEntry.fiveHourRemainingPct,
         resetAtMs: effFiveHourResetAtMs,
         sampleEtaMs: fiveHourEta.etaMs,
         sampleBurnRatePctPerHour: fiveHourEta.burnRatePctPerHour,
         windowDurationMs: 5 * 3_600_000,
-        recentTokensInWindow: gTok5h || velTokens5h,
+        recentTokensInWindow: pool5hTokens || velTokens5h,
         recentTokens1h: gTok1h || velTokens1h,
-        poolTokensInWindow: gTok5h,
+        poolTokensInWindow: pool5hTokens,
         nowMs,
       });
       const weeklyForecast = computePoolUsageForecast({
@@ -1750,9 +1824,9 @@ export function createTelemetryAggregator(options = {}) {
         sampleEtaMs: weeklyEta.etaMs,
         sampleBurnRatePctPerHour: weeklyEta.burnRatePctPerHour,
         windowDurationMs: 7 * 86_400_000,
-        recentTokensInWindow: gTok7d || velTokens7d,
+        recentTokensInWindow: pool7dTokens || velTokens7d,
         recentTokens1h: gTok1h || velTokens1h,
-        poolTokensInWindow: gTok7d,
+        poolTokensInWindow: pool7dTokens,
         nowMs,
       });
 
@@ -2414,6 +2488,7 @@ export function createTelemetryAggregator(options = {}) {
           contextBreakdown: computeContextBreakdown(0, 0, 0),
           nearCompact: false,
           checkpointCount: 0,
+          compactionCount: 0,
           checkpointStep: 0,
           lastTurnTokens: 0,
           lastTurnInputTokens: 0,
@@ -2474,6 +2549,7 @@ export function createTelemetryAggregator(options = {}) {
         contextBreakdown,
         nearCompact: contextRatio >= 0.85,
         checkpointCount: s.checkpointCount,
+        compactionCount: s.checkpointCount,
         checkpointStep: s.checkpointStep,
         lastTurnTokens: s.lastTurnTokens,
         lastTurnInputTokens: s.lastTurnInputTokens,
@@ -2515,6 +2591,7 @@ export function createTelemetryAggregator(options = {}) {
           contextRatio,
           contextPct: Math.round(contextRatio * 100),
           checkpointCount: s.checkpointCount,
+          compactionCount: s.checkpointCount,
           inputTokens: s.sessionInputTokens,
           outputTokens: s.sessionOutputTokens,
           cacheReadTokens: s.sessionCacheReadTokens,
@@ -2655,6 +2732,7 @@ export function createTelemetryAggregator(options = {}) {
       daily30d,
       topSessions,
       velocity,
+      slotSources: { globalSlot5m, groupSlot5m },
       buildDayRow,
     };
   }
@@ -2684,7 +2762,7 @@ export function createTelemetryAggregator(options = {}) {
 
     const sessions = scanSessions();
     const agg = aggregateSessions(sessions, nowMs, convId);
-    const quota = buildQuotaView(persistedQuota, agg.current.quotaGroup || 'gemini', nowMs, agg.velocity);
+    const quota = buildQuotaView(persistedQuota, agg.current.quotaGroup || 'gemini', nowMs, agg.velocity, agg.slotSources);
 
     const data = {
       ok: true,

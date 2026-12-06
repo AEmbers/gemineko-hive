@@ -262,6 +262,7 @@ const RUNTIME_DOM_IDS = Object.freeze({
   PANEL_ID: 'gemineko-telemetry-deck-panel',
   PIN_ID: 'gemineko-telemetry-pin-beacon',
   ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+  INSPECTOR_MODAL_ID: 'gemineko-telemetry-context-inspector',
   TOOLTIP_ID: 'gemineko-telemetry-tooltip',
   BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
 });
@@ -297,6 +298,7 @@ ${canvasPerfSnippet}
   const PANEL_ID = '${RUNTIME_DOM_IDS.PANEL_ID}';
   const PIN_ID = '${RUNTIME_DOM_IDS.PIN_ID}';
   const ARCHIVE_DRAWER_ID = '${RUNTIME_DOM_IDS.ARCHIVE_DRAWER_ID}';
+  const INSPECTOR_MODAL_ID = '${RUNTIME_DOM_IDS.INSPECTOR_MODAL_ID}';
   const TOOLTIP_ID = '${RUNTIME_DOM_IDS.TOOLTIP_ID}';
   const BEAM_CANVAS_ID = '${RUNTIME_DOM_IDS.BEAM_CANVAS_ID}';
   const LEGACY_IDS = ['gemineko-telemetry-home-bridge', 'gemineko-telemetry-chrono-hud', 'gemineko-telemetry-micro-bar', 'gemineko-telemetry-focus-pop'];
@@ -340,6 +342,16 @@ ${canvasPerfSnippet}
   let triggerWheelCooldownUntil = 0;
   let lastBeamGeom = null;
   let archiveDrawerOpen = false;
+  let inspectorOpen = false;
+  let inspectorState = {
+    loading: false,
+    data: null,
+    expandedGroups: {},
+    hasUserToggledGroup: false,
+    prevOverflow: null,
+    focusCtrl: null,
+  };
+  let inspectorAbortCtrl = null;
   let pureOptics = false;
   let pinOpen = false;
   let pinPos = null; // { left, top } | null
@@ -610,7 +622,9 @@ ${canvasPerfSnippet}
         cacheSharePct: Math.round(curCacheHitRatio * 100),
         uncachedSharePct: Math.max(0, 100 - Math.round(curCacheHitRatio * 100)),
       },
-      checkpointSteps: Math.max(0, Number(rawCur.checkpointCount ?? rawCur.checkpointSteps ?? rawCur.compactionCount ?? rawCur.checkpointStep ?? 0)),
+      checkpointSteps: Math.max(0, Number(rawCur.compactionCount ?? rawCur.checkpointCount ?? rawCur.checkpointSteps ?? rawCur.checkpointStep ?? 0)),
+      compactionCount: Math.max(0, Number(rawCur.compactionCount ?? rawCur.checkpointCount ?? rawCur.checkpointSteps ?? rawCur.checkpointStep ?? 0)),
+      contextCompositionSummary: Array.isArray(rawCur.contextCompositionSummary) ? rawCur.contextCompositionSummary : null,
       lastTurnTokens: Math.max(0, Number(rawCur.lastTurnTokens ?? rawCur.turnDeltaTokens ?? rawCur.deltaTokens ?? 0)),
       cacheReadTokens: curCacheRead,
       inputTokens: curInput,
@@ -1713,6 +1727,12 @@ ${canvasPerfSnippet}
           void openSidecarTelemetryArchive();
           return;
         }
+        if (btn.getAttribute('data-td-open-inspector') === '1') {
+          panelPinned = true;
+          cancelHoverClose();
+          void openContextInspectorModal(false);
+          return;
+        }
         if (btn.getAttribute('data-td-pure-optics') === '1') {
           panelPinned = true;
           cancelHoverClose();
@@ -1790,7 +1810,7 @@ ${canvasPerfSnippet}
       const r = resolveRenderer();
       if (r === 'holo-cone' && panelOpen && !isReducedMotion()) {
         // 指针停留在交互按钮/切换标签上时冻结 3D 倾角，避免按钮表面微动造成指针抖动或漏点
-        if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-act-range], [data-td-qgroup], [data-td-vel-unit]')) return;
+        if (ev.target?.closest?.('button, a, [data-td-open-archive], [data-td-open-inspector], [data-td-act-range], [data-td-qgroup], [data-td-vel-unit]')) return;
         const rect = (lastPositionedGeom && lastPositionedGeom.pw > 40 && lastPositionedGeom.ph > 40)
           ? { left: lastPositionedGeom.left, top: lastPositionedGeom.top, width: lastPositionedGeom.pw, height: lastPositionedGeom.ph }
           : panel.getBoundingClientRect();
@@ -2304,6 +2324,7 @@ ${canvasPerfSnippet}
       m.current.usedTokens,
       m.current.contextLimit,
       m.current.checkpointSteps,
+      m.current.compactionCount ?? 0,
       m.current.lastTurnTokens,
       m.today.totalTokens,
       m.today.cacheHitPct,
@@ -2317,7 +2338,11 @@ ${canvasPerfSnippet}
       q.weeklyRemainingPct ?? '',
       q.effectiveRemainingPct ?? '',
       q.fiveHourForecast?.projectedTotalUsedPct ?? '',
+      q.fiveHourForecast?.poolTokensInWindow ?? '',
+      q.fiveHourForecast?.estimatedFullTokens ?? '',
       q.weeklyForecast?.projectedTotalUsedPct ?? '',
+      q.weeklyForecast?.poolTokensInWindow ?? '',
+      q.weeklyForecast?.estimatedFullTokens ?? '',
       Math.floor((q.fiveHourResetInMs || 0) / 60000),
       Math.floor((q.weeklyResetInMs || 0) / 60000),
       vel.currentTokPerMin || 0,
@@ -2793,6 +2818,308 @@ ${canvasPerfSnippet}
     if (drawer) drawer.classList.remove('is-open');
   }
 
+  /* ==================== 上下文构成透视与单会话压缩曲线 Modal（Esc / trapFocus / restoreFocus） ==================== */
+  function createModalFocusController(dialogEl, onClose) {
+    let prevFocused = null;
+    function getFocusableElements() {
+      if (!dialogEl) return [];
+      const selector = 'a[href], button, input, select, textarea, [tabindex]';
+      return Array.from(dialogEl.querySelectorAll(selector)).filter((node) => {
+        if (node.disabled || node.hasAttribute?.('disabled')) return false;
+        if (node.getAttribute?.('tabindex') === '-1') return false;
+        const collapse = node.closest?.('.gk-collapse');
+        if (collapse && !collapse.classList?.contains?.('is-open')) return false;
+        return node.offsetParent !== null || node === document.activeElement;
+      });
+    }
+    function handleKeydown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusables = getFocusableElements();
+      if (!focusables.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus?.();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus?.();
+      }
+    }
+    return {
+      trapFocus() {
+        prevFocused = document.activeElement || null;
+        dialogEl?.addEventListener('keydown', handleKeydown);
+        const focusables = getFocusableElements();
+        (focusables[0] || dialogEl)?.focus?.();
+      },
+      restoreFocus() {
+        dialogEl?.removeEventListener('keydown', handleKeydown);
+        if (prevFocused && typeof prevFocused.focus === 'function' && prevFocused.isConnected !== false) {
+          try { prevFocused.focus(); } catch {}
+        }
+        prevFocused = null;
+      },
+    };
+  }
+
+  function buildLocalInspectorFallback(m) {
+    const cur = m?.current || {};
+    const used = Math.max(0, Number(cur.usedTokens) || 0);
+    const maxTok = Math.max(10_000, Number(cur.contextWindowLimit || cur.contextLimit || 500_000));
+    const rem = Math.max(0, maxTok - used);
+    const compCount = Math.max(0, Number(cur.compactionCount ?? cur.checkpointSteps ?? 0));
+    const summaryArr = Array.isArray(cur.contextCompositionSummary) ? cur.contextCompositionSummary : null;
+    const defs = [
+      ['chatMessages', '对话消息', 'Chat Messages', '#38BDF8'],
+      ['tools', '系统工具', 'System Tools', '#60A5FA'],
+      ['systemPrompt', '系统提示词', 'System Prompt', '#818CF8'],
+      ['mcpTools', 'MCP 工具', 'MCP Tools', '#C084FC'],
+      ['skills', 'Skills', 'Skills', '#F472B6'],
+      ['rules', '规则与记忆', 'Rules & Memory', '#FBBF24'],
+      ['subagents', '子代理', 'Subagents', '#34D399'],
+      ['plugins', '插件', 'Plugins', '#2DD4BF'],
+      ['other', '其他', 'Other', '#94A3B8'],
+    ];
+    const sumById = new Map((summaryArr || []).map((g) => [g.id, g]));
+    const groups = defs.map(([id, label, labelEn, color]) => {
+      const hit = sumById.get(id);
+      const tok = hit ? Math.max(0, Number(hit.tokens) || 0) : (id === 'chatMessages' ? used : 0);
+      return {
+        id,
+        label,
+        labelEn,
+        color,
+        tokens: tok,
+        pct: used > 0 ? Math.round((tok / used) * 1000) / 10 : 0,
+        items: [],
+      };
+    });
+    return {
+      ok: true,
+      conversationId: cur.conversationId || '',
+      model: cur.model || '',
+      source: 'transcript-fallback',
+      usedTokens: used,
+      maxTokens: maxTok,
+      remainingTokens: rem,
+      compactionCount: compCount,
+      composition: { available: used > 0, estimated: true, groups },
+      trend: {
+        totalRequests: used > 0 ? 1 : 0,
+        totalCompactions: compCount,
+        points: used > 0 ? [{ index: 0, promptTokens: used, usedTokens: used, maxTokens: maxTok, cacheHitRate: cur.cacheHitRatio ?? null }] : [],
+        compactions: [],
+      },
+      latestMetrics: {
+        promptTokens: used,
+        cacheWriteTokens: 0,
+        thinkingOutputTokens: Number(cur.speed?.thinkingOutputTokens || 0),
+        streamingDurationMs: Number(cur.speed?.totalDurationMs || 0) || null,
+        timeToFirstTokenMs: Number(cur.speed?.latestTtftMs || 0) || null,
+      },
+    };
+  }
+
+  function renderContextInspectorModal() {
+    const modal = document.getElementById(INSPECTOR_MODAL_ID);
+    if (!modal || !inspectorOpen) return;
+    const scheme = resolveScheme();
+    const zh = isZhUi();
+    modal.setAttribute('data-gk-td-scheme', scheme);
+    const prevCtrl = inspectorState.focusCtrl;
+    if (prevCtrl) {
+      try { prevCtrl.restoreFocus(); } catch {}
+      inspectorState.focusCtrl = null;
+    }
+    modal.innerHTML = buildContextInspectorModalHtml(inspectorState, scheme, zh);
+    const dialog = modal.querySelector('.gk-ci-dialog');
+    if (dialog) {
+      const ctrl = createModalFocusController(dialog, closeContextInspectorModal);
+      inspectorState.focusCtrl = ctrl;
+      ctrl.trapFocus();
+    }
+  }
+
+  async function fetchContextInspectorData(forceRefresh = false) {
+    const serverOrigin = resolveServerOrigin();
+    if (!serverOrigin) {
+      inspectorState.loading = false;
+      inspectorState.data = buildLocalInspectorFallback(normalizedModel || buildNormalizedModel());
+      renderContextInspectorModal();
+      return;
+    }
+    if (inspectorAbortCtrl) {
+      try { inspectorAbortCtrl.abort(); } catch {}
+    }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    inspectorAbortCtrl = ctrl;
+    const timeoutId = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 4000) : null;
+    try {
+      const convId = String(normalizedModel?.current?.conversationId || ctx.getConversationId?.() || lastActivity?.conversationId || '');
+      const params = [];
+      if (convId) params.push('conversationId=' + encodeURIComponent(convId));
+      if (forceRefresh) params.push('refresh=1');
+      const qs = params.length ? ('?' + params.join('&')) : '';
+      const headers = {};
+      if (ctx.token) headers['X-Sidecar-Token'] = ctx.token;
+      const res = await fetch(serverOrigin + '/api/telemetry/context-inspector' + qs, {
+        method: 'GET',
+        headers,
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (stopped || !inspectorOpen) return;
+      if (data && typeof data === 'object') {
+        inspectorState.data = data;
+        if (!inspectorState.hasUserToggledGroup && Array.isArray(data.composition?.groups)) {
+          const firstWithItems =
+            data.composition.groups.find((g) => g.id === 'mcpTools' && Array.isArray(g.items) && g.items.length > 0) ||
+            data.composition.groups.find((g) => Array.isArray(g.items) && g.items.length > 0);
+          if (firstWithItems) {
+            inspectorState.expandedGroups = { [firstWithItems.id]: true };
+          }
+        }
+      }
+    } catch {
+      if (!inspectorState.data) {
+        inspectorState.data = buildLocalInspectorFallback(normalizedModel || buildNormalizedModel());
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (inspectorAbortCtrl === ctrl) inspectorAbortCtrl = null;
+      inspectorState.loading = false;
+      if (!stopped && inspectorOpen) {
+        renderContextInspectorModal();
+      }
+    }
+  }
+
+  function ensureContextInspectorModal() {
+    let modal = document.getElementById(INSPECTOR_MODAL_ID);
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = INSPECTOR_MODAL_ID;
+    modal.setAttribute('data-gk-td-injected', '1');
+    modal.setAttribute('data-gemineko-own', '1');
+
+    modal.addEventListener('click', (ev) => {
+      if (ev.target === modal) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeContextInspectorModal();
+        return;
+      }
+      const btn = ev.target?.closest?.('button');
+      if (!btn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (btn.getAttribute('data-td-ci-close') === '1') {
+        closeContextInspectorModal();
+        return;
+      }
+      if (btn.getAttribute('data-td-ci-refresh') === '1') {
+        inspectorState.loading = true;
+        renderContextInspectorModal();
+        void fetchContextInspectorData(true);
+        return;
+      }
+      const grpId = btn.getAttribute('data-td-ci-group');
+      if (grpId) {
+        inspectorState.hasUserToggledGroup = true;
+        const nextOpen = !inspectorState.expandedGroups[grpId];
+        inspectorState.expandedGroups = { ...inspectorState.expandedGroups, [grpId]: nextOpen };
+        btn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        const card = btn.closest('.gk-ci-group-card');
+        if (card) {
+          card.classList.toggle('is-open', nextOpen);
+          const collapse = card.querySelector('.gk-collapse');
+          if (collapse) {
+            collapse.classList.toggle('is-open', nextOpen);
+            collapse.setAttribute('data-open', nextOpen ? 'true' : 'false');
+          }
+          const badge = btn.querySelector('.gk-ci-item-badge');
+          if (badge) {
+            badge.textContent = String(badge.textContent || '').replace(/[▸▾]/, nextOpen ? '▾' : '▸');
+          }
+        } else {
+          renderContextInspectorModal();
+        }
+      }
+    });
+
+    modal.addEventListener('pointerover', (ev) => {
+      const hit = ev.target?.closest?.('[data-td-ci-pt-idx]');
+      if (!hit) return;
+      const readout = modal.querySelector('[data-td-ci-readout="1"]');
+      if (!readout) return;
+      const zh = isZhUi();
+      const idx = hit.getAttribute('data-td-ci-pt-idx') || '1';
+      const prompt = Number(hit.getAttribute('data-td-ci-pt-prompt') || 0);
+      const pct = hit.getAttribute('data-td-ci-pt-pct') || '0';
+      const cache = hit.getAttribute('data-td-ci-pt-cache');
+      const dur = hit.getAttribute('data-td-ci-pt-dur');
+      const ttft = hit.getAttribute('data-td-ci-pt-ttft');
+      const parts = [
+        (zh ? '请求 #' : 'Req #') + idx,
+        formatCompactTokens(prompt) + ' tok (' + pct + '%)',
+      ];
+      if (cache !== '' && cache !== null) parts.push((zh ? '缓存 ' : 'Cache ') + cache + '%');
+      if (dur !== '' && dur !== null && Number(dur) > 0) parts.push((zh ? '耗时 ' : 'Dur ') + formatMsSec(Number(dur)));
+      if (ttft !== '' && ttft !== null && Number(ttft) > 0) parts.push('TTFT ' + formatMsSec(Number(ttft)));
+      readout.textContent = parts.join(' · ');
+    });
+
+    document.body?.appendChild(modal);
+    return modal;
+  }
+
+  async function openContextInspectorModal(forceRefresh = false) {
+    if (stopped) return;
+    ensureStyle();
+    const modal = ensureContextInspectorModal();
+    if (!inspectorOpen && document.body && document.body.style) {
+      inspectorState.prevOverflow = document.body.style.overflow || '';
+      document.body.style.overflow = 'hidden';
+    }
+    inspectorOpen = true;
+    if (!inspectorState.data || forceRefresh) {
+      inspectorState.loading = true;
+    }
+    modal.classList.add('is-open');
+    renderContextInspectorModal();
+    await fetchContextInspectorData(forceRefresh);
+  }
+
+  function closeContextInspectorModal() {
+    if (!inspectorOpen) return;
+    inspectorOpen = false;
+    if (inspectorAbortCtrl) {
+      try { inspectorAbortCtrl.abort(); } catch {}
+      inspectorAbortCtrl = null;
+    }
+    if (inspectorState.focusCtrl) {
+      try { inspectorState.focusCtrl.restoreFocus(); } catch {}
+      inspectorState.focusCtrl = null;
+    }
+    if (document.body && document.body.style && inspectorState.prevOverflow !== null) {
+      document.body.style.overflow = inspectorState.prevOverflow;
+      inspectorState.prevOverflow = null;
+    }
+    const modal = document.getElementById(INSPECTOR_MODAL_ID);
+    if (modal) modal.classList.remove('is-open');
+  }
+
   /* ==================== 悬浮星图 Tooltip（260ms 延迟 + 视口避让） ==================== */
   function ensureTooltip() {
     let tip = document.getElementById(TOOLTIP_ID);
@@ -3235,6 +3562,7 @@ ${canvasPerfSnippet}
   function teardownAllInjectedUi() {
     cancelHoverOpen();
     cancelHoverClose();
+    closeContextInspectorModal();
     panelOpen = false;
     panelPinned = false;
     archiveDrawerOpen = false;
@@ -3250,7 +3578,7 @@ ${canvasPerfSnippet}
     restoreNativeIndicator();
     if (ribbonResizeObserver) { try { ribbonResizeObserver.disconnect(); } catch {} ribbonResizeObserver = null; }
     ribbonObservedEl = null;
-    for (const id of [TRIGGER_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
+    for (const id of [TRIGGER_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, INSPECTOR_MODAL_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
       const el = document.getElementById(id);
       if (el) el.remove();
     }
@@ -3275,16 +3603,18 @@ ${canvasPerfSnippet}
   }
 
   function onDocClickOutside(ev) {
-    if (stopped || !panelOpen) return;
+    if (stopped || !panelOpen || inspectorOpen) return;
     const t = ev.target;
     if (!t || typeof t.closest !== 'function') return;
-    if (t.closest('#' + PANEL_ID) || t.closest('#' + TRIGGER_ID) || t.closest('#' + PIN_ID)) return;
+    if (t.closest('#' + PANEL_ID) || t.closest('#' + TRIGGER_ID) || t.closest('#' + PIN_ID) || t.closest('#' + INSPECTOR_MODAL_ID)) return;
     closeMainPanel();
   }
 
   function onKeyDown(ev) {
     if (stopped || ev.key !== 'Escape') return;
-    if (panelOpen) {
+    if (inspectorOpen) {
+      closeContextInspectorModal();
+    } else if (panelOpen) {
       closeMainPanel();
     } else if (archiveDrawerOpen) {
       closeArchiveDrawer();

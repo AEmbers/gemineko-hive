@@ -55,7 +55,9 @@ function createTelemetryRuntimeHarness({
   panelWidth = 680,
   panelHeight = 420,
   reducedMotion = false,
+  fetchImpl = null,
 } = {}) {
+  let activeElementMock = null;
   const byId = new Map();
   let nextTimerId = 1;
   let nextRafId = 1;
@@ -408,7 +410,9 @@ function createTelemetryRuntimeHarness({
           globalCompositeOperation: 'source-over',
         };
       },
-      focus() {},
+      focus() {
+        activeElementMock = el;
+      },
     };
     el.classList = makeClassList(el);
     if (init.id) el.id = init.id;
@@ -496,6 +500,7 @@ function createTelemetryRuntimeHarness({
     documentElement,
     head,
     body,
+    get activeElement() { return activeElementMock; },
     hidden: false,
     hasFocus: () => true,
     createElement: (tag) => createElement(tag),
@@ -600,7 +605,7 @@ function createTelemetryRuntimeHarness({
     navigator: { language: 'zh-CN' },
     MutationObserver: class { observe() {} disconnect() {} },
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
-    fetch: async () => ({ ok: false, json: async () => ({}) }),
+    fetch: typeof fetchImpl === 'function' ? fetchImpl : (async () => ({ ok: false, json: async () => ({}) })),
     setTimeout: scheduleTimer,
     clearTimeout: cancelTimer,
     requestAnimationFrame: (cb) => {
@@ -657,6 +662,11 @@ function createTelemetryRuntimeHarness({
     flushRaf,
     getTrigger: () => documentMock.getElementById('gemineko-telemetry-deck-trigger'),
     getPanel: () => documentMock.getElementById('gemineko-telemetry-deck-panel'),
+    getInspectorModal: () => documentMock.getElementById('gemineko-telemetry-context-inspector'),
+    dispatchWindow: (t, evInit = {}) => {
+      const ev = { type: t, preventDefault() {}, stopPropagation() {}, ...evInit };
+      for (const fn of (winListeners.get(t) || [])) fn(ev);
+    },
   };
 }
 
@@ -2134,5 +2144,239 @@ test('Holo Status Ribbon inner-top slot isolates ask_question buttons, avoids ov
     } else {
       assert.equal(res, latest, `steady output must preserve latestTokPerSec: ${ctxMsg}`);
     }
+  }
+});
+
+test('P0 observatory: 5h/weekly cycle usage display, context inspector modal, 9-group drilldowns, trend SVG & focus/Esc lifecycle', async () => {
+  const sampleOverview = {
+    ok: true,
+    generatedAt: Date.now(),
+    current: {
+      conversationId: 'conv-p0-test',
+      model: 'gemini-4-neon',
+      role: 'neon',
+      usedTokens: 180_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 36,
+      compactionCount: 2,
+      checkpointCount: 2,
+      cacheReadTokens: 150_000,
+      inputTokens: 30_000,
+      outputTokens: 4_000,
+      sessionTotalTokens: 184_000,
+      cacheHitPct: 83,
+      speed: { latestTokPerSec: 80, avgTokPerSec: 75, peakTokPerSec: 96, latestTtftMs: 650, sampleCount: 3 },
+    },
+    today: { totalTokens: 320_000, cacheHitPct: 82, turns: 14 },
+    thisMonth: { month: '2026-12', totalTokens: 1_500_000, cacheHitPct: 82, turns: 60 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 75,
+      fiveHourRemainingPct: 80,
+      weeklyRemainingPct: 75,
+      fiveHourForecast: {
+        remainingPct: 80,
+        usedPct: 20,
+        poolTokensInWindow: 240_000,
+        estimatedFullTokens: 1_200_000,
+        etaToEmptyMs: 7_200_000,
+        willExhaust: false,
+      },
+      weeklyForecast: {
+        remainingPct: 75,
+        usedPct: 25,
+        poolTokensInWindow: 1_250_000,
+        estimatedFullTokens: 5_000_000,
+        etaToEmptyMs: 172_800_000,
+        willExhaust: false,
+      },
+      groups: {
+        gemini: {
+          synced: true,
+          effectiveRemainingPct: 75,
+          fiveHourRemainingPct: 80,
+          weeklyRemainingPct: 75,
+          fiveHourForecast: {
+            remainingPct: 80,
+            usedPct: 20,
+            poolTokensInWindow: 240_000,
+            estimatedFullTokens: 1_200_000,
+            etaToEmptyMs: 7_200_000,
+            willExhaust: false,
+          },
+          weeklyForecast: {
+            remainingPct: 75,
+            usedPct: 25,
+            poolTokensInWindow: 1_250_000,
+            estimatedFullTokens: 5_000_000,
+            etaToEmptyMs: 172_800_000,
+            willExhaust: false,
+          },
+        },
+      },
+    },
+  };
+
+  const mockInspectorResponse = {
+    ok: true,
+    conversationId: 'conv-p0-test',
+    model: 'Gemini 4 Neon',
+    source: 'ls-rpc',
+    lsConnected: true,
+    usedTokens: 180_000,
+    maxTokens: 1_000_000,
+    remainingTokens: 820_000,
+    compactionCount: 2,
+    composition: {
+      available: true,
+      estimated: false,
+      usedTokens: 180_000,
+      maxTokens: 1_000_000,
+      remainingTokens: 820_000,
+      groups: [
+        { id: 'chatMessages', label: '对话消息', labelEn: 'Chat Messages', color: '#38BDF8', tokens: 90_000, pct: 50, items: [] },
+        { id: 'tools', label: '系统工具', labelEn: 'System Tools', color: '#60A5FA', tokens: 12_000, pct: 6.7, items: [] },
+        { id: 'systemPrompt', label: '系统提示词', labelEn: 'System Prompt', color: '#818CF8', tokens: 10_000, pct: 5.6, items: [] },
+        {
+          id: 'mcpTools',
+          label: 'MCP 工具',
+          labelEn: 'MCP Tools',
+          color: '#C084FC',
+          tokens: 34_000,
+          pct: 18.9,
+          items: [
+            { name: 'github-mcp · create_pr', tokens: 20_000 },
+            { name: 'figma-mcp · get_design', tokens: 14_000 },
+          ],
+        },
+        {
+          id: 'skills',
+          label: 'Skills',
+          labelEn: 'Skills',
+          color: '#F472B6',
+          tokens: 16_000,
+          pct: 8.9,
+          items: [{ name: 'gemineko-ecosystem', tokens: 16_000 }],
+        },
+        { id: 'rules', label: '规则与记忆', labelEn: 'Rules & Memory', color: '#FBBF24', tokens: 8_000, pct: 4.4, items: [{ name: 'AGENTS.md', tokens: 8_000 }] },
+        { id: 'subagents', label: '子代理', labelEn: 'Subagents', color: '#34D399', tokens: 5_000, pct: 2.8, items: [] },
+        { id: 'plugins', label: '插件', labelEn: 'Plugins', color: '#2DD4BF', tokens: 3_000, pct: 1.7, items: [] },
+        { id: 'other', label: '其他', labelEn: 'Other', color: '#94A3B8', tokens: 2_000, pct: 1.1, items: [] },
+      ],
+    },
+    trend: {
+      totalRequests: 3,
+      totalCompactions: 2,
+      points: [
+        { index: 0, promptTokens: 210_000, usedTokens: 210_000, maxTokens: 1_000_000, cacheHitRate: 0.72, streamingDurationMs: 1800, timeToFirstTokenMs: 500 },
+        { index: 1, promptTokens: 85_000, usedTokens: 85_000, maxTokens: 1_000_000, cacheHitRate: 0.81, streamingDurationMs: 1500, timeToFirstTokenMs: 420 },
+        { index: 2, promptTokens: 180_000, usedTokens: 180_000, maxTokens: 1_000_000, cacheHitRate: 0.85, streamingDurationMs: 2100, timeToFirstTokenMs: 650 },
+      ],
+      compactions: [
+        { pointIndex: 1, stepIndex: 2, type: 'COMPACTION', beforeTokens: 210_000, afterTokens: 85_000, freedTokens: 125_000, freedPct: 60 },
+        { pointIndex: 2, stepIndex: 4, type: 'CHECKPOINT', beforeTokens: 320_000, afterTokens: 180_000, freedTokens: 140_000, freedPct: 44 },
+      ],
+    },
+    latestMetrics: {
+      promptTokens: 180_000,
+      cacheWriteTokens: 6_500,
+      thinkingOutputTokens: 450,
+      streamingDurationMs: 2100,
+      timeToFirstTokenMs: 650,
+      compactionCount: 2,
+    },
+  };
+
+  let fetchedInspectorUrl = '';
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    fetchImpl: async (url) => {
+      const sUrl = String(url);
+      if (sUrl.includes('/api/telemetry/context-inspector')) {
+        fetchedInspectorUrl = sUrl;
+        return { ok: true, json: async () => mockInspectorResponse };
+      }
+      if (sUrl.includes('/api/telemetry/overview')) {
+        return { ok: true, json: async () => sampleOverview };
+      }
+      return { ok: false, json: async () => ({}) };
+    },
+  });
+
+  try {
+    harness.getTrigger().dispatch('click');
+    const panel = harness.getPanel();
+    assert.ok(panel && panel.classList.contains('is-open'));
+    const bodyHtml = panel.querySelector(':scope > .gk-holo-body-slot')?.innerHTML || '';
+
+    // 1. 5h 与周额度行显式渲染周期用量 XX tok · 约 YY 满额
+    assert.match(bodyHtml, /周期用量\s*240K\s*tok\s*·\s*约\s*1\.20?M\s*满额/);
+    assert.match(bodyHtml, /周期用量\s*1\.25M\s*tok\s*·\s*约\s*5(?:\.00?)?M\s*满额/);
+
+    // 2. 猫脑记忆槽卡片展示真实压缩次数与「构成透视 ↗」按钮
+    assert.match(bodyHtml, /已压\s*2\s*次/);
+    const inspectBtn = panel.querySelector('[data-td-open-inspector="1"]');
+    assert.ok(inspectBtn, 'should render 构成透视 ↗ button');
+    inspectBtn.focus();
+
+    // 3. 点击打开上下文构成透视模态窗
+    panel.dispatch('click', { target: inspectBtn });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(fetchedInspectorUrl, /\/api\/telemetry\/context-inspector\?conversationId=conv-p0-test/);
+
+    const modal = harness.getInspectorModal();
+    assert.ok(modal && modal.classList.contains('is-open'), 'inspector modal must open');
+    assert.equal(harness.document.body.style.overflow, 'hidden', 'modal must lock background scroll');
+
+    const modalHtml = modal.innerHTML || '';
+    assert.match(modalHtml, /9 类上下文构成明细/);
+    assert.match(modalHtml, /剩余空间/);
+    assert.match(modalHtml, /github-mcp · create_pr/);
+    assert.match(modalHtml, /gemineko-ecosystem/);
+    assert.match(modalHtml, /AGENTS\.md/);
+    assert.match(modalHtml, /50%/);
+    assert.match(modalHtml, /85%/);
+    assert.match(modalHtml, /210K → 85K/);
+    assert.match(modalHtml, /释放 -125K/);
+    assert.ok(modal.querySelector('.gk-ci-trend-svg'), 'must render SVG trend chart');
+
+    // 4. 展开/折叠 Skills 类别明细
+    const skillsBtn = modal.querySelector('[data-td-ci-group="skills"]');
+    assert.ok(skillsBtn, 'skills accordion button must exist');
+    assert.equal(skillsBtn.getAttribute('aria-expanded'), 'false');
+    modal.dispatch('click', { target: skillsBtn });
+    assert.equal(skillsBtn.getAttribute('aria-expanded'), 'true');
+
+    // 5. 悬停趋势节点实时刷新读数
+    const hitPt = modal.querySelector('[data-td-ci-pt-idx="2"]');
+    assert.ok(hitPt, 'trend hit rect must exist');
+    modal.dispatch('pointerover', { target: hitPt });
+    const readout = modal.querySelector('[data-td-ci-readout="1"]');
+    assert.match(readout.textContent || '', /请求 #2 · 85K tok/);
+
+    // 6. Esc 关闭模态窗并恢复背景滚动与焦点
+    harness.dispatchWindow('keydown', { key: 'Escape' });
+    assert.equal(modal.classList.contains('is-open'), false, 'Esc must close inspector modal');
+    assert.equal(harness.document.body.style.overflow, '', 'closing modal must restore body overflow');
+    assert.equal(harness.document.activeElement, inspectBtn, 'closing modal must restore focus to trigger button');
+
+    // 7. CSS 合规检查：包含 --gk-z-modal 与 overscroll-behavior: contain，且无 transition: all
+    const css = buildHoloOpticsCss({
+      TRIGGER_ID: 'gemineko-telemetry-deck-trigger',
+      PANEL_ID: 'gemineko-telemetry-deck-panel',
+      PIN_ID: 'gemineko-telemetry-pin',
+      ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
+      INSPECTOR_MODAL_ID: 'gemineko-telemetry-context-inspector',
+      TOOLTIP_ID: 'gemineko-telemetry-tooltip',
+      BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
+    });
+    assert.match(css, /--gk-z-modal/);
+    assert.match(css, /#gemineko-telemetry-context-inspector[\s\S]*?overscroll-behavior\s*:\s*contain/i);
+    assert.equal(/transition\s*:\s*all\b/i.test(css), false);
+  } finally {
+    harness.engine.unmount();
   }
 });

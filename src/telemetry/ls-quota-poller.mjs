@@ -22,7 +22,7 @@ function isPidAlive(pid) {
   }
 }
 
-function discoverLiveHubDaemon(daemonDir) {
+export function discoverLiveHubDaemon(daemonDir) {
   try {
     if (!fs.existsSync(daemonDir)) return null;
     const files = fs
@@ -61,7 +61,7 @@ function discoverLiveHubDaemon(daemonDir) {
   return null;
 }
 
-function postJson({ port, reqPath, headers, body, useHttps = false, timeoutMs = 2000 }) {
+export function postJson({ port, reqPath, headers, body, useHttps = false, timeoutMs = 2000 }) {
   return new Promise((resolve) => {
     const mod = useHttps ? https : http;
     const payload = JSON.stringify(body ?? {});

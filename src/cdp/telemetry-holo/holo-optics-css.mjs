@@ -27,6 +27,7 @@ export function buildHoloOpticsCss(ids) {
     ARCHIVE_DRAWER_ID,
     TOOLTIP_ID,
     BEAM_CANVAS_ID = 'gemineko-telemetry-beam-canvas',
+    INSPECTOR_MODAL_ID = 'gemineko-telemetry-context-inspector',
   } = ids || {};
 
   return `
@@ -2791,6 +2792,376 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   padding-top: 6px;
 }
 
+/* ---------- 10.5 上下文构成透视模态窗 (#${INSPECTOR_MODAL_ID}) ---------- */
+.gk-holo-pool-cycle {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--holo-ink-muted, var(--holo-ink-sub));
+  opacity: 0.92;
+}
+#${INSPECTOR_MODAL_ID} {
+  --holo-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+  --holo-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+  --holo-cyan: #38BDF8;
+  --holo-violet: #A78BFA;
+  --holo-emerald: #34D399;
+  --holo-amber: #FBBF24;
+  --holo-rose: #FB7185;
+  --holo-ink: #F8FAFC;
+  --holo-ink-sub: #94A3B8;
+  --holo-hairline: rgba(148, 163, 184, 0.18);
+  position: fixed;
+  inset: 0;
+  z-index: var(--gk-z-modal, 2147483640);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(2, 6, 23, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overscroll-behavior: contain;
+  font-family: var(--holo-font-sans);
+  color: var(--holo-ink);
+}
+#${INSPECTOR_MODAL_ID}[data-gk-td-scheme="light"] {
+  --holo-cyan: #0284C7;
+  --holo-violet: #6366F1;
+  --holo-emerald: #059669;
+  --holo-amber: #D97706;
+  --holo-rose: #E11D48;
+  --holo-ink: #0F172A;
+  --holo-ink-sub: #475569;
+  --holo-hairline: rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.36);
+}
+#${INSPECTOR_MODAL_ID}.is-open {
+  display: flex;
+  animation: gkHoloTipIn var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-dialog {
+  width: min(940px, 100%);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  background: radial-gradient(ellipse 90% 80% at 20% 0%, rgba(14, 24, 52, 0.98) 0%, rgba(7, 13, 30, 0.98) 100%);
+  box-shadow: 0 28px 64px -16px rgba(2, 6, 23, 0.78), 0 0 36px -12px rgba(56, 189, 248, 0.28);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  outline: none;
+  animation: gkHoloStageEnter var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+#${INSPECTOR_MODAL_ID}[data-gk-td-scheme="light"] .gk-ci-dialog {
+  border-color: rgba(2, 132, 199, 0.24);
+  background: radial-gradient(ellipse 90% 80% at 20% 0%, rgba(248, 251, 255, 0.98) 0%, rgba(238, 246, 255, 0.98) 100%);
+  box-shadow: 0 24px 56px -14px rgba(15, 23, 42, 0.24);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--holo-hairline);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--holo-cyan);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-pill.is-warn {
+  border-color: rgba(251, 113, 133, 0.32);
+  background: rgba(251, 113, 133, 0.12);
+  color: var(--holo-rose);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-loading {
+  padding: 44px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--holo-ink-sub);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-body {
+  display: grid;
+  grid-template-columns: minmax(290px, 1.02fr) minmax(320px, 1.15fr);
+  gap: 16px;
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 780px) {
+  #${INSPECTOR_MODAL_ID} .gk-ci-body {
+    grid-template-columns: 1fr;
+  }
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-col-left,
+#${INSPECTOR_MODAL_ID} .gk-ci-col-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-sec-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--holo-ink);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-spectrum {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--holo-hairline);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-seg {
+  height: 100%;
+  display: block;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-seg.is-rem {
+  background: transparent;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 440px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-row,
+#${INSPECTOR_MODAL_ID} .gk-ci-group-card {
+  border-radius: 10px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(148, 163, 184, 0.05);
+  padding: 6px 9px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-card {
+  padding: 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-btn {
+  appearance: none;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 6px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-btn:hover {
+  background: rgba(56, 189, 248, 0.06);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-item-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(167, 139, 250, 0.16);
+  color: var(--holo-violet);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-val {
+  font-size: 11px;
+  color: var(--holo-ink-sub);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-bar-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--holo-hairline);
+  overflow: hidden;
+  margin-top: 4px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-group-btn .gk-ci-bar-track {
+  margin-top: 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-bar-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  border-radius: 999px;
+  transition: transform var(--gk-dur-base, 220ms) var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+#${INSPECTOR_MODAL_ID} .gk-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms var(--gk-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--gk-dur-fast, 160ms) ease;
+}
+#${INSPECTOR_MODAL_ID} .gk-collapse.is-open,
+#${INSPECTOR_MODAL_ID} .gk-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+#${INSPECTOR_MODAL_ID} .gk-collapse > .gk-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-drill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 9px 8px;
+  border-top: 1px dashed var(--holo-hairline);
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-drill-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 2px 0;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-drill-rank {
+  color: var(--holo-ink-sub);
+  font-size: 11px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-drill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-drill-tok {
+  color: var(--holo-cyan);
+  font-weight: 600;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--holo-ink-sub);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 2.5px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-readout {
+  font-size: 11px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(56, 189, 248, 0.08);
+  color: var(--holo-cyan);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-chart-wrap {
+  border-radius: 12px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(148, 163, 184, 0.04);
+  padding: 6px 8px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-hit-rect {
+  cursor: crosshair;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-metric-cell {
+  border-radius: 9px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(148, 163, 184, 0.05);
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--holo-ink-sub);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-metric-cell strong {
+  font-size: 12px;
+  color: var(--holo-ink);
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-comp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-comp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 113, 133, 0.24);
+  background: rgba(251, 113, 133, 0.06);
+  font-size: 11px;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-comp-tag {
+  color: var(--holo-rose);
+  font-weight: 600;
+}
+#${INSPECTOR_MODAL_ID} .gk-ci-comp-freed {
+  color: var(--holo-emerald);
+  font-weight: 700;
+}
+
 /* ---------- 11. 减弱动态降级 ---------- */
 @media (prefers-reduced-motion: reduce) {
   #${TRIGGER_ID},
@@ -2802,6 +3173,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   #${PIN_ID} *,
   #${ARCHIVE_DRAWER_ID},
   #${ARCHIVE_DRAWER_ID} *,
+  #${INSPECTOR_MODAL_ID},
+  #${INSPECTOR_MODAL_ID} *,
   #${TOOLTIP_ID} {
     animation: none !important;
     transition: none !important;
@@ -2838,7 +3211,9 @@ html[data-gk-motion="off"] #${BEAM_CANVAS_ID},
 html[data-gk-motion="off"] #${PANEL_ID},
 html[data-gk-motion="off"] #${PANEL_ID} *,
 html[data-gk-motion="off"] #${PIN_ID},
-html[data-gk-motion="off"] #${PIN_ID} * {
+html[data-gk-motion="off"] #${PIN_ID} *,
+html[data-gk-motion="off"] #${INSPECTOR_MODAL_ID},
+html[data-gk-motion="off"] #${INSPECTOR_MODAL_ID} * {
   animation: none !important;
   transition: none !important;
 }
