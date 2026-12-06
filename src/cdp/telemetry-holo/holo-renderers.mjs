@@ -255,15 +255,35 @@ export function buildHoloRenderersSnippet() {
     const fhMeta = [
       q.fiveHourResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.fiveHourResetInMs)) : '',
       fhRateStr ? ((zh ? '速 ' : 'Rate ') + fhRateStr) : '',
+      fhFc && Number(fhFc.estimatedFullTokens) > 0 ? ((zh ? '约 ' : '~') + formatCompactTokens(fhFc.estimatedFullTokens) + (zh ? ' 满额' : ' full')) : '',
     ].filter(Boolean).join(' · ') || (synced ? (neko ? '5h 滚动猫粮池' : (zh ? '5h 滚动配额池' : '5h Rolling Pool')) : (neko ? '相位失锁 · 还没嗅到喵' : (zh ? '相位失锁 · 尚未捕获' : 'Phase unlocked')));
 
     const wkMeta = [
       q.weeklyResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.weeklyResetInMs)) : '',
       wkRateStr ? ((zh ? '速 ' : 'Rate ') + wkRateStr) : '',
+      wkFc && Number(wkFc.estimatedFullTokens) > 0 ? ((zh ? '约 ' : '~') + formatCompactTokens(wkFc.estimatedFullTokens) + (zh ? ' 满额' : ' full')) : '',
     ].filter(Boolean).join(' · ') || (synced ? (neko ? '本周猫粮池' : (zh ? '周周期配额池' : 'Weekly Pool')) : (neko ? '点下方同步官方猫粮喵' : (zh ? '点击下方同步官方余量' : 'Click Sync below')));
 
     const fhChip = synced ? formatPoolForecastChip(fhFc, false, zh) : null;
     const wkChip = synced ? formatPoolForecastChip(wkFc, true, zh) : null;
+
+    // 底部双池同屏副池速览（当前看 Gemini 时底部同屏显示 Claude/GPT，反之亦然，无需切 Tab）
+    const peerGroupKey = q.activeGroup === 'claude_gpt' ? 'gemini' : 'claude_gpt';
+    const peerPool = q.groups && q.groups[peerGroupKey] ? q.groups[peerGroupKey] : null;
+    const peerSynced = Boolean(peerPool && peerPool.synced && peerPool.effectiveRemainingPct !== null);
+    const peerFhStr = peerSynced && peerPool.fiveHourRemainingPct !== null ? (peerPool.fiveHourRemainingPct + '%') : '—';
+    const peerWkStr = peerSynced && peerPool.weeklyRemainingPct !== null ? (peerPool.weeklyRemainingPct + '%') : '—';
+    const peerPoolHtml = \`
+      <div class="gk-holo-peer-pool" data-td-peer-pool="\${peerGroupKey}">
+        <button type="button" class="gk-holo-peer-pool-btn" data-td-qgroup="\${peerGroupKey}" title="\${zh ? '点击切换至该模型配额池' : 'Switch to this quota pool'}">
+          <span>\${escapeHtml(getGroupLabel(peerGroupKey, zh))}</span>
+          <span class="gk-holo-mono" style="color:\${peerSynced ? 'var(--holo-ink)' : 'var(--holo-ink-dim)'};">5h \${peerFhStr} · \${zh ? '周' : 'Wk'} \${peerWkStr}</span>
+        </button>
+        \${peerSynced && peerPool.fiveHourForecast && Number(peerPool.fiveHourForecast.estimatedFullTokens) > 0
+          ? \`<span class="gk-holo-est-full">\${zh ? '约 ' : '~'}\${formatCompactTokens(peerPool.fiveHourForecast.estimatedFullTokens)} \${zh ? '满额' : 'full'}</span>\`
+          : \`<span class="gk-holo-sub">\${peerSynced ? (zh ? '同屏' : 'Live') : (zh ? '待同步' : 'Sync')}</span>\`}
+      </div>
+    \`;
 
     return \`
       <div class="gk-holo-kicker">
@@ -302,6 +322,7 @@ export function buildHoloRenderersSnippet() {
           \` : ''}
         </div>
       </div>
+      \${peerPoolHtml}
     \`;
   }
 
@@ -1022,7 +1043,155 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  /* ==================== 7. 锁相微缩浮标 (Pin) 渲染 ==================== */
+  /* ==================== 7. 锁相微缩浮标 (Pin) 与 3 颗微胶囊聚焦小卡渲染 ==================== */
+  function formatMsSec(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    if (n < 1000) return Math.round(n) + 'ms';
+    if (n < 60_000) return Number((n / 1000).toFixed(1)) + 's';
+    return formatDurationShort(n);
+  }
+
+  function buildFocusCardHtml(activeTab, m, scheme, zh) {
+    const tab = activeTab === 'speed' || activeTab === 'tokens' || activeTab === 'context' ? activeTab : 'context';
+    const isDark = scheme !== 'light';
+    const neko = isHoloNeko(zh);
+    const cur = m.current || {};
+    const sp = cur.speed || {};
+    const split = cur.agentSplit || {};
+    const bd = cur.contextBreakdown || {};
+    const q = m.quota || {};
+    const td = m.today || {};
+    const tm = m.thisMonth || {};
+
+    const tabs = [
+      { id: 'speed', label: zh ? '⚡ 速度' : '⚡ Speed' },
+      { id: 'tokens', label: zh ? '◈ Token' : '◈ Tokens' },
+      { id: 'context', label: zh ? '◉ 上下文/配额' : '◉ Ctx/Quota' },
+    ];
+    const tabsHtml = tabs.map((t) => (
+      \`<button type="button" class="gk-fp-tab\${tab === t.id ? ' is-active' : ''}" data-td-focus-tab="\${t.id}">\${t.label}</button>\`
+    )).join('');
+
+    let bodyHtml = '';
+    if (tab === 'speed') {
+      const latest = Number(sp.latestTokPerSec) || 0;
+      const avg = Number(sp.avgTokPerSec) || 0;
+      const peak = Number(sp.peakTokPerSec) || 0;
+      const samples = Array.isArray(sp.series) ? sp.series : [];
+      const maxS = Math.max(1, peak, ...samples.map((x) => Number(x?.tokPerSec) || 0));
+      let stepD = 'M 2 32 L 318 32';
+      if (samples.length >= 2) {
+        const pts = samples.map((x, idx) => {
+          const px = 2 + (idx / (samples.length - 1)) * 316;
+          const py = 32 - ((Number(x?.tokPerSec) || 0) / maxS) * 26;
+          return [px, py];
+        });
+        stepD = 'M ' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+        for (let i = 1; i < pts.length; i += 1) {
+          stepD += ' H ' + pts[i][0].toFixed(1) + ' V ' + pts[i][1].toFixed(1);
+        }
+      }
+      bodyHtml = \`
+        <div class="gk-fp-hero">
+          <span class="gk-fp-big" style="color:var(--holo-cyan);">\${latest > 0 ? (latest.toFixed(1) + ' tok/s') : '— tok/s'}</span>
+          <span class="gk-fp-k">\${zh ? '峰值 ' : 'Peak '}<strong style="color:var(--holo-amber);">\${peak > 0 ? peak.toFixed(1) : '—'}</strong> tok/s</span>
+        </div>
+        <svg class="gk-fp-spark" viewBox="0 0 320 36" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="2" y1="32" x2="318" y2="32" stroke="\${isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)'}" stroke-width="1" />
+          <path d="\${stepD}" fill="none" stroke="var(--holo-cyan)" stroke-width="2" stroke-linejoin="round" />
+        </svg>
+        <div class="gk-fp-grid">
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '会话平均' : 'Session Avg'}</span><span class="gk-fp-v">\${avg > 0 ? (avg.toFixed(1) + ' tok/s') : '—'}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '首字耗时 TTFT' : 'TTFT'}</span><span class="gk-fp-v" style="color:var(--holo-violet);">\${formatMsSec(sp.latestTtftMs || sp.avgTtftMs)}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '总耗时 / 正文' : 'Total / Body'}</span><span class="gk-fp-v">\${formatMsSec(sp.totalDurationMs)} / \${formatMsSec(sp.contentDurationMs)}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '总输出 / 正文' : 'Out / Body'}</span><span class="gk-fp-v">\${formatCompactTokens(sp.totalOutputTokens || cur.outputTokens)} / \${formatCompactTokens(sp.contentOutputTokens || cur.outputTokens)}</span></div>
+        </div>
+        <div class="gk-fp-pool-card">
+          <div class="gk-fp-row"><span>\${zh ? '轮次 / 模型步数 / 采样数' : 'Turns / Steps / Samples'}</span><strong>\${Number(sp.userTurns) || 0} / \${Number(sp.modelSteps) || cur.sessionTurns || 0} / \${Number(sp.sampleCount) || 0}</strong></div>
+        </div>
+      \`;
+    } else if (tab === 'tokens') {
+      const mainTok = Number(split.mainTokens ?? cur.sessionTotalTokens ?? 0);
+      const subTok = Number(split.subagentTokens || 0);
+      const subCnt = Number(split.subagentCount || 0);
+      const combined = Math.max(mainTok + subTok, Number(cur.sessionTotalTokens || 0));
+      const mainPct = combined > 0 ? Math.round((mainTok / combined) * 100) : 100;
+      const subPct = Math.max(0, 100 - mainPct);
+      bodyHtml = \`
+        <div class="gk-fp-hero">
+          <span class="gk-fp-big" style="color:var(--holo-emerald);">\${formatCompactTokens(combined)}</span>
+          <span class="gk-fp-k">\${zh ? '缓存命中 ' : 'Cache '}<strong style="color:var(--holo-emerald);">\${cur.cacheHitPct || 0}%</strong></span>
+        </div>
+        <div class="gk-fp-bar" title="\${zh ? '主代理 vs 子代理 Token 占比' : 'Main vs Subagent Token share'}">
+          <span class="gk-fp-bar-seg" style="width:\${mainPct}%;background:var(--holo-cyan);"></span>
+          <span class="gk-fp-bar-seg" style="width:\${subPct}%;background:var(--holo-violet);"></span>
+        </div>
+        <div class="gk-fp-pool-card">
+          <div class="gk-fp-row"><span>\${zh ? '主代理总计' : 'Main Agent'}</span><strong>\${formatCompactTokens(mainTok)}</strong></div>
+          <div class="gk-fp-row"><span>\${zh ? '子代理汇总 (' + subCnt + ' 个)' : 'Subagents (' + subCnt + ')'}</span><strong style="color:var(--holo-violet);">\${formatCompactTokens(subTok)}</strong></div>
+        </div>
+        <div class="gk-fp-grid is-3col">
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '缓存读取' : 'Cache Rd'}</span><span class="gk-fp-v" style="color:var(--holo-emerald);">\${formatCompactTokens(cur.cacheReadTokens || 0)}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '未缓存输入' : 'Uncached'}</span><span class="gk-fp-v" style="color:var(--holo-cyan);">\${formatCompactTokens(cur.inputTokens || 0)}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '输出' : 'Output'}</span><span class="gk-fp-v" style="color:var(--holo-amber);">\${formatCompactTokens(cur.outputTokens || 0)}</span></div>
+        </div>
+        <div class="gk-fp-grid">
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '今日用量' : 'Today'}</span><span class="gk-fp-v">\${formatCompactTokens(td.totalTokens || 0)}</span></div>
+          <div class="gk-fp-cell"><span class="gk-fp-k">\${zh ? '本月用量' : 'This Month'}</span><span class="gk-fp-v">\${formatCompactTokens(tm.totalTokens || td.totalTokens || 0)}</span></div>
+        </div>
+      \`;
+    } else {
+      const winLim = Math.max(10_000, Number(cur.contextWindowLimit) || Number(cur.contextLimit) || 512_000);
+      const cacheShare = Math.max(0, Math.min(100, Number(bd.cacheSharePct) || 0));
+      const uncachedShare = Math.max(0, Math.min(100 - cacheShare, Number(bd.uncachedSharePct) || 0));
+      const gGem = q.groups?.gemini || null;
+      const gCla = q.groups?.claude_gpt || null;
+      const fmtPool = (g) => {
+        if (!g || !g.synced) return zh ? '待同步' : 'Unsynced';
+        const f = g.fiveHourRemainingPct !== null ? (g.fiveHourRemainingPct + '%') : '—';
+        const w = g.weeklyRemainingPct !== null ? (g.weeklyRemainingPct + '%') : '—';
+        const est = g.fiveHourForecast && Number(g.fiveHourForecast.estimatedFullTokens) > 0
+          ? (' · ' + (zh ? '约 ' : '~') + formatCompactTokens(g.fiveHourForecast.estimatedFullTokens) + (zh ? ' 满额' : ' full'))
+          : '';
+        return '5h ' + f + ' · ' + (zh ? '周 ' : 'Wk ') + w + est;
+      };
+      const fhEtaTxt = q.fiveHourForecast && Number(q.fiveHourForecast.etaToEmptyMs) > 0
+        ? formatDurationShort(q.fiveHourForecast.etaToEmptyMs)
+        : (zh ? '充裕' : 'Safe');
+      bodyHtml = \`
+        <div class="gk-fp-hero">
+          <span class="gk-fp-big" style="color:\${cur.contextPct >= 85 ? 'var(--holo-rose)' : 'var(--holo-cyan)'};">\${cur.contextPct || 0}%</span>
+          <span class="gk-fp-k">\${formatCompactTokens(cur.usedTokens || 0)} / \${formatCompactTokens(winLim)}</span>
+        </div>
+        <div class="gk-fp-bar" title="\${zh ? '上下文构成：缓存命中 vs 新增输入' : 'Context breakdown: Cached vs Uncached'}">
+          <span class="gk-fp-bar-seg" style="width:\${cacheShare}%;background:var(--holo-emerald);"></span>
+          <span class="gk-fp-bar-seg" style="width:\${uncachedShare}%;background:var(--holo-cyan);"></span>
+        </div>
+        <div class="gk-fp-pool-card">
+          <div class="gk-fp-row"><span>\${zh ? '模型上限 / 压缩线' : 'Window / Compact'}</span><strong>\${formatCompactTokens(winLim)} / \${formatCompactTokens(cur.contextLimit || 500_000)}</strong></div>
+          <div class="gk-fp-row"><span>\${zh ? '缓存构成 / 新增输入' : 'Cached / New'}</span><strong>\${cacheShare}% / \${uncachedShare}%</strong></div>
+        </div>
+        <div class="gk-fp-pool-card" data-td-dual-pool-screen="1">
+          <div class="gk-fp-row"><span>Gemini \${zh ? '双池' : 'Pool'}</span><strong style="color:var(--holo-cyan);">\${escapeHtml(fmtPool(gGem))}</strong></div>
+          <div class="gk-fp-row"><span>Claude / GPT \${zh ? '双池' : 'Pool'}</span><strong style="color:var(--holo-violet);">\${escapeHtml(fmtPool(gCla))}</strong></div>
+          <div class="gk-fp-row"><span>\${zh ? '5h 预计耗尽 / 重置' : '5h ETA / Reset'}</span><strong>\${escapeHtml(fhEtaTxt)} / \${q.fiveHourResetInMs > 0 ? formatDurationShort(q.fiveHourResetInMs) : '—'}</strong></div>
+        </div>
+      \`;
+    }
+
+    return \`
+      <div class="gk-fp-head">
+        <div class="gk-fp-tabs" role="tablist">\${tabsHtml}</div>
+        <button type="button" class="gk-pin-close" data-td-focus-close="1" title="\${zh ? '关闭聚焦卡' : 'Close'}">✕</button>
+      </div>
+      \${bodyHtml}
+      <div class="gk-fp-foot">
+        <button type="button" class="gk-fp-expand-btn" data-td-expand-full="1">✦ \${neko ? '展开完整全息观测台（猫娘+光谱+热力图）' : (zh ? '展开完整全息观测台' : 'Open Full Holographic Deck')}</button>
+      </div>
+    \`;
+  }
+
   function renderHoloPinBeaconHtml(m, scheme, zh) {
     const neko = isHoloNeko(zh);
     const q = m.quota || {};

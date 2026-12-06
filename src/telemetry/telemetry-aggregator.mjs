@@ -30,6 +30,7 @@ import {
   normalizePlanTier,
   parseQuotaPanelSnapshot,
   resolveModelContextLimit,
+  resolveModelContextWindow,
   resolveModelQuotaGroup,
 } from '../theme/quota-context-monitor.mjs';
 
@@ -209,6 +210,223 @@ function forEachLineSync(filePath, fileSize, onLine) {
 }
 
 /**
+ * 从单条 transcript 行提取关联的子代理会话 ID（用于主代理 vs 子代理 Token 拆分）。
+ * @param {any} obj
+ * @param {any} pr
+ * @param {string} selfConvId
+ * @param {boolean} pendingSubagentResult
+ * @returns {{ ids: string[], invokedSubagent: boolean }}
+ */
+export function extractSubagentRefsFromRow(obj, pr = null, selfConvId = '', pendingSubagentResult = false) {
+  const ids = new Set();
+  let invokedSubagent = false;
+  const selfId = String(selfConvId || '').trim();
+  const pushId = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean || clean === selfId || clean.length < 6 || clean.length > 96) return;
+    ids.add(clean);
+  };
+
+  const list = Array.isArray(pr?.toolCalls)
+    ? pr.toolCalls
+    : Array.isArray(pr?.tool_calls)
+      ? pr.tool_calls
+      : Array.isArray(obj?.toolCalls)
+        ? obj.toolCalls
+        : Array.isArray(obj?.tool_calls)
+          ? obj.tool_calls
+          : [];
+
+  for (let i = 0; i < list.length; i += 1) {
+    const tc = list[i];
+    if (!tc || typeof tc !== 'object') continue;
+    const rawName = String(tc.name || tc.tool_name || tc.toolName || tc.function?.name || '').toLowerCase();
+    if (rawName === 'invoke_subagent' || rawName.endsWith('_invoke_subagent')) {
+      invokedSubagent = true;
+    }
+    const args = tc.args && typeof tc.args === 'object' ? tc.args : null;
+    if (rawName === 'send_message' && args && typeof args.Recipient === 'string') {
+      const cleaned = args.Recipient.replace(/^"+|"+$/g, '').trim();
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleaned)) {
+        pushId(cleaned);
+      }
+    }
+  }
+
+  // 显式子代理关联字段
+  if (typeof obj?.subagent_conversation_id === 'string') pushId(obj.subagent_conversation_id);
+  if (typeof obj?.childConversationId === 'string') pushId(obj.childConversationId);
+  if (Array.isArray(obj?.subagentIds)) {
+    for (const sid of obj.subagentIds) pushId(sid);
+  }
+
+  // invoke_subagent 返回的 GENERIC 内容中的 conversationId 或 conversation://<id>
+  const rowType = String(obj?.type || '').toUpperCase();
+  const contentText = typeof obj?.content === 'string' ? obj.content : (typeof obj?.text === 'string' ? obj.text : '');
+  if (contentText && (pendingSubagentResult || rowType === 'GENERIC' || contentText.includes('Created the following subagent'))) {
+    const createdRe = /Created the following subagent[\s\S]{0,400}?"conversationId"\s*:\s*"([0-9a-zA-Z_-]{6,80})"/gi;
+    let m;
+    while ((m = createdRe.exec(contentText)) !== null) {
+      pushId(m[1]);
+    }
+    if (pendingSubagentResult) {
+      const directRe = /"conversationId"\s*:\s*"([0-9a-zA-Z_-]{6,80})"/gi;
+      while ((m = directRe.exec(contentText)) !== null) {
+        pushId(m[1]);
+      }
+    }
+  }
+
+  return { ids: [...ids], invokedSubagent };
+}
+
+/**
+ * 递归汇总主代理与所有关联子代理的 Token 明细（带 visited 集合防环与深度上限保护）。
+ * 严格满足不变量：combinedTotalTokens === mainTokens + subagentTokens。
+ * @param {string} rootConvId
+ * @param {Map<string, any>} sessionById
+ */
+export function computeAgentTokenSplit(rootConvId, sessionById) {
+  const root = rootConvId ? sessionById.get(rootConvId) : null;
+  if (!root) {
+    return {
+      mainTokens: 0,
+      mainInputTokens: 0,
+      mainCacheReadTokens: 0,
+      mainOutputTokens: 0,
+      mainTurns: 0,
+      subagentTokens: 0,
+      subagentInputTokens: 0,
+      subagentCacheReadTokens: 0,
+      subagentOutputTokens: 0,
+      subagentTurns: 0,
+      subagentCount: 0,
+      combinedTotalTokens: 0,
+      combinedInputTokens: 0,
+      combinedCacheReadTokens: 0,
+      combinedOutputTokens: 0,
+      subagents: [],
+    };
+  }
+
+  const mainInputTokens = parseNonNegInt(root.sessionInputTokens);
+  const mainCacheReadTokens = parseNonNegInt(root.sessionCacheReadTokens);
+  const mainOutputTokens = parseNonNegInt(root.sessionOutputTokens);
+  const mainTokens = mainInputTokens + mainCacheReadTokens + mainOutputTokens;
+  const mainTurns = parseNonNegInt(root.sessionTurns);
+
+  const visited = new Set([root.conversationId]);
+  const queue = [];
+  for (const sid of (Array.isArray(root.subagentIds) ? root.subagentIds : [])) {
+    if (sid && !visited.has(sid)) {
+      queue.push({ id: sid, depth: 1 });
+    }
+  }
+
+  let subagentInputTokens = 0;
+  let subagentCacheReadTokens = 0;
+  let subagentOutputTokens = 0;
+  let subagentTurns = 0;
+  const subagents = [];
+
+  while (queue.length > 0) {
+    const { id, depth } = queue.shift();
+    if (visited.has(id) || depth > 8) continue;
+    visited.add(id);
+    const child = sessionById.get(id);
+    if (!child) continue;
+    const cIn = parseNonNegInt(child.sessionInputTokens);
+    const cCache = parseNonNegInt(child.sessionCacheReadTokens);
+    const cOut = parseNonNegInt(child.sessionOutputTokens);
+    const cTotal = cIn + cCache + cOut;
+    const cTurns = parseNonNegInt(child.sessionTurns);
+    subagentInputTokens += cIn;
+    subagentCacheReadTokens += cCache;
+    subagentOutputTokens += cOut;
+    subagentTurns += cTurns;
+    subagents.push({
+      conversationId: child.conversationId,
+      title: child.title || child.conversationId.slice(0, 12),
+      role: child.role || 'neon',
+      inputTokens: cIn,
+      cacheReadTokens: cCache,
+      outputTokens: cOut,
+      totalTokens: cTotal,
+      turns: cTurns,
+    });
+    if (Array.isArray(child.subagentIds) && depth < 8) {
+      for (const nextId of child.subagentIds) {
+        if (nextId && !visited.has(nextId)) {
+          queue.push({ id: nextId, depth: depth + 1 });
+        }
+      }
+    }
+  }
+
+  subagents.sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
+  const subagentTokens = subagentInputTokens + subagentCacheReadTokens + subagentOutputTokens;
+
+  return {
+    mainTokens,
+    mainInputTokens,
+    mainCacheReadTokens,
+    mainOutputTokens,
+    mainTurns,
+    subagentTokens,
+    subagentInputTokens,
+    subagentCacheReadTokens,
+    subagentOutputTokens,
+    subagentTurns,
+    subagentCount: subagents.length,
+    combinedTotalTokens: mainTokens + subagentTokens,
+    combinedInputTokens: mainInputTokens + subagentInputTokens,
+    combinedCacheReadTokens: mainCacheReadTokens + subagentCacheReadTokens,
+    combinedOutputTokens: mainOutputTokens + subagentOutputTokens,
+    subagents,
+  };
+}
+
+/**
+ * 基于当前剩余百分比与本周期该池已消耗 Token 反推周期满额估算（防除零与 <1% 小样本噪音爆炸）。
+ * @param {number|null} remainingPct
+ * @param {number} poolTokensInWindow
+ * @returns {number|null}
+ */
+export function computeEstimatedFullTokens(remainingPct, poolTokensInWindow) {
+  const rem = parseQuotaPct(remainingPct);
+  const usedTok = parseNonNegInt(poolTokensInWindow);
+  if (rem === null || usedTok <= 0) return null;
+  const usedPct = Number(Math.max(0, Math.min(100, 100 - rem)).toFixed(2));
+  if (usedPct < 1) return null;
+  const est = Math.round(usedTok / (usedPct / 100));
+  if (!Number.isFinite(est) || est < usedTok) return null;
+  return est;
+}
+
+/**
+ * 计算单轮上下文构成拆分（缓存读取 vs 未缓存输入 vs 输出）。
+ * @param {number} uncachedInputTokens
+ * @param {number} cacheReadTokens
+ * @param {number} outputTokens
+ */
+export function computeContextBreakdown(uncachedInputTokens, cacheReadTokens, outputTokens) {
+  const uncached = parseNonNegInt(uncachedInputTokens);
+  const cached = parseNonNegInt(cacheReadTokens);
+  const output = parseNonNegInt(outputTokens);
+  const totalContextTokens = uncached + cached;
+  const cacheSharePct = totalContextTokens > 0 ? Math.round((cached / totalContextTokens) * 100) : 0;
+  const uncachedSharePct = totalContextTokens > 0 ? Math.max(0, 100 - cacheSharePct) : 0;
+  return {
+    cacheReadTokens: cached,
+    uncachedInputTokens: uncached,
+    outputTokens: output,
+    totalContextTokens,
+    cacheSharePct,
+    uncachedSharePct,
+  };
+}
+
+/**
  * 提取单条 transcript 行中的工具名称列表。
  * @param {any} obj
  * @param {any} pr
@@ -378,16 +596,37 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   let lastCheckpointStep = 0;
   let currentContextTokens = 0;
   let currentContextLimit = 0;
+  let currentContextWindow = 0;
   let lastTurnInputTokens = 0;
   let lastTurnOutputTokens = 0;
   let lastTurnCacheReadTokens = 0;
   let lastTurnTokens = 0;
 
   let sessionTurns = 0;
+  let userTurns = 0;
+  let modelSteps = 0;
   let sessionInputTokens = 0;
   let sessionOutputTokens = 0;
   let sessionCacheReadTokens = 0;
   let sessionToolCalls = 0;
+
+  // 子代理关联与速度/TTFT 深度采样
+  const subagentIdSet = new Set();
+  let pendingSubagentResult = false;
+  let prevNonModelTsMs = 0;
+  let latestTokPerSec = 0;
+  let peakTokPerSec = 0;
+  let latestTtftMs = 0;
+  let totalTtftMs = 0;
+  let ttftExplicitCount = 0;
+  let totalDurationMs = 0;
+  let contentDurationMs = 0;
+  let thinkingOutputTokens = 0;
+  let contentOutputTokens = 0;
+  let speedSampleCount = 0;
+  let speedSampleOutputTokens = 0;
+  /** @type {Array<{ ts: number, tokPerSec: number, ttftMs: number, outputTokens: number, durationMs: number }>} */
+  const speedSamples = [];
 
   /** @type {Record<string, { turns: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, toolCalls: number, roles: Record<string, number> }>} */
   const dailyMap = {};
@@ -397,6 +636,8 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
 
   /** @type {Record<string, { tokens: number, turns: number }>} 5 分钟粒度 Token 吞吐桶（键为 Math.floor(ts / 300000)） */
   const slot5mMap = {};
+  /** @type {Record<string, Record<string, { tokens: number, turns: number }>>} 按配额池分组的 5 分钟粒度 Token 桶 */
+  const slot5mByGroup = { gemini: {}, claude_gpt: {}, orchestrator: {} };
 
   const ensureDay = (dateKey) => {
     if (!dailyMap[dateKey]) {
@@ -456,7 +697,23 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     const rowType = String(obj.type || '').toUpperCase();
     const rowSource = String(obj.source || '').toUpperCase();
 
-    if (!title && (rowType === 'USER_MESSAGE' || rowType === 'USER_INPUT' || rowSource === 'USER')) {
+    // 提取子代理关联（主代理 invoke_subagent -> GENERIC 返回 conversationId / send_message）
+    const subRefs = extractSubagentRefsFromRow(obj, pr, conversationId, pendingSubagentResult);
+    for (let sIdx = 0; sIdx < subRefs.ids.length; sIdx += 1) {
+      subagentIdSet.add(subRefs.ids[sIdx]);
+    }
+    if (subRefs.invokedSubagent) {
+      pendingSubagentResult = true;
+    } else if (rowType === 'GENERIC' || rowType === 'USER_INPUT' || rowType === 'USER_MESSAGE') {
+      pendingSubagentResult = false;
+    }
+
+    const isUserRow = rowType === 'USER_MESSAGE' || rowType === 'USER_INPUT' || rowSource === 'USER' || rowSource === 'USER_EXPLICIT';
+    if (isUserRow) {
+      userTurns += 1;
+    }
+
+    if (!title && isUserRow) {
       const rawContent = typeof obj.content === 'string' ? obj.content : (typeof obj.text === 'string' ? obj.text : '');
       const stripped = rawContent
         .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, ' ')
@@ -496,10 +753,16 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
       Boolean(pr) ||
       (Boolean(rowModel) && (tools.length > 0 || obj.content !== undefined || obj.response !== undefined || obj.text !== undefined));
 
-    if (!isModelTurn) return;
+    if (!isModelTurn) {
+      if (Number.isFinite(parsedTs) && parsedTs > 0) {
+        prevNonModelTsMs = parsedTs;
+      }
+      return;
+    }
 
     const effectiveModel = rowModel || lastModel || 'gemini-4-neon';
     const role = classifyModelRole(effectiveModel);
+    const rowQuotaGroup = resolveModelQuotaGroup(effectiveModel);
     const dateKey = formatLocalDateKey(rowTsMs);
     const dayBucket = ensureDay(dateKey);
     const roleBucket = ensureRole(role);
@@ -507,10 +770,90 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     const rowTotalTokens = usage.inputTokens + usage.cacheReadTokens + usage.outputTokens;
 
     sessionTurns += 1;
+    modelSteps += 1;
     sessionInputTokens += usage.inputTokens;
     sessionOutputTokens += usage.outputTokens;
     sessionCacheReadTokens += usage.cacheReadTokens;
     sessionToolCalls += tools.length;
+
+    // 速度与 TTFT 深度采样（思考/正文拆分 + 耗时与 tok/s）
+    if (usage.outputTokens > 0) {
+      const thinkingText = typeof (pr?.thinking ?? obj.thinking) === 'string' ? (pr?.thinking ?? obj.thinking) : '';
+      const contentText =
+        typeof (pr?.content ?? pr?.response ?? obj.content ?? obj.response ?? obj.text) === 'string'
+          ? (pr?.content ?? pr?.response ?? obj.content ?? obj.response ?? obj.text)
+          : '';
+      const explicitThinkingTok = parseNonNegInt(
+        obj.thinking_tokens ?? obj.thinkingTokens ?? pr?.thinking_tokens ?? pr?.thinkingTokens ?? obj.usageMetadata?.thoughtsTokenCount,
+      );
+      const explicitContentTok = parseNonNegInt(
+        obj.content_tokens ?? obj.contentTokens ?? pr?.content_tokens ?? pr?.contentTokens,
+      );
+      let stepThinkingTok = 0;
+      let stepContentTok = usage.outputTokens;
+      if (explicitThinkingTok > 0 || explicitContentTok > 0) {
+        stepThinkingTok = Math.min(usage.outputTokens, explicitThinkingTok);
+        stepContentTok = Math.max(0, usage.outputTokens - stepThinkingTok);
+      } else if (thinkingText.length > 0) {
+        const totalChars = thinkingText.length + contentText.length;
+        const thinkRatio = totalChars > 0 ? thinkingText.length / totalChars : 0;
+        stepThinkingTok = Math.min(usage.outputTokens, Math.round(usage.outputTokens * thinkRatio));
+        stepContentTok = Math.max(0, usage.outputTokens - stepThinkingTok);
+      }
+      thinkingOutputTokens += stepThinkingTok;
+      contentOutputTokens += stepContentTok;
+
+      const explicitDurMs = Number(
+        obj.duration_ms ?? obj.durationMs ?? obj.latency_ms ?? obj.latencyMs ?? pr?.duration_ms ?? pr?.durationMs ?? 0,
+      );
+      let stepDurationMs = 0;
+      if (Number.isFinite(explicitDurMs) && explicitDurMs >= 50 && explicitDurMs <= 600_000) {
+        stepDurationMs = Math.round(explicitDurMs);
+      } else if (Number.isFinite(parsedTs) && parsedTs > 0 && prevNonModelTsMs > 0) {
+        const dt = parsedTs - prevNonModelTsMs;
+        if (dt >= 500 && dt <= 600_000) {
+          stepDurationMs = Math.round(dt);
+        }
+      }
+
+      if (stepDurationMs > 0) {
+        const explicitTtft = Number(obj.ttft_ms ?? obj.ttftMs ?? pr?.ttft_ms ?? pr?.ttftMs ?? -1);
+        let stepTtftMs = 0;
+        if (Number.isFinite(explicitTtft) && explicitTtft >= 0) {
+          stepTtftMs = Math.min(stepDurationMs, Math.round(explicitTtft));
+          ttftExplicitCount += 1;
+        } else if (stepThinkingTok > 0) {
+          const thinkShare = stepThinkingTok / Math.max(1, usage.outputTokens);
+          stepTtftMs = Math.min(stepDurationMs, Math.round(stepDurationMs * thinkShare));
+        } else {
+          stepTtftMs = Math.min(stepDurationMs, Math.min(Math.round(stepDurationMs * 0.25), 2500));
+        }
+        const stepContentDurMs = Math.max(0, stepDurationMs - stepTtftMs);
+        const stepTokPerSec = Number((usage.outputTokens / (stepDurationMs / 1000)).toFixed(1));
+
+        if (Number.isFinite(stepTokPerSec) && stepTokPerSec >= 0) {
+          speedSampleCount += 1;
+          speedSampleOutputTokens += usage.outputTokens;
+          totalDurationMs += stepDurationMs;
+          contentDurationMs += stepContentDurMs;
+          totalTtftMs += stepTtftMs;
+          latestTokPerSec = stepTokPerSec;
+          latestTtftMs = stepTtftMs;
+          if (stepTokPerSec > peakTokPerSec) peakTokPerSec = stepTokPerSec;
+          speedSamples.push({
+            ts: rowTsMs,
+            tokPerSec: stepTokPerSec,
+            ttftMs: stepTtftMs,
+            outputTokens: usage.outputTokens,
+            durationMs: stepDurationMs,
+          });
+          if (speedSamples.length > 16) speedSamples.shift();
+        }
+      }
+    }
+    if (Number.isFinite(parsedTs) && parsedTs > 0) {
+      prevNonModelTsMs = parsedTs;
+    }
 
     dayBucket.turns += 1;
     dayBucket.inputTokens += usage.inputTokens;
@@ -537,6 +880,13 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
       }
       slot5mMap[slot5mKey].tokens += rowTotalTokens;
       slot5mMap[slot5mKey].turns += 1;
+
+      const gBucket = slot5mByGroup[rowQuotaGroup] || slot5mByGroup.gemini;
+      if (!gBucket[slot5mKey]) {
+        gBucket[slot5mKey] = { tokens: 0, turns: 0 };
+      }
+      gBucket[slot5mKey].tokens += rowTotalTokens;
+      gBucket[slot5mKey].turns += 1;
     }
 
     for (let t = 0; t < tools.length; t += 1) {
@@ -547,6 +897,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     if (usage.contextTokens > 0) {
       currentContextTokens = usage.contextTokens;
       currentContextLimit = usage.explicitLimit || resolveModelContextLimit(effectiveModel);
+      currentContextWindow = Math.max(usage.explicitLimit || resolveModelContextWindow(effectiveModel), currentContextLimit);
     }
     if (usage.hasUsage) {
       lastTurnInputTokens = usage.inputTokens;
@@ -559,6 +910,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   const finalModel = lastModel || '';
   const finalRole = classifyModelRole(finalModel || 'gemini-4-neon');
   const finalLimit = currentContextLimit || resolveModelContextLimit(finalModel);
+  const finalWindow = Math.max(currentContextWindow || resolveModelContextWindow(finalModel), finalLimit);
 
   // 仅保留该会话最新时间戳近 8 天内的 5 分钟槽，控制常驻内存占用
   const latestTsVal = maxRowTsMs > 0 ? maxRowTsMs : mtimeMs;
@@ -569,6 +921,21 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
       prunedSlot5m[k] = v;
     }
   }
+  const prunedSlot5mByGroup = { gemini: {}, claude_gpt: {}, orchestrator: {} };
+  for (const gKey of QUOTA_GROUPS) {
+    for (const [k, v] of Object.entries(slot5mByGroup[gKey] || {})) {
+      if (Number(k) >= minKeepSlot) {
+        prunedSlot5mByGroup[gKey][k] = v;
+      }
+    }
+  }
+
+  const avgTokPerSec =
+    totalDurationMs > 0 && speedSampleOutputTokens > 0
+      ? Number((speedSampleOutputTokens / (totalDurationMs / 1000)).toFixed(1))
+      : 0;
+  const effectivePeakTokPerSec = Math.max(peakTokPerSec, avgTokPerSec);
+  const avgTtftMs = speedSampleCount > 0 ? Math.round(totalTtftMs / speedSampleCount) : 0;
 
   return {
     conversationId,
@@ -580,6 +947,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     quotaGroup: resolveModelQuotaGroup(finalModel),
     usedTokens: currentContextTokens,
     contextLimit: finalLimit,
+    contextWindowLimit: finalWindow,
     checkpointCount,
     checkpointStep: lastCheckpointStep,
     lastTurnTokens,
@@ -587,13 +955,34 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     lastTurnOutputTokens,
     lastTurnCacheReadTokens,
     sessionTurns,
+    userTurns: userTurns || (sessionTurns > 0 ? 1 : 0),
+    modelSteps,
     sessionInputTokens,
     sessionOutputTokens,
     sessionCacheReadTokens,
     sessionToolCalls,
+    subagentIds: [...subagentIdSet],
+    speed: {
+      latestTokPerSec,
+      avgTokPerSec,
+      peakTokPerSec: effectivePeakTokPerSec,
+      latestTtftMs,
+      avgTtftMs,
+      ttftSource: ttftExplicitCount > 0 ? 'explicit' : (speedSampleCount > 0 ? 'estimated' : 'none'),
+      totalDurationMs,
+      contentDurationMs,
+      totalOutputTokens: sessionOutputTokens,
+      contentOutputTokens,
+      thinkingOutputTokens,
+      userTurns: userTurns || (sessionTurns > 0 ? 1 : 0),
+      modelSteps,
+      sampleCount: speedSampleCount,
+      series: speedSamples,
+    },
     dailyMap,
     roleMap,
     slot5mMap: prunedSlot5m,
+    slot5mByGroup: prunedSlot5mByGroup,
   };
 }
 
@@ -782,6 +1171,7 @@ export function computePoolUsageForecast({
   windowDurationMs = 5 * 3_600_000,
   recentTokensInWindow = 0,
   recentTokens1h = 0,
+  poolTokensInWindow = null,
   nowMs = Date.now(),
 } = {}) {
   const rem = parseQuotaPct(remainingPct);
@@ -794,6 +1184,8 @@ export function computePoolUsageForecast({
   const rawResetMs = Number(resetAtMs) || 0;
   const hasReset = rawResetMs > nowMs && rawResetMs - nowMs <= safeWindowMs * 1.15;
   const remainingWindowMs = hasReset ? Math.max(0, rawResetMs - nowMs) : null;
+  const effectivePoolTokens = parseNonNegInt(poolTokensInWindow !== null && poolTokensInWindow !== undefined ? poolTokensInWindow : recentTokensInWindow);
+  const estimatedFullTokens = computeEstimatedFullTokens(rem, effectivePoolTokens);
 
   if (rem <= 0) {
     return {
@@ -808,6 +1200,8 @@ export function computePoolUsageForecast({
       projectedTotalUsedPct: 100,
       projectedRemainingPct: 0,
       projectedOverPct: 0,
+      poolTokensInWindow: effectivePoolTokens,
+      estimatedFullTokens,
       basis: 'exhausted',
     };
   }
@@ -850,6 +1244,8 @@ export function computePoolUsageForecast({
       projectedTotalUsedPct: 0,
       projectedRemainingPct: 100,
       projectedOverPct: 0,
+      poolTokensInWindow: effectivePoolTokens,
+      estimatedFullTokens,
       basis: 'idle',
     };
   }
@@ -865,6 +1261,8 @@ export function computePoolUsageForecast({
       projectedTotalUsedPct: Math.round(usedPct),
       projectedRemainingPct: Math.round(rem),
       projectedOverPct: 0,
+      poolTokensInWindow: effectivePoolTokens,
+      estimatedFullTokens,
       basis: 'idle',
     };
   }
@@ -895,6 +1293,8 @@ export function computePoolUsageForecast({
     projectedTotalUsedPct,
     projectedRemainingPct,
     projectedOverPct,
+    poolTokensInWindow: effectivePoolTokens,
+    estimatedFullTokens,
     basis,
   };
 }
@@ -1284,14 +1684,20 @@ export function createTelemetryAggregator(options = {}) {
       const effFiveHourResetAtMs = rawEntry.fiveHourResetAtMs || (rawEntry.bottleneck === '5h' ? rawEntry.resetAtMs : null);
       const effWeeklyResetAtMs = rawEntry.weeklyResetAtMs || (rawEntry.bottleneck === 'weekly' ? rawEntry.resetAtMs : null);
 
+      const groupVel = velocity?.byGroup?.[gKey] || null;
+      const gTok1h = groupVel ? Number(groupVel.tokensLast1h) || 0 : velTokens1h;
+      const gTok5h = groupVel ? Number(groupVel.tokensLast5h) || 0 : velTokens5h;
+      const gTok7d = groupVel ? Number(groupVel.tokensLast7d) || 0 : velTokens7d;
+
       const fiveHourForecast = computePoolUsageForecast({
         remainingPct: rawEntry.fiveHourRemainingPct,
         resetAtMs: effFiveHourResetAtMs,
         sampleEtaMs: fiveHourEta.etaMs,
         sampleBurnRatePctPerHour: fiveHourEta.burnRatePctPerHour,
         windowDurationMs: 5 * 3_600_000,
-        recentTokensInWindow: velTokens5h,
-        recentTokens1h: velTokens1h,
+        recentTokensInWindow: gTok5h || velTokens5h,
+        recentTokens1h: gTok1h || velTokens1h,
+        poolTokensInWindow: gTok5h,
         nowMs,
       });
       const weeklyForecast = computePoolUsageForecast({
@@ -1300,8 +1706,9 @@ export function createTelemetryAggregator(options = {}) {
         sampleEtaMs: weeklyEta.etaMs,
         sampleBurnRatePctPerHour: weeklyEta.burnRatePctPerHour,
         windowDurationMs: 7 * 86_400_000,
-        recentTokensInWindow: velTokens7d,
-        recentTokens1h: velTokens1h,
+        recentTokensInWindow: gTok7d || velTokens7d,
+        recentTokens1h: gTok1h || velTokens1h,
+        poolTokensInWindow: gTok7d,
         nowMs,
       });
 
@@ -1603,12 +2010,21 @@ export function createTelemetryAggregator(options = {}) {
 
     let currentSession = null;
     const cleanPreferred = String(preferredConversationId || '').trim();
+    const sessionById = new Map();
     const globalSlot5m = new Map();
+    const groupSlot5m = {
+      gemini: new Map(),
+      claude_gpt: new Map(),
+      orchestrator: new Map(),
+    };
     const nowSlot5m = Math.floor(nowMs / 300_000);
     const min7dSlot5m = nowSlot5m - Math.ceil((7 * 86_400_000) / 300_000);
 
     for (let i = 0; i < sessions.length; i += 1) {
       const s = sessions[i];
+      if (s?.conversationId) {
+        sessionById.set(s.conversationId, s);
+      }
       if (s.slot5mMap && typeof s.slot5mMap === 'object') {
         for (const [sk, sv] of Object.entries(s.slot5mMap)) {
           const slotIdx = Number(sk);
@@ -1619,6 +2035,24 @@ export function createTelemetryAggregator(options = {}) {
             prev.turns += sv.turns || 0;
           } else {
             globalSlot5m.set(slotIdx, { tokens: sv.tokens || 0, turns: sv.turns || 0 });
+          }
+        }
+      }
+      if (s.slot5mByGroup && typeof s.slot5mByGroup === 'object') {
+        for (const gKey of QUOTA_GROUPS) {
+          const gSrc = s.slot5mByGroup[gKey];
+          if (!gSrc || typeof gSrc !== 'object') continue;
+          const gMap = groupSlot5m[gKey];
+          for (const [sk, sv] of Object.entries(gSrc)) {
+            const slotIdx = Number(sk);
+            if (!Number.isFinite(slotIdx) || slotIdx < min7dSlot5m || slotIdx > nowSlot5m + 1) continue;
+            const prev = gMap.get(slotIdx);
+            if (prev) {
+              prev.tokens += sv.tokens || 0;
+              prev.turns += sv.turns || 0;
+            } else {
+              gMap.set(slotIdx, { tokens: sv.tokens || 0, turns: sv.turns || 0 });
+            }
           }
         }
       }
@@ -1700,6 +2134,43 @@ export function createTelemetryAggregator(options = {}) {
     };
 
     const todayRow = buildDayRow(todayKey);
+
+    // 本自然月（YYYY-MM）累计三栏明账
+    const monthPrefix = todayKey.slice(0, 7);
+    let mTurns = 0;
+    let mSessions = 0;
+    let mInput = 0;
+    let mOutput = 0;
+    let mCacheRead = 0;
+    let mToolCalls = 0;
+    for (const [dKey, dVal] of Object.entries(dailyTotals)) {
+      if (!dKey.startsWith(monthPrefix)) continue;
+      mTurns += dVal.turns;
+      mSessions += dVal.sessions;
+      mInput += dVal.inputTokens;
+      mOutput += dVal.outputTokens;
+      mCacheRead += dVal.cacheReadTokens;
+      mToolCalls += dVal.toolCalls;
+    }
+    const mTotalInput = mInput + mCacheRead;
+    const mTotalTokens = mTotalInput + mOutput;
+    const mCacheHitRate = roundRatio(mCacheRead, mTotalInput, 4);
+    const mSavedRatio = roundRatio(mCacheRead, mTotalTokens, 4);
+    const thisMonth = {
+      month: monthPrefix,
+      turns: mTurns,
+      sessions: mSessions,
+      inputTokens: mInput,
+      outputTokens: mOutput,
+      cacheReadTokens: mCacheRead,
+      totalTokens: mTotalTokens,
+      cacheHitRate: mCacheHitRate,
+      cacheHitPct: Math.round(mCacheHitRate * 100),
+      savedRatio: mSavedRatio,
+      savedPct: Math.round(mSavedRatio * 100),
+      savedTokens: mCacheRead,
+      toolCalls: mToolCalls,
+    };
 
     // 30 天明细（旧 -> 新）
     const daily30d = [];
@@ -1862,6 +2333,23 @@ export function createTelemetryAggregator(options = {}) {
     };
 
     // 当前会话状态
+    const emptySpeed = {
+      latestTokPerSec: 0,
+      avgTokPerSec: 0,
+      peakTokPerSec: 0,
+      latestTtftMs: 0,
+      avgTtftMs: 0,
+      ttftSource: 'none',
+      totalDurationMs: 0,
+      contentDurationMs: 0,
+      totalOutputTokens: 0,
+      contentOutputTokens: 0,
+      thinkingOutputTokens: 0,
+      userTurns: 0,
+      modelSteps: 0,
+      sampleCount: 0,
+      series: [],
+    };
     const current = (() => {
       if (!currentSession) {
         return {
@@ -1874,8 +2362,12 @@ export function createTelemetryAggregator(options = {}) {
           usedTokens: 0,
           contextTokens: 0,
           contextLimit: resolveModelContextLimit(''),
+          contextWindowLimit: resolveModelContextWindow(''),
           contextRatio: 0,
           contextPct: 0,
+          contextWindowRatio: 0,
+          contextWindowPct: 0,
+          contextBreakdown: computeContextBreakdown(0, 0, 0),
           nearCompact: false,
           checkpointCount: 0,
           checkpointStep: 0,
@@ -1895,17 +2387,31 @@ export function createTelemetryAggregator(options = {}) {
           cacheHitPct: 0,
           savedRatio: 0,
           savedPct: 0,
+          agentSplit: computeAgentTokenSplit('', sessionById),
+          speed: emptySpeed,
           updatedAt: '',
         };
       }
       const s = currentSession;
+      const contextWindowLimit = Math.max(
+        parseNonNegInt(s.contextWindowLimit) || resolveModelContextWindow(s.model),
+        s.contextLimit,
+      );
       const contextRatio = roundRatio(s.usedTokens, s.contextLimit, 4);
       const contextPct = Math.round(contextRatio * 100);
+      const contextWindowRatio = roundRatio(s.usedTokens, contextWindowLimit, 4);
+      const contextWindowPct = Math.round(contextWindowRatio * 100);
       const sTotalIn = s.sessionInputTokens + s.sessionCacheReadTokens;
       const sTotal = sTotalIn + s.sessionOutputTokens;
       const cacheHitRate = roundRatio(s.sessionCacheReadTokens, sTotalIn, 4);
       const savedRatio = roundRatio(s.sessionCacheReadTokens, sTotal, 4);
       const ageMs = Math.max(0, nowMs - s.latestTsMs);
+      const agentSplit = computeAgentTokenSplit(s.conversationId, sessionById);
+      const contextBreakdown = computeContextBreakdown(
+        s.lastTurnInputTokens,
+        s.lastTurnCacheReadTokens,
+        s.lastTurnOutputTokens,
+      );
       return {
         conversationId: s.conversationId,
         title: s.title,
@@ -1916,8 +2422,12 @@ export function createTelemetryAggregator(options = {}) {
         usedTokens: s.usedTokens,
         contextTokens: s.usedTokens,
         contextLimit: s.contextLimit,
+        contextWindowLimit,
         contextRatio,
         contextPct,
+        contextWindowRatio,
+        contextWindowPct,
+        contextBreakdown,
         nearCompact: contextRatio >= 0.85,
         checkpointCount: s.checkpointCount,
         checkpointStep: s.checkpointStep,
@@ -1937,6 +2447,8 @@ export function createTelemetryAggregator(options = {}) {
         cacheHitPct: Math.round(cacheHitRate * 100),
         savedRatio,
         savedPct: Math.round(savedRatio * 100),
+        agentSplit,
+        speed: s.speed || emptySpeed,
         updatedAt: new Date(s.latestTsMs).toISOString(),
       };
     })();
@@ -1990,6 +2502,28 @@ export function createTelemetryAggregator(options = {}) {
       if (ageSlots < 288) tokensLast24h += val.tokens;
       if (ageSlots < 60) tokensLast5h += val.tokens;
       if (ageSlots < 12) tokensLast1h += val.tokens;
+    }
+
+    const byGroupVelocity = {};
+    for (const gKey of QUOTA_GROUPS) {
+      let g1h = 0;
+      let g5h = 0;
+      let g24h = 0;
+      let g7d = 0;
+      for (const [slotIdx, val] of groupSlot5m[gKey].entries()) {
+        const ageSlots = nowSlot5m - slotIdx;
+        if (ageSlots < 0) continue;
+        g7d += val.tokens;
+        if (ageSlots < 288) g24h += val.tokens;
+        if (ageSlots < 60) g5h += val.tokens;
+        if (ageSlots < 12) g1h += val.tokens;
+      }
+      byGroupVelocity[gKey] = {
+        tokensLast1h: g1h,
+        tokensLast5h: g5h,
+        tokensLast24h: g24h,
+        tokensLast7d: g7d,
+      };
     }
 
     const buildVelocitySeries = (bucketSlots, pointCount) => {
@@ -2064,12 +2598,14 @@ export function createTelemetryAggregator(options = {}) {
       tokensLast5h,
       tokensLast24h,
       tokensLast7d,
+      byGroup: byGroupVelocity,
       series: velWindow.series,
     };
 
     return {
       current,
       today: todayRow,
+      thisMonth,
       roles,
       heatmap18w,
       daily30d,
@@ -2112,6 +2648,7 @@ export function createTelemetryAggregator(options = {}) {
       current: agg.current,
       quota,
       today: agg.today,
+      thisMonth: agg.thisMonth,
       roles: agg.roles,
       heatmap18w: agg.heatmap18w,
       daily30d: agg.daily30d,

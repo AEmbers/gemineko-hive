@@ -765,6 +765,7 @@ export function createMobileBridge(deps = {}) {
     getLiveActivity = () => null,
     getSwarmSnapshot = () => null,
     getQuotaOverview = () => null,
+    getTelemetryOverview = () => null,
     refreshQuotaNow = null,
     getPort = () => 0,
     isLanBound = () => false,
@@ -1490,6 +1491,27 @@ export function createMobileBridge(deps = {}) {
               : (typeof groupObj.bottleneck === 'string' ? groupObj.bottleneck : null);
       const resetAtMs = Number(groupObj.resetAtMs || groupObj.fiveHourResetAtMs || groupObj.weeklyResetAtMs || 0);
       const resetAt = resetAtMs > 0 ? new Date(resetAtMs).toISOString() : null;
+      const fiveHourResetAtMs = Number(groupObj.fiveHourResetAtMs || 0);
+      const weeklyResetAtMs = Number(groupObj.weeklyResetAtMs || 0);
+      const fiveHourResetAt = fiveHourResetAtMs > 0 ? new Date(fiveHourResetAtMs).toISOString() : null;
+      const weeklyResetAt = weeklyResetAtMs > 0 ? new Date(weeklyResetAtMs).toISOString() : null;
+      const mapForecast = (fc) => {
+        if (!fc || typeof fc !== 'object') return null;
+        return {
+          remainingPct: Number.isFinite(Number(fc.remainingPct)) ? Number(fc.remainingPct) : null,
+          usedPct: Number.isFinite(Number(fc.usedPct)) ? Number(fc.usedPct) : null,
+          burnRatePctPerHour: Number.isFinite(Number(fc.burnRatePctPerHour)) ? Number(fc.burnRatePctPerHour) : null,
+          etaToEmptyMs: Number.isFinite(Number(fc.etaToEmptyMs)) ? Number(fc.etaToEmptyMs) : null,
+          remainingWindowMs: Number.isFinite(Number(fc.remainingWindowMs)) ? Number(fc.remainingWindowMs) : null,
+          willExhaust: Boolean(fc.willExhaust),
+          projectedTotalUsedPct: Number.isFinite(Number(fc.projectedTotalUsedPct)) ? Number(fc.projectedTotalUsedPct) : null,
+          poolTokensInWindow: Number.isFinite(Number(fc.poolTokensInWindow)) ? Number(fc.poolTokensInWindow) : 0,
+          estimatedFullTokens: Number.isFinite(Number(fc.estimatedFullTokens)) ? Number(fc.estimatedFullTokens) : null,
+          basis: String(fc.basis || 'unknown'),
+        };
+      };
+      const fiveHourForecast = mapForecast(groupObj.fiveHourForecast);
+      const weeklyForecast = mapForecast(groupObj.weeklyForecast);
       const state = remainingPct <= 0 ? 'exhausted' : remainingPct <= 20 ? 'low' : 'ok';
       const updatedAt = observedAtMs > 0 ? new Date(observedAtMs).toISOString() : null;
       return {
@@ -1498,13 +1520,19 @@ export function createMobileBridge(deps = {}) {
         ...(weeklyRemainingPct !== null ? { weeklyRemainingPct } : {}),
         ...(bottleneck ? { bottleneck } : {}),
         resetAt,
+        ...(fiveHourResetAt ? { fiveHourResetAt } : {}),
+        ...(weeklyResetAt ? { weeklyResetAt } : {}),
+        ...(fiveHourForecast ? { fiveHourForecast } : {}),
+        ...(weeklyForecast ? { weeklyForecast } : {}),
         state,
         updatedAt,
       };
     };
     let quotaPools = null;
+    let telemetrySummary = null;
     try {
-      const qOverview = typeof getQuotaOverview === 'function' ? getQuotaOverview() : null;
+      const fullOverview = typeof getTelemetryOverview === 'function' ? getTelemetryOverview('') : null;
+      const qOverview = (typeof getQuotaOverview === 'function' ? getQuotaOverview() : null) || fullOverview?.quota || null;
       const groups = qOverview && typeof qOverview === 'object' ? qOverview.groups : null;
       if (groups && typeof groups === 'object') {
         const observedAtMs = Number(qOverview.observedAtMs || 0);
@@ -1518,8 +1546,61 @@ export function createMobileBridge(deps = {}) {
           };
         }
       }
+      if (fullOverview && typeof fullOverview === 'object') {
+        const cur = fullOverview.current && typeof fullOverview.current === 'object' ? fullOverview.current : null;
+        const td = fullOverview.today && typeof fullOverview.today === 'object' ? fullOverview.today : null;
+        const tm = fullOverview.thisMonth && typeof fullOverview.thisMonth === 'object' ? fullOverview.thisMonth : null;
+        telemetrySummary = {
+          generatedAt: fullOverview.generatedAt || null,
+          current: cur
+            ? {
+                conversationId: String(cur.conversationId || ''),
+                model: String(cur.model || ''),
+                role: String(cur.role || 'neon'),
+                quotaGroup: String(cur.quotaGroup || 'gemini'),
+                usedTokens: Number(cur.usedTokens) || 0,
+                contextLimit: Number(cur.contextLimit) || 500_000,
+                contextWindowLimit: Number(cur.contextWindowLimit) || 512_000,
+                contextPct: Number(cur.contextPct) || 0,
+                contextWindowPct: Number(cur.contextWindowPct) || 0,
+                contextBreakdown: cur.contextBreakdown || null,
+                sessionInputTokens: Number(cur.sessionInputTokens) || 0,
+                sessionCacheReadTokens: Number(cur.sessionCacheReadTokens) || 0,
+                sessionOutputTokens: Number(cur.sessionOutputTokens) || 0,
+                sessionTotalTokens: Number(cur.sessionTotalTokens) || 0,
+                sessionTurns: Number(cur.sessionTurns) || 0,
+                cacheHitPct: Number(cur.cacheHitPct) || 0,
+                agentSplit: cur.agentSplit || null,
+                speed: cur.speed || null,
+              }
+            : null,
+          today: td
+            ? {
+                date: String(td.date || ''),
+                turns: Number(td.turns) || 0,
+                inputTokens: Number(td.inputTokens) || 0,
+                cacheReadTokens: Number(td.cacheReadTokens) || 0,
+                outputTokens: Number(td.outputTokens) || 0,
+                totalTokens: Number(td.totalTokens) || 0,
+                cacheHitPct: Number(td.cacheHitPct) || 0,
+              }
+            : null,
+          thisMonth: tm
+            ? {
+                month: String(tm.month || ''),
+                turns: Number(tm.turns) || 0,
+                inputTokens: Number(tm.inputTokens) || 0,
+                cacheReadTokens: Number(tm.cacheReadTokens) || 0,
+                outputTokens: Number(tm.outputTokens) || 0,
+                totalTokens: Number(tm.totalTokens) || 0,
+                cacheHitPct: Number(tm.cacheHitPct) || 0,
+              }
+            : null,
+        };
+      }
     } catch {
       quotaPools = null;
+      telemetrySummary = null;
     }
 
     return {
@@ -1540,6 +1621,7 @@ export function createMobileBridge(deps = {}) {
       isAdmin: resolvedRole === 'admin',
       relayConfigured: Boolean(desktopControl.isRelayConfigured?.()),
       ...(quotaPools ? { quotaPools } : {}),
+      ...(telemetrySummary ? { telemetry: telemetrySummary } : {}),
       ...(antigravityStatus
         ? {
             antigravity: {

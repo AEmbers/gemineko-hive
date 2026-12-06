@@ -931,6 +931,7 @@ export async function createHiveSidecarServer(options = {}) {
     getLiveActivity: () => findActiveConversationActivity(findAppDataDirs(options.appDataDirs), Date.now()),
     getSwarmSnapshot: (convId = '') => readReadOnlySwarmSnapshot(convId, options.appDataDirs),
     getQuotaOverview: () => telemetryAggregator.getOverview({})?.quota || null,
+    getTelemetryOverview: (convId = '') => telemetryAggregator.getOverview({ conversationId: convId }) || null,
     refreshQuotaNow: () => liveQuotaPoller.refresh(false),
     getAppDataDirs: () => findAppDataDirs(options.appDataDirs),
     getCandidateAppDataDirs: () => findCandidateAppDataDirs(options.appDataDirs),
@@ -1915,7 +1916,7 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    if (req.method === 'GET' && pathname === '/api/telemetry/overview') {
+    if (req.method === 'GET' && (pathname === '/api/telemetry/overview' || pathname === '/api/telemetry')) {
       if (!verifyAuth(req, urlObj)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
         return;

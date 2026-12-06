@@ -1749,3 +1749,129 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     harness.engine.unmount();
   }
 });
+
+test('Issue #44: 3 micro-pills, high-contrast focus popovers (speed/tokens/context+dual-pool) and expand-to-full holographic deck', () => {
+  const sampleOverview = {
+    current: {
+      conversationId: 'conv-v2-ui',
+      model: 'gemini-4-neon-high',
+      role: 'neon',
+      usedTokens: 120_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 24,
+      contextWindowPct: 12,
+      contextBreakdown: { cacheReadTokens: 96_000, uncachedInputTokens: 24_000, outputTokens: 2_000, totalContextTokens: 120_000, cacheSharePct: 80, uncachedSharePct: 20 },
+      inputTokens: 24_000,
+      cacheReadTokens: 96_000,
+      outputTokens: 2_000,
+      sessionTotalTokens: 122_000,
+      cacheHitPct: 80,
+      agentSplit: {
+        mainTokens: 122_000,
+        subagentTokens: 48_000,
+        subagentCount: 2,
+        combinedTotalTokens: 170_000,
+        subagents: [],
+      },
+      speed: {
+        latestTokPerSec: 88.5,
+        avgTokPerSec: 72.4,
+        peakTokPerSec: 112.0,
+        latestTtftMs: 950,
+        avgTtftMs: 1100,
+        totalDurationMs: 12_000,
+        contentDurationMs: 9_500,
+        totalOutputTokens: 2_000,
+        contentOutputTokens: 1_600,
+        thinkingOutputTokens: 400,
+        userTurns: 3,
+        modelSteps: 5,
+        sampleCount: 4,
+        series: [{ tokPerSec: 60 }, { tokPerSec: 88.5 }, { tokPerSec: 112 }],
+      },
+    },
+    today: { totalTokens: 250_000, inputTokens: 50_000, cacheReadTokens: 195_000, outputTokens: 5_000, cacheHitPct: 80, turns: 12 },
+    thisMonth: { month: '2026-12', totalTokens: 1_800_000, inputTokens: 300_000, cacheReadTokens: 1_450_000, outputTokens: 50_000, cacheHitPct: 83, turns: 90 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 80,
+      fiveHourRemainingPct: 80,
+      weeklyRemainingPct: 90,
+      groups: {
+        gemini: {
+          synced: true,
+          effectiveRemainingPct: 80,
+          fiveHourRemainingPct: 80,
+          weeklyRemainingPct: 90,
+          fiveHourForecast: { remainingPct: 80, usedPct: 20, poolTokensInWindow: 200_000, estimatedFullTokens: 1_000_000, etaToEmptyMs: 7_200_000, willExhaust: false },
+        },
+        claude_gpt: {
+          synced: true,
+          effectiveRemainingPct: 65,
+          fiveHourRemainingPct: 65,
+          weeklyRemainingPct: 78,
+          fiveHourForecast: { remainingPct: 65, usedPct: 35, poolTokensInWindow: 175_000, estimatedFullTokens: 500_000, etaToEmptyMs: 5_400_000, willExhaust: false },
+        },
+      },
+    },
+  };
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
+  });
+
+  try {
+    const bar = harness.document.getElementById('gemineko-telemetry-micro-bar');
+    assert.ok(bar, '3 颗常驻微胶囊栏应已挂载');
+    const pills = bar.querySelectorAll('[data-td-micro-pill]');
+    assert.equal(pills.length, 3, '应渲染 3 颗微胶囊（speed / tokens / context）');
+    assert.match(bar.innerHTML || '', /88\.5\/s/);
+    assert.match(bar.innerHTML || '', /170K · 80%/);
+    assert.match(bar.innerHTML || '', /24% · Q80%/);
+
+    // 1. 点击速度胶囊 -> 弹出速度深度聚焦小卡（含 TTFT 与峰值）
+    bar.dispatch('click', { target: pills[0] });
+    const pop = harness.document.getElementById('gemineko-telemetry-focus-pop');
+    assert.ok(pop && pop.classList.contains('is-open'), '点击速度胶囊应弹出聚焦小卡');
+    assert.equal(pop.getAttribute('data-focus-tab'), 'speed');
+    assert.match(pop.innerHTML, /88\.5 tok\/s/);
+    assert.match(pop.innerHTML, /950ms/);
+
+    // 2. 切换至 Token 明账 -> 展示主/子代理拆分、三栏明账与本月用量
+    const tokTab = pop.querySelector('button[data-td-focus-tab="tokens"]');
+    assert.ok(tokTab);
+    pop.dispatch('click', { target: tokTab });
+    assert.equal(pop.getAttribute('data-focus-tab'), 'tokens');
+    assert.match(pop.innerHTML, /170K/);
+    assert.match(pop.innerHTML, /2 个/);
+    assert.match(pop.innerHTML, /1\.80?M/);
+
+    // 3. 切换至 上下文/配额 -> 展示 1M 真实上限与双池同屏（Gemini + Claude/GPT 无需切 Tab）
+    const ctxTab = pop.querySelector('button[data-td-focus-tab="context"]');
+    assert.ok(ctxTab);
+    pop.dispatch('click', { target: ctxTab });
+    assert.equal(pop.getAttribute('data-focus-tab'), 'context');
+    assert.match(pop.innerHTML, /1\.00?M|1M/);
+    assert.match(pop.innerHTML, /5h 80%/);
+    assert.match(pop.innerHTML, /5h 65%/);
+    assert.match(pop.innerHTML, /约 1(?:\.00?)?M 满额/);
+
+    // 4. 点击「展开完整全息观测台」 -> 关闭小卡并展开完整全息板（且完整板底部同样同屏显示 Claude/GPT 副池）
+    const expandBtn = pop.querySelector('[data-td-expand-full="1"]');
+    assert.ok(expandBtn);
+    pop.dispatch('click', { target: expandBtn });
+    assert.equal(pop.classList.contains('is-open'), false);
+    const panel = harness.getPanel();
+    assert.ok(panel && panel.classList.contains('is-open'));
+    assert.ok(panel.querySelector('[data-td-peer-pool="claude_gpt"]'), '完整全息板双池区底部应同屏展示 Claude/GPT 副池');
+  } finally {
+    harness.engine.unmount();
+  }
+
+  assert.equal(harness.document.getElementById('gemineko-telemetry-micro-bar'), null, 'unmount 后应清理微胶囊栏');
+  assert.equal(harness.document.getElementById('gemineko-telemetry-focus-pop'), null, 'unmount 后应清理聚焦小卡');
+});

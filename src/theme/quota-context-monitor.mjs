@@ -46,6 +46,41 @@ export function resolveModelContextLimit(modelName = '') {
 }
 
 /**
+ * 根据模型名推导真实物理上下文窗口上限（单位：tokens），区别于 500K 自动压缩基线。
+ * 例如 Gemini 4 系列为 1M，Claude 5 / 默认现代模型为 512K，Claude 3.x/4 为 200K，GPT/Codex 为 272K。
+ * 始终保证不小于 resolveModelContextLimit(modelName)。
+ * @param {string} [modelName]
+ * @returns {number}
+ */
+export function resolveModelContextWindow(modelName = '') {
+  const s = String(modelName || '').toLowerCase();
+  const baseLimit = resolveModelContextLimit(modelName);
+  let win = 512_000;
+  if (!s) {
+    win = 512_000;
+  } else if (/\b1m\b|1000k|1_000_000/.test(s)) {
+    win = 1_000_000;
+  } else if (/\b512k\b|512_000/.test(s)) {
+    win = 512_000;
+  } else if (/\b400k\b|400_000/.test(s)) {
+    win = 400_000;
+  } else if (/\b200k\b|200_000/.test(s)) {
+    win = 200_000;
+  } else if (/gemini[-_.\s]?4|neon|hydrogen|carbon/.test(s)) {
+    win = 1_000_000;
+  } else if (/claude|sonnet|opus|haiku/.test(s)) {
+    win = /(?:sonnet|opus)[-_.\s]?5/.test(s) ? 512_000 : 200_000;
+  } else if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(s)) {
+    win = 272_000;
+  } else if (/flash[-_.\s]?lite/.test(s)) {
+    win = 256_000;
+  } else if (/gemini[-_.\s]?3/.test(s)) {
+    win = 512_000;
+  }
+  return Math.max(win, baseLimit);
+}
+
+/**
  * 解析配额重置倒计时文本，返回毫秒数（无法解析时返回 0）。
  * 兼容官方英文（`4h48m8s`、`2d 5h 10m`、`3 hours 20 minutes`、`45 mins`）及中文/猫娘译文（`2 天 4 小时`、`5 小时 12 分钟`）。
  * @param {string} [rawText]
@@ -723,6 +758,7 @@ export function buildQuotaContextMonitorSnippet() {
   return [
     resolveModelQuotaGroup.toString(),
     resolveModelContextLimit.toString(),
+    resolveModelContextWindow.toString(),
     parseQuotaResetDurationMs.toString(),
     normalizePlanTier.toString(),
     parseContextIndicatorText.toString(),

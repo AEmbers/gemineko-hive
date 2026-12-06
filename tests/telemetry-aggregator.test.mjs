@@ -4,11 +4,19 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  computeAgentTokenSplit,
+  computeContextBreakdown,
+  computeEstimatedFullTokens,
   computeLinearDepletionEta,
   computePoolUsageForecast,
   createTelemetryAggregator,
   extractRowTokenUsage,
+  extractSubagentRefsFromRow,
 } from '../src/telemetry/telemetry-aggregator.mjs';
+import {
+  resolveModelContextLimit,
+  resolveModelContextWindow,
+} from '../src/theme/quota-context-monitor.mjs';
 import {
   DEFAULT_HOST_THEME_CONFIG,
   sanitizeHostThemeConfig,
@@ -762,4 +770,307 @@ test('recent token velocity series and 5h/weekly usage forecast predict exhausti
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// ==================== Issue #44: 遥测观测台 v2 端到端与确定性种子 PBT ====================
+
+function makeMulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('Issue #44: subagent split, speed/TTFT, thisMonth, real context window, and dual-pool full estimate integrate end-to-end', () => {
+  const tmp = makeTmpDir('gemineko-v2-e2e-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const nowMs = Date.parse('2026-12-06T12:00:00+08:00');
+    const subConvId = '11111111-2222-3333-4444-555555555555';
+
+    // 主代理会话：含 2 轮输出 + invoke_subagent 触发子代理 + 本月历史会话
+    writeJsonl(path.join(brainDir, 'main-conv-001', '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: new Date(nowMs - 30_000).toISOString(),
+        content: '排查遥测观测台指标',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 20_000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 10_000,
+        cache_read_tokens: 40_000,
+        output_tokens: 1_000,
+        thinking: 'Checking telemetry aggregator architecture...',
+        content: '先派发子代理检查',
+        tool_calls: [{ name: 'invoke_subagent', args: { Role: 'Investigator' } }],
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        created_at: new Date(nowMs - 18_000).toISOString(),
+        content: `Created the following subagent:\n{\n  "conversationId": "${subConvId}"\n}`,
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 8_000).toISOString(),
+        model: 'gemini-4-neon-high',
+        input_tokens: 5_000,
+        cache_read_tokens: 45_000,
+        output_tokens: 1_500,
+        ttft_ms: 1200,
+        duration_ms: 10_000,
+        thinking: 'Synthesizing final plan',
+        content: '这是完整的改造方案与测试验证步骤。',
+      },
+    ]);
+
+    // 子代理会话
+    writeJsonl(path.join(brainDir, subConvId, '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 15_000).toISOString(),
+        model: 'gemini-4-hydrogen',
+        input_tokens: 8_000,
+        cache_read_tokens: 22_000,
+        output_tokens: 600,
+      },
+    ]);
+
+    // 同月更早一天（Claude 池）
+    writeJsonl(path.join(brainDir, 'claude-month-conv', 'transcript.jsonl'), [
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(nowMs - 2 * 3_600_000).toISOString(),
+        model: 'claude-sonnet-5',
+        input_tokens: 20_000,
+        cache_read_tokens: 80_000,
+        output_tokens: 2_000,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => nowMs,
+    });
+    agg.saveQuotaSnapshot({
+      observedAtMs: nowMs,
+      planTier: 'ultra-20x',
+      groups: {
+        gemini: { fiveHourRemainingPct: 80, weeklyRemainingPct: 90, fiveHourResetAtMs: nowMs + 3 * 3_600_000 },
+        claude_gpt: { fiveHourRemainingPct: 75, weeklyRemainingPct: 85, fiveHourResetAtMs: nowMs + 4 * 3_600_000 },
+      },
+    }, nowMs);
+
+    const ov = agg.getOverview({ conversationId: 'main-conv-001', nowMs, forceRefresh: true });
+
+    // 1. 主代理 vs 子代理拆分
+    assert.equal(ov.current.agentSplit.subagentCount, 1);
+    assert.equal(ov.current.agentSplit.mainTokens, 102_500);
+    assert.equal(ov.current.agentSplit.subagentTokens, 30_600);
+    assert.equal(ov.current.agentSplit.combinedTotalTokens, 133_100);
+
+    // 2. 模型真实窗口上限（Gemini 4 = 1M）与构成
+    assert.equal(ov.current.contextLimit, 500_000);
+    assert.equal(ov.current.contextWindowLimit, 1_000_000);
+    assert.equal(ov.current.contextBreakdown.cacheReadTokens, 45_000);
+    assert.equal(ov.current.contextBreakdown.uncachedInputTokens, 5_000);
+    assert.equal(ov.current.contextBreakdown.cacheSharePct, 90);
+    assert.equal(ov.current.contextBreakdown.uncachedSharePct, 10);
+
+    // 3. 速度深度指标 & TTFT
+    assert.equal(ov.current.speed.sampleCount, 2);
+    assert.equal(ov.current.speed.latestTokPerSec, 150);
+    assert.equal(ov.current.speed.peakTokPerSec, 150);
+    assert.equal(ov.current.speed.latestTtftMs, 1200);
+    assert.equal(ov.current.speed.ttftSource, 'explicit');
+    assert.equal(ov.current.speed.totalOutputTokens, 2500);
+    assert.equal(ov.current.speed.thinkingOutputTokens + ov.current.speed.contentOutputTokens, 2500);
+
+    // 4. 本月用量
+    assert.equal(ov.thisMonth.month, '2026-12');
+    assert.equal(ov.thisMonth.totalTokens, 102_500 + 30_600 + 102_000);
+
+    // 5. 分池周期用量与约满额反推（Gemini 5h 已用 20%，池用量 133,100 -> 约 665,500 满额；Claude 5h 已用 25%，池用量 102,000 -> 约 408,000 满额）
+    assert.equal(ov.quota.groups.gemini.fiveHourForecast.poolTokensInWindow, 133_100);
+    assert.equal(ov.quota.groups.gemini.fiveHourForecast.estimatedFullTokens, 665_500);
+    assert.equal(ov.quota.groups.claude_gpt.fiveHourForecast.poolTokensInWindow, 102_000);
+    assert.equal(ov.quota.groups.claude_gpt.fiveHourForecast.estimatedFullTokens, 408_000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('PBT [Issue #44]: deterministic-seed property tests for agent split conservation, cycle safety, speed/TTFT bounds, full-quota safety and context window invariants', () => {
+  const SEED = 20261206;
+  const rng = makeMulberry32(SEED);
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+
+  // Property 1 (140 trials): 主/子代理图聚合守恒与防环不变量
+  for (let trial = 0; trial < 140; trial += 1) {
+    const nodeCount = randInt(1, 10);
+    const sessionById = new Map();
+    const ids = Array.from({ length: nodeCount }, (_, i) => `conv-${trial}-${i}`);
+    for (let i = 0; i < nodeCount; i += 1) {
+      const refCount = randInt(0, 4);
+      const subagentIds = [];
+      for (let r = 0; r < refCount; r += 1) {
+        const pick = rng();
+        if (pick < 0.15) subagentIds.push(ids[i]); // 自引用
+        else if (pick < 0.30) subagentIds.push(`missing-${r}`); // 缺失子会话
+        else subagentIds.push(ids[randInt(0, nodeCount - 1)]); // 含可能环路
+      }
+      sessionById.set(ids[i], {
+        conversationId: ids[i],
+        title: `T${i}`,
+        role: 'neon',
+        sessionInputTokens: randInt(0, 50_000),
+        sessionCacheReadTokens: randInt(0, 200_000),
+        sessionOutputTokens: randInt(0, 10_000),
+        sessionTurns: randInt(0, 30),
+        subagentIds,
+      });
+    }
+    const split = computeAgentTokenSplit(ids[0], sessionById);
+    const ctxMsg = `seed=${SEED} trial=${trial} split=${JSON.stringify(split)}`;
+    assert.equal(split.combinedTotalTokens, split.mainTokens + split.subagentTokens, ctxMsg);
+    assert.equal(split.mainTokens, split.mainInputTokens + split.mainCacheReadTokens + split.mainOutputTokens, ctxMsg);
+    assert.equal(split.subagentTokens, split.subagentInputTokens + split.subagentCacheReadTokens + split.subagentOutputTokens, ctxMsg);
+    assert.ok(split.subagentCount >= 0 && split.subagentCount < nodeCount, ctxMsg);
+    assert.ok(split.mainTokens >= 0 && split.subagentTokens >= 0, ctxMsg);
+  }
+
+  // Property 2 (140 trials): 双池满额反推除零安全与单调下界不变量
+  const edgePcts = [null, undefined, -10, 0, 0.5, 50, 98.9, 99, 99.5, 100, 105, Number.NaN];
+  for (let trial = 0; trial < 140; trial += 1) {
+    const rem = trial < edgePcts.length ? edgePcts[trial] : Number((rng() * 100).toFixed(2));
+    const tok = trial % 7 === 0 ? 0 : randInt(1, 5_000_000);
+    const est = computeEstimatedFullTokens(rem, tok);
+    const ctxMsg = `seed=${SEED} trial=${trial} rem=${rem} tok=${tok} est=${est}`;
+    if (rem === null || rem === undefined || !Number.isFinite(rem) || rem < 0 || rem > 100 || rem > 99 || tok <= 0 || 100 - rem < 1) {
+      assert.equal(est, null, ctxMsg);
+    } else {
+      assert.ok(Number.isFinite(est) && est >= tok, ctxMsg);
+    }
+  }
+
+  // Property 3 (120 trials): 上下文窗口上限 >= 压缩基线 & 构成占比守恒
+  const modelPool = [
+    '',
+    'gemini-4-neon-high',
+    'gemini-4-hydrogen-tiered-high',
+    'gemini-4-carbon',
+    'gemini-3-flash',
+    'gemini-3-flash-lite',
+    'claude-sonnet-5',
+    'claude-opus-5-1m',
+    'claude-3-7-sonnet',
+    'gpt-5-codex',
+    'gpt-6.2-sol',
+    'custom-unknown-model',
+  ];
+  for (let trial = 0; trial < 120; trial += 1) {
+    const model = modelPool[trial % modelPool.length];
+    const lim = resolveModelContextLimit(model);
+    const win = resolveModelContextWindow(model);
+    assert.ok(lim > 0 && win >= lim, `seed=${SEED} trial=${trial} model=${model} lim=${lim} win=${win}`);
+
+    const uncached = trial % 9 === 0 ? 0 : randInt(0, 300_000);
+    const cached = trial % 11 === 0 ? 0 : randInt(0, 600_000);
+    const output = randInt(0, 20_000);
+    const bd = computeContextBreakdown(uncached, cached, output);
+    const ctxMsg = `seed=${SEED} trial=${trial} bd=${JSON.stringify(bd)}`;
+    assert.equal(bd.totalContextTokens, uncached + cached, ctxMsg);
+    assert.ok(bd.cacheSharePct >= 0 && bd.cacheSharePct <= 100, ctxMsg);
+    assert.ok(bd.uncachedSharePct >= 0 && bd.uncachedSharePct <= 100, ctxMsg);
+    if (bd.totalContextTokens > 0) {
+      assert.equal(bd.cacheSharePct + bd.uncachedSharePct, 100, ctxMsg);
+    } else {
+      assert.equal(bd.cacheSharePct, 0, ctxMsg);
+      assert.equal(bd.uncachedSharePct, 0, ctxMsg);
+    }
+  }
+
+  // Property 4 (120 trials): 速度/TTFT 与思考/正文拆分不变量（经真实文件聚合器）
+  const tmp = makeTmpDir('gemineko-pbt-speed-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T04:00:00.000Z');
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      cacheTtlMs: 0,
+      nowFn: () => baseTs + 3_600_000,
+    });
+    for (let trial = 0; trial < 120; trial += 1) {
+      const convId = `pbt-speed-${trial}`;
+      const rows = [];
+      let t = baseTs;
+      const steps = randInt(1, 5);
+      for (let s = 0; s < steps; s += 1) {
+        t += randInt(1_000, 30_000);
+        rows.push({
+          step_index: s * 2,
+          source: 'USER',
+          type: 'USER_INPUT',
+          created_at: new Date(t).toISOString(),
+          content: `q-${s}`,
+        });
+        const dt = rng() < 0.2 ? randInt(-5_000, 200) : randInt(600, 45_000);
+        t += Math.max(0, dt);
+        const outTok = rng() < 0.15 ? 0 : randInt(10, 4_000);
+        const row = {
+          step_index: s * 2 + 1,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          created_at: new Date(t).toISOString(),
+          model: modelPool[randInt(0, modelPool.length - 1)] || 'gemini-4-neon',
+          input_tokens: randInt(0, 10_000),
+          cache_read_tokens: randInt(0, 50_000),
+          output_tokens: outTok,
+          thinking: rng() < 0.6 ? 'x'.repeat(randInt(10, 200)) : '',
+          content: 'y'.repeat(randInt(10, 300)),
+        };
+        if (rng() < 0.4) row.ttft_ms = randInt(0, 50_000);
+        rows.push(row);
+      }
+      writeJsonl(path.join(brainDir, convId, 'transcript.jsonl'), rows);
+      const ov = agg.getOverview({ conversationId: convId, forceRefresh: true });
+      const sp = ov.current.speed;
+      const ctxMsg = `seed=${SEED} trial=${trial} speed=${JSON.stringify(sp)}`;
+      assert.ok(Number.isFinite(sp.latestTokPerSec) && sp.latestTokPerSec >= 0, ctxMsg);
+      assert.ok(Number.isFinite(sp.avgTokPerSec) && sp.avgTokPerSec >= 0, ctxMsg);
+      assert.ok(Number.isFinite(sp.peakTokPerSec) && sp.peakTokPerSec >= sp.avgTokPerSec, ctxMsg);
+      assert.ok(sp.latestTtftMs >= 0 && sp.avgTtftMs >= 0, ctxMsg);
+      assert.ok(sp.totalDurationMs >= sp.contentDurationMs && sp.contentDurationMs >= 0, ctxMsg);
+      assert.equal(sp.thinkingOutputTokens + sp.contentOutputTokens, sp.totalOutputTokens, ctxMsg);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Sanity check on extractSubagentRefsFromRow
+  const refs = extractSubagentRefsFromRow(
+    { type: 'GENERIC', content: 'Created the following subagent:\n{"conversationId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}' },
+    null,
+    'self-conv',
+    true,
+  );
+  assert.deepEqual(refs.ids, ['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee']);
 });
