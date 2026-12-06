@@ -282,6 +282,8 @@ ${canvasPerfSnippet}
   let fetchAbortCtrl = null;
   let mountCheckTimer = null;
   let schemeObserver = null;
+  let ribbonResizeObserver = null;
+  let ribbonObservedEl = null;
   let turnDebounceTimer = null;
   let capturedNativeIndicator = null;
   let lastActivity = ctx.getActivity?.() || {};
@@ -1345,16 +1347,60 @@ ${canvasPerfSnippet}
       }
     }
 
+    syncRibbonTier(trigger, composerCard);
     renderTriggerContent(trigger);
   }
 
-  function formatRibbonTokPerSec(rawVal) {
+  function resolveRibbonTier(availWidth) {
+    const w = Number(availWidth);
+    if (!Number.isFinite(w) || w <= 0) return 'full';
+    if (w < 280) return 'minimal';
+    if (w < 360) return 'compact';
+    if (w < 450) return 'narrow';
+    if (w < 510) return 'tight';
+    return 'full';
+  }
+
+  function syncRibbonTier(triggerEl, hostCardEl = null) {
+    const trigger = triggerEl || document.getElementById(TRIGGER_ID);
+    if (!trigger) return;
+    const isCorner = trigger.getAttribute('data-gk-td-mount') === 'corner-star';
+    const hostCard = hostCardEl || (isCorner ? trigger.parentElement : null) || findComposerCard();
+    let availW = Number(window?.innerWidth) || 1280;
+    if (isCorner && hostCard && hostCard.isConnected) {
+      let cw = 0;
+      try { cw = Number(hostCard.getBoundingClientRect?.()?.width) || 0; } catch {}
+      if (!(cw > 0)) cw = Number(hostCard.clientWidth) || 0;
+      if (cw > 0) availW = Math.min(availW, cw);
+      if (typeof ResizeObserver === 'function' && ribbonObservedEl !== hostCard) {
+        if (ribbonResizeObserver) { try { ribbonResizeObserver.disconnect(); } catch {} }
+        ribbonObservedEl = hostCard;
+        try {
+          ribbonResizeObserver = new ResizeObserver(() => {
+            if (stopped) return;
+            const curTrig = document.getElementById(TRIGGER_ID);
+            if (curTrig) syncRibbonTier(curTrig, hostCard);
+          });
+          ribbonResizeObserver.observe(hostCard);
+        } catch {
+          ribbonResizeObserver = null;
+          ribbonObservedEl = null;
+        }
+      }
+    }
+    const nextTier = resolveRibbonTier(availW);
+    if (trigger.getAttribute('data-gk-td-ribbon-tier') !== nextTier) {
+      trigger.setAttribute('data-gk-td-ribbon-tier', nextTier);
+    }
+  }
+
+  function formatRibbonTokPerSecValue(rawVal) {
     const v = Number(rawVal);
     if (!Number.isFinite(v) || v <= 0) return '--';
-    if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M/s';
-    if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K/s';
-    if (v >= 10) return Math.round(v) + '/s';
-    return v.toFixed(1).replace(/\.0$/, '') + '/s';
+    if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
+    if (v >= 10) return String(Math.round(v));
+    return v.toFixed(1).replace(/\.0$/, '');
   }
 
   function renderTriggerContent(triggerEl) {
@@ -1373,40 +1419,63 @@ ${canvasPerfSnippet}
     trigger.classList.toggle('is-streaming', Boolean(m.current.streaming));
     trigger.classList.toggle('is-open', Boolean(panelOpen));
     trigger.classList.toggle('is-pinned', Boolean(panelOpen && panelPinned));
+    syncRibbonTier(trigger);
 
     const svgHtml = buildHoloTriggerSvg(renderer, m, scheme);
 
-    // 1. 实时速率：⚡ <tok/s>（无数据时显示 --）
+    // 1. 实时速率：⚡ <数值|--> tok/s
     const sp = m.current.speed || {};
     const liveSpeed = Number(sp.latestTokPerSec) > 0 ? Number(sp.latestTokPerSec) : Number(sp.avgTokPerSec || 0);
-    const speedText = formatRibbonTokPerSec(liveSpeed);
+    const speedValText = formatRibbonTokPerSecValue(liveSpeed);
     const speedIdleCls = liveSpeed > 0 ? '' : ' is-idle';
+    const speedDisplay = speedValText + ' tok/s';
+    const speedSegTip = liveSpeed > 0
+      ? ('实时输出速度（Tokens/秒）：' + speedDisplay)
+      : '实时输出速度（Tokens/秒）：暂无活动输出';
 
-    // 2. 会话 Token 与缓存率：<total> · <cache%>
+    // 2. 本会话用量与缓存命中率：用量 <total> · 缓存 <cache%>
     const splitCombined = Number(m.current.agentSplit?.combinedTotalTokens);
     const sessTotalTok = Number.isFinite(splitCombined) && splitCombined > 0
       ? splitCombined
       : (Number(m.current.sessionTotalTokens) > 0 ? Number(m.current.sessionTotalTokens) : Number(m.current.usedTokens || 0));
+    const sessTokText = formatCompactTokens(sessTotalTok);
     const sessCachePct = Math.max(0, Math.min(100, Math.round(Number(m.current.cacheHitPct) || 0)));
-    const tokCacheText = formatCompactTokens(sessTotalTok) + ' · ' + sessCachePct + '%';
+    const tokCacheDisplay = '用量 ' + sessTokText + ' · 缓存 ' + sessCachePct + '%';
+    const tokSegTip = '当前会话总 Token 用量与缓存命中率：用量 ' + sessTokText + ' · 缓存 ' + sessCachePct + '%';
 
-    // 3. 配额余量：Q <pct>%（未同步时显示 Q --，严禁假报 0%）
+    // 3. 剩余额度：额度 <pct>%（未同步时显示 额度 --，严禁使用晦涩 Q 缩写或假报 0%）
     const q = m.quota || {};
     const qSynced = Boolean(q.synced && q.effectiveRemainingPct !== null);
-    const quotaText = qSynced ? ('Q ' + q.effectiveRemainingPct + '%') : 'Q --';
+    const quotaValText = qSynced ? (q.effectiveRemainingPct + '%') : '--';
     const isQuotaWarn = Boolean(qSynced && (q.state === 'low' || q.effectiveRemainingPct <= 20));
     const quotaCls = 'gk-td-seg gk-td-seg-quota' + (isQuotaWarn ? ' is-warn' : '') + (qSynced ? '' : ' is-unsynced');
+    const qDetails = [];
+    if (qSynced && q.fiveHourRemainingPct !== null && q.fiveHourRemainingPct !== undefined) {
+      qDetails.push('5h ' + q.fiveHourRemainingPct + '%');
+    }
+    if (qSynced && q.weeklyRemainingPct !== null && q.weeklyRemainingPct !== undefined) {
+      qDetails.push('周 ' + q.weeklyRemainingPct + '%');
+    }
+    const quotaSegTip = qSynced
+      ? ('当前剩余额度：' + q.effectiveRemainingPct + '%' + (qDetails.length ? '（' + qDetails.join(' / ') + '）' : ''))
+      : '当前剩余额度待同步（5h / 周额度）';
 
-    // 4. 上下文占用：<ctx%>（>=85% 高亮预警色；archive-console 模式保留档案标识）
+    // 4. 上下文占用：上下文 <ctx%>（>=85% 高亮预警色；archive-console 模式保留档案标识）
     const ctxPct = Math.max(0, Math.min(100, Number(m.current.contextPct) || 0));
-    const numText = renderer === 'archive-console'
-      ? (zh ? '档案' : 'Arc')
-      : (ctxPct + '%');
-    const isCtxWarn = renderer !== 'archive-console' && ctxPct >= 85;
+    const isArchive = renderer === 'archive-console';
+    const isCtxWarn = !isArchive && ctxPct >= 85;
     const ctxCls = 'gk-td-seg gk-td-seg-ctx gk-td-trig-num' + (isCtxWarn ? ' is-warn' : '');
+    const ctxInnerHtml = isArchive
+      ? '<span class="gk-td-trig-val gk-td-val-ctx">' + (zh ? '档案' : 'Arc') + '</span>'
+      : '<span class="gk-td-trig-lbl">上下文</span> <span class="gk-td-trig-val gk-td-val-ctx">' + ctxPct + '%</span>';
+    const ctxUsedCompact = formatCompactTokens(m.current.usedTokens || 0);
+    const ctxLimitCompact = formatCompactTokens(m.current.contextLimit || 0);
+    const ctxSegTip = isArchive
+      ? '星穹档案馆：点击直达历史趋势与会话台账'
+      : ('当前上下文窗口占用：' + ctxPct + '%' + (Number(m.current.contextLimit) > 0 ? '（' + ctxUsedCompact + ' / ' + ctxLimitCompact + '）' : ''));
 
     const offlineDot = isOffline ? '<span class="gk-td-offline-dot" title="Sidecar 离线 · 低功耗缓存光束"></span>' : '';
-    const html = \`<span class="gk-td-trig-ribbon">\${offlineDot}<span class="gk-td-trig-segs"><span class="gk-td-seg gk-td-seg-speed\${speedIdleCls}" data-td-seg="speed"><span class="gk-td-seg-ico" aria-hidden="true">⚡</span><span>\${speedText}</span></span><span class="gk-td-sep gk-td-sep-tok" aria-hidden="true"></span><span class="gk-td-seg gk-td-seg-tok" data-td-seg="tokens">\${tokCacheText}</span><span class="gk-td-sep gk-td-sep-quota" aria-hidden="true"></span><span class="\${quotaCls}" data-td-seg="quota">\${quotaText}</span><span class="gk-td-sep gk-td-sep-speed" aria-hidden="true"></span><span class="\${ctxCls}" data-td-seg="context">\${numText}</span></span><span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span></span>\`;
+    const html = \`<span class="gk-td-trig-ribbon">\${offlineDot}<span class="gk-td-trig-segs"><span class="gk-td-seg gk-td-seg-speed\${speedIdleCls}" data-td-seg="speed" title="\${escapeHtml(speedSegTip)}"><span class="gk-td-seg-ico" aria-hidden="true">⚡</span> <span class="gk-td-trig-val gk-td-val-speed">\${speedValText}</span> <span class="gk-td-trig-lbl gk-td-trig-unit">tok/s</span></span><span class="gk-td-sep gk-td-sep-speed" aria-hidden="true"></span><span class="gk-td-seg gk-td-seg-tok" data-td-seg="tokens" title="\${escapeHtml(tokSegTip)}"><span class="gk-td-trig-lbl">用量</span> <span class="gk-td-trig-val gk-td-val-tok">\${sessTokText}</span> <span class="gk-td-trig-dot" aria-hidden="true">·</span> <span class="gk-td-trig-lbl">缓存</span> <span class="gk-td-trig-val gk-td-val-cache">\${sessCachePct}%</span></span><span class="gk-td-sep gk-td-sep-tok" aria-hidden="true"></span><span class="\${quotaCls}" data-td-seg="quota" title="\${escapeHtml(quotaSegTip)}"><span class="gk-td-trig-lbl">额度</span> <span class="gk-td-trig-val gk-td-val-quota">\${quotaValText}</span></span><span class="gk-td-sep gk-td-sep-quota" aria-hidden="true"></span><span class="\${ctxCls}" data-td-seg="context" title="\${escapeHtml(ctxSegTip)}">\${ctxInnerHtml}</span></span><span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span></span>\`;
 
     if (trigger.dataset.sig !== html) {
       trigger.innerHTML = html;
@@ -1414,11 +1483,11 @@ ${canvasPerfSnippet}
     }
 
     const qTip = qSynced
-      ? ('配额余量 ' + q.effectiveRemainingPct + '%')
-      : '官方配额待同步';
-    const spTip = liveSpeed > 0 ? (' · 速率 ' + speedText) : '';
+      ? ('额度 ' + q.effectiveRemainingPct + '%' + (qDetails.length ? '（' + qDetails.join(' / ') + '）' : ''))
+      : '官方额度待同步';
+    const spTip = liveSpeed > 0 ? (' · 速度 ' + speedDisplay) : '';
     const stateTip = panelOpen && panelPinned ? '（已常驻 · 再点关闭）' : '（悬停预览 · 点击常驻 · 滚轮切范式）';
-    trigger.title = 'Gemineko 全息数据观测台' + spTip + ' · 会话 ' + tokCacheText + ' · ' + qTip + ' · 上下文 ' + ctxPct + '%' + stateTip + (isOffline ? ' · 离线缓存' : '');
+    trigger.title = 'Gemineko 全息数据观测台' + spTip + ' · ' + tokCacheDisplay + ' · ' + qTip + ' · 上下文 ' + ctxPct + '%' + stateTip + (isOffline ? ' · 离线缓存' : '');
   }
 
   /* ==================== 全息主舞台（holo-cone / holo-prism / holo-nebula） ==================== */
@@ -3094,6 +3163,8 @@ ${canvasPerfSnippet}
     beamCanvasEngine.destroy();
     hideTooltip();
     restoreNativeIndicator();
+    if (ribbonResizeObserver) { try { ribbonResizeObserver.disconnect(); } catch {} ribbonResizeObserver = null; }
+    ribbonObservedEl = null;
     for (const id of [TRIGGER_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
       const el = document.getElementById(id);
       if (el) el.remove();
@@ -3155,6 +3226,8 @@ ${canvasPerfSnippet}
 
   function onResize() {
     if (stopped || resolveRenderer() === 'native') return;
+    const trig = document.getElementById(TRIGGER_ID);
+    if (trig) syncRibbonTier(trig);
     if (panelOpen) {
       beamCanvasEngine.resize();
       positionMainPanel(null, true);
@@ -3297,6 +3370,8 @@ ${canvasPerfSnippet}
       if (parallaxRaf) { cancelAnimationFrame(parallaxRaf); parallaxRaf = 0; }
       if (fetchAbortCtrl) { try { fetchAbortCtrl.abort(); } catch {} fetchAbortCtrl = null; }
       if (schemeObserver) { schemeObserver.disconnect(); schemeObserver = null; }
+      if (ribbonResizeObserver) { try { ribbonResizeObserver.disconnect(); } catch {} ribbonResizeObserver = null; }
+      ribbonObservedEl = null;
       document.removeEventListener('pointermove', onDocPointerMove);
       document.removeEventListener('click', onDocClickOutside, true);
       window.removeEventListener('keydown', onKeyDown, true);

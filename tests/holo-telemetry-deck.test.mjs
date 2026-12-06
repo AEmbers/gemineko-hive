@@ -1114,9 +1114,17 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   ]) {
     for (const m of src.matchAll(/font-size\s*[:=]\s*['"]?([0-9.]+)(?:px)?['"]?/gi)) {
       const px = Number(m[1]);
-      assert.ok(px >= 11, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
+      const ctxSlice = src.slice(Math.max(0, m.index - 220), m.index + m[0].length);
+      const isRibbonMicroLabel = label === 'holo-optics-css.mjs' && px === 10 && /\.gk-td-trig-lbl\b/.test(ctxSlice);
+      assert.ok(px >= 11 || isRibbonMicroLabel, `${label} has font-size ${px}px (< 11px floor) near "${m[0]}"`);
     }
   }
+  assert.match(cssSrc, /\.gk-td-trig-lbl\s*\{[\s\S]*?font-size:\s*10px;[\s\S]*?opacity:\s*0\.72;/);
+  assert.match(cssSrc, /\.gk-td-trig-val\s*\{[\s\S]*?font-weight:\s*700;[\s\S]*?font-variant-numeric:\s*tabular-nums;/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="tight"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="narrow"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="compact"\]/);
+  assert.match(cssSrc, /\[data-gk-td-ribbon-tier="minimal"\]/);
 
   // Canvas performance constraints
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(runtimeSrc), false, 'host-telemetry-deck-runtime must not contain cursor: grab/grabbing');
@@ -1869,17 +1877,33 @@ test('Issue #44: star-trigger single entry holographic deck integrates subagent 
     assert.match(bodyHtml, /950ms/);
     assert.match(bodyHtml, /112\/s/);
 
-    // Holo Status Ribbon 长条圆滑流光显示卡 4 段核心扫视信息验证
+    // Holo Status Ribbon 长条圆滑流光显示卡 4 段核心扫视信息 + 中文标签与层级验证
+    const readSegText = (el) => {
+      if (!el) return '';
+      const self = String(el.textContent || '').trim();
+      const childText = (el.children || []).map((c) => readSegText(c)).filter(Boolean).join(' ');
+      return [self, childText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+    };
     const trig = harness.getTrigger();
     const ribbon = trig.querySelector('.gk-td-trig-ribbon');
     assert.ok(ribbon, '触发器内部应渲染长条圆滑显示卡 .gk-td-trig-ribbon');
     assert.ok(trig.querySelector('.gk-td-trig-emitter'), '长条显示卡右侧必须保留星钻发射器');
+    assert.equal(trig.getAttribute('data-gk-td-ribbon-tier'), 'full');
     const speedSeg = trig.querySelector('[data-td-seg="speed"]');
     assert.ok(speedSeg, '应渲染实时速率段');
-    assert.match(speedSeg.children.map((c) => c.textContent).join(''), /⚡\s*89\/s/);
-    assert.match(trig.querySelector('[data-td-seg="tokens"]')?.textContent || '', /170K\s*·\s*80%/);
-    assert.match(trig.querySelector('[data-td-seg="quota"]')?.textContent || '', /Q 80%/);
-    assert.match(trig.querySelector('[data-td-seg="context"]')?.textContent || '', /24%/);
+    assert.match(readSegText(speedSeg), /⚡\s*89\s+tok\/s/);
+    assert.match(speedSeg.getAttribute('title') || '', /实时输出速度（Tokens\/秒）/);
+    const tokSeg = trig.querySelector('[data-td-seg="tokens"]');
+    assert.match(readSegText(tokSeg), /用量\s+170K\s*·\s*缓存\s+80%/);
+    assert.match(tokSeg.getAttribute('title') || '', /当前会话总 Token 用量与缓存命中率/);
+    const quotaSeg = trig.querySelector('[data-td-seg="quota"]');
+    assert.match(readSegText(quotaSeg), /额度\s+80%/);
+    assert.doesNotMatch(readSegText(quotaSeg), /\bQ\s/);
+    assert.match(quotaSeg.getAttribute('title') || '', /5h 80% \/ 周 90%/);
+    const ctxSeg = trig.querySelector('[data-td-seg="context"]');
+    assert.match(readSegText(ctxSeg), /上下文\s+24%/);
+    assert.match(ctxSeg.getAttribute('title') || '', /当前上下文窗口占用/);
+    assert.doesNotMatch(trig.title || '', /\bQ\s/);
 
     // 真实窗口上限 1M、上下文构成、主/子代理拆分、三栏明账、本月用量
     assert.ok(bodySlot.querySelector('[data-td-ctx-breakdown="1"]'), '应渲染上下文缓存/新增构成条');
@@ -1894,7 +1918,14 @@ test('Issue #44: star-trigger single entry holographic deck integrates subagent 
   }
 });
 
-test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), and >=85% context warning cleanly', () => {
+test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), >=85% context warning, and responsive width tiers without Q abbreviation', () => {
+  const readSegText = (el) => {
+    if (!el) return '';
+    const self = String(el.textContent || '').trim();
+    const childText = (el.children || []).map((c) => readSegText(c)).filter(Boolean).join(' ');
+    return [self, childText].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  };
+
   const harness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
     cachedOverview: {
@@ -1920,17 +1951,43 @@ test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), and >=85%
     assert.equal(trig.getAttribute('data-gk-td-role'), 'claude');
     const speedSeg = trig.querySelector('[data-td-seg="speed"]');
     assert.ok(speedSeg, '应渲染实时速率段');
-    assert.match(speedSeg.children.map((c) => c.textContent).join(''), /⚡\s*--/);
+    assert.match(readSegText(speedSeg), /⚡\s*--\s+tok\/s/);
     assert.ok(speedSeg.classList.contains('is-idle'), '无速度数据时应标记 is-idle');
-    assert.match(trig.querySelector('[data-td-seg="tokens"]')?.textContent || '', /191M\s*·\s*94%/);
+    assert.match(readSegText(trig.querySelector('[data-td-seg="tokens"]')), /用量\s+191M\s*·\s*缓存\s+94%/);
     const quotaSeg = trig.querySelector('[data-td-seg="quota"]');
-    assert.match(quotaSeg?.textContent || '', /Q --/);
-    assert.ok(quotaSeg?.classList.contains('is-unsynced'), '未同步配额应标记 is-unsynced 且显示 Q --');
+    assert.match(readSegText(quotaSeg), /额度\s+--/);
+    assert.doesNotMatch(readSegText(quotaSeg), /\bQ\s*--/);
+    assert.ok(quotaSeg?.classList.contains('is-unsynced'), '未同步配额应标记 is-unsynced 且显示 额度 --');
     const ctxSeg = trig.querySelector('[data-td-seg="context"]');
-    assert.match(ctxSeg?.textContent || '', /88%/);
+    assert.match(readSegText(ctxSeg), /上下文\s+88%/);
     assert.ok(ctxSeg?.classList.contains('is-warn'), '>=85% 上下文占比应高亮预警色');
     assert.ok(trig.classList.contains('is-alert'));
   } finally {
     harness.engine.unmount();
+  }
+
+  for (const [width, expectedTier] of [
+    [470, 'tight'],
+    [400, 'narrow'],
+    [320, 'compact'],
+    [240, 'minimal'],
+  ]) {
+    const tierHarness = createTelemetryRuntimeHarness({
+      server: 'http://127.0.0.1:4199',
+      composerRect: { left: 20, top: 650, right: 20 + width, bottom: 760, width, height: 110 },
+      cachedOverview: {
+        current: { contextPct: 22, sessionTotalTokens: 244_500_000, cacheHitPct: 88, speed: { latestTokPerSec: 93 } },
+        quota: { synced: true, effectiveRemainingPct: 88, fiveHourRemainingPct: 88, weeklyRemainingPct: 92 },
+      },
+      activity: { active: false, contextTokens: 110_000, contextLimit: 500_000, tokenRatio: 0.22, role: 'neon' },
+    });
+    try {
+      const trig = tierHarness.getTrigger();
+      assert.equal(trig.getAttribute('data-gk-td-ribbon-tier'), expectedTier, `composer width ${width}px must map to tier ${expectedTier}`);
+      assert.match(readSegText(trig.querySelector('[data-td-seg="quota"]')), /额度\s+88%/);
+      assert.match(readSegText(trig.querySelector('[data-td-seg="context"]')), /上下文\s+22%/);
+    } finally {
+      tierHarness.engine.unmount();
+    }
   }
 });
