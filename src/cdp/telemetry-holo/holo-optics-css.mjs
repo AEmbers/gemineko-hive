@@ -716,9 +716,9 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   border-radius: 0;
   pointer-events: none;
   z-index: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(9, 14, 28, 0.62) 6%, rgba(9, 14, 28, 0.80) 14%, rgba(9, 14, 28, 0.80) 86%, rgba(9, 14, 28, 0.62) 94%, transparent 100%);
-  backdrop-filter: blur(22px) saturate(1.25);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  background: linear-gradient(90deg, transparent 0%, rgba(8, 12, 24, 0.76) 6%, rgba(8, 12, 24, 0.94) 14%, rgba(8, 12, 24, 0.94) 86%, rgba(8, 12, 24, 0.76) 94%, transparent 100%);
+  backdrop-filter: blur(26px) saturate(1.2);
+  -webkit-backdrop-filter: blur(26px) saturate(1.2);
   -webkit-mask-image:
     linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%),
     linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
@@ -729,9 +729,9 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   mask-composite: intersect;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"]::before {
-  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.72) 6%, rgba(248, 250, 255, 0.88) 14%, rgba(248, 250, 255, 0.88) 86%, rgba(248, 250, 255, 0.72) 94%, transparent 100%);
-  backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.82) 6%, rgba(248, 250, 255, 0.96) 14%, rgba(248, 250, 255, 0.96) 86%, rgba(248, 250, 255, 0.82) 94%, transparent 100%);
+  backdrop-filter: blur(26px) saturate(1.2);
+  -webkit-backdrop-filter: blur(26px) saturate(1.2);
 }
 /* 纯净光学空气层（克制微光，无光污染） */
 #${PANEL_ID}::after {
@@ -914,6 +914,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: color var(--gk-dur-fast, 160ms) ease, background var(--gk-dur-fast, 160ms) ease;
 }
 .gk-holo-seg-btn:hover {
@@ -1014,12 +1015,13 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.01em;
   color: var(--holo-ink);
   margin-bottom: 6px;
+  min-width: 0;
 }
 .gk-holo-kicker-title {
   display: inline-flex;
@@ -1060,7 +1062,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   border-radius: 999px;
   background: transparent;
   color: var(--holo-ink-dim);
-  padding: 4px 8px;
+  padding: 3px 7px;
   font-family: var(--holo-font-sans);
   font-size: 11px;
   font-weight: 700;
@@ -1549,8 +1551,10 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
-  padding: 4px 9px;
+  padding: 4px 8px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, box-shadow var(--gk-dur-fast, 160ms) ease, transform var(--gk-dur-fast, 160ms) ease;
 }
@@ -1856,7 +1860,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   transform-style: preserve-3d;
   transform-origin: right center;
@@ -1869,6 +1873,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
   gap: 8px;
   padding-left: 12px;
   border-left: 1px solid var(--holo-hairline);
@@ -1881,7 +1886,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 8px;
   padding-left: 12px;
   border-left: 1px solid var(--holo-hairline);
@@ -1913,13 +1918,13 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   padding-top: 8px;
   border-top: 1px solid var(--holo-hairline);
 }
-/* 极轻透光学玻璃底 + 顶部细光边 + 角落微小定标线（去嵌套黑盒子边框） */
+/* 极轻透光学玻璃底 + 顶部细光边 + 角落微小定标线（去嵌套黑盒子边框，增强防透字衬底） */
 .gk-hc-zone {
   position: relative;
   min-width: 0;
   padding: 6px 9px;
   border-radius: 6px;
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.045) 0%, rgba(15, 23, 42, 0.22) 48%, rgba(10, 16, 36, 0.14) 100%);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.05) 0%, rgba(13, 19, 36, 0.56) 48%, rgba(10, 16, 34, 0.44) 100%);
   border: none;
   box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.20);
   transform-style: preserve-3d;
@@ -1948,10 +1953,11 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 6px;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-zone {
-  background: linear-gradient(180deg, rgba(2, 132, 199, 0.045) 0%, rgba(255, 255, 255, 0.48) 100%);
+  background: linear-gradient(180deg, rgba(2, 132, 199, 0.05) 0%, rgba(255, 255, 255, 0.72) 100%);
   box-shadow: inset 0 1px 0 rgba(2, 132, 199, 0.20);
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-hc-zone::before {
@@ -2018,25 +2024,28 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   height: 8px;
 }
 .gk-hc-stage .gk-holo-spec-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .gk-hc-stage .gk-holo-spec-ray {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    "name val"
-    "beam beam";
-  gap: 2px 6px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-areas: "name beam val";
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
 }
 .gk-hc-stage .gk-holo-spec-name {
   grid-area: name;
   min-width: 0;
+  white-space: nowrap;
 }
 .gk-hc-stage .gk-holo-spec-val {
   grid-area: val;
   font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .gk-hc-stage .gk-holo-spec-beam-wrap {
   grid-area: beam;
@@ -2056,6 +2065,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   gap: 8px;
   font-size: 11px;
   color: var(--holo-ink-sub);
+  white-space: nowrap;
+  min-width: 0;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-peer-pool {
   background: rgba(2, 132, 199, 0.06);
@@ -2071,6 +2082,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color var(--gk-dur-fast, 160ms) ease;
 }
 .gk-holo-peer-pool-btn:hover {
@@ -3008,12 +3021,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${PANEL_ID}[data-gk-td-vcompact="1"]::before {
   inset: 0;
   border-radius: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(9, 14, 28, 0.66) 6%, rgba(9, 14, 28, 0.84) 14%, rgba(9, 14, 28, 0.84) 86%, rgba(9, 14, 28, 0.66) 94%, transparent 100%);
-  backdrop-filter: blur(22px) saturate(1.25);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  background: linear-gradient(90deg, transparent 0%, rgba(8, 12, 24, 0.78) 6%, rgba(8, 12, 24, 0.95) 14%, rgba(8, 12, 24, 0.95) 86%, rgba(8, 12, 24, 0.78) 94%, transparent 100%);
+  backdrop-filter: blur(26px) saturate(1.2);
+  -webkit-backdrop-filter: blur(26px) saturate(1.2);
 }
 #${PANEL_ID}[data-gk-td-vcompact="1"][data-gk-td-scheme="light"]::before {
-  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.74) 6%, rgba(248, 250, 255, 0.90) 14%, rgba(248, 250, 255, 0.90) 86%, rgba(248, 250, 255, 0.74) 94%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.84) 6%, rgba(248, 250, 255, 0.96) 14%, rgba(248, 250, 255, 0.96) 86%, rgba(248, 250, 255, 0.84) 94%, transparent 100%);
 }
 #${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-3d-pop {
   margin-top: -4px;

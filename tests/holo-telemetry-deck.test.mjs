@@ -1161,8 +1161,13 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   // Dark & light frameless optical filter film + corner-star inner top slot + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
   assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?width\s*:\s*min\(1160px,\s*calc\(100vw\s*-\s*36px\)\)[\s\S]*?border\s*:\s*none\s*!important[\s\S]*?box-shadow\s*:\s*none\s*!important/i);
   assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-pure-optics="1"\]\s*\{[\s\S]*?width\s*:\s*min\(1000px,\s*calc\(100vw\s*-\s*36px\)\)/i);
-  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?rgba\(9,\s*14,\s*28,\s*0\.80\)[\s\S]*?backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(1\.25\)/i);
-  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-scheme="light"\]::before\s*\{[\s\S]*?rgba\(248,\s*250,\s*255,\s*0\.88\)[\s\S]*?backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(1\.3\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?rgba\(8,\s*12,\s*24,\s*0\.94\)[\s\S]*?backdrop-filter\s*:\s*blur\(26px\)\s+saturate\(1\.2\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-scheme="light"\]::before\s*\{[\s\S]*?rgba\(248,\s*250,\s*255,\s*0\.96\)[\s\S]*?backdrop-filter\s*:\s*blur\(26px\)\s+saturate\(1\.2\)/i);
+  assert.match(css, /\.gk-hc-zone-full\s*\{[^}]*justify-content\s*:\s*flex-start/i);
+  assert.equal(/\.gk-hc-zone-full\s*\{[^}]*justify-content\s*:\s*space-between/i.test(css), false, '.gk-hc-zone-full must not tear internal layout apart with space-between');
+  assert.match(css, /\.gk-holo-seg-btn\s*\{[^}]*white-space\s*:\s*nowrap/i);
+  assert.match(css, /\.gk-holo-rtab\s*\{[^}]*white-space\s*:\s*nowrap/i);
+  assert.match(css, /\.gk-hc-stage\s+\.gk-holo-spec-ray\s*\{[^}]*grid-template-areas\s*:\s*"name beam val"/i);
   assert.match(css, /\.gk-holo-num-xl\s*\{[\s\S]*?text-shadow\s*:\s*none/i);
   assert.match(css, /\.gk-holo-ledger-cell\s+\.gk-holo-speed-k[\s\S]*?text-overflow\s*:\s*clip/i);
   assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*6px\s*;[\s\S]*?right\s*:\s*10px\s*;[\s\S]*?bottom\s*:\s*auto\s*;[\s\S]*?max-width\s*:\s*calc\(100%\s*-\s*20px\)/);
