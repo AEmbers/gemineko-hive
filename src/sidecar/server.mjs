@@ -937,7 +937,13 @@ export async function createHiveSidecarServer(options = {}) {
     getActiveConversationId: () => options.activeConversationId || '',
     fetchImpl: options.fetchImpl,
     disableNetwork: options.disableNetwork === true,
-    desktopLiveOptions: options.desktopLiveOptions,
+    desktopLiveOptions: {
+      broadcastHostEvent: (eventName, payload) => broadcastSse(eventName, payload),
+      getHostClientCount: () => sseClients.size,
+      ...(options.desktopLiveOptions && typeof options.desktopLiveOptions === 'object'
+        ? options.desktopLiveOptions
+        : {}),
+    },
     desktopControlOptions: options.desktopControlOptions,
     getPort: () => mobileConnectManager?.getEffectiveBridgePort?.() || actualPort,
     isLanBound: () => (mobileConnectManager ? mobileConnectManager.isEffectiveLanBound() : lanBound),
@@ -1956,6 +1962,17 @@ export async function createHiveSidecarServer(options = {}) {
       const body = await readJsonBody(req);
       const syncRes = mobileBridge?.desktopLive?.syncSideQuestionFromHost?.(body) || { ok: false, pendingSends: [] };
       sendJson(res, 200, syncRes);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/desktop/ask-question/ack') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const ackRes = mobileBridge?.desktopLive?.resolveAskQuestionAck?.(body) || { ok: false, error: 'desktop_live_unavailable' };
+      sendJson(res, 200, ackRes);
       return;
     }
 

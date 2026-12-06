@@ -30,7 +30,123 @@ export const DEFAULT_CAPABILITIES_PROBE_TIMEOUT_MS = 2_500;
 export const DEFAULT_AGENTAPI_TIMEOUT_MS = 15_000;
 export const DEFAULT_TRANSCRIPT_POLL_MS = 200;
 export const DEFAULT_STATUS_CACHE_TTL_MS = 5_000;
+export const DEFAULT_ASK_ANSWER_TIMEOUT_MS = 4_000;
+export const MAX_ASK_ANSWERS = 12;
+export const MAX_ASK_LABELS_PER_QUESTION = 20;
+export const MAX_ASK_LABEL_CHARS = 500;
+export const MAX_ASK_CUSTOM_TEXT_CHARS = 4_000;
+export const ASK_REQUEST_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,95}$/;
 export const MAX_AGENTAPI_OUTPUT_BYTES = 1024 * 1024;
+
+/**
+ * 校验并规范化手机端提交的 `POST /api/mobile/desktop/sessions/:id/ask-question-answer` 请求体。
+ * @param {any} body
+ * @param {() => string} [uuidFn]
+ * @returns {{ ok: true, requestId: string, action: 'submit'|'skip', answers: Array<{ questionIndex: number, question: string, selectedIndices: number[], selectedLabels: string[], customText: string }> } | { ok: false, error: string }}
+ */
+export function validateAskQuestionAnswerBody(body, uuidFn = randomUUID) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'invalid_ask_answer_body' };
+  }
+  const rawAction = body.action === undefined || body.action === null || body.action === ''
+    ? 'submit'
+    : String(body.action).trim().toLowerCase();
+  if (rawAction !== 'submit' && rawAction !== 'skip') {
+    return { ok: false, error: 'invalid_ask_action' };
+  }
+
+  let requestId = '';
+  if (body.requestId !== undefined && body.requestId !== null && String(body.requestId).trim() !== '') {
+    const candidate = String(body.requestId).trim();
+    if (!ASK_REQUEST_ID_RE.test(candidate)) {
+      return { ok: false, error: 'invalid_ask_request_id' };
+    }
+    requestId = candidate;
+  } else {
+    requestId = `ask-ans-${uuidFn()}`;
+  }
+
+  if (rawAction === 'skip') {
+    return { ok: true, requestId, action: 'skip', answers: [] };
+  }
+
+  if (!Array.isArray(body.answers) || body.answers.length === 0 || body.answers.length > MAX_ASK_ANSWERS) {
+    return { ok: false, error: 'invalid_ask_answers' };
+  }
+
+  const normalizedAnswers = [];
+  for (let i = 0; i < body.answers.length; i += 1) {
+    const item = body.answers[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'invalid_ask_answer_item' };
+    }
+    const qIdx = item.questionIndex === undefined || item.questionIndex === null
+      ? i
+      : Number(item.questionIndex);
+    if (!Number.isInteger(qIdx) || qIdx < 0 || qIdx >= MAX_ASK_ANSWERS) {
+      return { ok: false, error: 'invalid_ask_question_index' };
+    }
+    const question = typeof item.question === 'string' ? item.question.trim().slice(0, 1000) : '';
+
+    const rawLabels = item.selectedLabels === undefined ? [] : item.selectedLabels;
+    if (!Array.isArray(rawLabels) || rawLabels.length > MAX_ASK_LABELS_PER_QUESTION) {
+      return { ok: false, error: 'invalid_ask_selected_labels' };
+    }
+    const selectedLabels = [];
+    for (const lbl of rawLabels) {
+      if (typeof lbl !== 'string') {
+        return { ok: false, error: 'invalid_ask_selected_labels' };
+      }
+      const trimmed = lbl.trim();
+      if (!trimmed) continue;
+      if (trimmed.length > MAX_ASK_LABEL_CHARS) {
+        return { ok: false, error: 'ask_label_too_long' };
+      }
+      selectedLabels.push(trimmed);
+    }
+
+    const rawIndices = item.selectedIndices === undefined ? [] : item.selectedIndices;
+    if (!Array.isArray(rawIndices) || rawIndices.length > MAX_ASK_LABELS_PER_QUESTION) {
+      return { ok: false, error: 'invalid_ask_selected_indices' };
+    }
+    const selectedIndices = [];
+    for (const rawIdx of rawIndices) {
+      const idx = Number(rawIdx);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 64) {
+        return { ok: false, error: 'invalid_ask_selected_indices' };
+      }
+      if (!selectedIndices.includes(idx)) selectedIndices.push(idx);
+    }
+
+    const rawCustom = item.customText === undefined || item.customText === null ? '' : item.customText;
+    if (typeof rawCustom !== 'string') {
+      return { ok: false, error: 'invalid_ask_custom_text' };
+    }
+    const customText = rawCustom.trim();
+    if (customText.length > MAX_ASK_CUSTOM_TEXT_CHARS) {
+      return { ok: false, error: 'ask_custom_text_too_long' };
+    }
+
+    if (selectedLabels.length === 0 && selectedIndices.length === 0 && !customText) {
+      return { ok: false, error: 'empty_ask_answer_selection' };
+    }
+
+    normalizedAnswers.push({
+      questionIndex: qIdx,
+      question,
+      selectedIndices,
+      selectedLabels,
+      customText,
+    });
+  }
+
+  return {
+    ok: true,
+    requestId,
+    action: 'submit',
+    answers: normalizedAnswers,
+  };
+}
 
 /**
  * 校验对话 ID 是否合法（仅允许 8~80 位字母数字及 _-，彻底杜绝路径穿越）。
@@ -946,6 +1062,9 @@ export function createDesktopLiveService(deps = {}) {
     pollIntervalMs = DEFAULT_TRANSCRIPT_POLL_MS,
     heartbeatMs = 20_000,
     statusCacheTtlMs = DEFAULT_STATUS_CACHE_TTL_MS,
+    askAnswerTimeoutMs = DEFAULT_ASK_ANSWER_TIMEOUT_MS,
+    broadcastHostEvent = null,
+    getHostClientCount = () => 0,
     nowFn = () => Date.now(),
   } = deps;
 
@@ -962,6 +1081,43 @@ export function createDesktopLiveService(deps = {}) {
   const sideQuestionStates = new Map();
   /** @type {Map<string, Array<{ id: string, text: string, createdAt: string }>>} */
   const sideQuestionPendingSends = new Map();
+  /** @type {Map<string, { promise: Promise<object>, resolve: (val: object) => void, timer: ReturnType<typeof setTimeout>, conversationId: string, action: string }>} */
+  const pendingAskQuestionAcks = new Map();
+
+  /**
+   * 接收桌面主窗口宿主注入器通过 `POST /api/desktop/ask-question/ack` 回传的执行回执。
+   * @param {any} payload
+   */
+  function resolveAskQuestionAck(payload) {
+    const requestId = typeof payload?.requestId === 'string' ? payload.requestId.trim() : '';
+    if (!requestId) {
+      return { ok: false, error: 'missing_request_id' };
+    }
+    const pending = pendingAskQuestionAcks.get(requestId);
+    if (!pending) {
+      return { ok: false, ignored: true, requestId };
+    }
+    pendingAskQuestionAcks.delete(requestId);
+    clearTimeout(pending.timer);
+    const normalized = {
+      ok: Boolean(payload?.ok),
+      conversationId: typeof payload?.conversationId === 'string' && payload.conversationId.trim()
+        ? payload.conversationId.trim()
+        : pending.conversationId,
+      requestId,
+      action: payload?.action === 'skip' ? 'skip' : pending.action,
+      submitted: Boolean(payload?.submitted),
+      matchedQuestions: Number.isFinite(Number(payload?.matchedQuestions))
+        ? Math.max(0, Math.trunc(Number(payload.matchedQuestions)))
+        : 0,
+      ...(typeof payload?.error === 'string' && payload.error.trim() ? { error: payload.error.trim() } : {}),
+      ...(typeof payload?.reason === 'string' && payload.reason.trim()
+        ? { reason: redactSensitiveText(payload.reason.trim().slice(0, 300), getEnv()) }
+        : {}),
+    };
+    pending.resolve(normalized);
+    return { ok: true, resolved: true, requestId };
+  }
 
   /**
    * 接收桌面端宿主注入器上报的当前会话「侧边栏快问（Side Question）」状态与消息列表，
@@ -2078,8 +2234,8 @@ export function createDesktopLiveService(deps = {}) {
       return true;
     }
 
-    // 4-9. /api/mobile/desktop/sessions/:id/{transcript|stream|message|side-question|side-question-send}
-    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message|side-question|side-question-send)$/.exec(pathname);
+    // 4-10. /api/mobile/desktop/sessions/:id/{transcript|stream|message|side-question|side-question-send|ask-question-answer}
+    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message|side-question|side-question-send|ask-question-answer)$/.exec(pathname);
     if (sessionMatch) {
       let convId = '';
       try {
@@ -2286,6 +2442,110 @@ export function createDesktopLiveService(deps = {}) {
         sendJson(res, 200, { ok: true, conversationId: convId, queued: true });
         return true;
       }
+
+      // 10. POST /api/mobile/desktop/sessions/:id/ask-question-answer（手机端直接勾选并提交/跳过桌面 ask_question 卡片）
+      if (req.method === 'POST' && action === 'ask-question-answer') {
+        const body = await readJsonBody(req, MAX_DESKTOP_BODY_BYTES);
+        const validated = validateAskQuestionAnswerBody(body, uuidFn);
+        if (!validated.ok) {
+          sendJson(res, 400, { ok: false, error: validated.error });
+          return true;
+        }
+        const hostCount = Number(getHostClientCount?.() || 0);
+        if (typeof broadcastHostEvent !== 'function' || !Number.isFinite(hostCount) || hostCount <= 0) {
+          sendJson(res, 503, {
+            ok: false,
+            error: 'desktop_host_not_connected',
+            conversationId: convId,
+            requestId: validated.requestId,
+          });
+          return true;
+        }
+
+        // 幂等防重入：同一 requestId 正在等待桌面回执时直接复用当前 Promise，避免重复点击
+        let pending = pendingAskQuestionAcks.get(validated.requestId);
+        if (!pending) {
+          let resolveAck;
+          const promise = new Promise((resolve) => {
+            resolveAck = resolve;
+          });
+          const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
+          const timer = setTimeout(() => {
+            pendingAskQuestionAcks.delete(validated.requestId);
+            resolveAck({
+              ok: false,
+              error: 'ask_answer_ack_timeout',
+              reason: `desktop host did not ack within ${timeoutMs}ms`,
+              conversationId: convId,
+              requestId: validated.requestId,
+              action: validated.action,
+              submitted: false,
+              matchedQuestions: 0,
+            });
+          }, timeoutMs);
+          timer.unref?.();
+          pending = {
+            promise,
+            resolve: resolveAck,
+            timer,
+            conversationId: convId,
+            action: validated.action,
+          };
+          pendingAskQuestionAcks.set(validated.requestId, pending);
+
+          try {
+            broadcastHostEvent('desktop-ask-answer', {
+              requestId: validated.requestId,
+              conversationId: convId,
+              action: validated.action,
+              answers: validated.answers,
+            });
+          } catch (err) {
+            pendingAskQuestionAcks.delete(validated.requestId);
+            clearTimeout(timer);
+            sendJson(res, 503, {
+              ok: false,
+              error: 'desktop_host_broadcast_failed',
+              reason: redactSensitiveText(err?.message || 'broadcast_failed', getEnv()),
+              conversationId: convId,
+              requestId: validated.requestId,
+            });
+            return true;
+          }
+        }
+
+        const ack = await pending.promise;
+        if (ack.ok) {
+          sendJson(res, 200, {
+            ok: true,
+            conversationId: convId,
+            requestId: validated.requestId,
+            action: ack.action || validated.action,
+            submitted: Boolean(ack.submitted),
+            matchedQuestions: Number(ack.matchedQuestions || 0),
+          });
+          return true;
+        }
+
+        const errCode = String(ack.error || 'ask_answer_failed');
+        const statusCode =
+          errCode === 'conversation_mismatch' ||
+          errCode === 'ask_panel_not_found' ||
+          errCode === 'option_not_matched'
+            ? 409
+            : (errCode === 'ask_answer_ack_timeout' ? 504 : 503);
+        sendJson(res, statusCode, {
+          ok: false,
+          error: errCode,
+          ...(ack.reason ? { reason: ack.reason } : {}),
+          conversationId: convId,
+          requestId: validated.requestId,
+          action: ack.action || validated.action,
+          submitted: false,
+          matchedQuestions: Number(ack.matchedQuestions || 0),
+        });
+        return true;
+      }
     }
 
     sendJson(res, 404, { ok: false, error: `Unknown desktop live endpoint: ${req.method} ${pathname}` });
@@ -2300,6 +2560,22 @@ export function createDesktopLiveService(deps = {}) {
     livePreviewSubscribers.clear();
     sideQuestionStates.clear();
     sideQuestionPendingSends.clear();
+    for (const [reqId, pending] of Array.from(pendingAskQuestionAcks.entries())) {
+      clearTimeout(pending.timer);
+      pendingAskQuestionAcks.delete(reqId);
+      try {
+        pending.resolve({
+          ok: false,
+          error: 'desktop_live_closed',
+          conversationId: pending.conversationId,
+          requestId: reqId,
+          action: pending.action,
+          submitted: false,
+          matchedQuestions: 0,
+        });
+      } catch {}
+    }
+    pendingAskQuestionAcks.clear();
   }
 
   return {
@@ -2308,6 +2584,8 @@ export function createDesktopLiveService(deps = {}) {
     handleDesktopRequest,
     publishLivePreview,
     syncSideQuestionFromHost,
+    resolveAskQuestionAck,
+    getPendingAskAckCount: () => pendingAskQuestionAcks.size,
     getActiveStreamCount: () => activeStreamCleanups.size,
     close,
   };

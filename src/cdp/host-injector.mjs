@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { buildHostAskQuestionDriverSnippet } from './ask-question-driver.mjs';
 import { buildHostDockGeometrySnippet } from './dock-drag-geometry.mjs';
 import { buildHostEasterEggsRuntimeSnippet } from './host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
@@ -409,6 +410,7 @@ export function buildCdpOverlayScript(serverBaseUrl, logoDataUri = '', options =
   const telemetryDeckSnippet = buildHostTelemetryDeckRuntimeSnippet();
   const overlayHelpersSnippet = buildHostOverlayHelpersSnippet();
   const dockGeometrySnippet = buildHostDockGeometrySnippet();
+  const askQuestionDriverSnippet = buildHostAskQuestionDriverSnippet();
   return `(() => {
   const SERVER = ${baseJson};
   const LOGO_URI = ${logoJson};
@@ -434,6 +436,9 @@ ${overlayHelpersSnippet}
 
 ${dockGeometrySnippet}
   const gkDockGeo = createGkDockGeometry();
+
+${askQuestionDriverSnippet}
+  const gkAskDriver = createGkAskQuestionDriver();
 
   function cleanupLegacyNodes() {
     const oldCapsule = document.getElementById(LEGACY_CAPSULE_ID);
@@ -3438,6 +3443,53 @@ ${dockGeometrySnippet}
         try {
           const data = JSON.parse(String(ev.data || 'null'));
           window.__geminekoVoice?.onRemoteVoiceClaim?.(data?.clientId || '');
+        } catch {}
+      });
+      hostEventSource.addEventListener('desktop-ask-answer', (ev) => {
+        try {
+          const payload = JSON.parse(String(ev.data || 'null'));
+          if (!payload || typeof payload !== 'object' || !payload.requestId) return;
+          const activeConvId = getCurrentConversationId();
+          Promise.resolve(
+            gkAskDriver.executeAskQuestionAnswerInDom(document, payload, {
+              currentConversationId: activeConvId,
+              win: window,
+            }),
+          )
+            .then((result) => {
+              return fetch(SERVER + '/api/desktop/ask-question/ack', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Sidecar-Token': SIDE_TOKEN,
+                },
+                body: JSON.stringify({
+                  requestId: payload.requestId,
+                  conversationId: payload.conversationId || activeConvId,
+                  ...(result && typeof result === 'object' ? result : { ok: false, error: 'ask_driver_empty_result' }),
+                }),
+              });
+            })
+            .catch((err) => {
+              return fetch(SERVER + '/api/desktop/ask-question/ack', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Sidecar-Token': SIDE_TOKEN,
+                },
+                body: JSON.stringify({
+                  requestId: payload.requestId,
+                  conversationId: payload.conversationId || activeConvId,
+                  ok: false,
+                  error: 'ask_driver_exception',
+                  reason: String(err?.message || err || 'unknown'),
+                  action: payload.action === 'skip' ? 'skip' : 'submit',
+                  submitted: false,
+                  matchedQuestions: 0,
+                }),
+              });
+            })
+            .catch(() => {});
         } catch {}
       });
     } catch {
