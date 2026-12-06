@@ -16,6 +16,8 @@ import {
   SPEED_SAMPLE_LARGE_OUTPUT_TOKENS,
   SPEED_SAMPLE_MAX_TOK_PER_SEC,
   SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS,
+  SPEED_SAMPLE_MIN_DT_MS,
+  SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC,
 } from '../src/telemetry/telemetry-aggregator.mjs';
 import {
   resolveModelContextLimit,
@@ -1174,9 +1176,13 @@ test('speed spike gating filters 0.5s timestamp jitter (8030/s) and satisfies de
   const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
   const edgeCases = [
     [500, 4015, 8030],
+    [150, 80, 533.3],
+    [499, 100, 200.4],
+    [750, 400, 533.3],
     [1199, 501, 417.8],
     [1200, 501, 417.5],
-    [1199, 500, 417.0],
+    [1199, 384, 320.3],
+    [1199, 380, 316.9],
     [2000, 5001, 2500.5],
     [2000, 5000, 2500],
     [0, 100, 100],
@@ -1196,11 +1202,83 @@ test('speed spike gating filters 0.5s timestamp jitter (8030/s) and satisfies de
     const ok = isReasonableSpeedSample(dur, out, tps);
     const ctxMsg = `seed=${SEED} trial=${trial} dur=${dur} out=${out} tps=${tps} ok=${ok}`;
     const expected =
-      dur > 0 &&
+      dur >= SPEED_SAMPLE_MIN_DT_MS &&
       out > 0 &&
       tps >= 0 &&
       tps <= SPEED_SAMPLE_MAX_TOK_PER_SEC &&
-      !(dur < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS && out > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS);
+      !(
+        dur < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS &&
+        (out > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS || tps > SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC)
+      );
     assert.equal(ok, expected, ctxMsg);
+  }
+});
+
+test('short-step 534 tok/s tool/burst pulses over 54.5 tok/s steady sessions are filtered or smoothed', () => {
+  const tmp = makeTmpDir('gemineko-short-pulse-speed-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T09:00:00.000Z');
+    writeJsonl(path.join(brainDir, 'pulse-conv', 'transcript.jsonl'), [
+      // 稳定主步：10s 输出 545 tok -> 54.5 tok/s
+      {
+        step_index: 0,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs).toISOString(),
+        content: 'q1',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 10_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 10_000,
+        output_tokens: 545,
+      },
+      // 极短显式工具脉冲：< 500ms（150ms 输出 80 tok = 533.3 tok/s）必须被拦截
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 11_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 150,
+        output_tokens: 80,
+      },
+      // 短步高速率脉冲：750ms 输出 400 tok = 533.3 tok/s（< 1200ms 且 > 320/s）必须被拦截
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 12_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 750,
+        output_tokens: 400,
+      },
+      // 略高于 1.2s 的短步突发：1500ms 输出 801 tok = 534.0 tok/s，应回退平滑为前序稳态速率 54.5 tok/s
+      {
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 15_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 1500,
+        output_tokens: 801,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => baseTs + 20_000,
+    });
+    const ov = agg.getOverview({ conversationId: 'pulse-conv', forceRefresh: true });
+    const sp = ov.current.speed;
+    assert.equal(sp.sampleCount, 2, 'sub-500ms and <1200ms >320/s bursts must be rejected');
+    assert.equal(sp.latestTokPerSec, 54.5, 'latestTokPerSec must smooth back to steady 54.5 tok/s instead of 534');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

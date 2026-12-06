@@ -34,6 +34,8 @@ export function buildHoloOpticsCss(ids) {
 [data-gk-td-native-hidden="1"] {
   display: none !important;
 }
+html[data-gk-td-corner-star="1"] [id="antigravity.agentSidePanelInputBox"],
+html[data-gk-td-corner-star="1"] .surface-composer,
 html[data-gk-td-corner-star="1"] .surface-composer-card {
   overflow: visible !important;
 }
@@ -142,21 +144,22 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${TRIGGER_ID}[data-gk-td-role="gpt"] { --holo-role-c1: #10B981; --holo-role-c2: #34D399; }
 #${TRIGGER_ID}[data-gk-td-mount="corner-star"] {
   position: absolute;
-  top: 5px;
-  right: 8px;
+  top: auto;
+  bottom: calc(100% + 6px);
+  right: 10px;
   z-index: 8;
-  max-width: calc(100% - 136px);
+  max-width: calc(50% - 28px);
   height: 24px;
   padding: 0;
 }
-/* 适度隐形感应热区（覆盖胶囊周边方便顺手划入，同时不侵入左侧输入文本点击区） */
+/* 适度隐形感应热区（覆盖胶囊周边方便顺手划入，向下仅衔接到输入框顶边，不侵入输入文本点击区与居中回到底部按钮） */
 #${TRIGGER_ID}[data-gk-td-mount="corner-star"]::before {
   content: "";
   position: absolute;
-  top: -12px;
-  right: -12px;
-  bottom: -10px;
-  left: -10px;
+  top: -10px;
+  right: -10px;
+  bottom: -6px;
+  left: -6px;
   border-radius: 999px;
   background: transparent;
   pointer-events: auto;
@@ -370,21 +373,18 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${TRIGGER_ID}.is-alert .gk-td-trig-num.is-warn .gk-td-val-ctx {
   color: var(--holo-rose);
 }
-#${TRIGGER_ID}[data-gk-td-ribbon-tier="tight"][data-gk-td-mount="corner-star"] {
-  max-width: calc(100% - 116px);
-}
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="tight"] .gk-td-trig-ribbon,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="narrow"] .gk-td-trig-ribbon,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="compact"] .gk-td-trig-ribbon,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="minimal"] .gk-td-trig-ribbon {
-  padding: 0 3px 0 7px;
+  padding: 0 3px 0 6px;
   gap: 3px;
 }
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="tight"] .gk-td-trig-segs,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="narrow"] .gk-td-trig-segs,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="compact"] .gk-td-trig-segs,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="minimal"] .gk-td-trig-segs {
-  gap: 4px;
+  gap: 3px;
 }
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="tight"] .gk-td-seg,
 #${TRIGGER_ID}[data-gk-td-ribbon-tier="narrow"] .gk-td-seg,

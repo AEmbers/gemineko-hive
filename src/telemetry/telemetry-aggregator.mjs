@@ -42,24 +42,29 @@ const STREAM_CHUNK_BYTES = 256 * 1024;
 const STALE_QUOTA_THRESHOLD_MS = 6 * 3_600_000;
 const MIN_ETA_SPAN_MS = 30_000;
 const MAX_ETA_MS = 30 * 86_400_000;
+export const SPEED_SAMPLE_MIN_DT_MS = 500;
 export const SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS = 1200;
 export const SPEED_SAMPLE_LARGE_OUTPUT_TOKENS = 500;
+export const SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC = 320;
 export const SPEED_SAMPLE_MAX_TOK_PER_SEC = 2500;
 
 /**
- * 速度采样合理性门控：过滤极短采样时间差（如 ~0.5s 落盘/时间抖动）与超物理上限导致的异常尖峰。
+ * 速度采样合理性门控：过滤极短脉冲（< 500ms）、短步异常爆发（< 1.2s 且输出 > 500 或速率 > 320/s）与超物理上限导致的异常尖峰。
  * @param {number} durationMs
  * @param {number} outputTokens
  * @param {number} tokPerSec
  * @returns {boolean}
  */
 export function isReasonableSpeedSample(durationMs, outputTokens, tokPerSec) {
-  if (!Number.isFinite(durationMs) || durationMs <= 0) return false;
+  if (!Number.isFinite(durationMs) || durationMs < SPEED_SAMPLE_MIN_DT_MS) return false;
   if (!Number.isFinite(outputTokens) || outputTokens <= 0) return false;
   if (!Number.isFinite(tokPerSec) || tokPerSec < 0 || tokPerSec > SPEED_SAMPLE_MAX_TOK_PER_SEC) {
     return false;
   }
-  if (durationMs < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS && outputTokens > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS) {
+  if (
+    durationMs < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS &&
+    (outputTokens > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS || tokPerSec > SPEED_SAMPLE_SHORT_STEP_MAX_TOK_PER_SEC)
+  ) {
     return false;
   }
   return true;
@@ -956,6 +961,23 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     totalDurationMs > 0 && speedSampleOutputTokens > 0
       ? Number((speedSampleOutputTokens / (totalDurationMs / 1000)).toFixed(1))
       : 0;
+  let effectiveLatestTokPerSec = latestTokPerSec;
+  if (speedSampleCount >= 2 && avgTokPerSec > 0 && speedSamples.length > 0) {
+    const lastSample = speedSamples[speedSamples.length - 1];
+    const isShortStep = lastSample && (lastSample.durationMs < 2000 || lastSample.outputTokens < 250);
+    if (isShortStep && lastSample.tokPerSec > avgTokPerSec * 2.5) {
+      let fallbackRate = avgTokPerSec;
+      for (let idx = speedSamples.length - 2; idx >= 0; idx -= 1) {
+        const cand = speedSamples[idx];
+        const candShort = cand.durationMs < 2000 || cand.outputTokens < 250;
+        if (!(candShort && cand.tokPerSec > avgTokPerSec * 2.5)) {
+          fallbackRate = cand.tokPerSec;
+          break;
+        }
+      }
+      effectiveLatestTokPerSec = fallbackRate;
+    }
+  }
   const effectivePeakTokPerSec = Math.max(peakTokPerSec, avgTokPerSec);
   const avgTtftMs = speedSampleCount > 0 ? Math.round(totalTtftMs / speedSampleCount) : 0;
 
@@ -985,7 +1007,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     sessionToolCalls,
     subagentIds: [...subagentIdSet],
     speed: {
-      latestTokPerSec,
+      latestTokPerSec: effectiveLatestTokPerSec,
       avgTokPerSec,
       peakTokPerSec: effectivePeakTokPerSec,
       latestTtftMs,

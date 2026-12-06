@@ -48,6 +48,8 @@ function createTelemetryRuntimeHarness({
   activity = { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
   withComposerCard = true,
   composerRect = { left: 320, top: 650, right: 992, bottom: 760, width: 672, height: 110 },
+  composerOverflow = '',
+  composerWrapperOverflow = '',
   composerDock = null,
   viewport = { innerWidth: 1280, innerHeight: 800 },
   panelWidth = 680,
@@ -354,8 +356,8 @@ function createTelemetryRuntimeHarness({
         if (init.rect) return { ...init.rect };
         if (el.id === 'gemineko-telemetry-deck-trigger' || el.classList.contains('gk-td-trig-emitter')) {
           const rRight = (composerRect.right ?? 992) - 10;
-          const rTop = (composerRect.top ?? 650) + 5;
-          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 22, width: 22, height: 22 };
+          const rTop = (composerRect.top ?? 650) - 30;
+          return { left: rRight - 22, top: rTop, right: rRight, bottom: rTop + 24, width: 22, height: 24 };
         }
         if (el.id === 'gemineko-telemetry-deck-panel') {
           const left = Number.isFinite(parseFloat(styleObj.left)) ? parseFloat(styleObj.left) : 310;
@@ -421,9 +423,38 @@ function createTelemetryRuntimeHarness({
   documentElement.setAttribute('data-gk-scheme', 'dark');
 
   let composerCard = null;
+  let composerWrapper = null;
+  let outerScrollBox = null;
   if (withComposerCard) {
+    outerScrollBox = createElement('div', {
+      className: 'chat-scroll-shell',
+      position: 'relative',
+      isConnected: true,
+      rect: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 },
+    });
+    outerScrollBox.style.overflow = 'auto';
+    outerScrollBox.style.overflowY = 'auto';
+
+    composerWrapper = createElement('div', {
+      id: 'antigravity.agentSidePanelInputBox',
+      position: 'relative',
+      isConnected: true,
+      rect: { ...composerRect },
+    });
+    if (composerWrapperOverflow) {
+      composerWrapper.style.overflow = composerWrapperOverflow;
+      composerWrapper.style.overflowY = composerWrapperOverflow;
+    }
+
     composerCard = createElement('div', { className: 'surface-composer-card', position: 'static', isConnected: true });
-    body.appendChild(composerCard);
+    if (composerOverflow) {
+      composerCard.style.overflow = composerOverflow;
+      composerCard.style.overflowY = composerOverflow;
+    }
+
+    composerWrapper.appendChild(composerCard);
+    outerScrollBox.appendChild(composerWrapper);
+    body.appendChild(outerScrollBox);
   }
 
   let dockEl = null;
@@ -522,6 +553,9 @@ function createTelemetryRuntimeHarness({
       display: el?.style?.display || 'block',
       visibility: el?.style?.visibility || 'visible',
       opacity: el?.style?.opacity || '1',
+      overflow: el?.style?.overflow || 'visible',
+      overflowX: el?.style?.overflowX || el?.style?.overflow || 'visible',
+      overflowY: el?.style?.overflowY || el?.style?.overflow || 'visible',
     }),
     matchMedia: (q) => ({
       matches: String(q || '').includes('prefers-reduced-motion') ? isReduced : false,
@@ -611,6 +645,8 @@ function createTelemetryRuntimeHarness({
     window: windowMock,
     storage: storageMap,
     composerCard,
+    composerWrapper,
+    outerScrollBox,
     dockEl,
     setReducedMotion: (v) => { isReduced = Boolean(v); },
     setActivity: (nextAct) => {
@@ -1085,11 +1121,11 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   // Dark & light optical filter film + corner-star + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
-  assert.match(css, /\[data-gk-td-mount="corner-star"\]/);
+  assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*auto\s*;[\s\S]*?bottom\s*:\s*calc\(100%\s*\+\s*6px\)[\s\S]*?right\s*:\s*10px[\s\S]*?max-width\s*:\s*calc\(50%\s*-\s*28px\)/);
   assert.match(css, /\.gk-td-trig-ribbon[\s\S]*?border-radius\s*:\s*999px/);
   assert.match(css, /@media\s*\(\s*max-width\s*:\s*680px\s*\)[\s\S]*?\.gk-td-seg-tok/);
   assert.match(css, /\.gk-holo-speed-cell\s*\{[\s\S]*?min-width\s*:\s*0[\s\S]*?overflow\s*:\s*hidden/);
-  assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
+  assert.match(css, /html\[data-gk-td-corner-star="1"\][\s\S]*?\[id="antigravity\.agentSidePanelInputBox"\][\s\S]*?\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
   assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
   assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
   assert.match(css, /--holo-font-mono[\s\S]*?JetBrains Mono/);
@@ -1199,7 +1235,7 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     hiddenDockHarness.getTrigger().dispatch('click');
     const panel = hiddenDockHarness.getPanel();
     const topPx = parseFloat(panel.style.top);
-    assert.equal(topPx + 340, 650 - 44, 'hidden dock should fall back to composerTop - 44 clearance');
+    assert.equal(topPx + 340, (650 - 30) - 44, 'hidden dock should fall back to trigTop (composerTop - 30) - 44 clearance');
   } finally {
     hiddenDockHarness.engine.unmount();
   }
@@ -1846,6 +1882,7 @@ test('Issue #44: star-trigger single entry holographic deck integrates subagent 
 
   const harness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
+    composerRect: { left: 260, top: 650, right: 1020, bottom: 760, width: 760, height: 110 },
     cachedOverview: sampleOverview,
     activity: { active: false, contextTokens: 120_000, contextLimit: 500_000, tokenRatio: 0.24, role: 'neon' },
   });
@@ -1967,10 +2004,10 @@ test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), >=85% con
   }
 
   for (const [width, expectedTier] of [
-    [470, 'tight'],
-    [400, 'narrow'],
-    [320, 'compact'],
-    [240, 'minimal'],
+    [680, 'tight'],
+    [540, 'narrow'],
+    [400, 'compact'],
+    [260, 'minimal'],
   ]) {
     const tierHarness = createTelemetryRuntimeHarness({
       server: 'http://127.0.0.1:4199',
@@ -1988,6 +2025,96 @@ test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), >=85% con
       assert.match(readSegText(trig.querySelector('[data-td-seg="context"]')), /上下文\s+22%/);
     } finally {
       tierHarness.engine.unmount();
+    }
+  }
+});
+
+test('Holo Status Ribbon top-outside mount unclips tight composer wrappers and smooths short-step tok/s spikes', () => {
+  // 1. 验证 .surface-composer-card 与紧贴父容器 overflow:hidden 被放开，外层滚动壳保持不变，切回 native 自动还原
+  const overflowHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    composerOverflow: 'hidden',
+    composerWrapperOverflow: 'hidden',
+    composerRect: { left: 240, top: 650, right: 1020, bottom: 760, width: 780, height: 110 },
+    cachedOverview: {
+      current: {
+        contextPct: 30,
+        sessionTotalTokens: 120_000,
+        cacheHitPct: 82,
+        speed: {
+          latestTokPerSec: 534,
+          avgTokPerSec: 54.5,
+          peakTokPerSec: 534,
+          sampleCount: 6,
+          series: [
+            { tokPerSec: 52, durationMs: 6000, outputTokens: 312 },
+            { tokPerSec: 534, durationMs: 750, outputTokens: 400 },
+          ],
+        },
+      },
+      quota: { synced: true, effectiveRemainingPct: 90, fiveHourRemainingPct: 90, weeklyRemainingPct: 95 },
+    },
+  });
+
+  try {
+    const trig = overflowHarness.getTrigger();
+    assert.ok(trig, 'trigger must exist');
+    assert.equal(trig.parentElement, overflowHarness.composerCard);
+    assert.equal(overflowHarness.composerCard.style.overflow, 'visible');
+    assert.equal(overflowHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), '1');
+    assert.equal(overflowHarness.composerWrapper.style.overflow, 'visible');
+    assert.equal(overflowHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), '1');
+    assert.equal(overflowHarness.outerScrollBox.style.overflowY, 'auto', 'outer scrollable container must remain auto');
+    assert.equal(overflowHarness.outerScrollBox.getAttribute('data-gk-td-overflow-patched'), null);
+
+    // 触发器坐标位于输入框顶边外侧且不遮挡输入区与中轴回到底部按钮
+    const cardRect = overflowHarness.composerCard.getBoundingClientRect();
+    const trigRect = trig.getBoundingClientRect();
+    assert.ok(trigRect.bottom <= cardRect.top, `trigger bottom (${trigRect.bottom}) must sit above composer top (${cardRect.top})`);
+
+    // 条形卡速度面对短步脉冲 534 tok/s vs 54.5 avg 时应平滑至可靠速率 55 tok/s
+    const speedText = trig.querySelector('[data-td-seg="speed"]')?.textContent || '';
+    assert.doesNotMatch(speedText, /534/, 'short-step spike 534 tok/s must not inflate ribbon display');
+    assert.match(trig.innerHTML, /55/);
+
+    // 切回 native 应无损清理 overflow 补丁
+    overflowHarness.engine.applyConfig({ widgetSlots: { 'telemetry-deck': 'native' } });
+    assert.equal(overflowHarness.composerCard.style.overflow, '');
+    assert.equal(overflowHarness.composerCard.getAttribute('data-gk-td-overflow-patched'), null);
+    assert.equal(overflowHarness.composerWrapper.style.overflow, '');
+    assert.equal(overflowHarness.composerWrapper.getAttribute('data-gk-td-overflow-patched'), null);
+  } finally {
+    overflowHarness.engine.unmount();
+  }
+
+  // 2. Deterministic-seed PBT (120 trials) for resolveRibbonLiveSpeed
+  let seed = 20261208 >>> 0;
+  const nextRand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let trial = 0; trial < 120; trial += 1) {
+    const avg = Number((10 + nextRand() * 140).toFixed(1));
+    const isShortSpike = trial % 2 === 0;
+    const latest = isShortSpike
+      ? Number((avg * (2.6 + nextRand() * 8)).toFixed(1))
+      : Number((avg * (0.6 + nextRand() * 1.4)).toFixed(1));
+    const dur = isShortSpike ? Math.round(500 + nextRand() * 1400) : Math.round(2500 + nextRand() * 8000);
+    const out = isShortSpike ? Math.round(60 + nextRand() * 180) : Math.round(300 + nextRand() * 1200);
+    const res = telemetryRuntime.resolveRibbonLiveSpeed({
+      latestTokPerSec: latest,
+      avgTokPerSec: avg,
+      sampleCount: 4,
+      series: [{ tokPerSec: latest, durationMs: dur, outputTokens: out }],
+    });
+    const ctxMsg = `trial=${trial} avg=${avg} latest=${latest} dur=${dur} out=${out} res=${res}`;
+    assert.ok(Number.isFinite(res) && res > 0, ctxMsg);
+    if (isShortSpike) {
+      assert.equal(res, avg, `short-step spike must fall back to avg: ${ctxMsg}`);
+    } else {
+      assert.equal(res, latest, `steady output must preserve latestTokPerSec: ${ctxMsg}`);
     }
   }
 });

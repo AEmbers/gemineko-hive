@@ -97,6 +97,34 @@ export function formatVelocityRate(tokPerMin, unit = 'm') {
 }
 
 /**
+ * 解析顶部 Holo Status Ribbon 展示的可靠瞬时速率（tok/s）：
+ * 若最近一次采样来自短耗时脉冲（< 2s 或 < 250 tokens）且明显高于会话均值（> 2.5x），
+ * 回退至稳定会话均速，避免工具脉冲或落盘抖动导致条形卡数字虚高。
+ * @param {any} sp
+ * @returns {number}
+ */
+export function resolveRibbonLiveSpeed(sp) {
+  const src = sp && typeof sp === 'object' ? sp : {};
+  const latest = Math.max(0, Number(src.latestTokPerSec) || 0);
+  const avg = Math.max(0, Number(src.avgTokPerSec) || 0);
+  const sampleCount = Math.max(0, Number(src.sampleCount) || 0);
+  const series = Array.isArray(src.series) ? src.series : [];
+  const lastSample = series.length > 0 ? series[series.length - 1] : null;
+  if (avg > 0 && latest > 0) {
+    const lastDur = Number(lastSample?.durationMs) || 0;
+    const lastOut = Number(lastSample?.outputTokens) || 0;
+    const isShortStep = (lastDur > 0 && lastDur < 2000) || (lastOut > 0 && lastOut < 250);
+    if (isShortStep && latest > avg * 2.5) {
+      return avg;
+    }
+    if (sampleCount >= 2 && latest > avg * 3.5) {
+      return avg;
+    }
+  }
+  return latest > 0 ? latest : avg;
+}
+
+/**
  * 将剩余重置时间或耗尽 ETA（毫秒）格式化为简明倒计时。
  * @param {number|null|undefined} ms
  * @returns {string}
@@ -212,6 +240,7 @@ export function buildHostTelemetryDeckRuntimeSnippet() {
   const normalizeRendererCode = normalizeTelemetryDeckRenderer.toString();
   const formatCompactTokensCode = formatCompactTokens.toString();
   const formatVelocityRateCode = formatVelocityRate.toString();
+  const resolveRibbonLiveSpeedCode = resolveRibbonLiveSpeed.toString();
   const formatDurationShortCode = formatDurationShort.toString();
   const pickNekoCommentaryCode = pickNekoCommentary.toString();
   const computeFloatingPositionCode = computeFloatingPosition.toString();
@@ -251,6 +280,7 @@ ${canvasPerfSnippet}
   ${normalizeRendererCode}
   ${formatCompactTokensCode}
   ${formatVelocityRateCode}
+  ${resolveRibbonLiveSpeedCode}
   ${formatDurationShortCode}
   ${pickNekoCommentaryCode}
   ${computeFloatingPositionCode}
@@ -1047,6 +1077,10 @@ ${canvasPerfSnippet}
       el.style.position = '';
       el.removeAttribute('data-gk-td-pos-patched');
     });
+    document.querySelectorAll('[data-gk-td-overflow-patched="1"]').forEach((el) => {
+      el.style.overflow = '';
+      el.removeAttribute('data-gk-td-overflow-patched');
+    });
     try {
       document.documentElement?.removeAttribute?.('data-gk-td-corner-star');
     } catch {}
@@ -1300,6 +1334,40 @@ ${canvasPerfSnippet}
           composerCard.setAttribute('data-gk-td-pos-patched', '1');
         }
       } catch {}
+      try {
+        const cardRect = composerCard.getBoundingClientRect?.();
+        let cur = composerCard;
+        for (let depth = 0; cur && cur !== document.body && cur !== document.documentElement && depth < 4; depth += 1) {
+          const cs = window.getComputedStyle?.(cur);
+          if (cs) {
+            const oy = String(cs.overflowY || '').toLowerCase();
+            const ox = String(cs.overflowX || '').toLowerCase();
+            const ov = String(cs.overflow || '').toLowerCase();
+            const isScrollable = oy === 'auto' || oy === 'scroll';
+            const hasClip = !isScrollable && (
+              oy === 'hidden' || oy === 'clip' ||
+              ox === 'hidden' || ox === 'clip' ||
+              ov === 'hidden' || ov === 'clip'
+            );
+            if (hasClip) {
+              let shouldPatch = cur === composerCard ||
+                cur.id === 'antigravity.agentSidePanelInputBox' ||
+                Boolean(cur.classList?.contains?.('surface-composer'));
+              if (!shouldPatch && cardRect && cardRect.top > 0) {
+                const ar = cur.getBoundingClientRect?.();
+                if (ar && ar.top >= cardRect.top - 36) {
+                  shouldPatch = true;
+                }
+              }
+              if (shouldPatch) {
+                cur.style.overflow = 'visible';
+                cur.setAttribute('data-gk-td-overflow-patched', '1');
+              }
+            }
+          }
+          cur = cur.parentElement;
+        }
+      } catch {}
       if (trigger.parentElement !== composerCard) {
         try { composerCard.appendChild(trigger); } catch {}
       }
@@ -1354,10 +1422,10 @@ ${canvasPerfSnippet}
   function resolveRibbonTier(availWidth) {
     const w = Number(availWidth);
     if (!Number.isFinite(w) || w <= 0) return 'full';
-    if (w < 280) return 'minimal';
-    if (w < 360) return 'compact';
-    if (w < 450) return 'narrow';
-    if (w < 510) return 'tight';
+    if (w < 320) return 'minimal';
+    if (w < 460) return 'compact';
+    if (w < 650) return 'narrow';
+    if (w < 730) return 'tight';
     return 'full';
   }
 
@@ -1423,9 +1491,9 @@ ${canvasPerfSnippet}
 
     const svgHtml = buildHoloTriggerSvg(renderer, m, scheme);
 
-    // 1. 实时速率：⚡ <数值|--> tok/s
+    // 1. 实时速率：⚡ <数值|--> tok/s（短脉冲虚高自动平滑回稳态速率）
     const sp = m.current.speed || {};
-    const liveSpeed = Number(sp.latestTokPerSec) > 0 ? Number(sp.latestTokPerSec) : Number(sp.avgTokPerSec || 0);
+    const liveSpeed = resolveRibbonLiveSpeed(sp);
     const speedValText = formatRibbonTokPerSecValue(liveSpeed);
     const speedIdleCls = liveSpeed > 0 ? '' : ' is-idle';
     const speedDisplay = speedValText + ' tok/s';
