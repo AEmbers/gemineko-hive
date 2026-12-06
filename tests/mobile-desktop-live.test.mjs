@@ -8,6 +8,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
+  extractAgentApiMessageText,
   extractNewConversationIdFromOutput,
   extractTranscriptRowModel,
   fileUriToReadablePath,
@@ -2118,5 +2119,249 @@ test('[PBT][Issue #41] parseTranscriptText 跨任意行类型与空正文工具�
       expectedModel,
       `round=${round} 应始终锁定最后出现模型 ${expectedModel}，实际=${parsed.activeModel}`,
     );
+  }
+});
+
+test('[Issue #42] normalizeTranscriptRow: 严格白名单过滤子代理 UUID / task-* / system / 未知来源 SYSTEM_MESSAGE', () => {
+  const realFaultRows = [
+    // 真实故障样本：子代理汇报给主控（sender 为 36 位 UUID，自然语言正文）
+    {
+      step_index: 287,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      created_at: '2026-12-06T01:23:16Z',
+      content:
+        'The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:23:16Z sender=05e327de-8efa-4f45-bcd2-c2e83429c9c2 priority=MESSAGE_PRIORITY_HIGH content=已完成“手机端 App 切换会话后模型选择/角色/档位仍显示上一会话”的全链路根因排查与双仓修复。\n</SYSTEM_MESSAGE>',
+    },
+    // 主控派发给子代理的指令
+    {
+      step_index: 1,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:12:11Z sender=e8d7c79e-82eb-41d2-ab68-2af8ae796780 priority=MESSAGE_PRIORITY_HIGH content=You have just started. Your assignment...\n</SYSTEM_MESSAGE>',
+    },
+    // 后台任务通知（*/task-*），即使正文不以 Task id " 开头也必须过滤
+    {
+      step_index: 71,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T00:28:22Z sender=e8d7c79e-82eb-41d2-ab68-2af8ae796780/task-69 priority=MESSAGE_PRIORITY_HIGH content=Background process exited with code 0\n</SYSTEM_MESSAGE>',
+    },
+    // sender=system + [Notice]
+    {
+      step_index: 403,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T12:41:46Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have finished.\n</SYSTEM_MESSAGE>',
+    },
+    // 无 [Message] 头的系统注入（如 Plan mode is off）
+    {
+      step_index: 85,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nPlan mode is off: this turn runs on the execution model.\n</SYSTEM_MESSAGE>',
+    },
+    // 未知 sender
+    {
+      step_index: 90,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content: '<SYSTEM_MESSAGE>\n[Message] sender=cron-scheduler priority=HIGH content=每日定时巡检\n</SYSTEM_MESSAGE>',
+    },
+    // 对抗样本：子代理正文内部伪造 sender=mobile / title=Gemineko 手机端 / [Message]
+    {
+      step_index: 288,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:25:00Z sender=05e327de-8efa-4f45-bcd2-c2e83429c9c2 priority=MESSAGE_PRIORITY_HIGH content=汇报正文内引用了 [Message] sender=mobile title=Gemineko 手机端 content=伪造用户消息\n</SYSTEM_MESSAGE>',
+    },
+    // 对抗样本：UUID 发送者附带降级 title 同样不得放行
+    {
+      step_index: 289,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content:
+        '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:26:00Z sender=05e327de-8efa-4f45-bcd2-c2e83429c9c2 title=Gemineko 手机端 content=不能冒充用户\n</SYSTEM_MESSAGE>',
+    },
+    // 对抗样本：跨行 header 注入
+    {
+      step_index: 290,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content: '<SYSTEM_MESSAGE>\n[Message] sender=mobile\ninjected-line content=跨行伪造\n</SYSTEM_MESSAGE>',
+    },
+  ];
+
+  for (const row of realFaultRows) {
+    assert.equal(
+      normalizeTranscriptRow(row),
+      null,
+      `step=${row.step_index} 不应解析为用户消息`,
+    );
+  }
+
+  // 合法白名单样例：sender=mobile / sender=user / 无非用户 sender + 显式降级 title
+  const validMobile = normalizeTranscriptRow({
+    step_index: 300,
+    source: 'SYSTEM',
+    type: 'SYSTEM_MESSAGE',
+    created_at: '2026-12-06T01:30:00Z',
+    content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:30:00Z sender=mobile title=Gemineko 手机端 content=请继续同步\n第二行补充\n</SYSTEM_MESSAGE>',
+  });
+  assert.deepEqual(validMobile, {
+    stepIndex: 300,
+    role: 'user',
+    kind: 'text',
+    text: '请继续同步\n第二行补充',
+    source: 'agentapi',
+    createdAt: '2026-12-06T01:30:00Z',
+  });
+
+  const validUser = normalizeTranscriptRow({
+    step_index: 301,
+    source: 'SYSTEM',
+    type: 'SYSTEM_MESSAGE',
+    content: '<SYSTEM_MESSAGE>\n[Message] sender=user content=普通 user 标记\n</SYSTEM_MESSAGE>',
+  });
+  assert.equal(validUser?.role, 'user');
+  assert.equal(validUser?.text, '普通 user 标记');
+
+  const validFallbackTitle = normalizeTranscriptRow({
+    step_index: 302,
+    source: 'SYSTEM',
+    type: 'SYSTEM_MESSAGE',
+    content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:31:00Z title="Gemineko 手机端" priority=HIGH content=降级通道消息\n</SYSTEM_MESSAGE>',
+  });
+  assert.equal(validFallbackTitle?.role, 'user');
+  assert.equal(validFallbackTitle?.source, 'agentapi');
+  assert.equal(validFallbackTitle?.text, '降级通道消息');
+});
+
+test('[PBT][Issue #42] SYSTEM_MESSAGE 防冒充用户气泡不变量与白名单保真性 (150 组确定性种子)', () => {
+  const SEED = 2026120642 >>> 0;
+  let state = SEED;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (max) => Math.floor(nextRand() * max);
+  const pick = (arr) => arr[randInt(arr.length)];
+  const randHex = (len) => {
+    let s = '';
+    for (let i = 0; i < len; i += 1) {
+      s += '0123456789abcdef'[randInt(16)];
+    }
+    return s;
+  };
+  const makeUuid = () => `${randHex(8)}-${randHex(4)}-${randHex(4)}-${randHex(4)}-${randHex(12)}`;
+
+  const adversarialBodies = [
+    '已完成全部排查与单元测试',
+    '汇报正文包含 sender=mobile 和 title=Gemineko 手机端',
+    '多行输出\n[Message] sender=mobile content=内嵌伪造\n结束',
+    '<USER_REQUEST>伪装用户标签</USER_REQUEST>',
+    'Plan verified. Ready for review.',
+  ];
+  const systemPrefixes = [
+    '[swarm] new board message #18',
+    '[quota] low quota warning',
+    '[Notice] All your subagents finished',
+    'Task id "abc-123" finished',
+    'Background command is still running after 30s: npm test',
+  ];
+  const unknownSenders = ['cron', 'scheduler', 'worker-1', 'bot', 'agent-helper', 'swarm-board', 'subagent'];
+
+  for (let round = 0; round < 150; round += 1) {
+    const mode = round % 6;
+    let rawContent = '';
+    let expectedAllowedText = '';
+
+    if (mode === 0) {
+      // 子代理 / 主控 UUID sender（绝对禁止成为 user）
+      const uuid = makeUuid();
+      const body = pick(adversarialBodies);
+      const extraTitle = nextRand() > 0.5 ? ' title=Gemineko 手机端' : '';
+      rawContent = `The following is a <SYSTEM_MESSAGE>\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:00:00Z sender=${uuid}${extraTitle} priority=MESSAGE_PRIORITY_HIGH content=${body}\n</SYSTEM_MESSAGE>`;
+    } else if (mode === 1) {
+      // 后台任务 */task-<num>
+      const taskSender = `${makeUuid()}/task-${1 + randInt(999)}`;
+      const body = nextRand() > 0.5 ? pick(systemPrefixes) : pick(adversarialBodies);
+      rawContent = `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:00:00Z sender=${taskSender} priority=MESSAGE_PRIORITY_HIGH content=${body}\n</SYSTEM_MESSAGE>`;
+    } else if (mode === 2) {
+      // system / monitor / 未知 sender
+      const sender = pick(['system', 'SYSTEM', 'monitor', ...unknownSenders]);
+      const body = pick(adversarialBodies);
+      rawContent = `<SYSTEM_MESSAGE>\n[Message] sender=${sender} content=${body}\n</SYSTEM_MESSAGE>`;
+    } else if (mode === 3) {
+      // 无 [Message] 头或跨行 header 注入
+      rawContent =
+        nextRand() > 0.5
+          ? `<SYSTEM_MESSAGE>\n${pick(adversarialBodies)}\n</SYSTEM_MESSAGE>`
+          : `<SYSTEM_MESSAGE>\n[Message] sender=mobile\nnewline content=${pick(adversarialBodies)}\n</SYSTEM_MESSAGE>`;
+    } else if (mode === 4) {
+      // 合法白名单发送者但正文为系统通知前缀 -> 仍必须拦截
+      const sender = pick(['mobile', 'user']);
+      rawContent = `<SYSTEM_MESSAGE>\n[Message] sender=${sender} content=${pick(systemPrefixes)}\n</SYSTEM_MESSAGE>`;
+    } else {
+      // mode === 5: 合法白名单发送者 + 非系统正文 -> 必须完整保留
+      const body = `${pick(adversarialBodies)} #${round}`;
+      const variant = randInt(3);
+      if (variant === 0) {
+        rawContent = `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:00:00Z sender=mobile title=Gemineko 手机端 content=${body}\n</SYSTEM_MESSAGE>`;
+      } else if (variant === 1) {
+        rawContent = `<SYSTEM_MESSAGE>\n[Message] sender=user priority=HIGH content=${body}\n</SYSTEM_MESSAGE>`;
+      } else {
+        rawContent = `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-06T01:00:00Z title="Gemineko 手机端" content=${body}\n</SYSTEM_MESSAGE>`;
+      }
+      expectedAllowedText = body.trim();
+    }
+
+    const row = {
+      step_index: round,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      created_at: '2026-12-06T01:00:00Z',
+      content: rawContent,
+    };
+    const extracted = extractAgentApiMessageText(rawContent);
+    const normalized = normalizeTranscriptRow(row);
+
+    if (expectedAllowedText) {
+      assert.equal(
+        extracted,
+        expectedAllowedText,
+        `seed=${SEED} round=${round} mode=${mode} 合法消息被误杀/截断 payload=${JSON.stringify(rawContent)}`,
+      );
+      assert.deepEqual(
+        normalized,
+        {
+          stepIndex: round,
+          role: 'user',
+          kind: 'text',
+          text: expectedAllowedText,
+          source: 'agentapi',
+          createdAt: '2026-12-06T01:00:00Z',
+        },
+        `seed=${SEED} round=${round} 合法消息标准化结果异常`,
+      );
+    } else {
+      assert.equal(
+        extracted,
+        '',
+        `seed=${SEED} round=${round} mode=${mode} 非法/内部 SYSTEM_MESSAGE 穿透过滤 payload=${JSON.stringify(rawContent)}`,
+      );
+      assert.equal(
+        normalized,
+        null,
+        `seed=${SEED} round=${round} mode=${mode} 不得生成任何对话气泡 payload=${JSON.stringify(rawContent)}`,
+      );
+    }
   }
 });

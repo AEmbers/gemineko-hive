@@ -361,19 +361,79 @@ function extractUserInputText(rawContent) {
   return text.trim();
 }
 
-function extractAgentApiMessageText(rawContent) {
-  const raw = String(rawContent || '');
-  if (!raw.includes('[Message]') || !raw.includes('content=')) return '';
-  if (/\[Message\][^\r\n]*\bsender=system\b/i.test(raw)) return '';
-  const idx = raw.indexOf('content=');
-  let body = raw.slice(idx + 'content='.length);
+const MESSAGE_UUID_SENDER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MESSAGE_TASK_SENDER_RE = /(?:^|\/)task-\d+$/i;
+const ALLOWED_AGENTAPI_USER_SENDERS = new Set(['mobile', 'user']);
+const ALLOWED_MOBILE_FALLBACK_TITLES = new Set(['gemineko 手机端']);
+
+/**
+ * 结构化解析 `SYSTEM + SYSTEM_MESSAGE` 中的 `[Message]` 头部与首个 `content=` 正文。
+ * 采用严格白名单策略判定可渲染为用户气泡的消息（仅显式移动端/用户来源且正文非系统通知），
+ * 彻底过滤子代理 UUID、后台任务 `task-*`、`system`/`monitor` 及一切未知来源，防止在手机端误渲染为用户本人气泡（#42）。
+ * @param {string} rawContent
+ * @returns {string}
+ */
+export function extractAgentApiMessageText(rawContent) {
+  let envelope = String(rawContent || '').trimStart();
+  if (/^The following is a <SYSTEM_MESSAGE>/i.test(envelope)) {
+    envelope = envelope.replace(/^The following is a <SYSTEM_MESSAGE>[^\r\n]*[\r\n]+/i, '').trimStart();
+  }
+
+  const msgMatch = /^(?:<SYSTEM_MESSAGE>\s*)?\[Message\][ \t]+/i.exec(envelope);
+  if (!msgMatch) return '';
+
+  const headerStart = msgMatch[0].length;
+  const contentMatch = /(?:^|[ \t])(content=)/i.exec(envelope.slice(headerStart));
+  if (!contentMatch) return '';
+
+  const eqOffset = headerStart + contentMatch.index + (contentMatch[0].length - contentMatch[1].length);
+  const headerPart = envelope.slice(headerStart, eqOffset);
+  // [Message] 头部必须在单行内完成键值对声明，防止正文跨行伪造 header
+  if (/[\r\n]/.test(headerPart)) return '';
+
+  let body = envelope.slice(eqOffset + 'content='.length);
   const endIdx = body.indexOf('</SYSTEM_MESSAGE>');
   if (endIdx !== -1) {
     body = body.slice(0, endIdx);
   }
   body = body.trim();
   if (!body) return '';
-  if (/^\[(?:swarm|quota)\]/i.test(body) || body.startsWith('Task id "')) return '';
+
+  // 正文系统通知前置拦截（无论 sender 为何均不允许透传为用户气泡）
+  if (
+    /^\[(?:swarm|quota|notice)\]/i.test(body) ||
+    /^Task id\s*"/i.test(body) ||
+    /^Background command is still running after \d+s:/i.test(body)
+  ) {
+    return '';
+  }
+
+  const senderMatch = /(?:^|\s)sender=([^\s]+)/i.exec(headerPart);
+  const sender = senderMatch ? senderMatch[1].trim().toLowerCase() : '';
+
+  const titleMatch = /(?:^|\s)title=("[^"]*"|'[^']*'|.+?)(?=\s+[a-z0-9_]+=|$)/i.exec(headerPart);
+  let title = titleMatch ? titleMatch[1].trim() : '';
+  if ((title.startsWith('"') && title.endsWith('"')) || (title.startsWith("'") && title.endsWith("'"))) {
+    title = title.slice(1, -1).trim();
+  }
+
+  // 显式拦截图谱：系统/监控、后台任务 */task-*、子代理 UUID
+  if (
+    sender === 'system' ||
+    sender === 'monitor' ||
+    MESSAGE_TASK_SENDER_RE.test(sender) ||
+    MESSAGE_UUID_SENDER_RE.test(sender)
+  ) {
+    return '';
+  }
+
+  // 严格白名单：仅允许显式 mobile/user 发送者，或未带非用户 sender 且带显式手机端降级 title
+  const isAllowedUserSender = ALLOWED_AGENTAPI_USER_SENDERS.has(sender);
+  const isAllowedFallbackTitle = !sender && ALLOWED_MOBILE_FALLBACK_TITLES.has(title.toLowerCase());
+  if (!isAllowedUserSender && !isAllowedFallbackTitle) {
+    return '';
+  }
+
   return body;
 }
 
