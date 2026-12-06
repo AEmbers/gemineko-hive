@@ -1412,11 +1412,35 @@ export function createDesktopLiveService(deps = {}) {
   const sideQuestionStates = new Map();
   /** @type {Map<string, Array<{ id: string, text: string, createdAt: string }>>} */
   const sideQuestionPendingSends = new Map();
-  /** @type {Map<string, { promise: Promise<object>, resolve: (val: object) => void, timer: ReturnType<typeof setTimeout>, conversationId: string, action: string }>} */
+  /** @type {Map<string, { promise: Promise<object>, resolve: (val: object) => void, timer: ReturnType<typeof setTimeout> | null, conversationId: string, action: string, expectedResponders: number, broadcastCompleted: boolean, settled: boolean, mismatchResponders: Set<string>, anonymousMismatchCount: number, lastMismatchAck: object | null }>} */
   const pendingAskQuestionAcks = new Map();
+
+  function normalizeAckResponderId(payload) {
+    const raw = payload?.hostWindowId ?? payload?.windowId ?? payload?.clientId;
+    if (typeof raw !== 'string') return '';
+    return raw.trim().slice(0, 128);
+  }
+
+  function getAskMismatchCount(pending) {
+    return pending.mismatchResponders.size + pending.anonymousMismatchCount;
+  }
+
+  function finalizePendingAskAck(requestId, pending, result) {
+    if (!pending || pending.settled) return false;
+    pending.settled = true;
+    pendingAskQuestionAcks.delete(requestId);
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    pending.resolve(result);
+    return true;
+  }
 
   /**
    * 接收桌面主窗口宿主注入器通过 `POST /api/desktop/ask-question/ack` 回传的执行回执。
+   * 多窗口并存时按期望投递数聚合：任一目标窗口成功或给出非 `conversation_mismatch` 确定性失败立即结束；
+   * 收到 `conversation_mismatch` 时先记录并等待其他窗口，全部已投递窗口均 mismatch 时立即返回 409。
    * @param {any} payload
    */
   function resolveAskQuestionAck(payload) {
@@ -1425,11 +1449,9 @@ export function createDesktopLiveService(deps = {}) {
       return { ok: false, error: 'missing_request_id' };
     }
     const pending = pendingAskQuestionAcks.get(requestId);
-    if (!pending) {
+    if (!pending || pending.settled) {
       return { ok: false, ignored: true, requestId };
     }
-    pendingAskQuestionAcks.delete(requestId);
-    clearTimeout(pending.timer);
     const normalized = {
       ok: Boolean(payload?.ok),
       conversationId: typeof payload?.conversationId === 'string' && payload.conversationId.trim()
@@ -1446,8 +1468,34 @@ export function createDesktopLiveService(deps = {}) {
         ? { reason: redactSensitiveText(payload.reason.trim().slice(0, 300), getEnv()) }
         : {}),
     };
-    pending.resolve(normalized);
-    return { ok: true, resolved: true, requestId };
+
+    if (normalized.ok || normalized.error !== 'conversation_mismatch') {
+      finalizePendingAskAck(requestId, pending, normalized);
+      return { ok: true, resolved: true, requestId };
+    }
+
+    const responderId = normalizeAckResponderId(payload);
+    if (responderId) {
+      pending.mismatchResponders.add(responderId);
+    } else {
+      pending.anonymousMismatchCount += 1;
+    }
+    pending.lastMismatchAck = normalized;
+
+    const mismatchCount = getAskMismatchCount(pending);
+    if (pending.broadcastCompleted && mismatchCount >= pending.expectedResponders) {
+      finalizePendingAskAck(requestId, pending, normalized);
+      return { ok: true, resolved: true, requestId };
+    }
+
+    return {
+      ok: true,
+      resolved: false,
+      deferred: true,
+      requestId,
+      mismatchCount,
+      expectedResponders: pending.expectedResponders,
+    };
   }
 
   /**
@@ -2911,9 +2959,33 @@ export function createDesktopLiveService(deps = {}) {
             resolveAck = resolve;
           });
           const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
-          const timer = setTimeout(() => {
-            pendingAskQuestionAcks.delete(validated.requestId);
-            resolveAck({
+          pending = {
+            promise,
+            resolve: resolveAck,
+            timer: null,
+            conversationId: convId,
+            action: validated.action,
+            expectedResponders: Math.max(1, Math.trunc(hostCount)),
+            broadcastCompleted: false,
+            settled: false,
+            mismatchResponders: new Set(),
+            anonymousMismatchCount: 0,
+            lastMismatchAck: null,
+          };
+          pending.timer = setTimeout(() => {
+            if (pending.settled) return;
+            // 若部分窗口已反馈 conversation_mismatch 而其余窗口断联超时，优先回退为保留的 conversation_mismatch
+            if (pending.lastMismatchAck) {
+              const fallbackReason = pending.lastMismatchAck.reason
+                ? `${pending.lastMismatchAck.reason} (remaining host window ack timed out after ${timeoutMs}ms)`
+                : `remaining host window ack timed out after ${timeoutMs}ms`;
+              finalizePendingAskAck(validated.requestId, pending, {
+                ...pending.lastMismatchAck,
+                reason: redactSensitiveText(fallbackReason.slice(0, 300), getEnv()),
+              });
+              return;
+            }
+            finalizePendingAskAck(validated.requestId, pending, {
               ok: false,
               error: 'ask_answer_ack_timeout',
               reason: `desktop host did not ack within ${timeoutMs}ms`,
@@ -2924,34 +2996,66 @@ export function createDesktopLiveService(deps = {}) {
               matchedQuestions: 0,
             });
           }, timeoutMs);
-          timer.unref?.();
-          pending = {
-            promise,
-            resolve: resolveAck,
-            timer,
-            conversationId: convId,
-            action: validated.action,
-          };
+          pending.timer.unref?.();
           pendingAskQuestionAcks.set(validated.requestId, pending);
 
+          let deliveredCount;
           try {
-            broadcastHostEvent('desktop-ask-answer', {
+            deliveredCount = broadcastHostEvent('desktop-ask-answer', {
               requestId: validated.requestId,
               conversationId: convId,
               action: validated.action,
               answers: validated.answers,
             });
           } catch (err) {
-            pendingAskQuestionAcks.delete(validated.requestId);
-            clearTimeout(timer);
+            const errReason = redactSensitiveText(err?.message || 'broadcast_failed', getEnv());
+            finalizePendingAskAck(validated.requestId, pending, {
+              ok: false,
+              error: 'desktop_host_broadcast_failed',
+              reason: errReason,
+              conversationId: convId,
+              requestId: validated.requestId,
+              action: validated.action,
+              submitted: false,
+              matchedQuestions: 0,
+            });
             sendJson(res, 503, {
               ok: false,
               error: 'desktop_host_broadcast_failed',
-              reason: redactSensitiveText(err?.message || 'broadcast_failed', getEnv()),
+              reason: errReason,
               conversationId: convId,
               requestId: validated.requestId,
             });
             return true;
+          }
+
+          if (!pending.settled) {
+            const hasFiniteDelivered = typeof deliveredCount === 'number' && Number.isFinite(deliveredCount);
+            if (hasFiniteDelivered && deliveredCount <= 0) {
+              finalizePendingAskAck(validated.requestId, pending, {
+                ok: false,
+                error: 'desktop_host_not_connected',
+                conversationId: convId,
+                requestId: validated.requestId,
+                action: validated.action,
+                submitted: false,
+                matchedQuestions: 0,
+              });
+              sendJson(res, 503, {
+                ok: false,
+                error: 'desktop_host_not_connected',
+                conversationId: convId,
+                requestId: validated.requestId,
+              });
+              return true;
+            }
+            if (hasFiniteDelivered) {
+              pending.expectedResponders = Math.max(1, Math.trunc(deliveredCount));
+            }
+            pending.broadcastCompleted = true;
+            if (pending.lastMismatchAck && getAskMismatchCount(pending) >= pending.expectedResponders) {
+              finalizePendingAskAck(validated.requestId, pending, pending.lastMismatchAck);
+            }
           }
         }
 
@@ -3002,10 +3106,8 @@ export function createDesktopLiveService(deps = {}) {
     sideQuestionStates.clear();
     sideQuestionPendingSends.clear();
     for (const [reqId, pending] of Array.from(pendingAskQuestionAcks.entries())) {
-      clearTimeout(pending.timer);
-      pendingAskQuestionAcks.delete(reqId);
       try {
-        pending.resolve({
+        finalizePendingAskAck(reqId, pending, {
           ok: false,
           error: 'desktop_live_closed',
           conversationId: pending.conversationId,
@@ -3014,7 +3116,10 @@ export function createDesktopLiveService(deps = {}) {
           submitted: false,
           matchedQuestions: 0,
         });
-      } catch {}
+      } catch {
+        if (pending.timer) clearTimeout(pending.timer);
+        pendingAskQuestionAcks.delete(reqId);
+      }
     }
     pendingAskQuestionAcks.clear();
   }

@@ -709,6 +709,7 @@ export async function createHiveSidecarServer(options = {}) {
     }
   }
   function writeSseFrame(clientSet, frame) {
+    let delivered = 0;
     for (const client of Array.from(clientSet)) {
       if (client.destroyed || client.writableEnded) {
         clientSet.delete(client);
@@ -716,18 +717,21 @@ export async function createHiveSidecarServer(options = {}) {
       }
       try {
         client.write(frame);
+        delivered += 1;
       } catch {
         clientSet.delete(client);
       }
     }
+    return delivered;
   }
   function broadcastSse(eventName, payload) {
-    if (sseClients.size === 0 && sidecarVoiceSseClients.size === 0) return;
+    if (sseClients.size === 0 && sidecarVoiceSseClients.size === 0) return 0;
     const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
-    writeSseFrame(sseClients, frame);
+    const hostDelivered = writeSseFrame(sseClients, frame);
     if (eventName === 'voice-claim' || eventName === 'theme-config' || eventName === 'self-update-progress') {
       writeSseFrame(sidecarVoiceSseClients, frame);
     }
+    return hostDelivered;
   }
   async function handleVoiceClaimRequest(req, res) {
     const body = await readJsonBody(req);

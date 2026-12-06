@@ -812,3 +812,335 @@ test('PBT [Issue #44/ask-question]: 猫娘汉化按钮文案（拍爪提交/先�
     assert.equal(dom.isClosed(), true, ctx);
   }
 });
+
+test('多窗口 SSE 广播回归：后台窗口先回 conversation_mismatch 不抢杀目标窗口应答（Issue #49）', async () => {
+  const realTargetConv = '4ca1653f-1cdb-422d-8a0e-85cc43535e4e';
+  const realBgConv = 'e8d7c79e-82eb-41d2-ab68-2af8ae796780';
+  let hostClients = 2;
+  let deliveredOnBroadcast = 2;
+
+  const svc = createDesktopLiveService({
+    sendJson: (res, status, payload) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    },
+    readJsonBody: async (req) => req._body,
+    askAnswerTimeoutMs: 400,
+    getHostClientCount: () => hostClients,
+    broadcastHostEvent: () => deliveredOnBroadcast,
+  });
+
+  const callAsk = (convId, body) => {
+    const req = { method: 'POST', _body: body };
+    const res = createMockRes();
+    const urlObj = new URL(`http://127.0.0.1/api/mobile/desktop/sessions/${convId}/ask-question-answer`);
+    return svc.handleDesktopRequest(req, res, urlObj, {}).then(() => res);
+  };
+
+  // 1. 真实故障样本：2 个窗口在线，后台窗口先返回 conversation_mismatch，目标窗口随后返回 ok: true -> 必须 200
+  const reqId1 = 'desktop-ask-issue49-repro';
+  const p1 = callAsk(realTargetConv, {
+    requestId: reqId1,
+    action: 'submit',
+    answers: [{ questionIndex: 0, selectedLabels: ['方案 A'], selectedIndices: [0] }],
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  const bgAck = svc.resolveAskQuestionAck({
+    requestId: reqId1,
+    conversationId: realTargetConv,
+    hostWindowId: 'hw-bg-1',
+    ok: false,
+    error: 'conversation_mismatch',
+    reason: `active=${realBgConv}, expected=${realTargetConv}`,
+  });
+  assert.equal(bgAck.ok, true);
+  assert.equal(bgAck.resolved, false);
+  assert.equal(bgAck.deferred, true);
+  assert.equal(svc.getPendingAskAckCount(), 1);
+
+  // 同一后台窗口重复发 mismatch（防单窗口连发两次耗尽 expectedResponders）
+  const bgDupAck = svc.resolveAskQuestionAck({
+    requestId: reqId1,
+    conversationId: realTargetConv,
+    hostWindowId: 'hw-bg-1',
+    ok: false,
+    error: 'conversation_mismatch',
+    reason: `active=${realBgConv}, expected=${realTargetConv}`,
+  });
+  assert.equal(bgDupAck.deferred, true);
+  assert.equal(bgDupAck.mismatchCount, 1);
+
+  // 目标窗口稍后回执成功
+  const targetAck = svc.resolveAskQuestionAck({
+    requestId: reqId1,
+    conversationId: realTargetConv,
+    hostWindowId: 'hw-target-2',
+    ok: true,
+    action: 'submit',
+    submitted: true,
+    matchedQuestions: 1,
+  });
+  assert.equal(targetAck.resolved, true);
+
+  const r1 = await p1;
+  assert.equal(r1.statusCode, 200);
+  assert.equal(r1.json.ok, true);
+  assert.equal(r1.json.submitted, true);
+  assert.equal(svc.getPendingAskAckCount(), 0);
+
+  // 2. 2 个窗口均返回 conversation_mismatch -> 第 2 个窗口到达时立即返回 409，不等 400ms 超时
+  const reqId2 = 'desktop-ask-issue49-all-mismatch';
+  const tStart = Date.now();
+  const p2 = callAsk(realTargetConv, {
+    requestId: reqId2,
+    action: 'skip',
+  });
+  await new Promise((r) => setTimeout(r, 5));
+  svc.resolveAskQuestionAck({
+    requestId: reqId2,
+    hostWindowId: 'hw-1',
+    ok: false,
+    error: 'conversation_mismatch',
+    reason: `active=${realBgConv}, expected=${realTargetConv}`,
+  });
+  const secondAck = svc.resolveAskQuestionAck({
+    requestId: reqId2,
+    hostWindowId: 'hw-2',
+    ok: false,
+    error: 'conversation_mismatch',
+    reason: `active=other-conv, expected=${realTargetConv}`,
+  });
+  assert.equal(secondAck.resolved, true);
+  const r2 = await p2;
+  const elapsed2 = Date.now() - tStart;
+  assert.equal(r2.statusCode, 409);
+  assert.equal(r2.json.error, 'conversation_mismatch');
+  assert.ok(elapsed2 < 200, `全员 mismatch 应立即返回而非等待超时，实测 ${elapsed2}ms`);
+
+  // 3. broadcastHostEvent 返回 0（全部客户端写入瞬间断线）-> 立即 503 desktop_host_not_connected
+  deliveredOnBroadcast = 0;
+  const r3 = await callAsk(realTargetConv, {
+    requestId: 'desktop-ask-issue49-zero-delivered',
+    action: 'skip',
+  });
+  assert.equal(r3.statusCode, 503);
+  assert.equal(r3.json.error, 'desktop_host_not_connected');
+  assert.equal(svc.getPendingAskAckCount(), 0);
+
+  // 4. host-injector 注入脚本携带 hostWindowId 且语法合法
+  const fullScript = buildCdpOverlayScript('http://127.0.0.1:41234', 'data:image/svg+xml;base64,AA==', { sidecarToken: 'tok-test' });
+  assert.match(fullScript, /__GEMINEKO_HOST_WINDOW_ID__/);
+  assert.match(fullScript, /hostWindowId:\s*HOST_WINDOW_ID/);
+  assert.doesNotThrow(() => new Function(fullScript));
+
+  svc.close();
+});
+
+test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 组确定性种子 PRNG，防 conversation_mismatch 抢杀）', async () => {
+  // 根因：多主窗口连接 /api/host-events 时，后台窗口会先回执 conversation_mismatch；
+  // 聚合器必须按真实投递窗口数 expectedResponders 等待并去重，不抢杀目标窗口成功或确定性错误回执。
+  const SEED = 0x20260490;
+  const rand = createPrng(SEED);
+  const realErrors = ['ask_panel_not_found', 'option_not_matched', 'ask_driver_exception'];
+
+  let currentDelivered = 1;
+  let returnDeliveredCount = true;
+  let currentHostClients = 1;
+  let svc = null;
+
+  const initSvc = (timeoutMs) => {
+    if (svc) svc.close();
+    svc = createDesktopLiveService({
+      sendJson: (res, status, payload) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      },
+      readJsonBody: async (req) => req._body,
+      askAnswerTimeoutMs: timeoutMs,
+      getHostClientCount: () => currentHostClients,
+      broadcastHostEvent: () => (returnDeliveredCount ? currentDelivered : undefined),
+    });
+  };
+
+  initSvc(120);
+
+  for (let trial = 0; trial < 160; trial += 1) {
+    const n = 1 + Math.floor(rand() * 8); // 1..8 个窗口
+    currentDelivered = n;
+    // 验证 broadcastHostEvent 返回数字与返回 undefined（回退 hostClientCount）两种契约
+    returnDeliveredCount = rand() < 0.7;
+    currentHostClients = returnDeliveredCount ? Math.max(1, n + (rand() < 0.2 ? 1 : 0)) : n;
+
+    // 构造场景模式：
+    // 0: 至少 1 个目标窗口 ok: true + 其余 mismatch（涵盖先 mismatch 后 ok、先 ok 后 mismatch）
+    // 1: 全员 N 个窗口均为 conversation_mismatch（必须立即 409，不等超时）
+    // 2: 1 个窗口给出确定性真实错误 + 其余窗口均为 conversation_mismatch（真实错误不得被掩盖）
+    // 3: 部分窗口给出 mismatch，其余窗口断联静默超时（超时后优先回退为保留的 conversation_mismatch 409）
+    // 4: 全部窗口静默无回执（超时返回 504 ask_answer_ack_timeout）
+    const scenarioRoll = rand();
+    let mode = 0;
+    if (n === 1 && scenarioRoll < 0.25) mode = 1;
+    else if (scenarioRoll < 0.42) mode = 0;
+    else if (scenarioRoll < 0.62) mode = 1;
+    else if (scenarioRoll < 0.80) mode = 2;
+    else if (scenarioRoll < 0.92) mode = 3;
+    else mode = 4;
+
+    const reqId = `desktop-ask-pbt-multi-${trial}`;
+    const targetConv = '4ca1653f-1cdb-422d-8a0e-85cc43535e4e';
+    const bgConv = 'e8d7c79e-82eb-41d2-ab68-2af8ae796780';
+    const useWindowIds = rand() < 0.75;
+    const expectedRealError = realErrors[Math.floor(rand() * realErrors.length)];
+
+    /** @type {Array<object>} */
+    const plannedAcks = [];
+    if (mode === 0) {
+      const targetIdx = Math.floor(rand() * n);
+      for (let i = 0; i < n; i += 1) {
+        const winId = useWindowIds ? `hw-${trial}-${i}` : undefined;
+        if (i === targetIdx) {
+          plannedAcks.push({
+            requestId: reqId,
+            conversationId: targetConv,
+            ...(winId ? { hostWindowId: winId } : {}),
+            ok: true,
+            action: 'submit',
+            submitted: true,
+            matchedQuestions: 1,
+          });
+        } else {
+          const mismatch = {
+            requestId: reqId,
+            conversationId: targetConv,
+            ...(winId ? { hostWindowId: winId } : {}),
+            ok: false,
+            error: 'conversation_mismatch',
+            reason: `active=${bgConv}, expected=${targetConv}`,
+          };
+          plannedAcks.push(mismatch);
+          // 对抗注入：若带 hostWindowId，有概率同一窗口重复发 1 次 mismatch
+          if (winId && rand() < 0.35) {
+            plannedAcks.push({ ...mismatch });
+          }
+        }
+      }
+    } else if (mode === 1) {
+      for (let i = 0; i < n; i += 1) {
+        const winId = useWindowIds ? `hw-${trial}-${i}` : undefined;
+        const mismatch = {
+          requestId: reqId,
+          conversationId: targetConv,
+          ...(winId ? { hostWindowId: winId } : {}),
+          ok: false,
+          error: 'conversation_mismatch',
+          reason: `active=${bgConv}, expected=${targetConv}`,
+        };
+        plannedAcks.push(mismatch);
+        if (winId && rand() < 0.3) {
+          plannedAcks.push({ ...mismatch });
+        }
+      }
+    } else if (mode === 2) {
+      const targetIdx = Math.floor(rand() * n);
+      for (let i = 0; i < n; i += 1) {
+        const winId = useWindowIds ? `hw-${trial}-${i}` : undefined;
+        if (i === targetIdx) {
+          plannedAcks.push({
+            requestId: reqId,
+            conversationId: targetConv,
+            ...(winId ? { hostWindowId: winId } : {}),
+            ok: false,
+            error: expectedRealError,
+            reason: 'target_window_real_error',
+          });
+        } else {
+          plannedAcks.push({
+            requestId: reqId,
+            conversationId: targetConv,
+            ...(winId ? { hostWindowId: winId } : {}),
+            ok: false,
+            error: 'conversation_mismatch',
+            reason: `active=${bgConv}, expected=${targetConv}`,
+          });
+        }
+      }
+    } else if (mode === 3) {
+      // 至少 1 个 mismatch，但少于 n 个；若 n===1，强制升为 mode 4 或 2 窗口
+      const effectiveN = Math.max(2, n);
+      currentDelivered = effectiveN;
+      if (!returnDeliveredCount) currentHostClients = effectiveN;
+      const sendCount = 1 + Math.floor(rand() * (effectiveN - 1));
+      for (let i = 0; i < sendCount; i += 1) {
+        const winId = useWindowIds ? `hw-${trial}-${i}` : undefined;
+        plannedAcks.push({
+          requestId: reqId,
+          conversationId: targetConv,
+          ...(winId ? { hostWindowId: winId } : {}),
+          ok: false,
+          error: 'conversation_mismatch',
+          reason: `active=${bgConv}, expected=${targetConv}`,
+        });
+      }
+    }
+
+    // Fisher-Yates 确定性洗牌，模拟多窗口乱序并发回执
+    for (let i = plannedAcks.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = plannedAcks[i];
+      plannedAcks[i] = plannedAcks[j];
+      plannedAcks[j] = tmp;
+    }
+
+    const req = {
+      method: 'POST',
+      _body: {
+        requestId: reqId,
+        action: 'submit',
+        answers: [{ questionIndex: 0, selectedIndices: [0] }],
+      },
+    };
+    const res = createMockRes();
+    const urlObj = new URL(`http://127.0.0.1/api/mobile/desktop/sessions/${targetConv}/ask-question-answer`);
+
+    const startedAt = Date.now();
+    const reqPromise = svc.handleDesktopRequest(req, res, urlObj, {});
+
+    // 异步分批派发所有计划 Ack（间隔 0~2ms）
+    for (let k = 0; k < plannedAcks.length; k += 1) {
+      const ack = plannedAcks[k];
+      const delay = rand() < 0.4 ? 0 : 1 + Math.floor(rand() * 3);
+      setTimeout(() => {
+        svc.resolveAskQuestionAck(ack);
+      }, delay);
+    }
+
+    await reqPromise;
+    const elapsedMs = Date.now() - startedAt;
+    const ctx = `seed=${SEED} trial=${trial} mode=${mode} n=${currentDelivered} useWindowIds=${useWindowIds} status=${res.statusCode} body=${JSON.stringify(res.json)}`;
+
+    if (mode === 0) {
+      assert.equal(res.statusCode, 200, ctx);
+      assert.equal(res.json.ok, true, ctx);
+      assert.equal(res.json.submitted, true, ctx);
+    } else if (mode === 1) {
+      assert.equal(res.statusCode, 409, ctx);
+      assert.equal(res.json.error, 'conversation_mismatch', ctx);
+      assert.ok(elapsedMs < 95, `全员 mismatch 应立刻结算，不能等到超时(${elapsedMs}ms): ${ctx}`);
+    } else if (mode === 2) {
+      const expectedStatus = expectedRealError === 'ask_driver_exception' ? 503 : 409;
+      assert.equal(res.statusCode, expectedStatus, ctx);
+      assert.equal(res.json.error, expectedRealError, ctx);
+    } else if (mode === 3) {
+      assert.equal(res.statusCode, 409, ctx);
+      assert.equal(res.json.error, 'conversation_mismatch', ctx);
+    } else {
+      assert.equal(res.statusCode, 504, ctx);
+      assert.equal(res.json.error, 'ask_answer_ack_timeout', ctx);
+    }
+
+    assert.equal(svc.getPendingAskAckCount(), 0, `句柄泄漏: ${ctx}`);
+  }
+
+  svc.close();
+});
+

@@ -3158,3 +3158,156 @@ test('GET /api/mobile/desktop/sessions 聚合主会话 RUNNING、子会话传播
     fs.rmSync(sb.root, { recursive: true, force: true });
   }
 });
+
+test('[Issue #49] 真实 Sidecar 多窗口 /api/host-events SSE 广播 + Ack 聚合端到端闭环', async () => {
+  const sb = makeTempSandbox();
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: { askAnswerTimeoutMs: 1200 },
+  });
+  const sseStreams = [];
+
+  const connectHostSse = () =>
+    new Promise((resolve, reject) => {
+      const events = [];
+      let buffer = '';
+      const waiters = [];
+      const req = http.get(
+        `${srv.origin}/api/host-events?token=${encodeURIComponent(srv.sideToken)}&role=host`,
+        { agent: false },
+        (res) => {
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            buffer += chunk;
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() || '';
+            for (const blk of blocks) {
+              const evMatch = blk.match(/^event:\s*(.+)$/m);
+              const dataMatch = blk.match(/^data:\s*(.+)$/m);
+              if (!evMatch) continue;
+              const evt = {
+                event: evMatch[1].trim(),
+                data: dataMatch ? JSON.parse(dataMatch[1]) : null,
+              };
+              events.push(evt);
+              for (let i = waiters.length - 1; i >= 0; i -= 1) {
+                if (waiters[i].pred(evt)) {
+                  const w = waiters.splice(i, 1)[0];
+                  w.resolve(evt);
+                }
+              }
+            }
+          });
+          resolve({
+            close: () => {
+              try { res.destroy(); } catch {}
+              try { req.destroy(); } catch {}
+            },
+            waitFor: (pred, timeoutMs = 1000) => {
+              const existing = events.find(pred);
+              if (existing) return Promise.resolve(existing);
+              return new Promise((resWait, rejWait) => {
+                const t = setTimeout(() => rejWait(new Error('SSE event wait timeout')), timeoutMs);
+                waiters.push({
+                  pred,
+                  resolve: (evt) => {
+                    clearTimeout(t);
+                    resWait(evt);
+                  },
+                });
+              });
+            },
+          });
+        },
+      );
+      req.on('error', reject);
+    });
+
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+    const winBg = await connectHostSse();
+    sseStreams.push(winBg);
+    await winBg.waitFor((e) => e.event === 'hello');
+
+    const winTarget = await connectHostSse();
+    sseStreams.push(winTarget);
+    await winTarget.waitFor((e) => e.event === 'hello');
+
+    const targetConv = '4ca1653f-1cdb-422d-8a0e-85cc43535e4e';
+    const bgConv = 'e8d7c79e-82eb-41d2-ab68-2af8ae796780';
+    const reqId = 'desktop-ask-e2e-issue49';
+
+    // 通过真实 HTTP 端口发起移动端 ask-question-answer 请求
+    const mobilePromise = fetch(`${srv.origin}/api/mobile/desktop/sessions/${targetConv}/ask-question-answer`, {
+      method: 'POST',
+      headers: {
+        ...authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requestId: reqId,
+        action: 'submit',
+        answers: [{ questionIndex: 0, selectedLabels: ['方案 A'], selectedIndices: [0] }],
+      }),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+    // 两个主窗口都应收到 SSE 指令
+    const [evtBg, evtTarget] = await Promise.all([
+      winBg.waitFor((e) => e.event === 'desktop-ask-answer' && e.data?.requestId === reqId),
+      winTarget.waitFor((e) => e.event === 'desktop-ask-answer' && e.data?.requestId === reqId),
+    ]);
+    assert.equal(evtBg.data.conversationId, targetConv);
+    assert.equal(evtTarget.data.conversationId, targetConv);
+
+    // 后台窗口先回报 conversation_mismatch（在修复前会直接抢杀导致 409）
+    const bgAckRes = await srv.inject({
+      method: 'POST',
+      url: '/api/desktop/ask-question/ack',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': srv.sideToken,
+      },
+      body: JSON.stringify({
+        requestId: reqId,
+        conversationId: targetConv,
+        hostWindowId: 'hw-e2e-bg',
+        ok: false,
+        error: 'conversation_mismatch',
+        reason: `active=${bgConv}, expected=${targetConv}`,
+      }),
+    });
+    assert.equal(bgAckRes.statusCode, 200);
+    assert.equal(bgAckRes.json().deferred, true);
+
+    // 目标窗口稍后回报成功
+    const targetAckRes = await srv.inject({
+      method: 'POST',
+      url: '/api/desktop/ask-question/ack',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': srv.sideToken,
+      },
+      body: JSON.stringify({
+        requestId: reqId,
+        conversationId: targetConv,
+        hostWindowId: 'hw-e2e-target',
+        ok: true,
+        action: 'submit',
+        submitted: true,
+        matchedQuestions: 1,
+      }),
+    });
+    assert.equal(targetAckRes.statusCode, 200);
+    assert.equal(targetAckRes.json().resolved, true);
+
+    const mobileRes = await mobilePromise;
+    assert.equal(mobileRes.status, 200);
+    assert.equal(mobileRes.json.ok, true);
+    assert.equal(mobileRes.json.submitted, true);
+    assert.equal(mobileRes.json.matchedQuestions, 1);
+  } finally {
+    for (const s of sseStreams) s.close();
+    await srv.close();
+    sb.cleanup();
+  }
+});
+

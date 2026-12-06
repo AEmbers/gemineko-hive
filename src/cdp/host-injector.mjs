@@ -471,6 +471,19 @@ ${askQuestionDriverSnippet}
   let swarmPillEl = null;
   let lastSwarmPillScanAt = 0;
   let hostEventSource = null;
+  const HOST_WINDOW_ID = (() => {
+    try {
+      if (!window.__GEMINEKO_HOST_WINDOW_ID__) {
+        const randPart = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : (Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36));
+        window.__GEMINEKO_HOST_WINDOW_ID__ = 'hw-' + randPart;
+      }
+      return String(window.__GEMINEKO_HOST_WINDOW_ID__);
+    } catch {
+      return 'hw-' + Math.random().toString(36).slice(2, 10);
+    }
+  })();
   let domObserver = null;
   let anchorResizeObserver = null;
   let layoutResizeObserver = null;
@@ -3466,6 +3479,7 @@ ${askQuestionDriverSnippet}
                 body: JSON.stringify({
                   requestId: payload.requestId,
                   conversationId: payload.conversationId || activeConvId,
+                  hostWindowId: HOST_WINDOW_ID,
                   ...(result && typeof result === 'object' ? result : { ok: false, error: 'ask_driver_empty_result' }),
                 }),
               });
@@ -3480,6 +3494,7 @@ ${askQuestionDriverSnippet}
                 body: JSON.stringify({
                   requestId: payload.requestId,
                   conversationId: payload.conversationId || activeConvId,
+                  hostWindowId: HOST_WINDOW_ID,
                   ok: false,
                   error: 'ask_driver_exception',
                   reason: String(err?.message || err || 'unknown'),

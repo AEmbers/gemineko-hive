@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **修复多窗口并存时手机端回答 `ask_question` 被后台窗口 `conversation_mismatch` 抢杀返回 409 的问题（#49，[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[ask-question-driver.test.mjs](tests/ask-question-driver.test.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - `server.mjs` 的 `broadcastSse` 改为返回实际写入成功的 host SSE 客户端数量 `deliveredCount`；宿主注入器 `host-injector.mjs` 为每次 `ask-question/ack` 回执附带窗口唯一标识 `hostWindowId`；
+  - `desktop-live.mjs` 的 `resolveAskQuestionAck` 改为按 `expectedResponders` 聚合多窗口回执并按 `hostWindowId` 去重：收到 `ok: true` 或非 `conversation_mismatch` 的确定性业务错误时立即结束，收到 `conversation_mismatch` 时继续等待其余已投递窗口直至全员 mismatch 才立即返回 409，并在部分窗口超时断联时优先回退为保留的 `conversation_mismatch`；补充 N=1..8 多窗口聚合 160 组确定性 PRNG 属性测试与真实 Sidecar SSE 端到端回归测试。
+
 ## [1.2.4] - 2026-12-06
 
 ### Added
