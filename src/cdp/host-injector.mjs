@@ -9,9 +9,19 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { buildHostAskQuestionDriverSnippet } from './ask-question-driver.mjs';
+import {
+  DEFAULT_CDP_DEBUG_PORT,
+  discoverCdpPortCandidates,
+  extractDebuggingPortFromCmdline,
+  extractUserDataDirFromCmdline,
+  isAntigravityProcessCmdline,
+  parseListeningPortsFromLsof,
+  parseListeningPortsFromSs,
+  parsePsProcessListOutput,
+  readDevToolsActivePort,
+  readLinuxProcProcesses,
+} from './cdp-port-discovery.mjs';
 import { buildHostDockGeometrySnippet } from './dock-drag-geometry.mjs';
 import { buildHostEasterEggsRuntimeSnippet } from './host-easter-eggs-runtime.mjs';
 import { buildHostI18nRuntimeSnippet } from './host-i18n-runtime.mjs';
@@ -289,58 +299,17 @@ function isLoopbackHost(host) {
   return host === '127.0.0.1' || host === 'localhost' || host === '::1';
 }
 
-/**
- * 按 Electron app.getPath('userData') 规则跨平台搜寻 Antigravity DevToolsActivePort 端口文件。
- * 兼容 Windows（APPDATA / LOCALAPPDATA）、macOS（~/Library/Application Support）与 Linux（$XDG_CONFIG_HOME / ~/.config）。
- * @param {{ platform?: string, env?: NodeJS.ProcessEnv, homeDir?: string }} [opts]
- * @returns {{ port: number, path: string }|null}
- */
-export function readDevToolsActivePort(opts = {}) {
-  const platform = opts.platform || process.platform;
-  const env = opts.env || process.env;
-  const home = opts.homeDir || env.HOME || env.USERPROFILE || homedir();
-  const rawCandidates = [];
-
-  if (platform === 'win32') {
-    if (env.APPDATA) rawCandidates.push(join(env.APPDATA, 'Antigravity', 'DevToolsActivePort'));
-    if (env.LOCALAPPDATA) rawCandidates.push(join(env.LOCALAPPDATA, 'Antigravity', 'DevToolsActivePort'));
-  } else if (platform === 'darwin') {
-    if (home) {
-      rawCandidates.push(join(home, 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort'));
-      rawCandidates.push(join(home, 'Library', 'Application Support', 'antigravity', 'DevToolsActivePort'));
-    }
-  } else {
-    if (env.XDG_CONFIG_HOME) {
-      rawCandidates.push(join(env.XDG_CONFIG_HOME, 'Antigravity', 'DevToolsActivePort'));
-      rawCandidates.push(join(env.XDG_CONFIG_HOME, 'antigravity', 'DevToolsActivePort'));
-    }
-    if (home) {
-      rawCandidates.push(join(home, '.config', 'Antigravity', 'DevToolsActivePort'));
-      rawCandidates.push(join(home, '.config', 'antigravity', 'DevToolsActivePort'));
-    }
-  }
-
-  // 兜底保留显式传入的 Windows 环境变量（兼容模拟/容器测试）
-  if (platform !== 'win32') {
-    if (env.APPDATA) rawCandidates.push(join(env.APPDATA, 'Antigravity', 'DevToolsActivePort'));
-    if (env.LOCALAPPDATA) rawCandidates.push(join(env.LOCALAPPDATA, 'Antigravity', 'DevToolsActivePort'));
-  }
-
-  const candidates = [...new Set(rawCandidates)];
-  for (const file of candidates) {
-    if (!existsSync(file)) continue;
-    try {
-      const raw = readFileSync(file, 'utf-8').trim().split(/\r?\n/);
-      const port = Number(raw[0]);
-      if (Number.isInteger(port) && port > 0 && port < 65536) {
-        return { port, path: String(raw[1] || '').trim() };
-      }
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
+export {
+  discoverCdpPortCandidates,
+  extractDebuggingPortFromCmdline,
+  extractUserDataDirFromCmdline,
+  isAntigravityProcessCmdline,
+  parseListeningPortsFromLsof,
+  parseListeningPortsFromSs,
+  parsePsProcessListOutput,
+  readDevToolsActivePort,
+  readLinuxProcProcesses,
+};
 
 /**
  * 探测本地 CDP 调试目标列表。
@@ -3458,6 +3427,15 @@ ${askQuestionDriverSnippet}
           window.__geminekoVoice?.onRemoteVoiceClaim?.(data?.clientId || '');
         } catch {}
       });
+      hostEventSource.addEventListener('quota-updated', (ev) => {
+        try {
+          const data = JSON.parse(String(ev.data || 'null'));
+          const nextQuota = data?.quota || data;
+          if (nextQuota && typeof nextQuota === 'object') {
+            telemetryDeckEngine?.onQuotaUpdated?.(nextQuota);
+          }
+        } catch {}
+      });
       hostEventSource.addEventListener('desktop-ask-answer', (ev) => {
         try {
           const payload = JSON.parse(String(ev.data || 'null'));
@@ -3992,14 +3970,25 @@ export class CdpHostInjector {
   async tryAttach() {
     if (!this.enabled) return this.getStatus();
 
-    const activeFile = readDevToolsActivePort();
-    const candidatePort = activeFile?.port || this.debugPort;
-    const targets = await fetchCdpTargets(candidatePort);
-    const target = pickPrimaryPageTarget(targets);
+    const candidates = discoverCdpPortCandidates({
+      fallbackPort: this.debugPort || DEFAULT_CDP_DEBUG_PORT,
+    });
+    let target = null;
+    const triedPorts = [];
+    for (const cand of candidates) {
+      triedPorts.push(cand.port);
+      const targets = await fetchCdpTargets(cand.port);
+      const picked = pickPrimaryPageTarget(targets);
+      if (picked) {
+        target = picked;
+        break;
+      }
+    }
 
     if (!target) {
       this.state = 'debug-port-disabled';
-      this.hint = `未检测到本地 Antigravity CDP 调试端口（尝试端口 ${candidatePort}）。以 --remote-debugging-port=${DEFAULT_DEBUG_PORT} 启动 Antigravity 后即可自动在输入栏上方显示透明动态猫娘`;
+      const triedDesc = triedPorts.length > 0 ? triedPorts.join(', ') : String(this.debugPort);
+      this.hint = `未检测到本地 Antigravity CDP 调试端口（已尝试端口 ${triedDesc}）。以 --remote-debugging-port=${DEFAULT_DEBUG_PORT} 启动 Antigravity 后即可自动在输入栏上方显示透明动态猫娘`;
       return this.getStatus();
     }
 

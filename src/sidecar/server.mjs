@@ -644,6 +644,7 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'host-asar-patcher.mjs'),
     path.join(REPO_ROOT, 'src', 'startup-asar-patcher.mjs'),
     path.join(REPO_ROOT, 'src', 'cdp', 'host-startup-runtime.mjs'),
+    path.join(REPO_ROOT, 'src', 'cdp', 'cdp-port-discovery.mjs'),
     path.join(REPO_ROOT, 'src', 'native-patcher.mjs'),
     path.join(REPO_ROOT, 'src', 'meta', 'brand.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'host-theme-config.mjs'),
@@ -921,7 +922,19 @@ export async function createHiveSidecarServer(options = {}) {
   let mobileConnectManager = null;
   const liveQuotaPoller = createLiveQuotaPoller({
     telemetryAggregator,
+    ...(options.daemonDir ? { daemonDir: options.daemonDir } : {}),
+    ...(options.quotaEnv ? { env: options.quotaEnv } : {}),
+    ...(options.quotaPollIntervalMs !== undefined ? { pollIntervalMs: options.quotaPollIntervalMs } : {}),
+    ...(options.quotaMinIntervalMs !== undefined ? { minIntervalMs: options.quotaMinIntervalMs } : {}),
+    ...(options.quotaMaxBackoffMs !== undefined ? { maxBackoffMs: options.quotaMaxBackoffMs } : {}),
+    ...(options.quotaTickIntervalMs !== undefined ? { tickIntervalMs: options.quotaTickIntervalMs } : {}),
+    ...(typeof options.quotaRpcTransport === 'function' ? { rpcTransport: options.quotaRpcTransport } : {}),
     disableNetwork: options.disableNetwork === true,
+    onQuotaUpdated: (quotaView) => {
+      if (quotaView) {
+        broadcastSse('quota-updated', { quota: quotaView, at: Date.now() });
+      }
+    },
   });
   const lsContextInspector = createLsContextInspector({
     resolveBrainDirs: () => {
@@ -937,15 +950,10 @@ export async function createHiveSidecarServer(options = {}) {
     disableNetwork: options.disableNetwork === true,
     rpcTransport: options.lsInspectorRpcTransport,
   });
-  if (options.disableNetwork !== true) {
-    const initQuotaTimer = setTimeout(() => {
-      void liveQuotaPoller.refresh(true);
-    }, 2000);
-    initQuotaTimer.unref?.();
-    const periodicQuotaTimer = setInterval(() => {
-      void liveQuotaPoller.refresh(false);
-    }, 60_000);
-    periodicQuotaTimer.unref?.();
+  if (options.disableNetwork !== true && options.enableQuotaPoller !== false) {
+    liveQuotaPoller.start({
+      ...(options.quotaInitialDelayMs !== undefined ? { initialDelayMs: options.quotaInitialDelayMs } : {}),
+    });
   }
   mobileBridge = createMobileBridge({
     themeStore,
@@ -1948,6 +1956,12 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const preferredConvId = String(urlObj.searchParams.get('conversationId') || '').trim();
       const forceRefresh = urlObj.searchParams.get('refresh') === '1';
+      if (forceRefresh && options.disableNetwork !== true) {
+        await Promise.race([
+          liveQuotaPoller.refresh(true).catch(() => false),
+          new Promise((resolve) => setTimeout(resolve, 800)),
+        ]);
+      }
       const granularityParam = urlObj.searchParams.get('granularity');
       const offsetParam = urlObj.searchParams.get('offset');
       const yearParam = urlObj.searchParams.get('year');
@@ -2083,7 +2097,26 @@ export async function createHiveSidecarServer(options = {}) {
       }
       const body = await readJsonBody(req);
       const saveRes = telemetryAggregator.saveQuotaSnapshot(body);
+      if (saveRes.ok && saveRes.quota) {
+        broadcastSse('quota-updated', { quota: saveRes.quota, at: Date.now() });
+      }
       sendJson(res, saveRes.ok ? 200 : 400, saveRes);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/telemetry/quota/refresh') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const refreshed = await liveQuotaPoller.refresh(true);
+      const quota = telemetryAggregator.getOverview({ forceRefresh: true })?.quota || null;
+      sendJson(res, 200, {
+        ok: true,
+        refreshed,
+        quota,
+        pollerState: liveQuotaPoller.getState(),
+      });
       return;
     }
 
@@ -3766,6 +3799,7 @@ export async function createHiveSidecarServer(options = {}) {
     mobileConnectManager,
     inject,
     close: async () => {
+      try { liveQuotaPoller?.stop?.(); } catch {}
       try { await mobileConnectManager?.close(); } catch {}
       try { mobileBridge?.close(); } catch {}
       if (autoUpdateTimer) {

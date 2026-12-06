@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+- **全息数据观测台「双池猫粮」后台 RPC 定时自动刷新与实时 SSE 同步（#48，[ls-quota-poller.mjs](src/telemetry/ls-quota-poller.mjs)、[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)）**：
+  - `ls-quota-poller.mjs` 新增基于状态机的节流（默认 `15s`）与指数退避（默认 `60s` 起步、上限 `600s`）后台轮询调度器 `start()` / `stop()`（在 `server.close()` 时清理定时器），支持同时从 `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` 环境变量与 `daemon/hub_*.json` 发现本机回环端点；兼容 `{ response: { groups } }` 与顶层 `{ groups }` 响应，并拦截 `null`/空串被 `Number()` 伪造为 `0%`；
+  - `server.mjs` 新增 `POST /api/telemetry/quota/refresh` 并在后台轮询或快照入库成功后通过 `broadcastSse('quota-updated', ...)` 主动推送；主窗口全息观测台订阅 `quota-updated` 事件并透传 `stale` 过期标记，快照超过重置时间或 6 小时后自动标记过期并重新显示刷新按钮（点击优先走后台 RPC 刷新，免弹出设置页）。
+- **Linux / macOS 跨平台动态 CDP 端口自动发现（#37，[cdp-port-discovery.mjs](src/cdp/cdp-port-discovery.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)）**：
+  - 抽离纯解析函数与 `discoverCdpPortCandidates()`：在读取跨平台 `DevToolsActivePort`（含 Snap / Flatpak 与命令行 `--user-data-dir` 路径）之外，补充读取 Linux `/proc/<pid>/cmdline` / `ps` 与 macOS `ps` 提取 `--remote-debugging-port=<port>`，并在 `--remote-debugging-port=0` 动态分配时回退至 Linux `ss -lntp` / `lsof` 与 macOS `lsof` 解析回环监听端口。
+
 ### Fixed
+- **Linux 放宽资源包解压对 `unzip` 的依赖并补齐 `busybox unzip` 回退与路径安全校验（#36，[asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)）**：
+  - 抽离 `detectAvailableZipTools()` 与 `selectZipExtractionPlan()`，在 Linux/macOS 依次按 `unzip` -> `bsdtar` -> `python3 -m zipfile` -> `busybox unzip` -> 内置 `node:zlib` 解压平滑回退；加固 `extractZipBufferWithNode()` 的 EOCD 匹配与 `sanitizeZipEntryPath()`（拦截 `..`、盘符与 NUL 字符越界条目），并补充 3 组共 450 次确定性 PRNG 属性测试（[backlog-issues-48-37-36.test.mjs](tests/backlog-issues-48-37-36.test.mjs)）。
 - **修复多窗口并存时手机端回答 `ask_question` 被后台窗口 `conversation_mismatch` 抢杀返回 409 的问题（#49，[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[ask-question-driver.test.mjs](tests/ask-question-driver.test.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
   - `server.mjs` 的 `broadcastSse` 改为返回实际写入成功的 host SSE 客户端数量 `deliveredCount`；宿主注入器 `host-injector.mjs` 为每次 `ask-question/ack` 回执附带窗口唯一标识 `hostWindowId`；
   - `desktop-live.mjs` 的 `resolveAskQuestionAck` 改为按 `expectedResponders` 聚合多窗口回执并按 `hostWindowId` 去重：收到 `ok: true` 或非 `conversation_mismatch` 的确定性业务错误时立即结束，收到 `conversation_mismatch` 时继续等待其余已投递窗口直至全员 mismatch 才立即返回 409，并在部分窗口超时断联时优先回退为保留的 `conversation_mismatch`；补充 N=1..8 多窗口聚合 160 组确定性 PRNG 属性测试与真实 Sidecar SSE 端到端回归测试。

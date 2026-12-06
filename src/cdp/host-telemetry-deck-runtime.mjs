@@ -986,8 +986,24 @@ ${canvasPerfSnippet}
     const rawFhFc = selPool?.fiveHourForecast || (isDefaultGroupSelected && rawQ.fiveHourForecast && typeof rawQ.fiveHourForecast === 'object' ? rawQ.fiveHourForecast : null);
     const rawWkFc = selPool?.weeklyForecast || (isDefaultGroupSelected && rawQ.weeklyForecast && typeof rawQ.weeklyForecast === 'object' ? rawQ.weeklyForecast : null);
 
+    const observedAtMs = Number(rawQ.observedAtMs || voiceQ?.observedAtMs || 0);
+    const STALE_QUOTA_THRESHOLD_MS = 6 * 3_600_000;
+    const resetPassed = Boolean(
+      (anyResetMs > 0 && nowMs >= anyResetMs) ||
+      (fhResetMs > 0 && nowMs >= fhResetMs) ||
+      (wkResetMs > 0 && nowMs >= wkResetMs)
+    );
+    const quotaStale = Boolean(
+      synced && (
+        rawQ.stale === true ||
+        (observedAtMs > 0 && nowMs - observedAtMs > STALE_QUOTA_THRESHOLD_MS) ||
+        resetPassed
+      )
+    );
+
     const quota = {
       synced,
+      stale: quotaStale,
       planTier,
       planLabel: getPlanLabel(planTier),
       aiCredits: Number.isFinite(aiCredits) ? aiCredits : null,
@@ -1004,7 +1020,7 @@ ${canvasPerfSnippet}
       weeklyForecast: synced ? (rawWkFc || buildFallbackForecast(weeklyPct, wkResetInMs, 7 * 86_400_000, wkEtaFinal, velocity.tokensLast7d, velocity.tokensLast1h)) : null,
       state: quotaState,
       groups: groupsMap,
-      observedAtMs: Number(rawQ.observedAtMs || voiceQ?.observedAtMs || 0),
+      observedAtMs,
     };
 
     // 3. 今日统计
@@ -1642,7 +1658,7 @@ ${canvasPerfSnippet}
       qDetails.push('周 ' + q.weeklyRemainingPct + '%');
     }
     const quotaSegTip = qSynced
-      ? ('当前剩余额度：' + q.effectiveRemainingPct + '%' + (qDetails.length ? '（' + qDetails.join(' / ') + '）' : ''))
+      ? ('当前剩余额度：' + q.effectiveRemainingPct + '%' + (qDetails.length ? '（' + qDetails.join(' / ') + '）' : '') + (q.stale ? ' · 快照已过期建议刷新' : ''))
       : '当前剩余额度待同步（5h / 周额度）';
 
     // 4. 上下文占用：上下文 <ctx%>（>=85% 高亮预警色；archive-console 模式保留档案标识）
@@ -3529,6 +3545,29 @@ ${canvasPerfSnippet}
     let openedSettingsByUs = false;
     let settingsDialog = null;
     try {
+      // 1. 优先通过 Sidecar 后台直连 LanguageServer RPC 拉取最新配额（无需强弹设置窗口）
+      const serverOrigin = resolveServerOrigin();
+      if (serverOrigin) {
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (ctx.token) headers['X-Sidecar-Token'] = ctx.token;
+          const rpcRes = await fetch(serverOrigin + '/api/telemetry/quota/refresh', {
+            method: 'POST',
+            headers,
+            body: '{}',
+          });
+          if (rpcRes.ok) {
+            const rpcJson = await rpcRes.json().catch(() => null);
+            if (rpcJson?.refreshed && rpcJson?.quota?.synced) {
+              await fetchOverview(false);
+              ctx.showSpeechBubble?.('✨ 已通过后台 RPC 实时同步官方双池配额喵！', 2400);
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      // 2. 后台 RPC 暂不可用时，回退到本地 DOM 扫描与原生设置弹窗抓取
       let snap = window.__geminekoVoice?.scanQuotaNow?.();
       if (hasSyncedQuotaPct(snap)) {
         await fetchOverview(true);
@@ -3692,7 +3731,10 @@ ${canvasPerfSnippet}
 
     try {
       const convId = String(ctx.getConversationId?.() || lastActivity?.conversationId || '');
-      const qs = convId ? ('?conversationId=' + encodeURIComponent(convId)) : '';
+      const params = [];
+      if (convId) params.push('conversationId=' + encodeURIComponent(convId));
+      if (force) params.push('refresh=1');
+      const qs = params.length ? ('?' + params.join('&')) : '';
       const headers = {};
       if (ctx.token) headers['X-Sidecar-Token'] = ctx.token;
       const res = await fetch(serverOrigin + '/api/telemetry/overview' + qs, {
@@ -3960,6 +4002,20 @@ ${canvasPerfSnippet}
       ensureTriggerMounted();
       if (pinOpen) renderPinBeacon();
       if (panelOpen) positionMainPanel();
+    },
+    onQuotaUpdated(nextQuota) {
+      if (stopped || !nextQuota || typeof nextQuota !== 'object') return;
+      overviewRaw = {
+        ...(overviewRaw && typeof overviewRaw === 'object' ? overviewRaw : {}),
+        quota: nextQuota,
+        generatedAt: Date.now(),
+      };
+      isOffline = false;
+      loadState = 'ready';
+      buildNormalizedModel();
+      if (resolveRenderer() !== 'native') {
+        renderAllVisibleViews();
+      }
     },
     onRouteChange() {
       if (stopped || resolveRenderer() === 'native') return;

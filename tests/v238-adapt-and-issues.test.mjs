@@ -164,7 +164,7 @@ test('Issue #36: Linux 下 defaultExtractZip 依次降级并支持内置 node:zl
     });
     assert.deepEqual(tried1, ['unzip', 'bsdtar']);
 
-    // 3. Linux 下 unzip / bsdtar / python3 全部 ENOENT 时，自动降级至 node:zlib
+    // 3. Linux 下 unzip / bsdtar / python3 / busybox 全部 ENOENT 时，自动降级至 node:zlib
     const outFallback = path.join(tmp, 'out-fallback');
     const tried2 = [];
     await defaultExtractZip(zipPath, outFallback, {
@@ -176,7 +176,7 @@ test('Issue #36: Linux 下 defaultExtractZip 依次降级并支持内置 node:zl
         throw e;
       },
     });
-    assert.deepEqual(tried2, ['unzip', 'bsdtar', 'python3']);
+    assert.deepEqual(tried2, ['unzip', 'bsdtar', 'python3', 'busybox']);
     assert.equal(readFileSync(path.join(outFallback, 'voice/hello.txt'), 'utf8'), 'deflated-audio-meta-hello-world');
   } finally {
     rmSync(tmp, { recursive: true, force: true });

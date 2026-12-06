@@ -120,6 +120,7 @@ $backendFiles = @(
     (Join-Path $TargetDir "src\host-asar-patcher.mjs"),
     (Join-Path $TargetDir "src\startup-asar-patcher.mjs"),
     (Join-Path $TargetDir "src\cdp\host-startup-runtime.mjs"),
+    (Join-Path $TargetDir "src\cdp\cdp-port-discovery.mjs"),
     (Join-Path $TargetDir "src\cdp\host-injector.mjs"),
     (Join-Path $TargetDir "src\cdp\host-telemetry-deck-runtime.mjs"),
     (Join-Path $TargetDir "src\cdp\telemetry-holo\holo-optics-css.mjs"),

@@ -2,7 +2,7 @@
  * @file Gemineko Hive 语音包与开放角色立绘皮肤下载管理及零 404 兜底路由。
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,9 +14,38 @@ const DEFAULT_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
 const SPRITE_FILE_RE = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
 
+export const POSIX_ZIP_EXTRACTOR_ORDER = Object.freeze(['unzip', 'bsdtar', 'python3', 'busybox']);
+
 /**
- * 零外部依赖内置 ZIP 解压（支持 Stored=0 与 Deflate=8，含路径穿越安全校验）。
- * 当系统缺少 unzip / bsdtar / python3 时作为最终兜底。
+ * 校验单个 ZIP 条目相对路径是否安全（拦截盘符、NUL 字节、绝对路径与 `..` 目录穿越）。
+ * 返回规范化后的相对路径；若应跳过该条目则 `skip: true`，若恶意越界则 `unsafe: true`。
+ * @param {string} rawName
+ * @returns {{ normRel: string, skip: boolean, unsafe: boolean, isDir: boolean }}
+ */
+export function sanitizeZipEntryPath(rawName) {
+  const raw = String(rawName || '');
+  if (!raw || raw.includes('\0')) {
+    return { normRel: '', skip: true, unsafe: Boolean(raw), isDir: false };
+  }
+  const slashNorm = raw.replace(/\\/g, '/');
+  if (/^[a-zA-Z]:/.test(slashNorm)) {
+    return { normRel: '', skip: true, unsafe: true, isDir: false };
+  }
+  const normRel = slashNorm.replace(/^\/+/, '');
+  if (!normRel) {
+    return { normRel: '', skip: true, unsafe: false, isDir: false };
+  }
+  const parts = normRel.split('/').filter(Boolean);
+  if (parts.includes('..')) {
+    return { normRel: '', skip: true, unsafe: true, isDir: false };
+  }
+  const isDir = raw.endsWith('/') || raw.endsWith('\\');
+  return { normRel, skip: false, unsafe: false, isDir };
+}
+
+/**
+ * 零外部依赖内置 ZIP 解压（支持 Stored=0 与 Deflate=8，含 EOCD 校验与路径穿越安全校验）。
+ * 当系统缺少 unzip / bsdtar / python3 / busybox 时作为最终兜底。
  * @param {Buffer} buf
  * @param {string} destDir
  */
@@ -27,14 +56,19 @@ export function extractZipBufferWithNode(buf, destDir) {
   const absDest = path.resolve(destDir);
   mkdirSync(absDest, { recursive: true });
 
-  // 从末尾向前查找 End of Central Directory (0x06054b50)
+  // 从末尾向前查找有效的 End of Central Directory (0x06054b50)
   const minOff = Math.max(0, buf.length - 65557);
   let eocdOffset = -1;
   for (let i = buf.length - 22; i >= minOff; i -= 1) {
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
-      break;
-    }
+    if (buf.readUInt32LE(i) !== 0x06054b50) continue;
+    const commentLen = buf.readUInt16LE(i + 20);
+    const totalEntries = buf.readUInt16LE(i + 10);
+    const cdOffset = buf.readUInt32LE(i + 16);
+    if (i + 22 + commentLen > buf.length) continue;
+    if (cdOffset > i) continue;
+    if (totalEntries > 0 && (cdOffset + 46 > i || buf.readUInt32LE(cdOffset) !== 0x02014b50)) continue;
+    eocdOffset = i;
+    break;
   }
   if (eocdOffset < 0) {
     throw new Error('无效的 ZIP 压缩包：未找到目录结束标记 (EOCD)');
@@ -51,6 +85,7 @@ export function extractZipBufferWithNode(buf, destDir) {
     }
     const method = buf.readUInt16LE(cursor + 10);
     const compSize = buf.readUInt32LE(cursor + 20);
+    const uncompSize = buf.readUInt32LE(cursor + 24);
     const nameLen = buf.readUInt16LE(cursor + 28);
     const extraLen = buf.readUInt16LE(cursor + 30);
     const commentLen = buf.readUInt16LE(cursor + 32);
@@ -58,15 +93,15 @@ export function extractZipBufferWithNode(buf, destDir) {
     const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
     cursor += 46 + nameLen + extraLen + commentLen;
 
-    const normRel = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!normRel || normRel.split('/').includes('..')) {
+    const checked = sanitizeZipEntryPath(rawName);
+    if (checked.skip) {
       continue;
     }
-    const targetPath = path.resolve(absDest, normRel);
+    const targetPath = path.resolve(absDest, checked.normRel);
     if (targetPath !== absDest && !targetPath.startsWith(absDest + path.sep)) {
       throw new Error(`ZIP 条目路径越界：${rawName}`);
     }
-    if (rawName.endsWith('/') || rawName.endsWith('\\')) {
+    if (checked.isDir) {
       mkdirSync(targetPath, { recursive: true });
       continue;
     }
@@ -90,6 +125,9 @@ export function extractZipBufferWithNode(buf, destDir) {
     } else {
       throw new Error(`暂不支持的 ZIP 压缩方式 (${method})：${rawName}`);
     }
+    if (uncompSize > 0 && outBuf.length !== uncompSize) {
+      throw new Error(`ZIP 条目解压长度不匹配：${rawName}`);
+    }
 
     mkdirSync(path.dirname(targetPath), { recursive: true });
     writeFileSync(targetPath, outBuf);
@@ -97,6 +135,88 @@ export function extractZipBufferWithNode(buf, destDir) {
   }
 
   return extractedCount;
+}
+
+/**
+ * 在 PATH 中探测可用的 POSIX 解压外部命令集合（纯文件可执行探测，无子进程开销）。
+ * @param {{ env?: NodeJS.ProcessEnv, existsFn?: Function }} [opts]
+ * @returns {Set<string>}
+ */
+export function detectAvailableZipTools({ env = process.env, existsFn } = {}) {
+  const found = new Set();
+  const pathRaw = String(env?.PATH || env?.Path || '');
+  if (!pathRaw) return found;
+  const checkExec = typeof existsFn === 'function'
+    ? existsFn
+    : (fp) => {
+        try {
+          accessSync(fp, fsConstants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+  const dirs = pathRaw.split(path.delimiter).filter(Boolean);
+  for (const tool of POSIX_ZIP_EXTRACTOR_ORDER) {
+    for (const dir of dirs) {
+      if (checkExec(path.join(dir, tool))) {
+        found.add(tool);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * 生成跨平台 ZIP 解压器回退执行计划（纯函数，可用于单测与属性测试）。
+ * Linux/macOS 优先级：unzip -> bsdtar -> python3 -m zipfile -> busybox unzip -> node:zlib 内置兜底。
+ * @param {{ platform?: string, zipPath: string, destDir: string, availableTools?: Set<string>|string[]|Record<string, boolean>|null }} opts
+ * @returns {Array<{ kind: 'spawn'|'node-zlib', id: string, cmd: string, args: string[] }>}
+ */
+export function selectZipExtractionPlan({
+  platform = process.platform,
+  zipPath,
+  destDir,
+  availableTools = null,
+} = {}) {
+  if (platform === 'win32') {
+    const cmd = `Expand-Archive -LiteralPath '${String(zipPath || '').replace(/'/g, "''")}' -DestinationPath '${String(destDir || '').replace(/'/g, "''")}' -Force`;
+    return [
+      {
+        kind: 'spawn',
+        id: 'powershell',
+        cmd: 'powershell',
+        args: ['-NoProfile', '-NonInteractive', '-Command', cmd],
+      },
+    ];
+  }
+
+  let allowTool = () => true;
+  if (availableTools instanceof Set) {
+    allowTool = (t) => availableTools.has(t);
+  } else if (Array.isArray(availableTools)) {
+    const s = new Set(availableTools.map(String));
+    allowTool = (t) => s.has(t);
+  } else if (availableTools && typeof availableTools === 'object') {
+    allowTool = (t) => Boolean(availableTools[t]);
+  }
+
+  const builders = {
+    unzip: () => ({ kind: 'spawn', id: 'unzip', cmd: 'unzip', args: ['-o', '-q', zipPath, '-d', destDir] }),
+    bsdtar: () => ({ kind: 'spawn', id: 'bsdtar', cmd: 'bsdtar', args: ['-xf', zipPath, '-C', destDir] }),
+    python3: () => ({ kind: 'spawn', id: 'python3', cmd: 'python3', args: ['-m', 'zipfile', '-e', zipPath, destDir] }),
+    busybox: () => ({ kind: 'spawn', id: 'busybox', cmd: 'busybox', args: ['unzip', '-o', '-q', zipPath, '-d', destDir] }),
+  };
+
+  const plan = [];
+  for (const tool of POSIX_ZIP_EXTRACTOR_ORDER) {
+    if (allowTool(tool)) {
+      plan.push(builders[tool]());
+    }
+  }
+  plan.push({ kind: 'node-zlib', id: 'node:zlib', cmd: 'node:zlib', args: [] });
+  return plan;
 }
 
 function runSpawnExtractor(cmd, args) {
@@ -114,10 +234,10 @@ function runSpawnExtractor(cmd, args) {
 
 /**
  * 跨平台解压 ZIP 资源包。
- * Windows 使用 PowerShell Expand-Archive；Linux/macOS 依次尝试 unzip -> bsdtar -> python3 -m zipfile -> Node 内置 node:zlib 解压。
+ * Windows 使用 PowerShell Expand-Archive；Linux/macOS 依次尝试 unzip -> bsdtar -> python3 -m zipfile -> busybox unzip -> Node 内置 node:zlib 解压。
  * @param {string} zipPath
  * @param {string} destDir
- * @param {{ platform?: string, spawnFn?: Function, readFileFn?: Function }} [opts]
+ * @param {{ platform?: string, spawnFn?: Function, readFileFn?: Function, availableTools?: Set<string>|string[]|Record<string, boolean>|null }} [opts]
  */
 export async function defaultExtractZip(zipPath, destDir, opts = {}) {
   mkdirSync(destDir, { recursive: true });
@@ -125,23 +245,33 @@ export async function defaultExtractZip(zipPath, destDir, opts = {}) {
   const runCmd = opts.spawnFn || runSpawnExtractor;
   const readZip = opts.readFileFn || readFileSync;
 
+  const resolvedAvailableTools =
+    opts.availableTools !== undefined
+      ? opts.availableTools
+      : (typeof opts.spawnFn === 'function' || platform === 'win32'
+          ? null
+          : detectAvailableZipTools());
+
+  const plan = selectZipExtractionPlan({
+    platform,
+    zipPath,
+    destDir,
+    availableTools: resolvedAvailableTools,
+  });
+
   if (platform === 'win32') {
-    const cmd = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-    await runCmd('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd]);
-    return;
+    const step = plan[0];
+    await runCmd(step.cmd, step.args);
+    return { method: step.id };
   }
 
-  const attempts = [
-    { cmd: 'unzip', args: ['-o', '-q', zipPath, '-d', destDir] },
-    { cmd: 'bsdtar', args: ['-xf', zipPath, '-C', destDir] },
-    { cmd: 'python3', args: ['-m', 'zipfile', '-e', zipPath, destDir] },
-  ];
   const missingCmds = [];
   let lastCmdError = null;
-  for (const step of attempts) {
+  for (const step of plan) {
+    if (step.kind === 'node-zlib') break;
     try {
       await runCmd(step.cmd, step.args);
-      return;
+      return { method: step.id };
     } catch (err) {
       if (err && err.code === 'ENOENT') {
         missingCmds.push(step.cmd);
@@ -154,7 +284,8 @@ export async function defaultExtractZip(zipPath, destDir, opts = {}) {
   // 所有外部解压命令不可用或失败时，兜底使用零外部依赖 Node.js node:zlib 解压
   try {
     const buf = readZip(zipPath);
-    extractZipBufferWithNode(buf, destDir);
+    const extractedCount = extractZipBufferWithNode(buf, destDir);
+    return { method: 'node:zlib', extractedCount };
   } catch (nodeErr) {
     const missingTip = missingCmds.length > 0
       ? `（系统未安装 ${missingCmds.join(' / ')}，可先安装 unzip，内置 node:zlib 解压也失败：${nodeErr?.message || nodeErr}）`

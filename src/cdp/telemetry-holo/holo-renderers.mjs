@@ -234,6 +234,7 @@ export function buildHoloRenderersSnippet() {
     const neko = isHoloNeko(zh);
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
+    const isStale = Boolean(synced && q.stale);
     const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
     const qGroups = hasOrchPool ? ['gemini', 'claude_gpt', 'orchestrator'] : ['gemini', 'claude_gpt'];
     const groupTabsHtml = qGroups.map((g) => (
@@ -279,12 +280,13 @@ export function buildHoloRenderersSnippet() {
     const fhMeta = [
       q.fiveHourResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.fiveHourResetInMs)) : '',
       fhRateStr ? ((zh ? '速 ' : 'Rate ') + fhRateStr) : '',
+      isStale ? (neko ? '旧快照·待刷新' : (zh ? '已过期·待刷新' : 'Stale')) : '',
     ].filter(Boolean).join(' · ') || (synced ? (neko ? '5h 滚动猫粮池' : (zh ? '5h 滚动配额池' : '5h Rolling Pool')) : (neko ? '相位失锁 · 还没嗅到喵' : (zh ? '相位失锁 · 尚未捕获' : 'Phase unlocked')));
 
     const wkMeta = [
       q.weeklyResetInMs > 0 ? ((zh ? '重置 ' : 'Reset ') + formatDurationShort(q.weeklyResetInMs)) : '',
       wkRateStr ? ((zh ? '速 ' : 'Rate ') + wkRateStr) : '',
-    ].filter(Boolean).join(' · ') || (synced ? (neko ? '本周猫粮池' : (zh ? '周周期配额池' : 'Weekly Pool')) : (neko ? '点下方同步官方猫粮喵' : (zh ? '点击下方同步官方余量' : 'Click Sync below')));
+    ].filter(Boolean).join(' · ') || (synced ? (isStale ? (neko ? '已过重置期，点下方刷新猫粮喵' : (zh ? '数据已过期，点下方刷新' : 'Snapshot stale, refresh below')) : (neko ? '本周猫粮池' : (zh ? '周周期配额池' : 'Weekly Pool'))) : (neko ? '点下方同步官方猫粮喵' : (zh ? '点击下方同步官方余量' : 'Click Sync below')));
 
     const fhChip = synced ? formatPoolForecastChip(fhFc, false, zh) : null;
     const wkChip = synced ? formatPoolForecastChip(wkFc, true, zh) : null;
@@ -348,11 +350,13 @@ export function buildHoloRenderersSnippet() {
             \${wkChip ? \`<div class="gk-holo-forecast-pill is-\${wkChip.tone}" title="\${escapeHtml(wkChip.title)}">\${escapeHtml(wkChip.text)}</div>\` : ''}
           </div>
         \` : ''}
-        \${!synced ? \`
+        \${(!synced || isStale) ? \`
           <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="align-self:flex-start;">
             \${syncingQuota
               ? (neko ? '⚡ 正在嗅探官方猫粮…' : (zh ? '⚡ 正在扫描官方配额…' : '⚡ Syncing quota…'))
-              : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
+              : (isStale
+                  ? (neko ? '↻ 刷新过期猫粮' : (zh ? '↻ 刷新过期配额' : '↻ Refresh Stale Quota'))
+                  : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota')))}
           </button>
         \` : ''}
       </div>
@@ -1179,6 +1183,7 @@ export function buildHoloRenderersSnippet() {
     const neko = isHoloNeko(zh);
     const q = m.quota || {};
     const synced = Boolean(q.synced && q.effectiveRemainingPct !== null);
+    const isStale = Boolean(synced && q.stale);
     const hasOrchPool = Boolean(q.groups && q.groups.orchestrator && q.groups.orchestrator.synced);
     const qGroups = hasOrchPool ? ['gemini', 'claude_gpt', 'orchestrator'] : ['gemini', 'claude_gpt'];
     const groupTabsHtml = qGroups.map((g) => (
@@ -1194,11 +1199,13 @@ export function buildHoloRenderersSnippet() {
         <span>5h <strong style="color:\${synced ? 'var(--holo-cyan)' : 'var(--holo-ink-dim)'};">\${fhVal}</strong></span>
         <span>\${neko ? '本周' : (zh ? '周池' : 'Weekly')} <strong style="color:\${synced ? 'var(--holo-violet)' : 'var(--holo-ink-dim)'};">\${wkVal}</strong></span>
       </div>
-      \${!synced ? \`
+      \${(!synced || isStale) ? \`
         <button type="button" class="gk-holo-sync-cta" data-td-sync-quota="1" style="padding:5px 10px;font-size:11px;">
           \${syncingQuota
             ? (neko ? '⚡ 嗅探中…' : (zh ? '⚡ 扫描中…' : '⚡ Syncing…'))
-            : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota'))}
+            : (isStale
+                ? (neko ? '↻ 刷新过期猫粮' : (zh ? '↻ 刷新过期配额' : '↻ Refresh Stale'))
+                : (neko ? '⚡ 一键同步官方猫粮' : (zh ? '⚡ 一键同步官方配额' : '⚡ Sync Official Quota')))}
         </button>
       \` : ''}
     \`;
