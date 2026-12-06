@@ -1750,7 +1750,7 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
   }
 });
 
-test('Issue #44: 3 micro-pills, high-contrast focus popovers (speed/tokens/context+dual-pool) and expand-to-full holographic deck', () => {
+test('Issue #44: star-trigger single entry holographic deck integrates subagent split, 3-column ledger, thisMonth, TTFT/speed trio, dual-pool peer row and full-quota estimate', () => {
   const sampleOverview = {
     current: {
       conversationId: 'conv-v2-ui',
@@ -1825,53 +1825,40 @@ test('Issue #44: 3 micro-pills, high-contrast focus popovers (speed/tokens/conte
   });
 
   try {
-    const bar = harness.document.getElementById('gemineko-telemetry-micro-bar');
-    assert.ok(bar, '3 颗常驻微胶囊栏应已挂载');
-    const pills = bar.querySelectorAll('[data-td-micro-pill]');
-    assert.equal(pills.length, 3, '应渲染 3 颗微胶囊（speed / tokens / context）');
-    assert.match(bar.innerHTML || '', /88\.5\/s/);
-    assert.match(bar.innerHTML || '', /170K · 80%/);
-    assert.match(bar.innerHTML || '', /24% · Q80%/);
+    // 1. 保持纯粹星钻单入口，不挂载底栏微胶囊或外部聚焦小黑卡
+    assert.equal(harness.document.getElementById('gemineko-telemetry-micro-bar'), null, '应保持星钻单入口，不挂载多余微胶囊');
+    assert.equal(harness.document.getElementById('gemineko-telemetry-focus-pop'), null, '不应挂载外部简陋聚焦小黑卡');
 
-    // 1. 点击速度胶囊 -> 弹出速度深度聚焦小卡（含 TTFT 与峰值）
-    bar.dispatch('click', { target: pills[0] });
-    const pop = harness.document.getElementById('gemineko-telemetry-focus-pop');
-    assert.ok(pop && pop.classList.contains('is-open'), '点击速度胶囊应弹出聚焦小卡');
-    assert.equal(pop.getAttribute('data-focus-tab'), 'speed');
-    assert.match(pop.innerHTML, /88\.5 tok\/s/);
-    assert.match(pop.innerHTML, /950ms/);
-
-    // 2. 切换至 Token 明账 -> 展示主/子代理拆分、三栏明账与本月用量
-    const tokTab = pop.querySelector('button[data-td-focus-tab="tokens"]');
-    assert.ok(tokTab);
-    pop.dispatch('click', { target: tokTab });
-    assert.equal(pop.getAttribute('data-focus-tab'), 'tokens');
-    assert.match(pop.innerHTML, /170K/);
-    assert.match(pop.innerHTML, /2 个/);
-    assert.match(pop.innerHTML, /1\.80?M/);
-
-    // 3. 切换至 上下文/配额 -> 展示 1M 真实上限与双池同屏（Gemini + Claude/GPT 无需切 Tab）
-    const ctxTab = pop.querySelector('button[data-td-focus-tab="context"]');
-    assert.ok(ctxTab);
-    pop.dispatch('click', { target: ctxTab });
-    assert.equal(pop.getAttribute('data-focus-tab'), 'context');
-    assert.match(pop.innerHTML, /1\.00?M|1M/);
-    assert.match(pop.innerHTML, /5h 80%/);
-    assert.match(pop.innerHTML, /5h 65%/);
-    assert.match(pop.innerHTML, /约 1(?:\.00?)?M 满额/);
-
-    // 4. 点击「展开完整全息观测台」 -> 关闭小卡并展开完整全息板（且完整板底部同样同屏显示 Claude/GPT 副池）
-    const expandBtn = pop.querySelector('[data-td-expand-full="1"]');
-    assert.ok(expandBtn);
-    pop.dispatch('click', { target: expandBtn });
-    assert.equal(pop.classList.contains('is-open'), false);
+    // 2. 点击星钻展开完整全息观测台，验证所有硬核新数据优雅融入全息板
+    harness.getTrigger().dispatch('click');
     const panel = harness.getPanel();
     assert.ok(panel && panel.classList.contains('is-open'));
-    assert.ok(panel.querySelector('[data-td-peer-pool="claude_gpt"]'), '完整全息板双池区底部应同屏展示 Claude/GPT 副池');
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    assert.ok(bodySlot, 'bodySlot 必须存在');
+    const bodyHtml = bodySlot.innerHTML || '';
+
+    // 双池同屏副池速览条 + 满额反推
+    const peerRow = bodySlot.querySelector('[data-td-peer-pool="claude_gpt"]');
+    assert.ok(peerRow, '双池配额区底部应同屏展示 Claude/GPT 副池速览条');
+    assert.match(bodyHtml, /5h 65%/);
+    assert.match(bodyHtml, /约 1(?:\.00?)?M 满额/);
+
+    // 速度深度 3 列微指标（实时/均值、TTFT、峰值）与耗时/步数
+    const speedBlock = bodySlot.querySelector('[data-td-speed-metrics="1"]');
+    assert.ok(speedBlock, '吞吐猫速区应渲染实时/均值、TTFT、峰值 3 列微指标');
+    assert.match(bodyHtml, /88\.5 \/ 72\.4/);
+    assert.match(bodyHtml, /950ms/);
+    assert.match(bodyHtml, /112\.0\/s/);
+
+    // 真实窗口上限 1M、上下文构成、主/子代理拆分、三栏明账、本月用量
+    assert.ok(bodySlot.querySelector('[data-td-ctx-breakdown="1"]'), '应渲染上下文缓存/新增构成条');
+    assert.ok(bodySlot.querySelector('[data-td-agent-split="1"]'), '应渲染主代理 vs 子代理能量拆分条');
+    assert.ok(bodySlot.querySelector('[data-td-token-ledger="1"]'), '应渲染缓存读取/未缓存输入/输出三栏明账');
+    assert.match(bodyHtml, /120K \/ 1(?:\.00?)?M/);
+    assert.match(bodyHtml, /122K/);
+    assert.match(bodyHtml, /48K/);
+    assert.match(bodyHtml, /1\.80?M/);
   } finally {
     harness.engine.unmount();
   }
-
-  assert.equal(harness.document.getElementById('gemineko-telemetry-micro-bar'), null, 'unmount 后应清理微胶囊栏');
-  assert.equal(harness.document.getElementById('gemineko-telemetry-focus-pop'), null, 'unmount 后应清理聚焦小卡');
 });

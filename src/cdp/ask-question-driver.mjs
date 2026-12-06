@@ -210,16 +210,22 @@ export async function executeAskQuestionAnswerInDom(doc, payload, opts = {}) {
     };
   }
 
-  const findActionButton = (panel, pattern) => {
+  const findActionButton = (panel, pattern, { allowTypeSubmit = false } = {}) => {
     if (!panel || typeof panel.querySelectorAll !== 'function') return null;
     const buttons = Array.from(panel.querySelectorAll('button, [role="button"]'));
+    let fallbackSubmit = null;
     for (const btn of buttons) {
       if (btn.closest?.('[data-testid="ask-question-option"], [data-testid="ask-question-writein"]')) continue;
       if (btn.disabled || btn.getAttribute?.('aria-disabled') === 'true') continue;
       const txt = String(btn.textContent || btn.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim();
-      if (pattern.test(txt)) return btn;
+      const origTxt = String(btn.getAttribute?.('data-gk-orig') || btn.getAttribute?.('data-gk-i18n-orig') || '').replace(/\s+/g, ' ').trim();
+      if (pattern.test(txt) || (origTxt && pattern.test(origTxt))) return btn;
+      if (allowTypeSubmit && !fallbackSubmit) {
+        const btnType = String(btn.type || btn.getAttribute?.('type') || '').toLowerCase();
+        if (btnType === 'submit') fallbackSubmit = btn;
+      }
     }
-    return null;
+    return fallbackSubmit;
   };
 
   const setControlledInputValue = (inputEl, value) => {
@@ -261,7 +267,7 @@ export async function executeAskQuestionAnswerInDom(doc, payload, opts = {}) {
   }
 
   if (action === 'skip') {
-    const skipBtn = findActionButton(panel, /^(?:skip|跳过|cancel|取消|dismiss|忽略)(?:\s|$)/i);
+    const skipBtn = findActionButton(panel, /(?:\b(?:skip|cancel|dismiss)\b|跳过|取消|忽略)/i);
     if (!skipBtn) {
       return {
         ok: false,
@@ -391,7 +397,7 @@ export async function executeAskQuestionAnswerInDom(doc, payload, opts = {}) {
       const prevHeader = String(
         activePanel.querySelector?.('[data-testid="ask-question-header-text"]')?.textContent || '',
       ).trim();
-      const nextBtn = findActionButton(activePanel, /^(?:next|下一题|continue|继续)(?:\s|$)/i);
+      const nextBtn = findActionButton(activePanel, /(?:\b(?:next|continue)\b|下一题|下一步|继续)/i);
       if (nextBtn) {
         nextBtn.click();
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -418,7 +424,11 @@ export async function executeAskQuestionAnswerInDom(doc, payload, opts = {}) {
     };
   }
 
-  const submitBtn = findActionButton(finalPanel, /^(?:submit|提交|confirm|确认|continue|继续|send|发送)(?:\s|$)/i);
+  const submitBtn = findActionButton(
+    finalPanel,
+    /(?:\b(?:submit|confirm|continue|done|send)\b|提交|确认|继续|完成|发送)/i,
+    { allowTypeSubmit: true },
+  );
   if (submitBtn) {
     submitBtn.click();
     return {

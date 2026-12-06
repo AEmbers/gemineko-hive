@@ -199,8 +199,6 @@ const RUNTIME_DOM_IDS = Object.freeze({
   ARCHIVE_DRAWER_ID: 'gemineko-telemetry-archive-drawer',
   TOOLTIP_ID: 'gemineko-telemetry-tooltip',
   BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
-  MICRO_BAR_ID: 'gemineko-telemetry-micro-bar',
-  FOCUS_POP_ID: 'gemineko-telemetry-focus-pop',
 });
 
 /**
@@ -234,9 +232,7 @@ ${canvasPerfSnippet}
   const ARCHIVE_DRAWER_ID = '${RUNTIME_DOM_IDS.ARCHIVE_DRAWER_ID}';
   const TOOLTIP_ID = '${RUNTIME_DOM_IDS.TOOLTIP_ID}';
   const BEAM_CANVAS_ID = '${RUNTIME_DOM_IDS.BEAM_CANVAS_ID}';
-  const MICRO_BAR_ID = '${RUNTIME_DOM_IDS.MICRO_BAR_ID}';
-  const FOCUS_POP_ID = '${RUNTIME_DOM_IDS.FOCUS_POP_ID}';
-  const LEGACY_IDS = ['gemineko-telemetry-home-bridge', 'gemineko-telemetry-chrono-hud'];
+  const LEGACY_IDS = ['gemineko-telemetry-home-bridge', 'gemineko-telemetry-chrono-hud', 'gemineko-telemetry-micro-bar', 'gemineko-telemetry-focus-pop'];
 
   const CACHE_KEY = 'gemineko_telemetry_overview_cache_v1';
   const LOCAL_RENDERER_KEY = 'gemineko_telemetry_deck_renderer_v1';
@@ -272,10 +268,6 @@ ${canvasPerfSnippet}
   let panelCloseTimer = 0;
   let hoverOpenTimer = 0;
   let hoverCloseTimer = 0;
-  let focusOpen = false;
-  let focusTab = 'context';
-  let focusPinned = false;
-  let focusCloseTimer = 0;
   let triggerWheelCooldownUntil = 0;
   let lastBeamGeom = null;
   let archiveDrawerOpen = false;
@@ -1354,193 +1346,6 @@ ${canvasPerfSnippet}
     }
 
     renderTriggerContent(trigger);
-    ensureMicroBarMounted(composerCard, composer, trigger);
-  }
-
-  function cancelFocusClose() {
-    if (focusCloseTimer) {
-      clearTimeout(focusCloseTimer);
-      focusCloseTimer = 0;
-    }
-  }
-
-  function scheduleFocusClose(delayMs = 260) {
-    if (!focusOpen || focusPinned) return;
-    cancelFocusClose();
-    focusCloseTimer = setTimeout(() => {
-      focusCloseTimer = 0;
-      if (!stopped && focusOpen && !focusPinned) {
-        closeFocusCard();
-      }
-    }, delayMs);
-  }
-
-  function closeFocusCard() {
-    cancelFocusClose();
-    focusOpen = false;
-    focusPinned = false;
-    const pop = document.getElementById(FOCUS_POP_ID);
-    if (pop) {
-      pop.classList.remove('is-open');
-    }
-    renderMicroBarContent();
-  }
-
-  function positionFocusCard() {
-    const pop = document.getElementById(FOCUS_POP_ID);
-    const bar = document.getElementById(MICRO_BAR_ID) || document.getElementById(TRIGGER_ID);
-    if (!pop || !bar || !focusOpen) return;
-    const safe = getSafeViewportRect();
-    const ar = bar.getBoundingClientRect();
-    const pw = Math.min(352, Math.max(260, safe.width - 16));
-    const ph = pop.offsetHeight || 260;
-    const left = Math.max(safe.left + 8, Math.min(safe.right - pw - 8, Math.round(ar.right - pw)));
-    const top = Math.max(safe.top + 8, Math.round(ar.top - ph - 10));
-    pop.style.left = left + 'px';
-    pop.style.top = top + 'px';
-  }
-
-  function ensureFocusCardElement() {
-    let pop = document.getElementById(FOCUS_POP_ID);
-    if (!pop) {
-      pop = document.createElement('div');
-      pop.id = FOCUS_POP_ID;
-      pop.setAttribute('data-gk-td-injected', '1');
-      pop.setAttribute('data-gemineko-own', '1');
-      pop.setAttribute('role', 'dialog');
-      pop.addEventListener('mouseenter', () => { cancelFocusClose(); });
-      pop.addEventListener('mouseleave', () => { scheduleFocusClose(260); });
-      pop.addEventListener('click', (ev) => {
-        const t = ev.target;
-        if (!t || typeof t.closest !== 'function') return;
-        const tabBtn = t.closest('[data-td-focus-tab]');
-        if (tabBtn) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          focusTab = String(tabBtn.getAttribute('data-td-focus-tab') || 'context');
-          renderFocusCard();
-          renderMicroBarContent();
-          return;
-        }
-        if (t.closest('[data-td-focus-close="1"]')) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          closeFocusCard();
-          return;
-        }
-        if (t.closest('[data-td-expand-full="1"]')) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          closeFocusCard();
-          openMainPanel(true);
-        }
-      });
-      document.body?.appendChild(pop);
-    }
-    return pop;
-  }
-
-  function renderFocusCard() {
-    if (!focusOpen) return;
-    const pop = ensureFocusCardElement();
-    const scheme = resolveScheme();
-    const zh = isZhUi();
-    const m = normalizedModel || buildNormalizedModel();
-    pop.setAttribute('data-gk-td-scheme', scheme);
-    pop.setAttribute('data-focus-tab', focusTab);
-    pop.innerHTML = buildFocusCardHtml(focusTab, m, scheme, zh);
-    pop.classList.add('is-open');
-    positionFocusCard();
-  }
-
-  function openFocusCard(tab, pinned = false) {
-    cancelFocusClose();
-    if (panelOpen) closeMainPanel();
-    focusTab = tab === 'speed' || tab === 'tokens' || tab === 'context' ? tab : 'context';
-    focusOpen = true;
-    focusPinned = Boolean(pinned || focusPinned);
-    renderFocusCard();
-    renderMicroBarContent();
-    void fetchOverview(false);
-  }
-
-  function ensureMicroBarMounted(composerCard, composer, trigger) {
-    const renderer = resolveRenderer();
-    if (renderer === 'native' || renderer === 'archive-console') {
-      const oldBar = document.getElementById(MICRO_BAR_ID);
-      if (oldBar) oldBar.remove();
-      return;
-    }
-    let bar = document.getElementById(MICRO_BAR_ID);
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.id = MICRO_BAR_ID;
-      bar.setAttribute('data-gk-td-injected', '1');
-      bar.setAttribute('data-gemineko-own', '1');
-      bar.setAttribute('role', 'group');
-      bar.setAttribute('aria-label', 'Gemineko Telemetry Micro Pills');
-      bar.addEventListener('mouseover', (ev) => {
-        const pill = ev.target?.closest?.('[data-td-micro-pill]');
-        if (!pill) return;
-        const tab = String(pill.getAttribute('data-td-micro-pill') || 'context');
-        if (!focusPinned) openFocusCard(tab, false);
-      });
-      bar.addEventListener('mouseleave', () => {
-        scheduleFocusClose(260);
-      });
-      bar.addEventListener('click', (ev) => {
-        const pill = ev.target?.closest?.('[data-td-micro-pill]');
-        if (!pill) return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        const tab = String(pill.getAttribute('data-td-micro-pill') || 'context');
-        if (focusOpen && focusPinned && focusTab === tab) {
-          closeFocusCard();
-        } else {
-          openFocusCard(tab, true);
-        }
-      });
-    }
-    if (composerCard && composerCard.isConnected) {
-      if (bar.parentElement !== composerCard) {
-        try { composerCard.appendChild(bar); } catch {}
-      }
-      bar.setAttribute('data-gk-td-mount', 'corner-star');
-    } else if (trigger && trigger.parentElement) {
-      if (bar.parentElement !== trigger.parentElement) {
-        try { trigger.insertAdjacentElement('beforebegin', bar); } catch {}
-      }
-      bar.setAttribute('data-gk-td-mount', 'fallback');
-    }
-    renderMicroBarContent(bar);
-  }
-
-  function renderMicroBarContent(barEl) {
-    const bar = barEl || document.getElementById(MICRO_BAR_ID);
-    if (!bar) return;
-    const scheme = resolveScheme();
-    const m = normalizedModel || buildNormalizedModel();
-    const cur = m.current || {};
-    const sp = cur.speed || {};
-    const split = cur.agentSplit || {};
-    const q = m.quota || {};
-    bar.setAttribute('data-gk-td-scheme', scheme);
-    const speedTxt = Number(sp.latestTokPerSec) > 0
-      ? (Number(sp.latestTokPerSec).toFixed(1) + '/s')
-      : (Number(sp.avgTokPerSec) > 0 ? (Number(sp.avgTokPerSec).toFixed(1) + '/s') : '--/s');
-    const tokTotal = Number(split.combinedTotalTokens ?? cur.sessionTotalTokens ?? 0);
-    const tokTxt = formatCompactTokens(tokTotal) + ' · ' + (cur.cacheHitPct || 0) + '%';
-    const qPart = q.synced && q.effectiveRemainingPct !== null ? (' · Q' + q.effectiveRemainingPct + '%') : '';
-    const ctxTxt = (cur.contextPct || 0) + '%' + qPart;
-    const html = \`
-      <button type="button" class="gk-td-micro-pill\${focusOpen && focusTab === 'speed' ? ' is-active' : ''}" data-td-micro-pill="speed" title="生成速度与 TTFT 聚焦卡"><span class="gk-td-micro-dot" style="background:var(--holo-cyan);"></span><span>⚡ \${speedTxt}</span></button>
-      <button type="button" class="gk-td-micro-pill\${focusOpen && focusTab === 'tokens' ? ' is-active' : ''}" data-td-micro-pill="tokens" title="Token 三栏明账与主/子代理拆分"><span class="gk-td-micro-dot" style="background:var(--holo-emerald);"></span><span>◈ \${tokTxt}</span></button>
-      <button type="button" class="gk-td-micro-pill\${focusOpen && focusTab === 'context' ? ' is-active' : ''}\${m.isAlert ? ' is-alert' : ''}" data-td-micro-pill="context" title="上下文窗口构成与双池配额同屏"><span class="gk-td-micro-dot" style="background:\${m.isAlert ? 'var(--holo-rose)' : 'var(--holo-violet)'};"></span><span>◉ \${ctxTxt}</span></button>
-    \`;
-    if (bar.dataset.sig !== html) {
-      bar.innerHTML = html;
-      bar.dataset.sig = html;
-    }
   }
 
   function renderTriggerContent(triggerEl) {
@@ -1577,8 +1382,6 @@ ${canvasPerfSnippet}
       : '官方配额待同步';
     const stateTip = panelOpen && panelPinned ? '（已常驻 · 再点关闭）' : '（悬停预览 · 点击常驻 · 滚轮切范式）';
     trigger.title = 'Gemineko 全息数据观测台 · 上下文 ' + m.current.contextPct + '% · ' + qTip + stateTip + (isOffline ? ' · 离线缓存' : '');
-    renderMicroBarContent();
-    if (focusOpen) renderFocusCard();
   }
 
   /* ==================== 全息主舞台（holo-cone / holo-prism / holo-nebula） ==================== */
@@ -3209,11 +3012,8 @@ ${canvasPerfSnippet}
   function teardownAllInjectedUi() {
     cancelHoverOpen();
     cancelHoverClose();
-    cancelFocusClose();
     panelOpen = false;
     panelPinned = false;
-    focusOpen = false;
-    focusPinned = false;
     archiveDrawerOpen = false;
     activeNebulaNode = null;
     lastBeamGeom = null;
@@ -3225,7 +3025,7 @@ ${canvasPerfSnippet}
     beamCanvasEngine.destroy();
     hideTooltip();
     restoreNativeIndicator();
-    for (const id of [TRIGGER_ID, MICRO_BAR_ID, FOCUS_POP_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
+    for (const id of [TRIGGER_ID, PANEL_ID, BEAM_CANVAS_ID, PIN_ID, ARCHIVE_DRAWER_ID, TOOLTIP_ID, STYLE_ID, ...LEGACY_IDS]) {
       const el = document.getElementById(id);
       if (el) el.remove();
     }
@@ -3250,22 +3050,16 @@ ${canvasPerfSnippet}
   }
 
   function onDocClickOutside(ev) {
-    if (stopped || (!panelOpen && !focusOpen)) return;
+    if (stopped || !panelOpen) return;
     const t = ev.target;
     if (!t || typeof t.closest !== 'function') return;
-    if (panelOpen && !t.closest('#' + PANEL_ID) && !t.closest('#' + TRIGGER_ID) && !t.closest('#' + PIN_ID)) {
-      closeMainPanel();
-    }
-    if (focusOpen && !t.closest('#' + FOCUS_POP_ID) && !t.closest('#' + MICRO_BAR_ID)) {
-      closeFocusCard();
-    }
+    if (t.closest('#' + PANEL_ID) || t.closest('#' + TRIGGER_ID) || t.closest('#' + PIN_ID)) return;
+    closeMainPanel();
   }
 
   function onKeyDown(ev) {
     if (stopped || ev.key !== 'Escape') return;
-    if (focusOpen) {
-      closeFocusCard();
-    } else if (panelOpen) {
+    if (panelOpen) {
       closeMainPanel();
     } else if (archiveDrawerOpen) {
       closeArchiveDrawer();
