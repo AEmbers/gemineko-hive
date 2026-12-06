@@ -33,6 +33,12 @@ import {
   resolveModelContextWindow,
   resolveModelQuotaGroup,
 } from '../theme/quota-context-monitor.mjs';
+import {
+  estimateTokenCostUsd,
+  estimateWeeklyQuotaUsdValue,
+  resolveModelPricing,
+  splitModelAndThinkingLevel,
+} from './model-pricing.mjs';
 
 const DEFAULT_CACHE_TTL_MS = 3_000;
 const DEFAULT_MAX_SAMPLES = 48;
@@ -189,6 +195,341 @@ function roundRatio(num, den, digits = 4) {
   return Number(Math.max(0, Math.min(1, num / den)).toFixed(digits));
 }
 
+function roundUsd(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 1_000_000) / 1_000_000;
+}
+
+/**
+ * 基于按日汇总映射表构建可翻页历史消费桶（`day | week | month`）与按年份切片的年度热力图。
+ * 零副作用纯函数，便于后端路由与确定性属性测试共同验证。
+ * @param {Record<string, any>} dailyTotals
+ * @param {{
+ *   granularity?: 'day'|'week'|'month'|string,
+ *   offset?: number,
+ *   year?: number|null,
+ *   limit?: number|null,
+ *   modelFilter?: string,
+ *   allAvailableYears?: number[]|null,
+ *   nowMs?: number,
+ * }} [options]
+ */
+export function buildHistoryArchiveWindow(dailyTotals = {}, options = {}) {
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const todayDate = startOfLocalDay(nowMs);
+  const currentYear = todayDate.getFullYear();
+  const todayKey = formatLocalDateKey(nowMs);
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  const rawGran = String(options.granularity || 'day').trim().toLowerCase();
+  const granularity = rawGran === 'week' || rawGran === 'month' ? rawGran : 'day';
+  const rawOffset = Number(options.offset);
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+
+  const defaultLimit = granularity === 'day' ? 30 : 12;
+  const maxLimit = granularity === 'day' ? 180 : (granularity === 'week' ? 52 : 60);
+  const rawLimit = Number(options.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0
+    ? Math.min(maxLimit, Math.max(1, Math.round(rawLimit)))
+    : defaultLimit;
+
+  const yearsSet = new Set([currentYear]);
+  let earliestDateKey = '';
+  for (const [dateKey, dVal] of Object.entries(dailyTotals || {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+    const y = Number(dateKey.slice(0, 4));
+    if (Number.isFinite(y) && y >= 1970 && y <= 2100) yearsSet.add(y);
+    const hasAct = Boolean(
+      (Number(dVal?.turns) || 0) > 0 ||
+      (Number(dVal?.inputTokens) || 0) > 0 ||
+      (Number(dVal?.cacheReadTokens) || 0) > 0 ||
+      (Number(dVal?.cacheWriteTokens) || 0) > 0 ||
+      (Number(dVal?.outputTokens) || 0) > 0,
+    );
+    if (hasAct && (!earliestDateKey || dateKey < earliestDateKey)) {
+      earliestDateKey = dateKey;
+    }
+  }
+  if (Array.isArray(options.allAvailableYears)) {
+    for (const y of options.allAvailableYears) {
+      const yn = Number(y);
+      if (Number.isFinite(yn) && yn >= 1970 && yn <= 2100) yearsSet.add(Math.round(yn));
+    }
+  }
+  const availableYears = [...yearsSet].sort((a, b) => b - a);
+  const rawYear = Number(options.year);
+  const year = Number.isFinite(rawYear) && rawYear >= 1970 && rawYear <= 2100
+    ? Math.round(rawYear)
+    : currentYear;
+
+  const sumRange = (startDt, endDt) => {
+    let turns = 0;
+    let sessions = 0;
+    let inputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let outputTokens = 0;
+    let estimatedUsd = 0;
+    const cursor = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+    const endTime = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate()).getTime();
+    while (cursor.getTime() <= endTime) {
+      const dk = formatLocalDateKey(cursor.getTime());
+      const d = dailyTotals[dk];
+      if (d) {
+        turns += parseNonNegInt(d.turns);
+        sessions += parseNonNegInt(d.sessions);
+        inputTokens += parseNonNegInt(d.inputTokens);
+        cacheReadTokens += parseNonNegInt(d.cacheReadTokens);
+        cacheWriteTokens += parseNonNegInt(d.cacheWriteTokens);
+        outputTokens += parseNonNegInt(d.outputTokens);
+        estimatedUsd += Number(d.estimatedUsd) || 0;
+      }
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    const totalInput = inputTokens + cacheReadTokens + cacheWriteTokens;
+    const totalTokens = totalInput + outputTokens;
+    const cacheHitRate = roundRatio(cacheReadTokens, totalInput, 4);
+    const savedRatio = roundRatio(cacheReadTokens, totalTokens, 4);
+    return {
+      turns,
+      sessions,
+      inputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      outputTokens,
+      totalTokens,
+      cacheHitRate,
+      cacheHitPct: Math.round(cacheHitRate * 100),
+      savedRatio,
+      savedPct: Math.round(savedRatio * 100),
+      estimatedUsd: roundUsd(estimatedUsd),
+    };
+  };
+
+  const buckets = [];
+  if (granularity === 'day') {
+    const endDt = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() - offset * limit);
+    for (let i = limit - 1; i >= 0; i -= 1) {
+      const dt = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate() - i);
+      const dk = formatLocalDateKey(dt.getTime());
+      const stats = sumRange(dt, dt);
+      buckets.push({
+        key: dk,
+        date: dk,
+        label: `${pad2(dt.getMonth() + 1)}/${pad2(dt.getDate())}`,
+        startDate: dk,
+        endDate: dk,
+        ...stats,
+      });
+    }
+  } else if (granularity === 'week') {
+    const dow = todayDate.getDay();
+    const diffToMon = dow === 0 ? 6 : dow - 1;
+    const currentMon = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() - diffToMon);
+    const endWeekMon = new Date(currentMon.getFullYear(), currentMon.getMonth(), currentMon.getDate() - offset * limit * 7);
+    for (let i = limit - 1; i >= 0; i -= 1) {
+      const wMon = new Date(endWeekMon.getFullYear(), endWeekMon.getMonth(), endWeekMon.getDate() - i * 7);
+      const wSun = new Date(wMon.getFullYear(), wMon.getMonth(), wMon.getDate() + 6);
+      const startKey = formatLocalDateKey(wMon.getTime());
+      const endKey = formatLocalDateKey(wSun.getTime());
+      const stats = sumRange(wMon, wSun);
+      buckets.push({
+        key: startKey,
+        date: startKey,
+        label: `${pad2(wMon.getMonth() + 1)}/${pad2(wMon.getDate())}`,
+        startDate: startKey,
+        endDate: endKey,
+        ...stats,
+      });
+    }
+  } else {
+    const endMonthDt = new Date(todayDate.getFullYear(), todayDate.getMonth() - offset * limit, 1);
+    for (let i = limit - 1; i >= 0; i -= 1) {
+      const mDt = new Date(endMonthDt.getFullYear(), endMonthDt.getMonth() - i, 1);
+      const mLast = new Date(mDt.getFullYear(), mDt.getMonth() + 1, 0);
+      const mPrefix = `${mDt.getFullYear()}-${pad2(mDt.getMonth() + 1)}`;
+      const startKey = `${mPrefix}-01`;
+      const endKey = formatLocalDateKey(mLast.getTime());
+      const stats = sumRange(mDt, mLast);
+      buckets.push({
+        key: mPrefix,
+        date: startKey,
+        label: mPrefix,
+        startDate: startKey,
+        endDate: endKey,
+        ...stats,
+      });
+    }
+  }
+
+  let sumInput = 0;
+  let sumCacheRead = 0;
+  let sumCacheWrite = 0;
+  let sumOutput = 0;
+  let sumTurns = 0;
+  let sumUsd = 0;
+  let activeBuckets = 0;
+  for (let i = 0; i < buckets.length; i += 1) {
+    const b = buckets[i];
+    sumInput += b.inputTokens;
+    sumCacheRead += b.cacheReadTokens;
+    sumCacheWrite += b.cacheWriteTokens;
+    sumOutput += b.outputTokens;
+    sumTurns += b.turns;
+    sumUsd += b.estimatedUsd;
+    if (b.totalTokens > 0 || b.turns > 0) activeBuckets += 1;
+  }
+  const sumAllInput = sumInput + sumCacheRead + sumCacheWrite;
+  const sumTotalTokens = sumAllInput + sumOutput;
+  const sumCacheHitRate = roundRatio(sumCacheRead, sumAllInput, 4);
+
+  const windowStartDate = buckets[0]?.startDate || todayKey;
+  const windowEndDate = buckets[buckets.length - 1]?.endDate || todayKey;
+  const canGoNewer = offset > 0;
+  const canGoOlder = Boolean(earliestDateKey && earliestDateKey < windowStartDate);
+
+  // 年度热力图（1月1日 .. 12月31日，按周列对齐）
+  const jan1 = new Date(year, 0, 1);
+  const dec31 = new Date(year, 11, 31);
+  const yearDayCells = [];
+  let maxDailyTokens = 0;
+  let yearTotalTokens = 0;
+  let yearTotalTurns = 0;
+  let yearTotalUsd = 0;
+  let yearActiveDays = 0;
+
+  const yCursor = new Date(jan1.getFullYear(), jan1.getMonth(), jan1.getDate());
+  while (yCursor.getTime() <= dec31.getTime()) {
+    const dk = formatLocalDateKey(yCursor.getTime());
+    const d = dailyTotals[dk];
+    const inp = parseNonNegInt(d?.inputTokens);
+    const cr = parseNonNegInt(d?.cacheReadTokens);
+    const cw = parseNonNegInt(d?.cacheWriteTokens);
+    const out = parseNonNegInt(d?.outputTokens);
+    const turns = parseNonNegInt(d?.turns);
+    const totalIn = inp + cr + cw;
+    const totalTokens = totalIn + out;
+    const usd = roundUsd(d?.estimatedUsd || 0);
+    const cacheHitRate = roundRatio(cr, totalIn, 4);
+    if (totalTokens > maxDailyTokens) maxDailyTokens = totalTokens;
+    yearTotalTokens += totalTokens;
+    yearTotalTurns += turns;
+    yearTotalUsd += usd;
+    if (totalTokens > 0 || turns > 0) yearActiveDays += 1;
+    yearDayCells.push({
+      date: dk,
+      dayOfWeek: yCursor.getDay(),
+      inYear: true,
+      turns,
+      sessions: parseNonNegInt(d?.sessions),
+      inputTokens: inp,
+      cacheReadTokens: cr,
+      cacheWriteTokens: cw,
+      outputTokens: out,
+      totalTokens,
+      cacheHitRate,
+      cacheHitPct: Math.round(cacheHitRate * 100),
+      estimatedUsd: usd,
+    });
+    yCursor.setDate(yCursor.getDate() + 1);
+  }
+
+  let longestStreakDays = 0;
+  let runningStreak = 0;
+  const leveledYearCells = yearDayCells.map((cell) => {
+    const active = cell.totalTokens > 0 || cell.turns > 0;
+    if (active) {
+      runningStreak += 1;
+      if (runningStreak > longestStreakDays) longestStreakDays = runningStreak;
+    } else {
+      runningStreak = 0;
+    }
+    let level = 0;
+    if (active) {
+      const ratio = maxDailyTokens > 0 ? cell.totalTokens / maxDailyTokens : 1;
+      if (ratio >= 0.75) level = 4;
+      else if (ratio >= 0.45) level = 3;
+      else if (ratio >= 0.15) level = 2;
+      else level = 1;
+    }
+    return { ...cell, level };
+  });
+
+  let currentStreakDays = 0;
+  const streakEndIdx = year === currentYear
+    ? Math.max(0, leveledYearCells.findIndex((c) => c.date === todayKey))
+    : leveledYearCells.length - 1;
+  for (let i = streakEndIdx; i >= 0; i -= 1) {
+    if (leveledYearCells[i].level > 0) {
+      currentStreakDays += 1;
+    } else if (i === streakEndIdx && year === currentYear) {
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  const leadingPads = jan1.getDay();
+  const paddedCells = [];
+  for (let p = 0; p < leadingPads; p += 1) {
+    paddedCells.push({ date: '', dayOfWeek: p, inYear: false, turns: 0, totalTokens: 0, cacheHitPct: 0, level: 0 });
+  }
+  for (let i = 0; i < leveledYearCells.length; i += 1) {
+    paddedCells.push(leveledYearCells[i]);
+  }
+  while (paddedCells.length % 7 !== 0) {
+    paddedCells.push({ date: '', dayOfWeek: paddedCells.length % 7, inYear: false, turns: 0, totalTokens: 0, cacheHitPct: 0, level: 0 });
+  }
+  const weeks = [];
+  for (let w = 0; w < paddedCells.length / 7; w += 1) {
+    weeks.push(paddedCells.slice(w * 7, w * 7 + 7));
+  }
+
+  return {
+    granularity,
+    offset,
+    limit,
+    year,
+    modelFilter: String(options.modelFilter || ''),
+    availableYears,
+    canGoNewer,
+    canGoOlder,
+    windowStartDate,
+    windowEndDate,
+    buckets,
+    summary: {
+      totalTokens: sumTotalTokens,
+      inputTokens: sumInput,
+      cacheReadTokens: sumCacheRead,
+      cacheWriteTokens: sumCacheWrite,
+      outputTokens: sumOutput,
+      turns: sumTurns,
+      activeBuckets,
+      cacheHitRate: sumCacheHitRate,
+      cacheHitPct: Math.round(sumCacheHitRate * 100),
+      estimatedUsd: roundUsd(sumUsd),
+    },
+    yearHeatmap: {
+      year,
+      startDate: formatLocalDateKey(jan1.getTime()),
+      endDate: formatLocalDateKey(dec31.getTime()),
+      weekCount: weeks.length,
+      dayCount: leveledYearCells.length,
+      activeDays: yearActiveDays,
+      currentStreakDays,
+      longestStreakDays,
+      maxDailyTokens,
+      totalTokens: yearTotalTokens,
+      totalTurns: yearTotalTurns,
+      estimatedUsd: roundUsd(yearTotalUsd),
+      weeks,
+      days: leveledYearCells,
+      cells: leveledYearCells,
+    },
+  };
+}
+
 /**
  * 逐行读取 UTF-8 文本文件（小文件整读提速，大文件分块流式防止峰值内存暴涨）。
  * @param {string} filePath
@@ -320,17 +661,20 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
       mainTokens: 0,
       mainInputTokens: 0,
       mainCacheReadTokens: 0,
+      mainCacheWriteTokens: 0,
       mainOutputTokens: 0,
       mainTurns: 0,
       subagentTokens: 0,
       subagentInputTokens: 0,
       subagentCacheReadTokens: 0,
+      subagentCacheWriteTokens: 0,
       subagentOutputTokens: 0,
       subagentTurns: 0,
       subagentCount: 0,
       combinedTotalTokens: 0,
       combinedInputTokens: 0,
       combinedCacheReadTokens: 0,
+      combinedCacheWriteTokens: 0,
       combinedOutputTokens: 0,
       subagents: [],
     };
@@ -338,8 +682,9 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
 
   const mainInputTokens = parseNonNegInt(root.sessionInputTokens);
   const mainCacheReadTokens = parseNonNegInt(root.sessionCacheReadTokens);
+  const mainCacheWriteTokens = parseNonNegInt(root.sessionCacheWriteTokens);
   const mainOutputTokens = parseNonNegInt(root.sessionOutputTokens);
-  const mainTokens = mainInputTokens + mainCacheReadTokens + mainOutputTokens;
+  const mainTokens = mainInputTokens + mainCacheReadTokens + mainCacheWriteTokens + mainOutputTokens;
   const mainTurns = parseNonNegInt(root.sessionTurns);
 
   const visited = new Set([root.conversationId]);
@@ -352,6 +697,7 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
 
   let subagentInputTokens = 0;
   let subagentCacheReadTokens = 0;
+  let subagentCacheWriteTokens = 0;
   let subagentOutputTokens = 0;
   let subagentTurns = 0;
   const subagents = [];
@@ -364,11 +710,13 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
     if (!child) continue;
     const cIn = parseNonNegInt(child.sessionInputTokens);
     const cCache = parseNonNegInt(child.sessionCacheReadTokens);
+    const cCacheWrite = parseNonNegInt(child.sessionCacheWriteTokens);
     const cOut = parseNonNegInt(child.sessionOutputTokens);
-    const cTotal = cIn + cCache + cOut;
+    const cTotal = cIn + cCache + cCacheWrite + cOut;
     const cTurns = parseNonNegInt(child.sessionTurns);
     subagentInputTokens += cIn;
     subagentCacheReadTokens += cCache;
+    subagentCacheWriteTokens += cCacheWrite;
     subagentOutputTokens += cOut;
     subagentTurns += cTurns;
     subagents.push({
@@ -377,6 +725,7 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
       role: child.role || 'neon',
       inputTokens: cIn,
       cacheReadTokens: cCache,
+      cacheWriteTokens: cCacheWrite,
       outputTokens: cOut,
       totalTokens: cTotal,
       turns: cTurns,
@@ -391,23 +740,26 @@ export function computeAgentTokenSplit(rootConvId, sessionById) {
   }
 
   subagents.sort((a, b) => b.totalTokens - a.totalTokens || b.turns - a.turns);
-  const subagentTokens = subagentInputTokens + subagentCacheReadTokens + subagentOutputTokens;
+  const subagentTokens = subagentInputTokens + subagentCacheReadTokens + subagentCacheWriteTokens + subagentOutputTokens;
 
   return {
     mainTokens,
     mainInputTokens,
     mainCacheReadTokens,
+    mainCacheWriteTokens,
     mainOutputTokens,
     mainTurns,
     subagentTokens,
     subagentInputTokens,
     subagentCacheReadTokens,
+    subagentCacheWriteTokens,
     subagentOutputTokens,
     subagentTurns,
     subagentCount: subagents.length,
     combinedTotalTokens: mainTokens + subagentTokens,
     combinedInputTokens: mainInputTokens + subagentInputTokens,
     combinedCacheReadTokens: mainCacheReadTokens + subagentCacheReadTokens,
+    combinedCacheWriteTokens: mainCacheWriteTokens + subagentCacheWriteTokens,
     combinedOutputTokens: mainOutputTokens + subagentOutputTokens,
     subagents,
   };
@@ -431,20 +783,23 @@ export function computeEstimatedFullTokens(remainingPct, poolTokensInWindow) {
 }
 
 /**
- * 计算单轮上下文构成拆分（缓存读取 vs 未缓存输入 vs 输出）。
+ * 计算单轮上下文构成拆分（缓存读取 vs 缓存写入 vs 未缓存输入 vs 输出）。
  * @param {number} uncachedInputTokens
  * @param {number} cacheReadTokens
  * @param {number} outputTokens
+ * @param {number} [cacheWriteTokens]
  */
-export function computeContextBreakdown(uncachedInputTokens, cacheReadTokens, outputTokens) {
+export function computeContextBreakdown(uncachedInputTokens, cacheReadTokens, outputTokens, cacheWriteTokens = 0) {
   const uncached = parseNonNegInt(uncachedInputTokens);
   const cached = parseNonNegInt(cacheReadTokens);
+  const cacheWrite = parseNonNegInt(cacheWriteTokens);
   const output = parseNonNegInt(outputTokens);
-  const totalContextTokens = uncached + cached;
+  const totalContextTokens = uncached + cached + cacheWrite;
   const cacheSharePct = totalContextTokens > 0 ? Math.round((cached / totalContextTokens) * 100) : 0;
   const uncachedSharePct = totalContextTokens > 0 ? Math.max(0, 100 - cacheSharePct) : 0;
   return {
     cacheReadTokens: cached,
+    cacheWriteTokens: cacheWrite,
     uncachedInputTokens: uncached,
     outputTokens: output,
     totalContextTokens,
@@ -481,13 +836,13 @@ function extractNormalizedTools(obj, pr) {
 }
 
 /**
- * 兼容多格式提取单条记录的 Token 消耗：
- * - Antigravity/Anthropic 顶层字段：input_tokens / output_tokens / cache_read_tokens / cache_read_input_tokens
- * - Gemini usageMetadata：promptTokenCount / candidatesTokenCount / cachedContentTokenCount
- * - OpenAI/Anthropic 嵌套 usage：input_tokens / output_tokens / cache_read_input_tokens / prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens
+ * 兼容多格式提取单条记录的 Token 消耗（含 cacheWriteTokens）：
+ * - Antigravity/Anthropic 顶层字段：input_tokens / output_tokens / cache_read_tokens / cache_read_input_tokens / cache_write_tokens / cache_creation_input_tokens
+ * - Gemini usageMetadata：promptTokenCount / candidatesTokenCount / cachedContentTokenCount / cacheWriteTokens
+ * - OpenAI/Anthropic 嵌套 usage：input_tokens / output_tokens / cache_read_input_tokens / cache_creation_input_tokens / prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens
  * @param {any} obj
  * @param {any} pr
- * @returns {{ hasUsage: boolean, inputTokens: number, outputTokens: number, cacheReadTokens: number, contextTokens: number, explicitLimit: number }}
+ * @returns {{ hasUsage: boolean, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, contextTokens: number, explicitLimit: number }}
  */
 export function extractRowTokenUsage(obj, pr = null) {
   const target = pr || obj?.plannerResponse || obj?.planner_response || null;
@@ -497,10 +852,20 @@ export function extractRowTokenUsage(obj, pr = null) {
     obj?.output_tokens !== undefined ||
     obj?.cache_read_tokens !== undefined ||
     obj?.cache_read_input_tokens !== undefined ||
+    obj?.cache_write_tokens !== undefined ||
+    obj?.cache_write_input_tokens !== undefined ||
+    obj?.cache_creation_input_tokens !== undefined ||
+    obj?.cache_creation_tokens !== undefined ||
+    obj?.cacheWriteTokens !== undefined ||
     target?.input_tokens !== undefined ||
     target?.output_tokens !== undefined ||
     target?.cache_read_tokens !== undefined ||
-    target?.cache_read_input_tokens !== undefined;
+    target?.cache_read_input_tokens !== undefined ||
+    target?.cache_write_tokens !== undefined ||
+    target?.cache_write_input_tokens !== undefined ||
+    target?.cache_creation_input_tokens !== undefined ||
+    target?.cache_creation_tokens !== undefined ||
+    target?.cacheWriteTokens !== undefined;
 
   if (hasDirect) {
     const inputTokens = parseNonNegInt(obj?.input_tokens ?? target?.input_tokens);
@@ -511,13 +876,26 @@ export function extractRowTokenUsage(obj, pr = null) {
         target?.cache_read_tokens ??
         target?.cache_read_input_tokens,
     );
-    const contextTokens = inputTokens + cacheReadTokens;
-    const hasAny = inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0;
+    const cacheWriteTokens = parseNonNegInt(
+      obj?.cache_write_tokens ??
+        obj?.cache_write_input_tokens ??
+        obj?.cache_creation_input_tokens ??
+        obj?.cache_creation_tokens ??
+        obj?.cacheWriteTokens ??
+        target?.cache_write_tokens ??
+        target?.cache_write_input_tokens ??
+        target?.cache_creation_input_tokens ??
+        target?.cache_creation_tokens ??
+        target?.cacheWriteTokens,
+    );
+    const contextTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
+    const hasAny = inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0 || cacheWriteTokens > 0;
     return {
       hasUsage: hasAny,
       inputTokens,
       outputTokens,
       cacheReadTokens,
+      cacheWriteTokens,
       contextTokens,
       explicitLimit: 0,
     };
@@ -538,12 +916,29 @@ export function extractRowTokenUsage(obj, pr = null) {
       inputTokens: 0,
       outputTokens: 0,
       cacheReadTokens: 0,
+      cacheWriteTokens: 0,
       contextTokens: 0,
       explicitLimit: 0,
     };
   }
 
   const explicitLimit = parseNonNegInt(usage.maxTokens || usage.contextWindow || usage.context_window);
+  const nestedCacheCreation =
+    usage.cache_creation && typeof usage.cache_creation === 'object'
+      ? parseNonNegInt(usage.cache_creation.ephemeral_5m_input_tokens) +
+        parseNonNegInt(usage.cache_creation.ephemeral_1h_input_tokens)
+      : 0;
+  const commonCacheWrite = parseNonNegInt(
+    usage.cache_creation_input_tokens ??
+      usage.cache_creation_tokens ??
+      usage.cache_write_tokens ??
+      usage.cache_write_input_tokens ??
+      usage.cacheCreationInputTokens ??
+      usage.cacheCreationTokens ??
+      usage.cacheWriteTokens ??
+      usage.prompt_tokens_details?.cache_write_tokens ??
+      (nestedCacheCreation > 0 ? nestedCacheCreation : 0),
+  );
 
   // Gemini usageMetadata 语义：promptTokenCount 通常包含 cachedContentTokenCount
   const hasGeminiPrompt = usage.promptTokenCount !== undefined || usage.candidatesTokenCount !== undefined || usage.cachedContentTokenCount !== undefined;
@@ -552,15 +947,18 @@ export function extractRowTokenUsage(obj, pr = null) {
     const cacheReadTokens = parseNonNegInt(
       usage.cachedContentTokenCount ?? usage.cacheReadTokens ?? usage.cache_read_input_tokens ?? usage.cache_read_tokens,
     );
+    const cacheWriteTokens = commonCacheWrite;
     const outputTokens = parseNonNegInt(usage.candidatesTokenCount ?? usage.outputTokens ?? usage.output_tokens);
-    const inputTokens = promptTotal > 0 ? Math.max(0, promptTotal - cacheReadTokens) : parseNonNegInt(usage.inputTokens ?? usage.input_tokens);
-    const contextTokens = Math.max(promptTotal, inputTokens + cacheReadTokens);
+    const subtractWrite = promptTotal >= cacheReadTokens + cacheWriteTokens ? cacheWriteTokens : 0;
+    const inputTokens = promptTotal > 0 ? Math.max(0, promptTotal - cacheReadTokens - subtractWrite) : parseNonNegInt(usage.inputTokens ?? usage.input_tokens);
+    const contextTokens = Math.max(promptTotal, inputTokens + cacheReadTokens + cacheWriteTokens);
     const hasAny = contextTokens > 0 || outputTokens > 0;
     return {
       hasUsage: hasAny,
       inputTokens,
       outputTokens,
       cacheReadTokens,
+      cacheWriteTokens,
       contextTokens,
       explicitLimit,
     };
@@ -574,35 +972,41 @@ export function extractRowTokenUsage(obj, pr = null) {
         usage.cache_read_input_tokens ??
         usage.cache_read_tokens,
     );
+    const cacheWriteTokens = commonCacheWrite;
     const outputTokens = parseNonNegInt(usage.completion_tokens ?? usage.output_tokens);
-    const inputTokens = Math.max(0, promptTotal - cacheReadTokens);
-    const contextTokens = Math.max(promptTotal, inputTokens + cacheReadTokens);
+    const subtractWrite = promptTotal >= cacheReadTokens + cacheWriteTokens ? cacheWriteTokens : 0;
+    const inputTokens = Math.max(0, promptTotal - cacheReadTokens - subtractWrite);
+    const contextTokens = Math.max(promptTotal, inputTokens + cacheReadTokens + cacheWriteTokens);
     const hasAny = contextTokens > 0 || outputTokens > 0;
     return {
       hasUsage: hasAny,
       inputTokens,
       outputTokens,
       cacheReadTokens,
+      cacheWriteTokens,
       contextTokens,
       explicitLimit,
     };
   }
 
-  // Anthropic / 通用 usage 对象：input_tokens 与 cache_read_input_tokens 为并列分量
+  // Anthropic / 通用 usage 对象：input_tokens、cache_read_input_tokens 与 cache_creation_input_tokens 为并列分量
   const inputTokens = parseNonNegInt(usage.input_tokens ?? usage.inputTokens);
   const outputTokens = parseNonNegInt(usage.output_tokens ?? usage.outputTokens);
   const cacheReadTokens = parseNonNegInt(
     usage.cache_read_input_tokens ?? usage.cache_read_tokens ?? usage.cacheReadTokens,
   );
+  const cacheWriteTokens = commonCacheWrite;
   const totalFallback = parseNonNegInt(usage.totalTokenCount ?? usage.totalTokens ?? usage.total_tokens);
-  const contextTokens = inputTokens + cacheReadTokens > 0 ? inputTokens + cacheReadTokens : totalFallback;
-  const effInput = inputTokens + cacheReadTokens > 0 ? inputTokens : totalFallback;
+  const sumPrompt = inputTokens + cacheReadTokens + cacheWriteTokens;
+  const contextTokens = sumPrompt > 0 ? sumPrompt : totalFallback;
+  const effInput = sumPrompt > 0 ? inputTokens : totalFallback;
   const hasAny = contextTokens > 0 || outputTokens > 0;
   return {
     hasUsage: hasAny,
     inputTokens: effInput,
     outputTokens,
     cacheReadTokens,
+    cacheWriteTokens,
     contextTokens,
     explicitLimit,
   };
@@ -627,6 +1031,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   let lastTurnInputTokens = 0;
   let lastTurnOutputTokens = 0;
   let lastTurnCacheReadTokens = 0;
+  let lastTurnCacheWriteTokens = 0;
   let lastTurnTokens = 0;
 
   let sessionTurns = 0;
@@ -635,6 +1040,8 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   let sessionInputTokens = 0;
   let sessionOutputTokens = 0;
   let sessionCacheReadTokens = 0;
+  let sessionCacheWriteTokens = 0;
+  let sessionEstimatedUsd = 0;
   let sessionToolCalls = 0;
 
   // 子代理关联与速度/TTFT 深度采样
@@ -655,11 +1062,14 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   /** @type {Array<{ ts: number, tokPerSec: number, ttftMs: number, outputTokens: number, durationMs: number }>} */
   const speedSamples = [];
 
-  /** @type {Record<string, { turns: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, toolCalls: number, roles: Record<string, number> }>} */
+  /** @type {Record<string, { turns: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, estimatedUsd: number, toolCalls: number, roles: Record<string, number> }>} */
   const dailyMap = {};
 
-  /** @type {Record<string, { turns: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, toolCalls: number, toolCounts: Record<string, number>, daily: Record<string, { turns: number, totalTokens: number }> }>} */
+  /** @type {Record<string, { turns: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, estimatedUsd: number, toolCalls: number, toolCounts: Record<string, number>, daily: Record<string, { turns: number, totalTokens: number }> }>} */
   const roleMap = {};
+
+  /** @type {Record<string, { modelId: string, displayName: string, thinkingLevel: string, role: string, turns: number, uncachedInput: number, cacheRead: number, cacheWrite: number, output: number, estimatedUsd: number, daily: Record<string, { turns: number, inputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, outputTokens: number, estimatedUsd: number }> }>} */
+  const modelMap = {};
 
   /** @type {Record<string, { tokens: number, turns: number }>} 5 分钟粒度 Token 吞吐桶（键为 Math.floor(ts / 300000)） */
   const slot5mMap = {};
@@ -673,6 +1083,8 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        estimatedUsd: 0,
         toolCalls: 0,
         roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
       };
@@ -687,12 +1099,39 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        estimatedUsd: 0,
         toolCalls: 0,
         toolCounts: {},
         daily: {},
       };
     }
     return roleMap[role];
+  };
+
+  const ensureModelBucket = (normModelId, thinkingLevel, role) => {
+    const key = `${normModelId}\0${thinkingLevel}`;
+    if (!modelMap[key]) {
+      const pricing = resolveModelPricing(normModelId);
+      const displayName =
+        pricing.matchedBy === 'fallback'
+          ? normModelId
+          : pricing.displayName;
+      modelMap[key] = {
+        modelId: normModelId,
+        displayName,
+        thinkingLevel,
+        role,
+        turns: 0,
+        uncachedInput: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+        estimatedUsd: 0,
+        daily: {},
+      };
+    }
+    return modelMap[key];
   };
 
   forEachLineSync(logPath, fileSize, (line, idx) => {
@@ -795,19 +1234,47 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     }
 
     const effectiveModel = rowModel || lastModel || 'gemini-4-neon';
+    const explicitThinkingLevel = String(
+      pr?.thinkingLevel ??
+        pr?.thinking_level ??
+        pr?.reasoningEffort ??
+        pr?.reasoning_effort ??
+        pr?.effort ??
+        obj.thinkingLevel ??
+        obj.thinking_level ??
+        obj.reasoningEffort ??
+        obj.reasoning_effort ??
+        obj.effort ??
+        obj.metadata?.thinkingLevel ??
+        obj.metadata?.thinking_level ??
+        obj.metadata?.reasoningEffort ??
+        obj.metadata?.effort ??
+        '',
+    ).trim();
+    const { modelId: normModelId, thinkingLevel } = splitModelAndThinkingLevel(effectiveModel, explicitThinkingLevel);
     const role = classifyModelRole(effectiveModel);
     const rowQuotaGroup = resolveModelQuotaGroup(effectiveModel);
     const dateKey = formatLocalDateKey(rowTsMs);
     const dayBucket = ensureDay(dateKey);
     const roleBucket = ensureRole(role);
+    const modelBucket = ensureModelBucket(normModelId, thinkingLevel, role);
 
-    const rowTotalTokens = usage.inputTokens + usage.cacheReadTokens + usage.outputTokens;
+    const rowTotalTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens + usage.outputTokens;
+    const rowEstimatedUsd = estimateTokenCostUsd({
+      modelId: normModelId,
+      uncachedInput: usage.inputTokens,
+      cacheRead: usage.cacheReadTokens,
+      cacheWrite: usage.cacheWriteTokens,
+      output: usage.outputTokens,
+    });
 
     sessionTurns += 1;
     modelSteps += 1;
     sessionInputTokens += usage.inputTokens;
     sessionOutputTokens += usage.outputTokens;
     sessionCacheReadTokens += usage.cacheReadTokens;
+    sessionCacheWriteTokens += usage.cacheWriteTokens;
+    sessionEstimatedUsd += rowEstimatedUsd;
     sessionToolCalls += tools.length;
 
     // 速度与 TTFT 深度采样（思考/正文拆分 + 耗时与 tok/s）
@@ -893,6 +1360,8 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     dayBucket.inputTokens += usage.inputTokens;
     dayBucket.outputTokens += usage.outputTokens;
     dayBucket.cacheReadTokens += usage.cacheReadTokens;
+    dayBucket.cacheWriteTokens += usage.cacheWriteTokens;
+    dayBucket.estimatedUsd += rowEstimatedUsd;
     dayBucket.toolCalls += tools.length;
     dayBucket.roles[role] = (dayBucket.roles[role] || 0) + 1;
 
@@ -900,12 +1369,37 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     roleBucket.inputTokens += usage.inputTokens;
     roleBucket.outputTokens += usage.outputTokens;
     roleBucket.cacheReadTokens += usage.cacheReadTokens;
+    roleBucket.cacheWriteTokens += usage.cacheWriteTokens;
+    roleBucket.estimatedUsd += rowEstimatedUsd;
     roleBucket.toolCalls += tools.length;
     if (!roleBucket.daily[dateKey]) {
       roleBucket.daily[dateKey] = { turns: 0, totalTokens: 0 };
     }
     roleBucket.daily[dateKey].turns += 1;
     roleBucket.daily[dateKey].totalTokens += rowTotalTokens;
+
+    modelBucket.turns += 1;
+    modelBucket.uncachedInput += usage.inputTokens;
+    modelBucket.cacheRead += usage.cacheReadTokens;
+    modelBucket.cacheWrite += usage.cacheWriteTokens;
+    modelBucket.output += usage.outputTokens;
+    modelBucket.estimatedUsd += rowEstimatedUsd;
+    if (!modelBucket.daily[dateKey]) {
+      modelBucket.daily[dateKey] = {
+        turns: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 0,
+        estimatedUsd: 0,
+      };
+    }
+    modelBucket.daily[dateKey].turns += 1;
+    modelBucket.daily[dateKey].inputTokens += usage.inputTokens;
+    modelBucket.daily[dateKey].cacheReadTokens += usage.cacheReadTokens;
+    modelBucket.daily[dateKey].cacheWriteTokens += usage.cacheWriteTokens;
+    modelBucket.daily[dateKey].outputTokens += usage.outputTokens;
+    modelBucket.daily[dateKey].estimatedUsd += rowEstimatedUsd;
 
     if (Number.isFinite(rowTsMs) && rowTsMs > 0 && (rowTotalTokens > 0 || isModelTurn)) {
       const slot5mKey = String(Math.floor(rowTsMs / 300_000));
@@ -937,6 +1431,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
       lastTurnInputTokens = usage.inputTokens;
       lastTurnOutputTokens = usage.outputTokens;
       lastTurnCacheReadTokens = usage.cacheReadTokens;
+      lastTurnCacheWriteTokens = usage.cacheWriteTokens;
       lastTurnTokens = rowTotalTokens;
     }
   });
@@ -1005,12 +1500,15 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     lastTurnInputTokens,
     lastTurnOutputTokens,
     lastTurnCacheReadTokens,
+    lastTurnCacheWriteTokens,
     sessionTurns,
     userTurns: userTurns || (sessionTurns > 0 ? 1 : 0),
     modelSteps,
     sessionInputTokens,
     sessionOutputTokens,
     sessionCacheReadTokens,
+    sessionCacheWriteTokens,
+    sessionEstimatedUsd: Math.round(sessionEstimatedUsd * 1_000_000) / 1_000_000,
     sessionToolCalls,
     subagentIds: [...subagentIdSet],
     speed: {
@@ -1032,6 +1530,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
     },
     dailyMap,
     roleMap,
+    modelMap,
     slot5mMap: prunedSlot5m,
     slot5mByGroup: prunedSlot5mByGroup,
   };
@@ -1460,6 +1959,8 @@ export function createTelemetryAggregator(options = {}) {
   let overviewCache = null;
   /** @type {Map<number, { cachedAtMs: number, data: any }>} */
   const dailyCache = new Map();
+  /** @type {Map<string, { cachedAtMs: number, data: any }>} */
+  const archiveCache = new Map();
 
   function resolveBrainDirectories() {
     if (typeof options.resolveBrainDirs === 'function') {
@@ -1713,6 +2214,7 @@ export function createTelemetryAggregator(options = {}) {
     quotaVersion += 1;
     overviewCache = null;
     dailyCache.clear();
+    archiveCache.clear();
 
     return {
       ok: true,
@@ -2092,7 +2594,7 @@ export function createTelemetryAggregator(options = {}) {
       weekKeys.add(formatLocalDateKey(dt.getTime()));
     }
 
-    /** @type {Record<string, { turns: number, sessions: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, toolCalls: number, roles: Record<string, number> }>} */
+    /** @type {Record<string, { turns: number, sessions: number, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, estimatedUsd: number, toolCalls: number, roles: Record<string, number> }>} */
     const dailyTotals = {};
     const ensureDailyTotal = (dateKey) => {
       if (!dailyTotals[dateKey]) {
@@ -2102,12 +2604,17 @@ export function createTelemetryAggregator(options = {}) {
           inputTokens: 0,
           outputTokens: 0,
           cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          estimatedUsd: 0,
           toolCalls: 0,
           roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
         };
       }
       return dailyTotals[dateKey];
     };
+
+    /** @type {Record<string, { modelId: string, displayName: string, thinkingLevel: string, role: string, turns: number, uncachedInput: number, cacheRead: number, cacheWrite: number, output: number, estimatedUsd: number, weeklyTokens: number, weeklyUsd: number }>} */
+    const modelAgg = {};
 
     const roleAgg = {};
     for (const r of ROLE_ORDER) {
@@ -2189,9 +2696,52 @@ export function createTelemetryAggregator(options = {}) {
         bucket.inputTokens += dVal.inputTokens;
         bucket.outputTokens += dVal.outputTokens;
         bucket.cacheReadTokens += dVal.cacheReadTokens;
+        bucket.cacheWriteTokens += dVal.cacheWriteTokens || 0;
+        bucket.estimatedUsd += Number(dVal.estimatedUsd) || 0;
         bucket.toolCalls += dVal.toolCalls;
         for (const r of ROLE_ORDER) {
           bucket.roles[r] += dVal.roles[r] || 0;
+        }
+      }
+
+      if (s.modelMap && typeof s.modelMap === 'object') {
+        for (const [mKey, mVal] of Object.entries(s.modelMap)) {
+          if (!modelAgg[mKey]) {
+            modelAgg[mKey] = {
+              modelId: mVal.modelId,
+              displayName: mVal.displayName,
+              thinkingLevel: mVal.thinkingLevel,
+              role: mVal.role,
+              turns: 0,
+              uncachedInput: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              output: 0,
+              estimatedUsd: 0,
+              weeklyTokens: 0,
+              weeklyUsd: 0,
+            };
+          }
+          const target = modelAgg[mKey];
+          target.turns += mVal.turns || 0;
+          target.uncachedInput += mVal.uncachedInput || 0;
+          target.cacheRead += mVal.cacheRead || 0;
+          target.cacheWrite += mVal.cacheWrite || 0;
+          target.output += mVal.output || 0;
+          target.estimatedUsd += Number(mVal.estimatedUsd) || 0;
+          if (mVal.daily && typeof mVal.daily === 'object') {
+            for (const [dk, md] of Object.entries(mVal.daily)) {
+              if (weekKeys.has(dk)) {
+                const wTok =
+                  (md.inputTokens || 0) +
+                  (md.cacheReadTokens || 0) +
+                  (md.cacheWriteTokens || 0) +
+                  (md.outputTokens || 0);
+                target.weeklyTokens += wTok;
+                target.weeklyUsd += Number(md.estimatedUsd) || 0;
+              }
+            }
+          }
         }
       }
 
@@ -2227,10 +2777,12 @@ export function createTelemetryAggregator(options = {}) {
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        estimatedUsd: 0,
         toolCalls: 0,
         roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
       };
-      const totalInput = d.inputTokens + d.cacheReadTokens;
+      const totalInput = d.inputTokens + d.cacheReadTokens + (d.cacheWriteTokens || 0);
       const totalTokens = totalInput + d.outputTokens;
       const cacheHitRate = roundRatio(d.cacheReadTokens, totalInput, 4);
       const savedRatio = roundRatio(d.cacheReadTokens, totalTokens, 4);
@@ -2241,11 +2793,13 @@ export function createTelemetryAggregator(options = {}) {
         inputTokens: d.inputTokens,
         outputTokens: d.outputTokens,
         cacheReadTokens: d.cacheReadTokens,
+        cacheWriteTokens: d.cacheWriteTokens || 0,
         totalTokens,
         cacheHitRate,
         cacheHitPct: Math.round(cacheHitRate * 100),
         savedRatio,
         savedPct: Math.round(savedRatio * 100),
+        estimatedUsd: roundUsd(d.estimatedUsd || 0),
         toolCalls: d.toolCalls,
         roles: { ...d.roles },
       };
@@ -2253,24 +2807,86 @@ export function createTelemetryAggregator(options = {}) {
 
     const todayRow = buildDayRow(todayKey);
 
-    // 本自然月（YYYY-MM）累计三栏明账
+    // 最近 7 天（本周窗口）累计明账
+    let wTurns = 0;
+    let wSessions = 0;
+    let wInput = 0;
+    let wOutput = 0;
+    let wCacheRead = 0;
+    let wCacheWrite = 0;
+    let wUsd = 0;
+    let wToolCalls = 0;
+    for (const wkKey of weekKeys) {
+      const dVal = dailyTotals[wkKey];
+      if (!dVal) continue;
+      wTurns += dVal.turns;
+      wSessions += dVal.sessions;
+      wInput += dVal.inputTokens;
+      wOutput += dVal.outputTokens;
+      wCacheRead += dVal.cacheReadTokens;
+      wCacheWrite += dVal.cacheWriteTokens || 0;
+      wUsd += Number(dVal.estimatedUsd) || 0;
+      wToolCalls += dVal.toolCalls;
+    }
+    const wTotalInput = wInput + wCacheRead + wCacheWrite;
+    const wTotalTokens = wTotalInput + wOutput;
+    const wCacheHitRate = roundRatio(wCacheRead, wTotalInput, 4);
+    const wSavedRatio = roundRatio(wCacheRead, wTotalTokens, 4);
+    const thisWeek = {
+      turns: wTurns,
+      sessions: wSessions,
+      inputTokens: wInput,
+      outputTokens: wOutput,
+      cacheReadTokens: wCacheRead,
+      cacheWriteTokens: wCacheWrite,
+      totalTokens: wTotalTokens,
+      cacheHitRate: wCacheHitRate,
+      cacheHitPct: Math.round(wCacheHitRate * 100),
+      savedRatio: wSavedRatio,
+      savedPct: Math.round(wSavedRatio * 100),
+      savedTokens: wCacheRead,
+      estimatedUsd: roundUsd(wUsd),
+      toolCalls: wToolCalls,
+    };
+
+    // 本自然月（YYYY-MM）累计四栏明账
     const monthPrefix = todayKey.slice(0, 7);
     let mTurns = 0;
     let mSessions = 0;
     let mInput = 0;
     let mOutput = 0;
     let mCacheRead = 0;
+    let mCacheWrite = 0;
+    let mUsd = 0;
     let mToolCalls = 0;
+    let aTurns = 0;
+    let aSessions = 0;
+    let aInput = 0;
+    let aOutput = 0;
+    let aCacheRead = 0;
+    let aCacheWrite = 0;
+    let aUsd = 0;
+    let aToolCalls = 0;
     for (const [dKey, dVal] of Object.entries(dailyTotals)) {
+      aTurns += dVal.turns;
+      aSessions += dVal.sessions;
+      aInput += dVal.inputTokens;
+      aOutput += dVal.outputTokens;
+      aCacheRead += dVal.cacheReadTokens;
+      aCacheWrite += dVal.cacheWriteTokens || 0;
+      aUsd += Number(dVal.estimatedUsd) || 0;
+      aToolCalls += dVal.toolCalls;
       if (!dKey.startsWith(monthPrefix)) continue;
       mTurns += dVal.turns;
       mSessions += dVal.sessions;
       mInput += dVal.inputTokens;
       mOutput += dVal.outputTokens;
       mCacheRead += dVal.cacheReadTokens;
+      mCacheWrite += dVal.cacheWriteTokens || 0;
+      mUsd += Number(dVal.estimatedUsd) || 0;
       mToolCalls += dVal.toolCalls;
     }
-    const mTotalInput = mInput + mCacheRead;
+    const mTotalInput = mInput + mCacheRead + mCacheWrite;
     const mTotalTokens = mTotalInput + mOutput;
     const mCacheHitRate = roundRatio(mCacheRead, mTotalInput, 4);
     const mSavedRatio = roundRatio(mCacheRead, mTotalTokens, 4);
@@ -2281,14 +2897,66 @@ export function createTelemetryAggregator(options = {}) {
       inputTokens: mInput,
       outputTokens: mOutput,
       cacheReadTokens: mCacheRead,
+      cacheWriteTokens: mCacheWrite,
       totalTokens: mTotalTokens,
       cacheHitRate: mCacheHitRate,
       cacheHitPct: Math.round(mCacheHitRate * 100),
       savedRatio: mSavedRatio,
       savedPct: Math.round(mSavedRatio * 100),
       savedTokens: mCacheRead,
+      estimatedUsd: roundUsd(mUsd),
       toolCalls: mToolCalls,
     };
+
+    const aTotalInput = aInput + aCacheRead + aCacheWrite;
+    const aTotalTokens = aTotalInput + aOutput;
+    const aCacheHitRate = roundRatio(aCacheRead, aTotalInput, 4);
+    const aSavedRatio = roundRatio(aCacheRead, aTotalTokens, 4);
+    const allTime = {
+      turns: aTurns,
+      sessions: sessions.length,
+      inputTokens: aInput,
+      outputTokens: aOutput,
+      cacheReadTokens: aCacheRead,
+      cacheWriteTokens: aCacheWrite,
+      totalTokens: aTotalTokens,
+      cacheHitRate: aCacheHitRate,
+      cacheHitPct: Math.round(aCacheHitRate * 100),
+      savedRatio: aSavedRatio,
+      savedPct: Math.round(aSavedRatio * 100),
+      savedTokens: aCacheRead,
+      estimatedUsd: roundUsd(aUsd),
+      toolCalls: aToolCalls,
+    };
+
+    const modelBreakdown = Object.values(modelAgg)
+      .map((item) => {
+        const totalIn = item.uncachedInput + item.cacheRead + item.cacheWrite;
+        const totalTokens = totalIn + item.output;
+        const cacheHitRate = roundRatio(item.cacheRead, totalIn, 4);
+        return {
+          modelId: item.modelId,
+          displayName: item.displayName,
+          thinkingLevel: item.thinkingLevel,
+          role: item.role,
+          turns: item.turns,
+          uncachedInput: item.uncachedInput,
+          cacheRead: item.cacheRead,
+          cacheWrite: item.cacheWrite,
+          output: item.output,
+          totalTokens,
+          cacheHitRate,
+          cacheHitPct: Math.round(cacheHitRate * 100),
+          estimatedUsd: roundUsd(item.estimatedUsd),
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.totalTokens - a.totalTokens ||
+          b.estimatedUsd - a.estimatedUsd ||
+          b.turns - a.turns ||
+          a.modelId.localeCompare(b.modelId),
+      );
 
     // 30 天明细（旧 -> 新）
     const daily30d = [];
@@ -2494,16 +3162,24 @@ export function createTelemetryAggregator(options = {}) {
           lastTurnInputTokens: 0,
           lastTurnOutputTokens: 0,
           lastTurnCacheReadTokens: 0,
+          lastTurnCacheWriteTokens: 0,
           inputTokens: 0,
           outputTokens: 0,
           cacheReadTokens: 0,
+          cacheWriteTokens: 0,
           sessionInputTokens: 0,
           sessionOutputTokens: 0,
           sessionCacheReadTokens: 0,
+          sessionCacheWriteTokens: 0,
           sessionTotalTokens: 0,
           sessionTurns: 0,
+          estimatedUsd: 0,
           cacheHitRate: 0,
           cacheHitPct: 0,
+          avgCacheHitRate: 0,
+          avgCacheHitPct: 0,
+          latestCacheHitRate: 0,
+          latestCacheHitPct: 0,
           savedRatio: 0,
           savedPct: 0,
           agentSplit: computeAgentTokenSplit('', sessionById),
@@ -2520,9 +3196,13 @@ export function createTelemetryAggregator(options = {}) {
       const contextPct = Math.round(contextRatio * 100);
       const contextWindowRatio = roundRatio(s.usedTokens, contextWindowLimit, 4);
       const contextWindowPct = Math.round(contextWindowRatio * 100);
-      const sTotalIn = s.sessionInputTokens + s.sessionCacheReadTokens;
+      const sCacheWrite = parseNonNegInt(s.sessionCacheWriteTokens);
+      const sTotalIn = s.sessionInputTokens + s.sessionCacheReadTokens + sCacheWrite;
       const sTotal = sTotalIn + s.sessionOutputTokens;
       const cacheHitRate = roundRatio(s.sessionCacheReadTokens, sTotalIn, 4);
+      const lastCacheWrite = parseNonNegInt(s.lastTurnCacheWriteTokens);
+      const lastTotalIn = s.lastTurnInputTokens + s.lastTurnCacheReadTokens + lastCacheWrite;
+      const latestCacheHitRate = roundRatio(s.lastTurnCacheReadTokens, lastTotalIn, 4);
       const savedRatio = roundRatio(s.sessionCacheReadTokens, sTotal, 4);
       const ageMs = Math.max(0, nowMs - s.latestTsMs);
       const agentSplit = computeAgentTokenSplit(s.conversationId, sessionById);
@@ -2530,6 +3210,7 @@ export function createTelemetryAggregator(options = {}) {
         s.lastTurnInputTokens,
         s.lastTurnCacheReadTokens,
         s.lastTurnOutputTokens,
+        lastCacheWrite,
       );
       return {
         conversationId: s.conversationId,
@@ -2555,16 +3236,24 @@ export function createTelemetryAggregator(options = {}) {
         lastTurnInputTokens: s.lastTurnInputTokens,
         lastTurnOutputTokens: s.lastTurnOutputTokens,
         lastTurnCacheReadTokens: s.lastTurnCacheReadTokens,
+        lastTurnCacheWriteTokens: lastCacheWrite,
         inputTokens: s.sessionInputTokens,
         outputTokens: s.sessionOutputTokens,
         cacheReadTokens: s.sessionCacheReadTokens,
+        cacheWriteTokens: sCacheWrite,
         sessionInputTokens: s.sessionInputTokens,
         sessionOutputTokens: s.sessionOutputTokens,
         sessionCacheReadTokens: s.sessionCacheReadTokens,
+        sessionCacheWriteTokens: sCacheWrite,
         sessionTotalTokens: sTotal,
         sessionTurns: s.sessionTurns,
+        estimatedUsd: roundUsd(s.sessionEstimatedUsd || 0),
         cacheHitRate,
         cacheHitPct: Math.round(cacheHitRate * 100),
+        avgCacheHitRate: cacheHitRate,
+        avgCacheHitPct: Math.round(cacheHitRate * 100),
+        latestCacheHitRate,
+        latestCacheHitPct: Math.round(latestCacheHitRate * 100),
         savedRatio,
         savedPct: Math.round(savedRatio * 100),
         agentSplit,
@@ -2576,7 +3265,8 @@ export function createTelemetryAggregator(options = {}) {
     // Top 10 会话排行
     const topSessions = sessions
       .map((s) => {
-        const sTotalIn = s.sessionInputTokens + s.sessionCacheReadTokens;
+        const sCacheWrite = parseNonNegInt(s.sessionCacheWriteTokens);
+        const sTotalIn = s.sessionInputTokens + s.sessionCacheReadTokens + sCacheWrite;
         const totalTokens = sTotalIn + s.sessionOutputTokens;
         const contextRatio = roundRatio(s.usedTokens, s.contextLimit, 4);
         const cacheHitRate = roundRatio(s.sessionCacheReadTokens, sTotalIn, 4);
@@ -2595,7 +3285,9 @@ export function createTelemetryAggregator(options = {}) {
           inputTokens: s.sessionInputTokens,
           outputTokens: s.sessionOutputTokens,
           cacheReadTokens: s.sessionCacheReadTokens,
+          cacheWriteTokens: sCacheWrite,
           totalTokens,
+          estimatedUsd: roundUsd(s.sessionEstimatedUsd || 0),
           cacheHitRate,
           cacheHitPct: Math.round(cacheHitRate * 100),
           updatedAt: new Date(s.latestTsMs).toISOString(),
@@ -2726,31 +3418,122 @@ export function createTelemetryAggregator(options = {}) {
     return {
       current,
       today: todayRow,
+      thisWeek,
       thisMonth,
+      allTime,
+      modelBreakdown,
       roles,
       heatmap18w,
       daily30d,
       topSessions,
       velocity,
+      dailyTotals,
       slotSources: { globalSlot5m, groupSlot5m },
       buildDayRow,
     };
   }
 
+  function buildFilteredDailyTotals(sessions, modelFilter = '') {
+    const cleanFilter = String(modelFilter || '').trim();
+    if (!cleanFilter) return null;
+    const sepIdx = cleanFilter.indexOf('::');
+    const targetModelId = (sepIdx >= 0 ? cleanFilter.slice(0, sepIdx) : cleanFilter).trim().toLowerCase();
+    const targetLevel = sepIdx >= 0 ? cleanFilter.slice(sepIdx + 2).trim().toLowerCase() : '';
+    const filtered = {};
+    for (let i = 0; i < sessions.length; i += 1) {
+      const s = sessions[i];
+      if (!s?.modelMap || typeof s.modelMap !== 'object') continue;
+      for (const mVal of Object.values(s.modelMap)) {
+        if (!mVal) continue;
+        if (String(mVal.modelId || '').toLowerCase() !== targetModelId) continue;
+        if (targetLevel && String(mVal.thinkingLevel || '').toLowerCase() !== targetLevel) continue;
+        for (const [dk, md] of Object.entries(mVal.daily || {})) {
+          if (!filtered[dk]) {
+            filtered[dk] = {
+              turns: 0,
+              sessions: 0,
+              inputTokens: 0,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              outputTokens: 0,
+              estimatedUsd: 0,
+            };
+          }
+          filtered[dk].turns += md.turns || 0;
+          filtered[dk].sessions += 1;
+          filtered[dk].inputTokens += md.inputTokens || 0;
+          filtered[dk].cacheReadTokens += md.cacheReadTokens || 0;
+          filtered[dk].cacheWriteTokens += md.cacheWriteTokens || 0;
+          filtered[dk].outputTokens += md.outputTokens || 0;
+          filtered[dk].estimatedUsd += Number(md.estimatedUsd) || 0;
+        }
+      }
+    }
+    return filtered;
+  }
+
+  function buildSummaryKpis(agg, quota) {
+    const weightedUsdPerMillion =
+      agg.thisWeek.totalTokens > 0 && agg.thisWeek.estimatedUsd > 0
+        ? Number(((agg.thisWeek.estimatedUsd / agg.thisWeek.totalTokens) * 1_000_000).toFixed(4))
+        : agg.allTime.totalTokens > 0 && agg.allTime.estimatedUsd > 0
+          ? Number(((agg.allTime.estimatedUsd / agg.allTime.totalTokens) * 1_000_000).toFixed(4))
+          : resolveModelPricing(agg.current.model || 'gemini-4-neon').input;
+
+    const wkRem = quota?.weeklyRemainingPct;
+    const wkUsedRatio =
+      quota?.synced && wkRem !== null && wkRem !== undefined
+        ? Math.max(0, Math.min(1, (100 - Number(wkRem)) / 100))
+        : 0;
+    const wkPoolTok = Number(quota?.weeklyForecast?.poolTokensInWindow ?? agg.thisWeek.totalTokens) || 0;
+    const predictedWeeklyQuotaUsd =
+      quota?.synced && wkRem !== null && wkUsedRatio >= 0.01 && wkPoolTok > 0 && weightedUsdPerMillion > 0
+        ? estimateWeeklyQuotaUsdValue({
+            weeklyTokensInWindow: wkPoolTok,
+            weeklyUsedRatio: wkUsedRatio,
+            weightedUsdPerMillion,
+          })
+        : null;
+
+    return {
+      todayTokens: agg.today.totalTokens,
+      todayUsd: agg.today.estimatedUsd,
+      weekTokens: agg.thisWeek.totalTokens,
+      weekUsd: agg.thisWeek.estimatedUsd,
+      monthTokens: agg.thisMonth.totalTokens,
+      monthUsd: agg.thisMonth.estimatedUsd,
+      totalTokens: agg.allTime.totalTokens,
+      totalUsd: agg.allTime.estimatedUsd,
+      totalCacheWriteTokens: agg.allTime.cacheWriteTokens,
+      weightedUsdPerMillion,
+      predictedWeeklyQuotaUsd,
+      today: agg.today,
+      thisWeek: agg.thisWeek,
+      thisMonth: agg.thisMonth,
+      allTime: agg.allTime,
+    };
+  }
+
   /**
    * 获取完整观测台总览（带 3s 全局 TTL 缓存）。
-   * @param {{ conversationId?: string, forceRefresh?: boolean, nowMs?: number }} [params]
+   * @param {{ conversationId?: string, forceRefresh?: boolean, nowMs?: number, granularity?: string, offset?: number, year?: number, model?: string }} [params]
    */
   function getOverview(params = {}) {
     const nowMs = Number.isFinite(Number(params.nowMs)) ? Number(params.nowMs) : nowFn();
     const convId = String(params.conversationId || '').trim();
     const forceRefresh = params.forceRefresh === true;
+    const hasCustomArchive =
+      params.granularity !== undefined ||
+      params.offset !== undefined ||
+      params.year !== undefined ||
+      params.model !== undefined;
 
     const persistedQuota = loadPersistedQuota();
     const quotaDiskSig = `${quotaVersion}:${persistedQuotaMtimeMs}`;
 
     if (
       !forceRefresh &&
+      !hasCustomArchive &&
       cacheTtlMs > 0 &&
       overviewCache &&
       overviewCache.convId === convId &&
@@ -2763,6 +3546,23 @@ export function createTelemetryAggregator(options = {}) {
     const sessions = scanSessions();
     const agg = aggregateSessions(sessions, nowMs, convId);
     const quota = buildQuotaView(persistedQuota, agg.current.quotaGroup || 'gemini', nowMs, agg.velocity, agg.slotSources);
+    const summaryKpis = buildSummaryKpis(agg, quota);
+
+    const modelFilter = String(params.model || '').trim();
+    const allYears = new Set([startOfLocalDay(nowMs).getFullYear()]);
+    for (const dk of Object.keys(agg.dailyTotals)) {
+      if (/^\d{4}-/.test(dk)) allYears.add(Number(dk.slice(0, 4)));
+    }
+    const filteredDaily = buildFilteredDailyTotals(sessions, modelFilter);
+    const historyBuckets = buildHistoryArchiveWindow(filteredDaily || agg.dailyTotals, {
+      granularity: params.granularity || 'day',
+      offset: params.offset ?? 0,
+      year: params.year ?? null,
+      limit: params.limit ?? null,
+      modelFilter,
+      allAvailableYears: [...allYears],
+      nowMs,
+    });
 
     const data = {
       ok: true,
@@ -2770,7 +3570,12 @@ export function createTelemetryAggregator(options = {}) {
       current: agg.current,
       quota,
       today: agg.today,
+      thisWeek: agg.thisWeek,
       thisMonth: agg.thisMonth,
+      allTime: agg.allTime,
+      summaryKpis,
+      modelBreakdown: agg.modelBreakdown,
+      historyBuckets,
       roles: agg.roles,
       heatmap18w: agg.heatmap18w,
       daily30d: agg.daily30d,
@@ -2778,14 +3583,72 @@ export function createTelemetryAggregator(options = {}) {
       velocity: agg.velocity,
     };
 
-    overviewCache = {
-      cachedAtMs: nowMs,
-      convId,
-      quotaDiskSig,
-      data,
-    };
+    if (!hasCustomArchive) {
+      overviewCache = {
+        cachedAtMs: nowMs,
+        convId,
+        quotaDiskSig,
+        data,
+      };
+    }
 
     return data;
+  }
+
+  /**
+   * 获取可翻页的历史消费桶与年度热力图（供 `GET /api/telemetry/archive`）。
+   * @param {{ granularity?: string, offset?: number, year?: number, limit?: number, model?: string, forceRefresh?: boolean, nowMs?: number }} [params]
+   */
+  function getArchive(params = {}) {
+    const nowMs = Number.isFinite(Number(params.nowMs)) ? Number(params.nowMs) : nowFn();
+    const rawGran = String(params.granularity || 'day').trim().toLowerCase();
+    const granularity = rawGran === 'week' || rawGran === 'month' ? rawGran : 'day';
+    const rawOffset = Number(params.offset);
+    const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+    const rawYear = Number(params.year);
+    const year = Number.isFinite(rawYear) && rawYear >= 1970 && rawYear <= 2100 ? Math.round(rawYear) : startOfLocalDay(nowMs).getFullYear();
+    const rawLimit = Number(params.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.round(rawLimit) : null;
+    const modelFilter = String(params.model || '').trim();
+    const forceRefresh = params.forceRefresh === true;
+
+    const cacheKey = `${granularity}:${offset}:${year}:${limit || 'def'}:${modelFilter}`;
+    if (!forceRefresh && cacheTtlMs > 0) {
+      const hit = archiveCache.get(cacheKey);
+      if (hit && nowMs - hit.cachedAtMs < cacheTtlMs) {
+        return hit.data;
+      }
+    }
+
+    const sessions = scanSessions();
+    const agg = aggregateSessions(sessions, nowMs, '');
+    const allYears = new Set([startOfLocalDay(nowMs).getFullYear()]);
+    for (const dk of Object.keys(agg.dailyTotals)) {
+      if (/^\d{4}-/.test(dk)) allYears.add(Number(dk.slice(0, 4)));
+    }
+    const filteredDaily = buildFilteredDailyTotals(sessions, modelFilter);
+    const historyBuckets = buildHistoryArchiveWindow(filteredDaily || agg.dailyTotals, {
+      granularity,
+      offset,
+      year,
+      limit,
+      modelFilter,
+      allAvailableYears: [...allYears],
+      nowMs,
+    });
+
+    const result = {
+      ok: true,
+      generatedAt: new Date(nowMs).toISOString(),
+      ...historyBuckets,
+      modelBreakdown: agg.modelBreakdown,
+    };
+    if (archiveCache.size >= 24) {
+      const firstKey = archiveCache.keys().next().value;
+      if (firstKey !== undefined) archiveCache.delete(firstKey);
+    }
+    archiveCache.set(cacheKey, { cachedAtMs: nowMs, data: result });
+    return result;
   }
 
   /**
@@ -2812,6 +3675,8 @@ export function createTelemetryAggregator(options = {}) {
     let totalInput = 0;
     let totalOutput = 0;
     let totalCacheRead = 0;
+    let totalCacheWrite = 0;
+    let totalUsd = 0;
     let totalTurns = 0;
     let activeDays = 0;
 
@@ -2821,12 +3686,14 @@ export function createTelemetryAggregator(options = {}) {
       totalInput += row.inputTokens;
       totalOutput += row.outputTokens;
       totalCacheRead += row.cacheReadTokens;
+      totalCacheWrite += row.cacheWriteTokens || 0;
+      totalUsd += Number(row.estimatedUsd) || 0;
       totalTurns += row.turns;
       if (row.totalTokens > 0 || row.turns > 0) activeDays += 1;
       items.push(row);
     }
 
-    const totalAllInput = totalInput + totalCacheRead;
+    const totalAllInput = totalInput + totalCacheRead + totalCacheWrite;
     const totalTokens = totalAllInput + totalOutput;
     const cacheHitRate = roundRatio(totalCacheRead, totalAllInput, 4);
     const savedRatio = roundRatio(totalCacheRead, totalTokens, 4);
@@ -2840,6 +3707,8 @@ export function createTelemetryAggregator(options = {}) {
         inputTokens: totalInput,
         outputTokens: totalOutput,
         cacheReadTokens: totalCacheRead,
+        cacheWriteTokens: totalCacheWrite,
+        estimatedUsd: roundUsd(totalUsd),
         turns: totalTurns,
         activeDays,
         cacheHitRate,
@@ -2862,6 +3731,7 @@ export function createTelemetryAggregator(options = {}) {
     fileCache.clear();
     overviewCache = null;
     dailyCache.clear();
+    archiveCache.clear();
     persistedQuotaCache = null;
     persistedQuotaMtimeMs = -1;
   }
@@ -2879,6 +3749,7 @@ export function createTelemetryAggregator(options = {}) {
     quotaSnapshotPath,
     getOverview,
     getDaily,
+    getArchive,
     saveQuotaSnapshot,
     warmUpAsync,
     clearCaches,

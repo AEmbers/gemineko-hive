@@ -1403,6 +1403,39 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   padding-left: 10px;
   border-left: 2px solid var(--holo-emerald);
 }
+.gk-holo-cache-toggle {
+  appearance: none;
+  background: transparent;
+  border-top: none;
+  border-right: none;
+  border-bottom: none;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-right: 4px;
+  border-radius: 0 6px 6px 0;
+  transition: background-color var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-cache-toggle:hover {
+  background: rgba(52, 211, 153, 0.10);
+}
+.gk-holo-cache-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.gk-holo-cache-mode-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--holo-emerald);
+  border: 1px solid rgba(52, 211, 153, 0.30);
+}
 .gk-holo-ctx-stat.is-throughput {
   border-left-color: var(--holo-amber);
 }
@@ -1935,6 +1968,22 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   font-size: 11px;
   color: var(--holo-ink-dim);
 }
+.gk-holo-speed-split {
+  margin-top: 4px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.36);
+  border: 1px solid var(--holo-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--holo-ink-sub);
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-speed-split {
+  background: rgba(241, 245, 249, 0.72);
+}
 .gk-holo-ctx-comp {
   margin-top: 6px;
   display: flex;
@@ -1965,6 +2014,15 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   margin-top: 7px;
+}
+.gk-holo-ledger-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 7px;
+}
+#${PANEL_ID}[data-gk-td-compact="1"] .gk-holo-ledger-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .gk-holo-ledger-cell {
   padding: 5px 7px;
@@ -3160,6 +3218,127 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${INSPECTOR_MODAL_ID} .gk-ci-comp-freed {
   color: var(--holo-emerald);
   font-weight: 700;
+}
+
+#${PANEL_ID} .gk-holo-foot-slot:empty {
+  display: none;
+}
+.gk-holo-foot-slot {
+  position: relative;
+  z-index: 20;
+}
+.gk-holo-foot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 18px 10px;
+  border-top: 1px solid var(--holo-hairline);
+}
+.gk-holo-foot-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gk-holo-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.gk-holo-gear-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.gk-holo-gear-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(15, 23, 42, 0.48);
+  color: var(--holo-ink-sub);
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease;
+}
+#${PANEL_ID}[data-gk-td-scheme="light"] .gk-holo-gear-btn {
+  background: rgba(241, 245, 249, 0.84);
+}
+.gk-holo-gear-btn:hover,
+.gk-holo-gear-btn.is-open {
+  color: var(--holo-ink);
+  border-color: var(--holo-cyan);
+  background: rgba(56, 189, 248, 0.16);
+}
+.gk-holo-gear-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: var(--gk-z-popover, 2147483610);
+  width: 210px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--holo-surface-border);
+  background: var(--holo-surface);
+  box-shadow: var(--holo-surface-shadow);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.gk-holo-gear-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--holo-ink);
+}
+.gk-holo-gear-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.gk-holo-gear-opt {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--holo-hairline);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--holo-ink-dim);
+  font-family: var(--holo-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: color var(--gk-dur-fast, 160ms) ease, border-color var(--gk-dur-fast, 160ms) ease, background-color var(--gk-dur-fast, 160ms) ease;
+}
+.gk-holo-gear-opt.is-on {
+  color: var(--holo-ink);
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(56, 189, 248, 0.16);
+}
+.gk-holo-gear-opt.is-locked {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+.gk-holo-gear-chk {
+  font-family: var(--holo-font-mono);
+  font-size: 11px;
+  color: var(--holo-cyan);
 }
 
 /* ---------- 11. 减弱动态降级 ---------- */

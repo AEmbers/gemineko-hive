@@ -1283,3 +1283,104 @@ test('short-step 534 tok/s tool/burst pulses over 54.5 tok/s steady sessions are
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('P1 aggregator: cacheWriteTokens across schemas, latestCacheHitRate vs avgCacheHitRate, summaryKpis, modelBreakdown & archive window', () => {
+  const tmp = makeTmpDir('gemineko-p1-agg-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const fixedNow = Date.parse('2026-12-06T12:00:00.000Z');
+
+    // Direct, Gemini, Anthropic usage extraction checks for cacheWriteTokens
+    const directRow = extractRowTokenUsage({
+      input_tokens: 1000,
+      cache_read_tokens: 4000,
+      cache_write_tokens: 500,
+      output_tokens: 200,
+    });
+    assert.equal(directRow.cacheWriteTokens, 500);
+    assert.equal(directRow.contextTokens, 5500);
+
+    const anthropicRow = extractRowTokenUsage({
+      usage: {
+        input_tokens: 2000,
+        cache_read_input_tokens: 6000,
+        cache_creation_input_tokens: 1500,
+        output_tokens: 300,
+      },
+    });
+    assert.equal(anthropicRow.cacheWriteTokens, 1500);
+    assert.equal(anthropicRow.contextTokens, 9500);
+
+    writeJsonl(path.join(brainDir, 'conv-old', 'transcript.jsonl'), [
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-11-20T10:00:00.000Z',
+        model: 'claude-sonnet-4-5',
+        thinkingLevel: 'medium',
+        input_tokens: 3000,
+        cache_read_tokens: 7000,
+        cache_write_tokens: 2000,
+        output_tokens: 800,
+      },
+    ]);
+
+    writeJsonl(path.join(brainDir, 'conv-p1', 'transcript.jsonl'), [
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-06T09:00:00.000Z',
+        model: 'gemini-4-neon',
+        thinkingLevel: 'high',
+        input_tokens: 8000,
+        cache_read_tokens: 2000,
+        cache_write_tokens: 0,
+        output_tokens: 500,
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-06T11:00:00.000Z',
+        model: 'gemini-4-neon',
+        thinkingLevel: 'high',
+        input_tokens: 1000,
+        cache_read_tokens: 8000,
+        cache_write_tokens: 1000,
+        output_tokens: 400,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => fixedNow,
+    });
+
+    const ov = agg.getOverview({ conversationId: 'conv-p1', forceRefresh: true });
+    assert.equal(ov.current.cacheWriteTokens, 1000);
+    assert.equal(ov.current.lastTurnCacheWriteTokens, 1000);
+    assert.equal(ov.today.cacheWriteTokens, 1000);
+    assert.equal(ov.thisWeek.cacheWriteTokens, 1000);
+    assert.equal(ov.thisMonth.cacheWriteTokens, 1000);
+    assert.equal(ov.allTime.cacheWriteTokens, 3000);
+
+    // Session avg: cacheRead=(2000+8000)=10000, totalIn=(8000+2000+0 + 1000+8000+1000)=20000 => 50%
+    // Latest turn: cacheRead=8000, totalIn=1000+8000+1000=10000 => 80%
+    assert.equal(ov.current.avgCacheHitRate, 0.5);
+    assert.equal(ov.current.avgCacheHitPct, 50);
+    assert.equal(ov.current.latestCacheHitRate, 0.8);
+    assert.equal(ov.current.latestCacheHitPct, 80);
+
+    assert.ok(ov.summaryKpis.totalUsd > 0);
+    assert.equal(ov.summaryKpis.predictedWeeklyQuotaUsd, null, 'unsynced weekly quota must remain null');
+    assert.equal(ov.modelBreakdown.length, 2);
+    assert.equal(ov.modelBreakdown[0].modelId, 'gemini-4-neon');
+    assert.equal(ov.modelBreakdown[0].thinkingLevel, 'high');
+    assert.equal(ov.modelBreakdown[1].modelId, 'claude-sonnet-4-5');
+    assert.equal(ov.modelBreakdown[1].thinkingLevel, 'medium');
+
+    const arcMonth = agg.getArchive({ granularity: 'month', offset: 0, year: 2026 });
+    assert.equal(arcMonth.granularity, 'month');
+    assert.equal(arcMonth.buckets.length, 12);
+    assert.equal(arcMonth.summary.totalTokens, ov.allTime.totalTokens);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

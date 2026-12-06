@@ -125,6 +125,7 @@ $backendFiles = @(
     (Join-Path $TargetDir "src\theme\theme-controls.mjs"),
     (Join-Path $TargetDir "src\theme\voice-catalog.mjs"),
     (Join-Path $TargetDir "src\theme\achievement-catalog.mjs"),
+    (Join-Path $TargetDir "src\telemetry\model-pricing.mjs"),
     (Join-Path $TargetDir "src\telemetry\telemetry-aggregator.mjs"),
     (Join-Path $TargetDir "src\telemetry\ls-quota-poller.mjs"),
     (Join-Path $TargetDir "src\telemetry\ls-context-inspector.mjs")

@@ -2380,3 +2380,126 @@ test('P0 observatory: 5h/weekly cycle usage display, context inspector modal, 9-
     harness.engine.unmount();
   }
 });
+
+test('P1 holo deck: 4-col cacheWrite ledger, avg/latest cache hit toggle, body/thinking speed split & ribbon visibility gear prefs', () => {
+  const sampleOverview = {
+    current: {
+      conversationId: 'conv-p1-ui',
+      model: 'gemini-4-neon-high',
+      role: 'neon',
+      usedTokens: 150_000,
+      contextLimit: 500_000,
+      contextWindowLimit: 1_000_000,
+      contextPct: 30,
+      inputTokens: 20_000,
+      cacheReadTokens: 70_000,
+      cacheWriteTokens: 10_000,
+      outputTokens: 6_000,
+      sessionTotalTokens: 106_000,
+      estimatedUsd: 0.214,
+      cacheHitPct: 70,
+      avgCacheHitPct: 70,
+      latestCacheHitPct: 92,
+      lastTurnTokens: 12_000,
+      lastTurnInputTokens: 800,
+      lastTurnCacheReadTokens: 9_200,
+      lastTurnCacheWriteTokens: 0,
+      speed: {
+        latestTokPerSec: 84,
+        avgTokPerSec: 70,
+        peakTokPerSec: 105,
+        latestTtftMs: 720,
+        totalDurationMs: 14_000,
+        contentDurationMs: 10_500,
+        totalOutputTokens: 6_000,
+        contentOutputTokens: 4_200,
+        thinkingOutputTokens: 1_800,
+        userTurns: 4,
+        modelSteps: 6,
+        sampleCount: 4,
+        series: [{ tokPerSec: 65, durationMs: 5000, outputTokens: 325 }, { tokPerSec: 84, durationMs: 4000, outputTokens: 336 }],
+      },
+    },
+    today: { totalTokens: 210_000, cacheHitPct: 70, turns: 8 },
+    thisMonth: { month: '2026-12', totalTokens: 1_200_000, cacheHitPct: 75, turns: 40 },
+    quota: {
+      synced: true,
+      activeGroup: 'gemini',
+      effectiveRemainingPct: 82,
+      fiveHourRemainingPct: 82,
+      weeklyRemainingPct: 88,
+    },
+  };
+
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: sampleOverview,
+    activity: { active: false, contextTokens: 150_000, contextLimit: 500_000, tokenRatio: 0.3, role: 'neon' },
+  });
+
+  try {
+    const trig = harness.getTrigger();
+    assert.ok(trig.querySelector('[data-td-seg="speed"]'));
+    assert.ok(trig.querySelector('[data-td-seg="tokens"]'));
+    assert.ok(trig.querySelector('[data-td-seg="quota"]'));
+    assert.ok(trig.querySelector('[data-td-seg="context"]'));
+
+    trig.dispatch('click');
+    const panel = harness.getPanel();
+    const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
+    const footSlot = panel.querySelector(':scope > .gk-holo-foot-slot');
+    assert.ok(bodySlot && footSlot);
+
+    // 1. 4-column token ledger includes 缓存写入
+    const ledger = bodySlot.querySelector('[data-td-token-ledger="1"]');
+    assert.ok(ledger);
+    assert.match(bodySlot.innerHTML, /data-td-ledger-item="cache-write"[\s\S]*?缓存写入[\s\S]*?10K/);
+
+    // 2. Speed split shows 正文输出 & 思考输出
+    const splitRow = bodySlot.querySelector('[data-td-speed-split="1"]');
+    assert.ok(splitRow, 'speed section must show 正文输出 / 思考输出 split');
+    assert.match(bodySlot.innerHTML, /data-td-speed-split="1"[\s\S]*?正文输出[\s\S]*?4\.2K/);
+    assert.match(bodySlot.innerHTML, /data-td-speed-split="1"[\s\S]*?思考输出[\s\S]*?1\.8K/);
+
+    // 3. Cache hit rate toggle between 会话均值 (70%) and 最新一轮 (92%) with localStorage persistence
+    const cacheBtn = bodySlot.querySelector('[data-td-cache-mode-toggle="1"]');
+    assert.ok(cacheBtn, 'cache hit stat must be clickable toggle button');
+    assert.equal(cacheBtn.getAttribute('data-cache-mode'), 'avg');
+    assert.match(bodySlot.innerHTML, /data-td-cache-mode-toggle="1"[\s\S]*?会话均值[\s\S]*?70%/);
+    panel.dispatch('click', { target: cacheBtn });
+    assert.equal(harness.storage.get('gemineko_telemetry_cache_mode_v1'), 'latest');
+    const prismSlotAfter = bodySlot.querySelector('[data-hc-slot="prism"]');
+    const cacheBtnAfter = bodySlot.querySelector('[data-td-cache-mode-toggle="1"]');
+    assert.equal(cacheBtnAfter.getAttribute('data-cache-mode'), 'latest');
+    assert.match(prismSlotAfter.innerHTML, /data-td-cache-mode-toggle="1"[\s\S]*?最新一轮[\s\S]*?92%/);
+
+    // 4. Gear popover toggles ribbon segments live & enforces >= 1 visible invariant
+    const gearBtn = footSlot.querySelector('[data-td-ribbon-gear="1"]');
+    assert.ok(gearBtn, 'panel footer must render ribbon gear button');
+    panel.dispatch('click', { target: gearBtn });
+    const pop = footSlot.querySelector('[data-td-ribbon-popover="1"]');
+    assert.ok(pop, 'gear click must open ribbon visibility popover');
+
+    // Disable speed, tokens, quota -> leaving only context
+    for (const segKey of ['speed', 'tokens', 'quota']) {
+      const opt = footSlot.querySelector(`[data-td-ribbon-seg-toggle="${segKey}"]`);
+      assert.ok(opt);
+      panel.dispatch('click', { target: opt });
+    }
+    assert.equal(trig.querySelector('[data-td-seg="speed"]'), null);
+    assert.equal(trig.querySelector('[data-td-seg="tokens"]'), null);
+    assert.equal(trig.querySelector('[data-td-seg="quota"]'), null);
+    assert.ok(trig.querySelector('[data-td-seg="context"]'), 'last remaining segment must stay visible');
+
+    // Trying to turn off context (the last one) must be blocked
+    const ctxOpt = footSlot.querySelector('[data-td-ribbon-seg-toggle="context"]');
+    assert.equal(ctxOpt.getAttribute('aria-disabled'), 'true');
+    panel.dispatch('click', { target: ctxOpt });
+    assert.ok(trig.querySelector('[data-td-seg="context"]'), 'last remaining segment cannot be disabled');
+
+    const savedPrefs = JSON.parse(harness.storage.get('gemineko_telemetry_ribbon_prefs_v1'));
+    assert.deepEqual(savedPrefs, { speed: false, tokens: false, quota: false, context: true });
+  } finally {
+    harness.engine.unmount();
+  }
+});

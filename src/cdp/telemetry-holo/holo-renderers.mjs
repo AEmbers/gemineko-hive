@@ -453,7 +453,9 @@ export function buildHoloRenderersSnippet() {
     const spSamples = Number(sp.sampleCount) || 0;
     const spTurns = Number(sp.userTurns) || 0;
     const spSteps = Number(sp.modelSteps || m?.current?.sessionTurns) || 0;
-    const speedTrioHtml = (spSamples > 0 || spSteps > 0) ? \`
+    const bodyOutTok = Math.max(0, Number(sp.contentOutputTokens ?? m?.current?.outputTokens ?? 0));
+    const thinkOutTok = Math.max(0, Number(sp.thinkingOutputTokens || 0));
+    const speedTrioHtml = (spSamples > 0 || spSteps > 0 || bodyOutTok > 0 || thinkOutTok > 0) ? \`
       <div class="gk-holo-speed-trio" data-td-speed-metrics="1">
         <div class="gk-holo-speed-cell">
           <span class="gk-holo-speed-k">\${zh ? '实时 / 均值' : 'Live / Avg'}</span>
@@ -472,6 +474,10 @@ export function buildHoloRenderersSnippet() {
       <div class="gk-holo-speed-foot">
         <span>\${zh ? '耗时 ' : 'Dur '}\${formatMsSec(sp.totalDurationMs)} · \${zh ? '正文 ' : 'Body '}\${formatMsSec(sp.contentDurationMs)}</span>
         <span>\${spTurns}\${zh ? '轮' : 't'} · \${spSteps}\${zh ? '步' : 's'} · \${spSamples}\${zh ? '样' : 'n'}</span>
+      </div>
+      <div class="gk-holo-speed-split gk-holo-mono" data-td-speed-split="1">
+        <span>\${zh ? '正文输出 ' : 'Body Out '}<strong style="color:var(--holo-cyan);">\${formatCompactTokens(bodyOutTok)}</strong></span>
+        <span>\${zh ? '思考输出 ' : 'Think Out '}<strong style="color:var(--holo-violet);">\${formatCompactTokens(thinkOutTok)}</strong></span>
       </div>
     \` : '';
 
@@ -521,13 +527,19 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
-  function buildPrismBlockHtml(m, scheme, zh) {
+  function buildPrismBlockHtml(m, scheme, zh, opts) {
     const isDark = scheme !== 'light';
     const neko = isHoloNeko(zh);
     const isOfflineMode = Boolean(m?.isOffline);
     const ctxPct = Math.max(0, Math.min(100, Number(m.current.contextPct) || 0));
     const ctxScale = (Math.max(ctxPct > 0 ? 3 : 0, ctxPct) / 100).toFixed(4);
-    const cachePct = Math.max(0, Math.min(100, Number(m.today.cacheHitPct || m.current.cacheHitPct) || 0));
+    const cacheMode = opts?.cacheHitMode === 'latest' ? 'latest' : 'avg';
+    const avgCachePct = Math.max(0, Math.min(100, Number(m.current.avgCacheHitPct ?? m.current.cacheHitPct ?? m.today.cacheHitPct) || 0));
+    const latestCachePct = Math.max(0, Math.min(100, Number(m.current.latestCacheHitPct ?? avgCachePct) || 0));
+    const cachePct = cacheMode === 'latest' ? latestCachePct : avgCachePct;
+    const cacheModeLabel = cacheMode === 'latest'
+      ? (zh ? '最新一轮' : 'Latest')
+      : (zh ? '会话均值' : 'Session Avg');
     const usedTokens = Number(m.current.usedTokens) || 0;
     const contextLimit = Math.max(10_000, Number(m.current.contextLimit) || 500_000);
     const windowLimit = Math.max(contextLimit, Number(m.current.contextWindowLimit) || contextLimit);
@@ -623,28 +635,32 @@ export function buildHoloRenderersSnippet() {
             <span class="gk-holo-split-seg" style="width:\${subShare}%;background:var(--holo-violet);"></span>
           </div>
         </div>
-        <div class="gk-holo-ledger-3" data-td-token-ledger="1">
-          <div class="gk-holo-ledger-cell">
+        <div class="gk-holo-ledger-4" data-td-token-ledger="1">
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="cache-read">
             <span class="gk-holo-speed-k">\${zh ? '缓存读取' : 'Cache Rd'}</span>
             <span class="gk-holo-speed-v" style="color:var(--holo-emerald);">\${formatCompactTokens(m.current.cacheReadTokens || 0)}</span>
           </div>
-          <div class="gk-holo-ledger-cell">
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="cache-write">
+            <span class="gk-holo-speed-k">\${zh ? '缓存写入' : 'Cache Wr'}</span>
+            <span class="gk-holo-speed-v" style="color:var(--holo-violet);">\${formatCompactTokens(m.current.cacheWriteTokens || 0)}</span>
+          </div>
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="uncached">
             <span class="gk-holo-speed-k">\${zh ? '未缓存输入' : 'Uncached'}</span>
             <span class="gk-holo-speed-v" style="color:var(--holo-cyan);">\${formatCompactTokens(m.current.inputTokens || 0)}</span>
           </div>
-          <div class="gk-holo-ledger-cell">
+          <div class="gk-holo-ledger-cell" data-td-ledger-item="output">
             <span class="gk-holo-speed-k">\${zh ? '输出' : 'Output'}</span>
             <span class="gk-holo-speed-v" style="color:var(--holo-amber);">\${formatCompactTokens(m.current.outputTokens || 0)}</span>
           </div>
         </div>
         <div class="gk-holo-ctx-grid">
-          <div class="gk-holo-ctx-stat">
-            <span class="gk-holo-sub">\${neko ? '缓存折射率' : (zh ? '缓存命中率' : 'Cache Hit')}</span>
+          <button type="button" class="gk-holo-ctx-stat gk-holo-cache-toggle" data-td-cache-mode-toggle="1" data-cache-mode="\${cacheMode}" title="\${zh ? '点击切换：会话均值 / 最新一轮缓存命中率' : 'Click to toggle Session Avg / Latest Turn'}">
+            <span class="gk-holo-sub gk-holo-cache-head">\${neko ? '缓存折射率' : (zh ? '缓存命中率' : 'Cache Hit')} <span class="gk-holo-cache-mode-pill">\${cacheModeLabel}</span></span>
             <div class="gk-holo-ctx-stat-row">
-              <span class="gk-holo-num-md" style="color:var(--holo-emerald);">\${cachePct}%</span>
+              <span class="gk-holo-num-md" data-td-cache-val="1" style="color:var(--holo-emerald);">\${cachePct}%</span>
               <span class="gk-holo-sub gk-holo-mono">\${neko ? '本月 ' : (zh ? '本月 ' : 'Mo ')}\${formatCompactTokens(tm.totalTokens || m.today.totalTokens || 0)}</span>
             </div>
-          </div>
+          </button>
           <div class="gk-holo-ctx-stat is-throughput">
             <span class="gk-holo-sub">\${neko ? '今日干饭' : (zh ? '今日吞吐' : 'Today Total')}</span>
             <div class="gk-holo-ctx-stat-row">
@@ -891,6 +907,53 @@ export function buildHoloRenderersSnippet() {
     return '';
   }
 
+  function buildHoloFooterHtml(m, state, zh) {
+    const neko = isHoloNeko(zh);
+    const prefs = typeof normalizeRibbonSegmentPrefs === 'function'
+      ? normalizeRibbonSegmentPrefs(state?.ribbonPrefs)
+      : { speed: true, tokens: true, quota: true, context: true };
+    const enabledCount = ['speed', 'tokens', 'quota', 'context'].filter((k) => prefs[k] !== false).length;
+    const gearOpen = Boolean(state?.ribbonGearOpen);
+    const sessUsd = Number(m?.current?.estimatedUsd) || 0;
+    const usdTxt = sessUsd > 0 ? (' · ~$' + (sessUsd < 0.01 ? sessUsd.toFixed(4) : sessUsd.toFixed(2))) : '';
+    const modelShort = String(m?.current?.model || 'gemini-4-neon');
+
+    const segItems = [
+      { key: 'speed', label: zh ? '速度' : 'Speed' },
+      { key: 'tokens', label: zh ? '用量缓存' : 'Tokens & Cache' },
+      { key: 'quota', label: zh ? '额度' : 'Quota' },
+      { key: 'context', label: zh ? '上下文' : 'Context' },
+    ];
+    const popHtml = gearOpen ? \`
+      <div class="gk-holo-gear-pop" data-td-ribbon-popover="1" role="dialog" aria-label="\${zh ? '条形显示卡显隐设置' : 'Status ribbon visibility'}">
+        <div class="gk-holo-gear-pop-head">
+          <span>\${zh ? '条形显示卡项' : 'Ribbon Segments'}</span>
+          <span class="gk-holo-sub">\${zh ? '至少留 1 项' : 'Min 1'}</span>
+        </div>
+        <div class="gk-holo-gear-opts">
+          \${segItems.map((it) => {
+            const isOn = prefs[it.key] !== false;
+            const lockedLast = isOn && enabledCount <= 1;
+            return \`<button type="button" class="gk-holo-gear-opt\${isOn ? ' is-on' : ''}\${lockedLast ? ' is-locked' : ''}" data-td-ribbon-seg-toggle="\${it.key}" aria-pressed="\${isOn ? 'true' : 'false'}"\${lockedLast ? ' aria-disabled="true"' : ''}><span class="gk-holo-gear-chk">\${isOn ? '✓' : '○'}</span><span>\${escapeHtml(it.label)}</span></button>\`;
+          }).join('')}
+        </div>
+      </div>
+    \` : '';
+
+    return \`
+      <div class="gk-holo-foot-bar" data-td-panel-footer="1">
+        <span class="gk-holo-sub gk-holo-mono gk-holo-foot-meta">\${escapeHtml(modelShort)}\${escapeHtml(usdTxt)}</span>
+        <div class="gk-holo-foot-actions">
+          <button type="button" class="gk-holo-inline-link" data-td-open-archive="1">\${neko ? '算力档案 ↗' : (zh ? '档案馆 ↗' : 'Archive ↗')}</button>
+          <div class="gk-holo-gear-wrap">
+            \${popHtml}
+            <button type="button" class="gk-holo-gear-btn\${gearOpen ? ' is-open' : ''}" data-td-ribbon-gear="1" aria-expanded="\${gearOpen ? 'true' : 'false'}" title="\${zh ? '配置条形显示卡单项显隐' : 'Configure ribbon segments'}">⚙ \${zh ? '显示卡' : 'Ribbon'}</button>
+          </div>
+        </div>
+      </div>
+    \`;
+  }
+
   function buildHoloLoadingHtml(scheme, zh) {
     const neko = isHoloNeko(zh);
     const c1 = scheme === 'light' ? '#0284C7' : '#38BDF8';
@@ -1009,7 +1072,7 @@ export function buildHoloRenderersSnippet() {
               <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
             </div>
             <div class="gk-hc-wing-right">
-              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh)}</div>
+              <div class="gk-hc-zone" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh, state)}</div>
               <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
             <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" style="--ha-c1:\${curRoleMeta.c1};--ha-c2:\${curRoleMeta.c2};">\${buildHolo3dStageHtml(m, state, zh)}</div>
@@ -1027,7 +1090,7 @@ export function buildHoloRenderersSnippet() {
     const actRange = normalizeActivityRange(state.activityRange);
     if (idx === 0) return \`\${buildQuotaBlockHtml(m, scheme, zh, 112)}<div style="margin-top:8px;">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>\`;
     if (idx === 1) {
-      return \`\${buildPrismBlockHtml(m, scheme, zh)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
+      return \`\${buildPrismBlockHtml(m, scheme, zh, state)}<div class="gk-holo-sub" style="margin-top:8px;"><strong style="color:\${curRoleMeta.c1};">\${escapeHtml(curRoleMeta.name)}</strong> · \${escapeHtml(m.commentary)}</div>\`;
     }
     if (idx === 2) {
       const neko = isHoloNeko(zh);
@@ -1141,7 +1204,7 @@ export function buildHoloRenderersSnippet() {
         </svg>
         <div class="gk-hn-upper">
           <div class="gk-hn-wing-left" data-hn-slot="left">
-            \${buildPrismBlockHtml(m, scheme, zh)}
+            \${buildPrismBlockHtml(m, scheme, zh, state)}
           </div>
           <div class="gk-hn-center" data-hn-slot="center">
             \${buildNebulaCenterHtml(m, scheme, zh)}
