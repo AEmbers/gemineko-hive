@@ -9,10 +9,13 @@ import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
   buildAgentApiNewConversationEnv,
+  createDesktopLiveService,
   extractAgentApiMessageText,
   extractNewConversationIdFromOutput,
   extractTranscriptRowModel,
   fileUriToReadablePath,
+  inferEffectiveSessionRunState,
+  isActiveDesktopRunState,
   isModelResolutionRpcError,
   isValidProjectId,
   normalizeTranscriptRow,
@@ -2874,5 +2877,284 @@ test('[PBT][Issue #46] 模型 effort 映射、CreateConversation 模型报错判
         `seed=${SEED} round=${round} target=${JSON.stringify(target)} 泄漏了宿主 ANTIGRAVITY_PROJECT_ID`,
       );
     }
+  }
+});
+
+test('PBT: 多会话真实运行态合成（RPC 运行态 + 子会话传播 + 尾部未完成后台任务防闪断 + 超窗防僵尸，160 组确定性样本）', () => {
+  const SEED = 20261206;
+  let state = SEED >>> 0;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const nowMs = Date.parse('2026-12-06T11:05:00Z');
+
+  // 真实故障回归样本：4ca1653f (sophia自举) 在等待 task-7548 回调时主会话 RPC 返回 RUN_STATE_IDLE
+  const realSophiaTail = [
+    JSON.stringify({
+      step_index: 7548,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'RUNNING',
+      content: 'Tool is running as a background task with task id: 4ca1653f-1cdb-422d-8a0e-85cc43535e4e/task-7548',
+    }),
+    JSON.stringify({
+      step_index: 7549,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: 'L4 仍在完整分配重试周期中（已 57 秒）',
+    }),
+  ].join('\n');
+  assert.equal(
+    inferEffectiveSessionRunState({
+      rpcRunState: 'RUN_STATE_IDLE',
+      hasRunningChild: false,
+      transcriptTail: realSophiaTail,
+      lastActivityMs: nowMs - 45_000,
+      nowMs,
+    }),
+    'RUN_STATE_RUNNING',
+    '真实故障样本（后台任务未完成且在活跃窗内）必须识别为 RUN_STATE_RUNNING',
+  );
+
+  // 超过 15 分钟窗口时绝不误判僵尸运行态
+  assert.equal(
+    inferEffectiveSessionRunState({
+      rpcRunState: 'RUN_STATE_IDLE',
+      hasRunningChild: false,
+      transcriptTail: realSophiaTail,
+      lastActivityMs: nowMs - 20 * 60 * 1000,
+      nowMs,
+    }),
+    'RUN_STATE_IDLE',
+    '超出活跃窗口的旧后台任务不得误判为运行中',
+  );
+
+  const activeRpcStates = ['RUN_STATE_RUNNING', 'RUN_STATE_IN_PROGRESS', 'RUN_STATE_STREAMING', 'working'];
+  const idleRpcStates = ['RUN_STATE_IDLE', 'RUN_STATE_COMPLETED', '', 'IDLE'];
+
+  for (let round = 0; round < 160; round += 1) {
+    const pick = (arr) => arr[Math.floor(nextRand() * arr.length)];
+    const mode = round % 5;
+    const taskId = `conv-${round}/task-${100 + round}`;
+
+    if (mode === 0) {
+      // 不变量 1：RPC 运行态永远优先
+      const rpcRunState = pick(activeRpcStates);
+      assert.equal(isActiveDesktopRunState(rpcRunState), true, `seed=${SEED} round=${round}`);
+      assert.equal(
+        inferEffectiveSessionRunState({
+          rpcRunState,
+          hasRunningChild: false,
+          transcriptTail: '',
+          lastActivityMs: 0,
+          nowMs,
+        }),
+        'RUN_STATE_RUNNING',
+        `seed=${SEED} round=${round} rpcRunState=${rpcRunState}`,
+      );
+    } else if (mode === 1) {
+      // 不变量 2：子会话运行态必向上传播
+      const rpcRunState = pick(idleRpcStates);
+      assert.equal(
+        inferEffectiveSessionRunState({
+          rpcRunState,
+          hasRunningChild: true,
+          transcriptTail: '',
+          lastActivityMs: nowMs - 3600_000,
+          nowMs,
+        }),
+        'RUN_STATE_RUNNING',
+        `seed=${SEED} round=${round} hasRunningChild=true 必提升为 RUN_STATE_RUNNING`,
+      );
+    } else if (mode === 2) {
+      // 不变量 3：活跃窗内未完成后台任务（即使首行截断）必提升为 RUN_STATE_RUNNING
+      const ageMs = Math.floor(nextRand() * (14 * 60 * 1000));
+      const tail = [
+        '{"truncated_first_line": true',
+        JSON.stringify({
+          step_index: 10,
+          status: 'DONE',
+          content: `Tool is running as a background task with task id: ${taskId}\nLog: foo`,
+        }),
+        JSON.stringify({
+          step_index: 11,
+          status: 'DONE',
+          content: '等待后台任务完成...',
+        }),
+      ].join('\n');
+      assert.equal(
+        inferEffectiveSessionRunState({
+          rpcRunState: 'RUN_STATE_IDLE',
+          hasRunningChild: false,
+          transcriptTail: tail,
+          lastActivityMs: nowMs - ageMs,
+          nowMs,
+        }),
+        'RUN_STATE_RUNNING',
+        `seed=${SEED} round=${round} ageMs=${ageMs} 未完成后台任务必须判为运行中`,
+      );
+    } else if (mode === 3) {
+      // 不变量 4：后台任务收到 finished 通知且最后步骤 DONE 时必回落为 RUN_STATE_IDLE
+      const ageMs = Math.floor(nextRand() * (14 * 60 * 1000));
+      const tail = [
+        JSON.stringify({
+          step_index: 10,
+          status: 'DONE',
+          content: `Tool is running as a background task with task id: ${taskId}`,
+        }),
+        JSON.stringify({
+          step_index: 11,
+          status: 'DONE',
+          content: `Task id "${taskId}" finished with result: ok`,
+        }),
+        JSON.stringify({
+          step_index: 12,
+          status: 'DONE',
+          content: '全部完成！',
+        }),
+      ].join('\n');
+      assert.equal(
+        inferEffectiveSessionRunState({
+          rpcRunState: 'RUN_STATE_IDLE',
+          hasRunningChild: false,
+          transcriptTail: tail,
+          lastActivityMs: nowMs - ageMs,
+          nowMs,
+        }),
+        'RUN_STATE_IDLE',
+        `seed=${SEED} round=${round} 已完成后台任务不得误判为运行中`,
+      );
+    } else {
+      // 不变量 5：超 15 分钟活跃窗一律不从尾部日志提升运行态
+      const ageMs = (15 * 60 * 1000) + 1000 + Math.floor(nextRand() * 3600_000);
+      const tail = JSON.stringify({
+        step_index: 99,
+        status: 'RUNNING',
+        content: `Tool is running as a background task with task id: ${taskId}`,
+      });
+      assert.equal(
+        inferEffectiveSessionRunState({
+          rpcRunState: 'RUN_STATE_IDLE',
+          hasRunningChild: false,
+          transcriptTail: tail,
+          lastActivityMs: nowMs - ageMs,
+          nowMs,
+        }),
+        'RUN_STATE_IDLE',
+        `seed=${SEED} round=${round} ageMs=${ageMs} 超窗不得判为运行中`,
+      );
+    }
+  }
+});
+
+test('GET /api/mobile/desktop/sessions 聚合主会话 RUNNING、子会话传播与后台任务运行态', async () => {
+  const sb = makeTempSandbox();
+  try {
+    const nowMs = Date.now();
+    const recentIso = new Date(nowMs - 30_000).toISOString();
+    const bgConvId = 'conv-bg-running-001';
+    const doneConvId = 'conv-done-idle-002';
+
+    const writeLog = (cid, lines) => {
+      const logDir = path.join(sb.appDataDir, 'brain', cid, '.system_generated', 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.writeFileSync(path.join(logDir, 'transcript.jsonl'), lines.join('\n') + '\n', 'utf8');
+    };
+
+    writeLog(bgConvId, [
+      JSON.stringify({
+        step_index: 100,
+        status: 'RUNNING',
+        content: `Tool is running as a background task with task id: ${bgConvId}/task-100`,
+      }),
+      JSON.stringify({
+        step_index: 101,
+        status: 'DONE',
+        content: '等待后台长任务返回...',
+      }),
+    ]);
+    writeLog(doneConvId, [
+      JSON.stringify({
+        step_index: 10,
+        status: 'DONE',
+        content: `Tool is running as a background task with task id: ${doneConvId}/task-10`,
+      }),
+      JSON.stringify({
+        step_index: 11,
+        status: 'DONE',
+        content: `Task id "${doneConvId}/task-10" finished with result: ok`,
+      }),
+    ]);
+
+    let captured = null;
+    const svc = createDesktopLiveService({
+      getAppDataDirs: () => [sb.appDataDir],
+      projectsDir: sb.projectsDir,
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:49999',
+        ANTIGRAVITY_CSRF_TOKEN: 'test-csrf',
+      },
+      nowFn: () => nowMs,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          conversations: [
+            {
+              id: 'conv-main-running',
+              annotations: { title: '直接运行中' },
+              metadata: { rootConversationId: 'conv-main-running' },
+              state: { runState: 'RUN_STATE_RUNNING', updateTime: recentIso },
+            },
+            {
+              id: 'conv-parent-with-child',
+              annotations: { title: '子代理运行中父会话' },
+              metadata: { rootConversationId: 'conv-parent-with-child' },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: recentIso },
+            },
+            {
+              id: 'conv-child-worker',
+              annotations: { title: '子代理' },
+              metadata: { rootConversationId: 'conv-parent-with-child' },
+              state: { runState: 'RUN_STATE_RUNNING', updateTime: recentIso },
+            },
+            {
+              id: bgConvId,
+              annotations: { title: '后台任务等待中' },
+              metadata: { rootConversationId: bgConvId },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: recentIso },
+            },
+            {
+              id: doneConvId,
+              annotations: { title: '已完成空闲会话' },
+              metadata: { rootConversationId: doneConvId },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: recentIso },
+            },
+          ],
+        }),
+      }),
+      sendJson: (_res, code, payload) => {
+        captured = { code, payload };
+      },
+    });
+
+    await svc.handleDesktopRequest(
+      { method: 'GET' },
+      {},
+      new URL('http://127.0.0.1/api/mobile/desktop/sessions?limit=20'),
+    );
+
+    assert.equal(captured?.code, 200);
+    const byId = new Map((captured.payload.sessions || []).map((s) => [s.id, s]));
+    assert.equal(byId.get('conv-main-running')?.runState, 'RUN_STATE_RUNNING');
+    assert.equal(byId.get('conv-parent-with-child')?.runState, 'RUN_STATE_RUNNING');
+    assert.equal(byId.get(bgConvId)?.runState, 'RUN_STATE_RUNNING');
+    assert.equal(byId.get(doneConvId)?.runState, 'RUN_STATE_IDLE');
+  } finally {
+    fs.rmSync(sb.root, { recursive: true, force: true });
   }
 });

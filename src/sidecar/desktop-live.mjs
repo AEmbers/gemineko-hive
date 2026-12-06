@@ -1248,6 +1248,106 @@ function extractConversationIdFromRpc(data) {
  * @param {(p: string) => boolean} [existsFn] 文件存在检查函数
  * @returns {string} 命中的日志绝对路径，均不存在时返回空字符串
  */
+const ACTIVE_RUN_STATE_RE = /(RUNNING|IN_PROGRESS|STREAMING|WORKING)/i;
+const BG_TASK_START_RE = /Tool is running as a background task with task id:\s*([^\s"'\\<>\r\n]+)/g;
+const BG_TASK_FINISH_RE = /Task id ["']([^"']+)["'] finished/g;
+const DEFAULT_BG_TASK_ACTIVE_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * 判断原始 `runState` 字符串是否表示运行中。
+ * @param {string} rawState
+ * @returns {boolean}
+ */
+export function isActiveDesktopRunState(rawState) {
+  return ACTIVE_RUN_STATE_RE.test(String(rawState || '').trim());
+}
+
+/**
+ * 合成单个桌面会话的真实运行状态（解决多代理/子会话或后台任务等待间隙主会话闪断为 IDLE 的问题）：
+ * 1. RPC 原始 `runState` 处于运行态则直接返回 `RUN_STATE_RUNNING`；
+ * 2. 同 `rootConversationId` 下存在运行中的子会话（`hasRunningChild`）时向上传播为 `RUN_STATE_RUNNING`；
+ * 3. 在活跃窗口内（默认 15 分钟），若 `transcriptTail` 尾部存在未收到 `finished` 通知的后台任务
+ *    或最近 2 条步骤中存在 `status === "RUNNING"`，则提升为 `RUN_STATE_RUNNING`；
+ * 4. 超过活跃窗口或后台任务已全部结束时保持原 `RUN_STATE_IDLE`，防止僵尸状态。
+ *
+ * @param {object} [opts]
+ * @param {string} [opts.rpcRunState]
+ * @param {boolean} [opts.hasRunningChild=false]
+ * @param {string} [opts.transcriptTail='']
+ * @param {number} [opts.lastActivityMs=0]
+ * @param {number} [opts.nowMs=Date.now()]
+ * @param {number} [opts.backgroundTaskWindowMs=900000]
+ * @returns {string}
+ */
+export function inferEffectiveSessionRunState({
+  rpcRunState = '',
+  hasRunningChild = false,
+  transcriptTail = '',
+  lastActivityMs = 0,
+  nowMs = Date.now(),
+  backgroundTaskWindowMs = DEFAULT_BG_TASK_ACTIVE_WINDOW_MS,
+} = {}) {
+  const cleaned = String(rpcRunState || '').trim();
+  if (isActiveDesktopRunState(cleaned)) {
+    return 'RUN_STATE_RUNNING';
+  }
+  if (hasRunningChild === true) {
+    return 'RUN_STATE_RUNNING';
+  }
+
+  const windowMs = Number.isFinite(backgroundTaskWindowMs) && backgroundTaskWindowMs > 0
+    ? backgroundTaskWindowMs
+    : DEFAULT_BG_TASK_ACTIVE_WINDOW_MS;
+  const ageMs = Number.isFinite(lastActivityMs) && lastActivityMs > 0 ? (nowMs - lastActivityMs) : Infinity;
+
+  if (typeof transcriptTail === 'string' && transcriptTail.trim() && ageMs <= windowMs && ageMs >= -60_000) {
+    const lines = transcriptTail.split(/\r?\n/);
+    const parsedEntries = [];
+    const pendingBgTasks = new Set();
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line[0] !== '{') continue;
+      let entry = null;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') continue;
+      parsedEntries.push(entry);
+
+      const content = typeof entry.content === 'string' ? entry.content : '';
+      if (content) {
+        BG_TASK_START_RE.lastIndex = 0;
+        let m;
+        while ((m = BG_TASK_START_RE.exec(content)) !== null) {
+          const tid = String(m[1] || '').trim();
+          if (tid) pendingBgTasks.add(tid);
+        }
+        BG_TASK_FINISH_RE.lastIndex = 0;
+        while ((m = BG_TASK_FINISH_RE.exec(content)) !== null) {
+          const tid = String(m[1] || '').trim();
+          if (tid) pendingBgTasks.delete(tid);
+        }
+      }
+    }
+
+    if (pendingBgTasks.size > 0) {
+      return 'RUN_STATE_RUNNING';
+    }
+
+    const recentTail = parsedEntries.slice(-2);
+    for (const entry of recentTail) {
+      if (String(entry?.status || '').trim().toUpperCase() === 'RUNNING') {
+        return 'RUN_STATE_RUNNING';
+      }
+    }
+  }
+
+  return cleaned || 'RUN_STATE_IDLE';
+}
+
 export function pickPreferredTranscriptPath(logsDir, existsFn = fs.existsSync) {
   if (!logsDir || typeof logsDir !== 'string') return '';
   const candidates = [
@@ -2140,9 +2240,52 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
+      function readTranscriptTailSafe(conversationId, maxBytes = 16_384) {
+        const logPath = resolveTranscriptPath(conversationId);
+        if (!logPath) return null;
+        try {
+          const st = fsStat(logPath);
+          const size = Number(st?.size || 0);
+          const mtimeMs = Number(st?.mtimeMs || 0);
+          if (size <= 0) return null;
+          if (size <= maxBytes) {
+            const raw = String(fsReadFile(logPath, 'utf8') || '');
+            return { tail: raw, mtimeMs };
+          }
+          try {
+            const fd = fs.openSync(logPath, 'r');
+            try {
+              const start = Math.max(0, size - maxBytes);
+              const len = size - start;
+              const buf = Buffer.allocUnsafe(len);
+              const bytesRead = fs.readSync(fd, buf, 0, len, start);
+              return { tail: buf.subarray(0, bytesRead).toString('utf8'), mtimeMs };
+            } finally {
+              fs.closeSync(fd);
+            }
+          } catch {
+            const raw = String(fsReadFile(logPath, 'utf8') || '');
+            return { tail: raw.slice(-maxBytes), mtimeMs };
+          }
+        } catch {
+          return null;
+        }
+      }
+
       const { byId: projectsById } = scanProjects();
       const activeConversationId = resolveActiveConversationId();
       const rawList = Array.isArray(rpc.data?.conversations) ? rpc.data.conversations : [];
+      const nowMs = nowFn();
+
+      // 预扫描所有处于运行态的会话（含子代理/Swarm 子会话），将其 rootConversationId 向上聚合
+      const runningRootIds = new Set();
+      for (const c of rawList) {
+        const rawRs = String(c?.state?.runState || c?.runState || '').trim();
+        if (!isActiveDesktopRunState(rawRs)) continue;
+        const rootId = String(c?.metadata?.rootConversationId || '').trim();
+        if (rootId) runningRootIds.add(rootId);
+      }
+
       const sessions = rawList
         .map((c) => {
           const id = String(c?.id || c?.conversationId || '').trim();
@@ -2150,8 +2293,30 @@ export function createDesktopLiveService(deps = {}) {
           const summary = String(c?.state?.summary || c?.summary || '');
           const rawTitle = String(c?.annotations?.title || summary || '').trim();
           const title = rawTitle || '未命名会话';
-          const runState = String(c?.state?.runState || c?.runState || '').trim() || 'RUN_STATE_IDLE';
+          const rawRunState = String(c?.state?.runState || c?.runState || '').trim() || 'RUN_STATE_IDLE';
           const updateTime = c?.state?.updateTime || c?.updateTime || c?.metadata?.updateTime || c?.metadata?.createTime || null;
+          const updateMs = updateTime ? Date.parse(String(updateTime)) : NaN;
+          const hasRunningChild = runningRootIds.has(id);
+          let tailInfo = null;
+          if (
+            !isActiveDesktopRunState(rawRunState) &&
+            !hasRunningChild &&
+            Number.isFinite(updateMs) &&
+            (nowMs - updateMs) <= DEFAULT_BG_TASK_ACTIVE_WINDOW_MS
+          ) {
+            tailInfo = readTranscriptTailSafe(id);
+          }
+          const lastActivityMs = Math.max(
+            Number.isFinite(updateMs) ? updateMs : 0,
+            Number.isFinite(tailInfo?.mtimeMs) ? tailInfo.mtimeMs : 0,
+          );
+          const runState = inferEffectiveSessionRunState({
+            rpcRunState: rawRunState,
+            hasRunningChild,
+            transcriptTail: tailInfo?.tail || '',
+            lastActivityMs,
+            nowMs,
+          });
           const projectId = c?.metadata?.projectId || c?.projectId || c?.state?.projectId || null;
           const matchedProject = projectId ? projectsById.get(String(projectId)) || null : null;
           const projectName = matchedProject?.name || null;
