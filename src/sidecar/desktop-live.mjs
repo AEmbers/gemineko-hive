@@ -385,6 +385,61 @@ function truncateToolSummary(rawText) {
 }
 
 /**
+ * 从单条原始 transcript JSON 行提取模型标识（兼容顶层字段与 `plannerResponse` 嵌套结构）。
+ * 即便该行因仅含工具调用或系统事件被 `normalizeTranscriptRow` 忽略，仍可保留真实模型信息。
+ * @param {any} row
+ * @returns {string | null}
+ */
+export function extractTranscriptRowModel(row) {
+  if (!row || typeof row !== 'object') return null;
+  const candidates = [
+    row.model,
+    row.modelName,
+    row.model_name,
+    row.plannerResponse?.model,
+    row.plannerResponse?.modelName,
+    row.plannerResponse?.model_name,
+    row.planner_response?.model,
+    row.planner_response?.modelName,
+    row.planner_response?.model_name,
+    row.metadata?.model,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
+function extractConversationModelFromRpc(data) {
+  if (!data || typeof data !== 'object') return null;
+  const candidates = [
+    data.activeModel,
+    data.model,
+    data.selectedModel,
+    data.state?.activeModel,
+    data.state?.model,
+    data.state?.selectedModel,
+    data.metadata?.model,
+    data.metadata?.activeModel,
+    data.conversation?.activeModel,
+    data.conversation?.model,
+    data.conversation?.state?.activeModel,
+    data.conversation?.state?.model,
+    data.conversation?.metadata?.model,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
+/**
  * 解析单行 `transcript.jsonl` 对象，返回标准化条目或 `null`（忽略噪声行）。
  * @param {any} row
  * @param {number} [fallbackStepIndex]
@@ -521,7 +576,7 @@ function extractStepsFromToolCalls(toolCalls) {
       role: 'assistant',
       kind: 'text',
       text: content,
-      model: typeof row.model === 'string' && row.model ? row.model : null,
+      model: extractTranscriptRowModel(row),
       inputTokens: Number.isFinite(Number(row.input_tokens)) ? Number(row.input_tokens) : 0,
       outputTokens: Number.isFinite(Number(row.output_tokens)) ? Number(row.output_tokens) : 0,
       cacheReadTokens: Number.isFinite(Number(row.cache_read_tokens)) ? Number(row.cache_read_tokens) : 0,
@@ -591,15 +646,16 @@ function extractStepsFromToolCalls(toolCalls) {
 }
 
 /**
- * 解析完整或增量 `transcript.jsonl` 文本行数组。
+ * 解析完整或增量 `transcript.jsonl` 文本行数组，并在过滤空正文行前保留最后出现的真实模型标识。
  * @param {string} rawText
  * @param {number} [startLineIndex]
- * @returns {{ entries: object[], lastStepIndex: number }}
+ * @returns {{ entries: object[], lastStepIndex: number, activeModel: string | null }}
  */
 export function parseTranscriptText(rawText, startLineIndex = 0) {
   const lines = String(rawText || '').split(/\r?\n/);
   const entries = [];
   let lastStepIndex = -1;
+  let activeModel = null;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
@@ -610,6 +666,11 @@ export function parseTranscriptText(rawText, startLineIndex = 0) {
     } catch {
       continue;
     }
+    // 先从原始行采集模型标识，避免仅含工具调用/思考而无正文的轮次被过滤后丢失 activeModel
+    const rowModel = extractTranscriptRowModel(row);
+    if (rowModel) {
+      activeModel = rowModel;
+    }
     const entry = normalizeTranscriptRow(row, startLineIndex + i);
     if (!entry) continue;
     entries.push(entry);
@@ -618,7 +679,7 @@ export function parseTranscriptText(rawText, startLineIndex = 0) {
     }
   }
 
-  return { entries, lastStepIndex };
+  return { entries, lastStepIndex, activeModel };
 }
 
 /**
@@ -1119,10 +1180,10 @@ export function createDesktopLiveService(deps = {}) {
     }
   }
 
-  async function fetchConversationRunState(conversationId) {
+  async function fetchConversationState(conversationId) {
     const res = await callConversationService('GetConversation', { conversationId }, DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS);
     if (!res.ok || !res.data || typeof res.data !== 'object') {
-      return 'RUN_STATE_IDLE';
+      return { runState: 'RUN_STATE_IDLE', activeModel: null };
     }
     const rs =
       res.data?.state?.runState ||
@@ -1130,7 +1191,15 @@ export function createDesktopLiveService(deps = {}) {
       res.data?.conversation?.state?.runState ||
       res.data?.conversation?.runState ||
       '';
-    return typeof rs === 'string' && rs ? rs : 'RUN_STATE_IDLE';
+    return {
+      runState: typeof rs === 'string' && rs ? rs : 'RUN_STATE_IDLE',
+      activeModel: extractConversationModelFromRpc(res.data),
+    };
+  }
+
+  async function fetchConversationRunState(conversationId) {
+    const st = await fetchConversationState(conversationId);
+    return st.runState;
   }
 
   async function probeCapabilities(opts = {}) {
@@ -1249,12 +1318,14 @@ export function createDesktopLiveService(deps = {}) {
     } catch {
       return { exists: false, entries: [], lastStepIndex: -1, totalEntries: 0 };
     }
-    const { entries, lastStepIndex } = parseTranscriptText(content);
-    let activeModel = null;
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      if (typeof entries[i]?.model === 'string' && entries[i].model.trim()) {
-        activeModel = entries[i].model.trim();
-        break;
+    const { entries, lastStepIndex, activeModel: parsedActiveModel } = parseTranscriptText(content);
+    let activeModel = parsedActiveModel || null;
+    if (!activeModel) {
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        if (typeof entries[i]?.model === 'string' && entries[i].model.trim()) {
+          activeModel = entries[i].model.trim();
+          break;
+        }
       }
     }
     const totalEntries = entries.length;
@@ -1305,6 +1376,7 @@ export function createDesktopLiveService(deps = {}) {
     let lineRemainder = '';
     let lastSentStep = afterStep;
     let lastRunState = null;
+    let lastObservedModel = null;
     let utf8Decoder = new StringDecoder('utf8');
 
     const writeFrame = (chunk) => {
@@ -1390,7 +1462,7 @@ export function createDesktopLiveService(deps = {}) {
 
     const readDeltaEntries = () => {
       const logPath = resolveTranscriptPath(conversationId);
-      if (!logPath) return [];
+      if (!logPath) return { entries: [], activeModel: null };
       if (logPath !== activeLogPath) {
         activeLogPath = logPath;
         byteOffset = 0;
@@ -1401,9 +1473,9 @@ export function createDesktopLiveService(deps = {}) {
       try {
         st = fsStat(logPath);
       } catch {
-        return [];
+        return { entries: [], activeModel: null };
       }
-      if (!st.isFile()) return [];
+      if (!st.isFile()) return { entries: [], activeModel: null };
 
       if (st.size < byteOffset) {
         byteOffset = 0;
@@ -1411,7 +1483,7 @@ export function createDesktopLiveService(deps = {}) {
         utf8Decoder = new StringDecoder('utf8');
       }
       if (st.size === byteOffset) {
-        return [];
+        return { entries: [], activeModel: null };
       }
 
       const len = st.size - byteOffset;
@@ -1426,21 +1498,23 @@ export function createDesktopLiveService(deps = {}) {
           totalRead += n;
         }
       } catch {
-        return [];
+        return { entries: [], activeModel: null };
       } finally {
         if (fd !== undefined) {
           try { fs.closeSync(fd); } catch {}
         }
       }
-      if (totalRead <= 0) return [];
+      if (totalRead <= 0) return { entries: [], activeModel: null };
       byteOffset += totalRead;
 
       const textChunk = lineRemainder + utf8Decoder.write(buf.subarray(0, totalRead));
       const parts = textChunk.split(/\r?\n/);
       lineRemainder = parts.pop() || '';
-      if (!parts.length) return [];
+      if (!parts.length) return { entries: [], activeModel: null };
 
-      const { entries } = parseTranscriptText(parts.join('\n'));
+      const prevSentStep = lastSentStep;
+      const chunkText = parts.join('\n');
+      const { entries } = parseTranscriptText(chunkText);
       const delta = [];
       for (const entry of entries) {
         if (entry.stepIndex > lastSentStep) {
@@ -1448,7 +1522,34 @@ export function createDesktopLiveService(deps = {}) {
           delta.push(entry);
         }
       }
-      return redactTranscriptEntries(delta);
+      // 仅对 stepIndex > prevSentStep 的新增原始行计算 activeModel 变更，
+      // 避免首次建立流时扫描 <= afterStep 的历史行误发空 transcript_delta 抢占首次 run_state
+      let baselineModel = null;
+      let newStepModel = null;
+      for (let i = 0; i < parts.length; i += 1) {
+        const line = parts[i].trim();
+        if (!line) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const m = extractTranscriptRowModel(row);
+        if (!m) continue;
+        const rawStep = row.step_index ?? row.stepIndex;
+        const stepIdx = Number.isFinite(Number(rawStep)) ? Math.trunc(Number(rawStep)) : i;
+        if (stepIdx > prevSentStep) {
+          newStepModel = m;
+        } else {
+          baselineModel = m;
+        }
+      }
+      return {
+        entries: redactTranscriptEntries(delta),
+        baselineModel,
+        activeModel: newStepModel,
+      };
     };
 
     const checkForUpdates = async () => {
@@ -1456,10 +1557,19 @@ export function createDesktopLiveService(deps = {}) {
       checking = true;
       try {
         ensureWatcher();
-        const delta = readDeltaEntries();
+        const deltaBatch = readDeltaEntries();
+        const delta = deltaBatch.entries;
+        if (deltaBatch.baselineModel && !lastObservedModel) {
+          lastObservedModel = deltaBatch.baselineModel;
+        }
+        const deltaModel = deltaBatch.activeModel;
+        const modelChanged = Boolean(deltaModel && deltaModel !== lastObservedModel);
+        if (deltaModel) {
+          lastObservedModel = deltaModel;
+        }
         const env = getEnv();
         const hasLs = Boolean(normalizeLsBaseUrl(env?.ANTIGRAVITY_LS_ADDRESS) && env?.ANTIGRAVITY_CSRF_TOKEN);
-        if (delta.length > 0) {
+        if (delta.length > 0 || modelChanged) {
           const immediateRunState = lastRunState || 'RUN_STATE_RUNNING';
           lastRunState = immediateRunState;
           writeFrame(
@@ -1467,6 +1577,7 @@ export function createDesktopLiveService(deps = {}) {
               conversationId,
               entries: delta,
               lastStepIndex: lastSentStep,
+              activeModel: lastObservedModel,
               runState: immediateRunState,
             })}\n\n`,
           );
@@ -1934,10 +2045,12 @@ export function createDesktopLiveService(deps = {}) {
         const parsedLimit = rawLimit !== null && rawLimit.trim() !== '' ? Number(rawLimit) : 120;
         const limit = Number.isFinite(parsedLimit) ? Math.min(500, Math.max(1, Math.trunc(parsedLimit))) : 120;
 
-        const [snap, runState] = await Promise.all([
+        const [snap, convState] = await Promise.all([
           Promise.resolve(readTranscriptSnapshot(convId, afterStep, limit)),
-          fetchConversationRunState(convId),
+          fetchConversationState(convId),
         ]);
+        const runState = convState.runState;
+        const activeModel = snap.activeModel || convState.activeModel || null;
 
         const entriesOut = Array.isArray(snap.entries) ? [...snap.entries] : [];
         const upperRunState = String(runState || '').toUpperCase();
@@ -1961,7 +2074,7 @@ export function createDesktopLiveService(deps = {}) {
           entries: entriesOut,
           lastStepIndex: snap.lastStepIndex,
           totalEntries: snap.totalEntries,
-          activeModel: snap.activeModel || null,
+          activeModel,
           runState,
         });
         return true;

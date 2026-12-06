@@ -9,6 +9,7 @@ import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
   extractNewConversationIdFromOutput,
+  extractTranscriptRowModel,
   fileUriToReadablePath,
   isValidProjectId,
   normalizeTranscriptRow,
@@ -1920,5 +1921,202 @@ test('[PBT][Issue #40] pickPreferredTranscriptPath 优先级与空值边界不�
     } else {
       assert.equal(picked, '', `两者均无时必返回空串: ${ctx}`);
     }
+  }
+});
+
+test('[Issue #41] 仅含思考与工具调用且无 content 的 PLANNER_RESPONSE 仍准确提取 activeModel 并回退 GetConversation', async () => {
+  const sb = makeTempSandbox();
+  const convIdToolOnly = '01ca6806-b5f1-45f7-8ead-026feaa7a8ad';
+  const convIdSwitched = '0b239cd3-4eb8-44fb-bac1-6727343f5e22';
+  const convIdRpcOnly = '11223344-5566-7788-99aa-bbccddeeff00';
+
+  const dirToolOnly = path.join(sb.appDataDir, 'brain', convIdToolOnly, '.system_generated', 'logs');
+  const dirSwitched = path.join(sb.appDataDir, 'brain', convIdSwitched, '.system_generated', 'logs');
+  const dirRpcOnly = path.join(sb.appDataDir, 'brain', convIdRpcOnly, '.system_generated', 'logs');
+  fs.mkdirSync(dirToolOnly, { recursive: true });
+  fs.mkdirSync(dirSwitched, { recursive: true });
+  fs.mkdirSync(dirRpcOnly, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(dirToolOnly, 'transcript_full.jsonl'),
+    [
+      JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '排查构建' }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-hydrogen-tiered-high',
+        thinking: 'Checking files...',
+        tool_calls: [{ name: 'read_file', args: { Path: 'a.rs' } }],
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+
+  fs.writeFileSync(
+    path.join(dirSwitched, 'transcript_full.jsonl'),
+    [
+      JSON.stringify({
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        model: 'claude-sonnet-5-5-high',
+        content: '上一轮由 Claude 回复正文。',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        model: 'gemini-4-hydrogen-high',
+        thinking: 'Switched to Hydrogen for tool execution',
+        tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }],
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+
+  fs.writeFileSync(
+    path.join(dirRpcOnly, 'transcript_full.jsonl'),
+    `${JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '刚新建的会话' })}\n`,
+    'utf8',
+  );
+
+  const srv = await startIsolatedServer(sb, {
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/ListConversations')) {
+        return { ok: true, status: 200, json: async () => ({ conversations: [] }) };
+      }
+      if (String(url).endsWith('/GetConversation')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (body.conversationId === convIdRpcOnly) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              conversation: {
+                state: { runState: 'RUN_STATE_IDLE', activeModel: 'gemini-4-carbon-high' },
+              },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ state: { runState: 'RUN_STATE_IDLE' } }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+
+    const r1 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convIdToolOnly}/transcript`,
+      headers: authHeader,
+    });
+    assert.equal(r1.statusCode, 200);
+    assert.equal(r1.json().activeModel, 'gemini-4-hydrogen-tiered-high');
+
+    const r2 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convIdSwitched}/transcript`,
+      headers: authHeader,
+    });
+    assert.equal(r2.statusCode, 200);
+    assert.equal(r2.json().activeModel, 'gemini-4-hydrogen-high');
+
+    const r3 = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convIdRpcOnly}/transcript`,
+      headers: authHeader,
+    });
+    assert.equal(r3.statusCode, 200);
+    assert.equal(r3.json().activeModel, 'gemini-4-carbon-high');
+  } finally {
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('[PBT][Issue #41] parseTranscriptText 跨任意行类型与空正文工具轮次始终返回最后出现的真实模型 (120 组确定性种子)', () => {
+  let state = 2026120641 >>> 0;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const modelPool = [
+    'gemini-4-neon-high',
+    'gemini-4-hydrogen-tiered-high',
+    'gemini-4-carbon-medium',
+    'claude-opus-5-5-high',
+    'claude-sonnet-5-5-high',
+    'gpt-oss-120b',
+    'gemini-3-8-flash-high',
+    'gemini-4-argon-high',
+  ];
+
+  for (let round = 0; round < 120; round += 1) {
+    const rowCount = 1 + Math.floor(nextRand() * 24);
+    const lines = [];
+    let expectedModel = null;
+
+    for (let idx = 0; idx < rowCount; idx += 1) {
+      const kindRoll = nextRand();
+      if (kindRoll < 0.15) {
+        lines.push('{corrupt-json');
+        continue;
+      }
+      if (kindRoll < 0.35) {
+        lines.push(
+          JSON.stringify({
+            step_index: idx,
+            source: 'USER_EXPLICIT',
+            type: 'USER_INPUT',
+            content: `msg-${idx}`,
+          }),
+        );
+        continue;
+      }
+      if (kindRoll < 0.55) {
+        lines.push(
+          JSON.stringify({
+            step_index: idx,
+            source: 'MODEL',
+            type: 'GENERIC',
+            content: 'ok',
+          }),
+        );
+        continue;
+      }
+
+      const m = modelPool[Math.floor(nextRand() * modelPool.length)];
+      const hasContent = nextRand() > 0.55;
+      const shapeRoll = nextRand();
+      const row = {
+        step_index: idx,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        content: hasContent ? `reply-${idx}` : '',
+        tool_calls: hasContent ? [] : [{ name: 'read_file', args: { Path: 'x' } }],
+      };
+      if (shapeRoll < 0.4) {
+        row.model = m;
+      } else if (shapeRoll < 0.7) {
+        row.modelName = m;
+      } else {
+        row.plannerResponse = { model: m };
+      }
+      assert.equal(extractTranscriptRowModel(row), m);
+      expectedModel = m;
+      lines.push(JSON.stringify(row));
+    }
+
+    const parsed = parseTranscriptText(lines.join('\n'));
+    assert.equal(
+      parsed.activeModel,
+      expectedModel,
+      `round=${round} 应始终锁定最后出现模型 ${expectedModel}，实际=${parsed.activeModel}`,
+    );
   }
 });
