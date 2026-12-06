@@ -51,6 +51,8 @@ function createTelemetryRuntimeHarness({
   composerOverflow = '',
   composerWrapperOverflow = '',
   composerDock = null,
+  conversationRect = null,
+  browserHoleRect = null,
   viewport = { innerWidth: 1280, innerHeight: 800 },
   panelWidth = 680,
   panelHeight = 420,
@@ -458,7 +460,35 @@ function createTelemetryRuntimeHarness({
 
     composerWrapper.appendChild(composerCard);
     outerScrollBox.appendChild(composerWrapper);
-    body.appendChild(outerScrollBox);
+    if (conversationRect) {
+      const convEl = createElement('div', {
+        position: 'relative',
+        isConnected: true,
+        rect: { ...conversationRect },
+      });
+      convEl.setAttribute('data-testid', 'conversation-view');
+      convEl.appendChild(outerScrollBox);
+      body.appendChild(convEl);
+    } else {
+      body.appendChild(outerScrollBox);
+    }
+  } else if (conversationRect) {
+    const convEl = createElement('div', {
+      position: 'relative',
+      isConnected: true,
+      rect: { ...conversationRect },
+    });
+    convEl.setAttribute('data-testid', 'conversation-view');
+    body.appendChild(convEl);
+  }
+  if (browserHoleRect) {
+    const holeEl = createElement('div', {
+      position: 'fixed',
+      isConnected: true,
+      rect: { ...browserHoleRect },
+    });
+    holeEl.setAttribute('data-has-browser-hole', 'true');
+    body.appendChild(holeEl);
   }
 
   let dockEl = null;
@@ -1129,9 +1159,10 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
 
   // Dark & light frameless optical filter film + corner-star inner top slot + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
-  assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?width\s*:\s*min\(1040px,\s*calc\(100vw\s*-\s*36px\)\)[\s\S]*?border\s*:\s*none\s*!important[\s\S]*?box-shadow\s*:\s*none\s*!important/i);
-  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?rgba\(9,\s*13,\s*28,\s*0\.90\)[\s\S]*?backdrop-filter\s*:\s*blur\(20px\)\s+saturate\(1\.25\)/i);
-  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-scheme="light"\]::before\s*\{[\s\S]*?rgba\(248,\s*250,\s*255,\s*0\.93\)[\s\S]*?backdrop-filter\s*:\s*blur\(20px\)\s+saturate\(1\.3\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?width\s*:\s*min\(1160px,\s*calc\(100vw\s*-\s*36px\)\)[\s\S]*?border\s*:\s*none\s*!important[\s\S]*?box-shadow\s*:\s*none\s*!important/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-pure-optics="1"\]\s*\{[\s\S]*?width\s*:\s*min\(1000px,\s*calc\(100vw\s*-\s*36px\)\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?rgba\(9,\s*14,\s*28,\s*0\.80\)[\s\S]*?backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(1\.25\)/i);
+  assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-scheme="light"\]::before\s*\{[\s\S]*?rgba\(248,\s*250,\s*255,\s*0\.88\)[\s\S]*?backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(1\.3\)/i);
   assert.match(css, /\.gk-holo-num-xl\s*\{[\s\S]*?text-shadow\s*:\s*none/i);
   assert.match(css, /\.gk-holo-ledger-cell\s+\.gk-holo-speed-k[\s\S]*?text-overflow\s*:\s*clip/i);
   assert.match(css, /\[data-gk-td-mount="corner-star"\][\s\S]*?top\s*:\s*6px\s*;[\s\S]*?right\s*:\s*10px\s*;[\s\S]*?bottom\s*:\s*auto\s*;[\s\S]*?max-width\s*:\s*calc\(100%\s*-\s*20px\)/);
@@ -1270,7 +1301,7 @@ test('positionMainPanel elevates above #gemineko-cdp-composer-dock sprite/capsul
     const clampedPh = Math.min(680, 620 - 28);
     assert.ok(topPx >= 12, `tight viewport panel top (${topPx}) must clamp >= 12`);
     assert.ok(topPx + clampedPh <= 620 - 12, `tight viewport panel bottom (${topPx + clampedPh}) must stay <= vh - 12`);
-    assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 620px) must set data-gk-td-compact="1"');
+    assert.equal(panel.getAttribute('data-gk-td-compact'), '1', 'narrow panel (< 580px) must set data-gk-td-compact="1"');
     assert.equal(panel.getAttribute('data-gk-td-vcompact'), '1', 'tall panel (> vh - 28) must set data-gk-td-vcompact="1"');
   } finally {
     narrowHarness.engine.unmount();
@@ -1309,9 +1340,17 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     assert.ok(bodySlot.querySelector('.gk-hc-curved-grid'), 'Layer 0 curved grid must render');
     assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-top .gk-hc-curve-arc-svg'), 'top curved SVG arc must render');
     assert.ok(bodySlot.querySelector('.gk-hc-curve-arc-bot .gk-hc-curve-arc-svg'), 'bottom curved SVG arc must render');
-    assert.ok(bodySlot.querySelector('.gk-hc-wing-left'), 'left curved wing must render');
-    assert.ok(bodySlot.querySelector('.gk-hc-wing-center'), 'center data column must render');
-    assert.ok(bodySlot.querySelector('.gk-hc-wing-right'), 'right curved wing must render');
+    const wingLeft = bodySlot.querySelector('.gk-hc-wing-left');
+    const wingCenter = bodySlot.querySelector('.gk-hc-wing-center');
+    const wingRight = bodySlot.querySelector('.gk-hc-wing-right');
+    assert.ok(wingLeft, 'left curved wing must render');
+    assert.ok(wingCenter, 'center data column must render');
+    assert.ok(wingRight, 'right curved wing must render');
+    assert.ok(wingLeft.querySelector('[data-hc-slot="quota"]'), 'left wing must host quota slot');
+    assert.ok(wingLeft.querySelector('[data-hc-slot="roles"]'), 'left wing must host roles slot');
+    assert.ok(wingCenter.querySelector('[data-hc-slot="prism"]'), 'center wing must host prism slot');
+    assert.ok(wingRight.querySelector('[data-hc-slot="velocity"]'), 'right wing must host velocity slot');
+    assert.ok(wingRight.querySelector('[data-hc-slot="terrain"]'), 'right wing must host terrain slot');
 
     const deckEl = bodySlot.querySelector('[data-hc-deck="1"]');
     assert.ok(deckEl && deckEl.classList.contains('has-3d-stage'), 'holo-cone deck must enable has-3d-stage');
@@ -1326,7 +1365,7 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     assert.match(stage3d.querySelector('.gk-holo-3d-badge')?.textContent || '', /氖基米/);
 
     const widthWith3d = parseFloat(panel.style.width);
-    assert.ok(widthWith3d >= 820 && widthWith3d <= 1040, `ultrawide 3D stage lane width (${widthWith3d}) should widen up to 1040px`);
+    assert.ok(widthWith3d >= 760 && widthWith3d <= 1160, `ultrawide 3D stage lane width (${widthWith3d}) should widen up to 1160px`);
     assert.ok(widthWith3d > panel.offsetHeight, `ultrawide panel width (${widthWith3d}) must exceed height (${panel.offsetHeight})`);
 
     // 3D pointermove parallax updates --holo-px/--holo-py/--holo-rx/--holo-ry and pointerleave resets them
@@ -1381,7 +1420,7 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
     assert.equal(bodySlot.querySelector('[data-hc-slot="stage3d"]').classList.contains('is-empty'), true);
     assert.equal(bodySlot.querySelector('.gk-holo-3d-pop'), null, 'pure optics mode must hide 3D popout sprite');
     const widthPureOptics = parseFloat(panel.style.width);
-    assert.ok(widthPureOptics >= 820 && widthPureOptics <= 900, `pure optics ultrawide width (${widthPureOptics}) must fit in [820, 900]`);
+    assert.ok(widthPureOptics >= 760 && widthPureOptics <= 1000, `pure optics ultrawide width (${widthPureOptics}) must fit in [760, 1000]`);
 
     // Toggling pure optics off restores 3D popout stage
     panel.dispatch('click', { target: syntheticPureBtn });
@@ -1421,8 +1460,8 @@ test('curved panoramic hologram, 4-layer naked-eye 3D depth parallax, popout spr
   const renderersSrc = readRepoFile('src/cdp/telemetry-holo/holo-renderers.mjs');
 
   assert.match(css, /#gemineko-telemetry-deck-panel\s*\{[\s\S]*?overflow\s*:\s*visible[\s\S]*?perspective\s*:\s*1200px/);
-  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?inset\s*:\s*-6px\s+-14px[\s\S]*?linear-gradient\(90deg,\s*transparent\s+0%[\s\S]*?mask-composite\s*:\s*intersect/);
-  assert.match(css, /\.gk-hc-deck\.has-3d-stage\s*\{[\s\S]*?grid-template-columns\s*:\s*minmax\(224px,\s*0\.96fr\)\s+minmax\(298px,\s*1\.28fr\)\s+minmax\(252px,\s*1\.06fr\)\s+150px/);
+  assert.match(css, /#gemineko-telemetry-deck-panel::before\s*\{[\s\S]*?inset\s*:\s*-10px\s+-18px[\s\S]*?linear-gradient\(90deg,\s*transparent\s+0%[\s\S]*?mask-composite\s*:\s*intersect/);
+  assert.match(css, /\.gk-hc-deck\.has-3d-stage\s*\{[\s\S]*?grid-template-columns\s*:\s*minmax\(206px,\s*0\.96fr\)\s+minmax\(268px,\s*1\.22fr\)\s+minmax\(232px,\s*1\.04fr\)\s+138px/);
   assert.match(css, /\.gk-hc-wing-left\s*\{[\s\S]*?transform\s*:\s*rotateY\(5deg\)\s+translateZ\(8px\)/);
   assert.match(css, /\.gk-hc-wing-center\s*\{[\s\S]*?transform\s*:\s*translateZ\(4px\)/);
   assert.match(css, /\.gk-hc-wing-right\s*\{[\s\S]*?transform\s*:\s*rotateY\(-5deg\)\s+translateZ\(8px\)/);
@@ -2528,7 +2567,7 @@ test('ultrawide frameless monitor: layout tiers, zero-border film & deterministi
   assert.match(css, /\.gk-hc-zone::after[\s\S]*?border-right\s*:/);
   assert.match(css, /#gemineko-telemetry-deck-panel\[data-gk-td-layout="medium"\]\s+\.gk-hc-deck/);
 
-  // 2. 620..819px 窄桌面平稳降级为 medium 2 列，>= 820px 保持 ultrawide 3 列 + 3D 舞台
+  // 2. 580..759px 窄桌面平稳降级为 medium 2 列，>= 760px 保持 ultrawide 3 列 + 3D 舞台
   const medHarness = createTelemetryRuntimeHarness({
     server: 'http://127.0.0.1:4199',
     viewport: { innerWidth: 760, innerHeight: 760 },
@@ -2539,14 +2578,50 @@ test('ultrawide frameless monitor: layout tiers, zero-border film & deterministi
     medHarness.getTrigger().dispatch('click');
     const medPanel = medHarness.getPanel();
     const medW = parseFloat(medPanel.style.width);
-    assert.ok(medW >= 620 && medW < 820, `medium viewport width (${medW}) must stay in [620, 820)`);
+    assert.ok(medW >= 580 && medW < 760, `medium viewport width (${medW}) must stay in [580, 760)`);
     assert.equal(medPanel.getAttribute('data-gk-td-layout'), 'medium');
     assert.equal(medPanel.getAttribute('data-gk-td-compact'), '0');
   } finally {
     medHarness.engine.unmount();
   }
 
-  // 3. 确定性种子 PBT (120 组随机视口与输入区位置): 检验带鱼屏宽高比、left>=18、不越右界、顶部/底部绝不裁切
+  // 2.5. 真实宿主痛点回归：宽窗口下即使 [data-testid="conversation-view"] 仅 620px 窄列，无 browser hole 时仍必须铺开为 ultrawide 横屏；存在 right hole 时避让空洞
+  const narrowConvHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    viewport: { innerWidth: 1360, innerHeight: 820 },
+    conversationRect: { left: 370, top: 0, right: 990, bottom: 820, width: 620, height: 820 },
+    composerRect: { left: 386, top: 690, right: 974, bottom: 790, width: 588, height: 100 },
+    panelHeight: 390,
+  });
+  try {
+    narrowConvHarness.getTrigger().dispatch('click');
+    const p = narrowConvHarness.getPanel();
+    assert.equal(p.getAttribute('data-gk-td-layout'), 'ultrawide', 'narrow conversation-view inside wide viewport must still enter ultrawide');
+    assert.equal(parseFloat(p.style.width), 1160, 'ultrawide width must expand across full viewport up to 1160px');
+    assert.equal(parseFloat(p.style.left), 100, 'ultrawide without browser hole must horizontally center in viewport');
+  } finally {
+    narrowConvHarness.engine.unmount();
+  }
+
+  const holeAvoidHarness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    viewport: { innerWidth: 1600, innerHeight: 860 },
+    conversationRect: { left: 24, top: 0, right: 980, bottom: 860, width: 956, height: 860 },
+    browserHoleRect: { left: 1000, top: 0, right: 1600, bottom: 860, width: 600, height: 860 },
+    composerRect: { left: 80, top: 720, right: 920, bottom: 820, width: 840, height: 100 },
+    panelHeight: 390,
+  });
+  try {
+    holeAvoidHarness.getTrigger().dispatch('click');
+    const p = holeAvoidHarness.getPanel();
+    const pLeft = parseFloat(p.style.left);
+    const pW = parseFloat(p.style.width);
+    assert.ok(pLeft + pW <= 1000 - 10, `panel right (${pLeft + pW}) must stay clear of right browser hole`);
+  } finally {
+    holeAvoidHarness.engine.unmount();
+  }
+
+  // 3. 确定性种子 PBT (120 组随机视口、窄 conversation-view 与输入区位置): 检验带鱼屏宽高比、left>=18、不越右界、顶部/底部绝不裁切
   let seed = 20261209 >>> 0;
   const nextRand = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -2561,10 +2636,17 @@ test('ultrawide frameless monitor: layout tiers, zero-border film & deterministi
     const compMargin = Math.round(16 + nextRand() * Math.min(260, vw * 0.2));
     const compW = Math.max(280, vw - compMargin * 2);
     const compTop = Math.max(220, vh - Math.round(90 + nextRand() * 120));
-    const panelH = Math.round(350 + nextRand() * 90); // 350..440
+    const panelH = Math.round(350 + nextRand() * 70); // 350..420
+    // 半数样本显式注入窄化居中 conversation-view（<= 680px），验证无 browser hole 时不被窄对话流卡成 2 列竖屏
+    const useNarrowConv = (trial % 2 === 1) && vw >= 820;
+    const convW = useNarrowConv ? Math.round(520 + nextRand() * 160) : compW;
+    const convLeft = Math.round((vw - convW) / 2);
     const pbtHarness = createTelemetryRuntimeHarness({
       server: 'http://127.0.0.1:4199',
       viewport: { innerWidth: vw, innerHeight: vh },
+      conversationRect: useNarrowConv
+        ? { left: convLeft, top: 0, right: convLeft + convW, bottom: vh, width: convW, height: vh }
+        : null,
       composerRect: {
         left: compMargin,
         top: compTop,
@@ -2582,7 +2664,7 @@ test('ultrawide frameless monitor: layout tiers, zero-border film & deterministi
       const top = parseFloat(panel.style.top);
       const pw = parseFloat(panel.style.width);
       const ph = Math.min(panelH, vh - 28);
-      const ctx = `trial=${trial} vw=${vw} vh=${vh} left=${left} pw=${pw} top=${top} ph=${ph}`;
+      const ctx = `trial=${trial} vw=${vw} vh=${vh} narrowConv=${useNarrowConv} left=${left} pw=${pw} top=${top} ph=${ph}`;
 
       assert.ok(Number.isFinite(left) && Number.isFinite(top) && Number.isFinite(pw), ctx);
       assert.ok(left >= 18, `panel left must be >= 18px: ${ctx}`);
@@ -2590,9 +2672,9 @@ test('ultrawide frameless monitor: layout tiers, zero-border film & deterministi
       assert.ok(top >= 12, `panel top must never clip above viewport: ${ctx}`);
       assert.ok(top + ph <= vh - 12 + 0.5, `panel bottom must stay inside viewport: ${ctx}`);
 
-      if (vw >= 960) {
+      if (vw >= 820) {
         assert.equal(panel.getAttribute('data-gk-td-layout'), 'ultrawide', ctx);
-        assert.ok(pw >= 820 && pw <= 1040, `desktop ultrawide width must be in [820, 1040]: ${ctx}`);
+        assert.ok(pw >= 760 && pw <= 1160, `desktop ultrawide width must be in [760, 1160]: ${ctx}`);
         assert.ok(pw > ph * 1.8, `ultrawide width must far exceed height: ${ctx}`);
       }
     } finally {

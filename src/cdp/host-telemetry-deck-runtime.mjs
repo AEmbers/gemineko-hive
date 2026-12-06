@@ -2213,17 +2213,17 @@ ${canvasPerfSnippet}
     const vw = Math.max(320, Number(safe.vw || window?.innerWidth || 1280));
     const vh = Math.max(200, Number(safe.vh || window?.innerHeight || 800));
     const minPad = 18;
-    const boundLeft = Math.max(minPad, safe.left + 8);
-    const boundRight = Math.min(vw - minPad, safe.right - 8);
+    const boundLeft = safe.hasHole ? Math.max(minPad, safe.left + 8) : minPad;
+    const boundRight = safe.hasHole ? Math.min(vw - minPad, safe.right - 8) : (vw - minPad);
     const availSafeW = Math.max(260, boundRight - boundLeft);
 
     const activeR = resolveRenderer();
     const has3dLane = (activeR !== 'holo-prism' && activeR !== 'holo-nebula') && !pureOptics && Boolean(resolveServerOrigin());
-    const idealMaxW = has3dLane ? 1040 : 900;
+    const idealMaxW = has3dLane ? 1160 : 1000;
 
     let maxW = Math.min(idealMaxW, availSafeW);
     let wideTargetRight = 0;
-    if (trigRect && trigRect.width > 0) {
+    if (trigRect && trigRect.width > 0 && safe.hasHole) {
       const trigCx = trigRect.left + trigRect.width / 2;
       const candidateRight = Math.min(
         Math.round(trigCx - 48),
@@ -2233,7 +2233,7 @@ ${canvasPerfSnippet}
       if (availLeftSpan >= idealMaxW) {
         wideTargetRight = candidateRight;
         maxW = idealMaxW;
-      } else if (mascotLeft > 0 && (mascotLeft - 12 - boundLeft) >= 820) {
+      } else if (mascotLeft > 0 && (mascotLeft - 12 - boundLeft) >= 760) {
         wideTargetRight = mascotLeft - 12;
         maxW = Math.min(idealMaxW, wideTargetRight - boundLeft);
       }
@@ -2243,9 +2243,9 @@ ${canvasPerfSnippet}
 
     panel.style.width = maxW + 'px';
     const pw = panel.offsetWidth || maxW;
-    const layoutTier = pw >= 820 ? 'ultrawide' : (pw >= 620 ? 'medium' : 'narrow');
+    const layoutTier = pw >= 760 ? 'ultrawide' : (pw >= 580 ? 'medium' : 'narrow');
     panel.setAttribute('data-gk-td-layout', layoutTier);
-    panel.setAttribute('data-gk-td-compact', pw < 620 ? '1' : '0');
+    panel.setAttribute('data-gk-td-compact', pw < 580 ? '1' : '0');
     const rawPh = Math.max(Number(panel.scrollHeight) || 0, Number(panel.offsetHeight) || 0) || 420;
     const prevVCompact = panel.getAttribute('data-gk-td-vcompact') === '1';
     const nextVCompact = prevVCompact ? (rawPh > maxPanelH - 48) : (rawPh > maxPanelH);
@@ -2259,10 +2259,12 @@ ${canvasPerfSnippet}
       const trigCx = trigRect.left + trigRect.width / 2;
       let preferredLeft;
       if (wideTargetRight > 0) {
-        // 宽屏充裕空间：将面板右缘让出星源左侧与右侧立绘，形成显著离轴斜角光束
+        // 浏览器空洞避让场景：让出星源左侧与右侧立绘，保持离轴斜角光束
         preferredLeft = Math.round(wideTargetRight - pw);
-      } else if (pw >= 820) {
-        // 带鱼屏水平居中/微偏右对齐，并确保完整落在可视区内 (left >= 18px 且不超出右边界)
+      } else if (layoutTier === 'ultrawide' && !safe.hasHole) {
+        // 无浏览器空洞带鱼屏：优先在整个可视窗口水平居中，避免被窄对话流或右下角发射器挤压
+        preferredLeft = Math.round(boundLeft + (availSafeW - pw) * 0.5);
+      } else if (layoutTier === 'ultrawide') {
         const centeredLeft = Math.round(boundLeft + (availSafeW - pw) * 0.5);
         const trigBiasLeft = Math.round(trigCx - pw * 0.88);
         preferredLeft = Math.max(centeredLeft, Math.min(boundRight - pw, trigBiasLeft));

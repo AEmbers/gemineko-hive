@@ -691,7 +691,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   --holo-py: 0;
   position: fixed;
   z-index: var(--gk-z-popover, 2147483610);
-  width: min(1040px, calc(100vw - 36px));
+  width: min(1160px, calc(100vw - 36px));
   max-height: none;
   overflow: visible;
   overscroll-behavior: contain;
@@ -706,32 +706,32 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   transform-origin: var(--holo-origin-x) calc(100% + 22px);
 }
 #${PANEL_ID}[data-gk-pure-optics="1"] {
-  width: min(900px, calc(100vw - 36px));
+  width: min(1000px, calc(100vw - 36px));
 }
 /* 空气悬浮磨砂光学滤膜：核心阅读区高遮盖力隔绝底字，最外缘柔和羽化渐隐 */
 #${PANEL_ID}::before {
   content: "";
   position: absolute;
-  inset: -6px -14px;
+  inset: -10px -18px;
   border-radius: 0;
   pointer-events: none;
   z-index: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(9, 13, 28, 0.78) 4%, rgba(9, 13, 28, 0.90) 12%, rgba(9, 13, 28, 0.90) 88%, rgba(9, 13, 28, 0.78) 96%, transparent 100%);
-  backdrop-filter: blur(20px) saturate(1.25);
-  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  background: linear-gradient(90deg, transparent 0%, rgba(9, 14, 28, 0.62) 6%, rgba(9, 14, 28, 0.80) 14%, rgba(9, 14, 28, 0.80) 86%, rgba(9, 14, 28, 0.62) 94%, transparent 100%);
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
   -webkit-mask-image:
-    linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 2.5%, #000 97.5%, transparent 100%);
+    linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
   -webkit-mask-composite: source-in;
   mask-image:
-    linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%),
-    linear-gradient(180deg, transparent 0%, #000 2.5%, #000 97.5%, transparent 100%);
+    linear-gradient(90deg, transparent 0%, #000 6%, #000 94%, transparent 100%),
+    linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
   mask-composite: intersect;
 }
 #${PANEL_ID}[data-gk-td-scheme="light"]::before {
-  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.84) 4%, rgba(248, 250, 255, 0.93) 12%, rgba(248, 250, 255, 0.93) 88%, rgba(248, 250, 255, 0.84) 96%, transparent 100%);
-  backdrop-filter: blur(20px) saturate(1.3);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.72) 6%, rgba(248, 250, 255, 0.88) 14%, rgba(248, 250, 255, 0.88) 86%, rgba(248, 250, 255, 0.72) 94%, transparent 100%);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
 }
 /* 纯净光学空气层（克制微光，无光污染） */
 #${PANEL_ID}::after {
@@ -1827,17 +1827,17 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-columns: minmax(236px, 1fr) minmax(298px, 1.26fr) minmax(254px, 1.06fr);
-  gap: 12px;
+  grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.24fr) minmax(240px, 1.06fr);
+  gap: 14px;
   align-items: stretch;
   transform-style: preserve-3d;
 }
 .gk-hc-deck.has-3d-stage {
-  grid-template-columns: minmax(224px, 0.96fr) minmax(298px, 1.28fr) minmax(252px, 1.06fr) 150px;
+  grid-template-columns: minmax(206px, 0.96fr) minmax(268px, 1.22fr) minmax(232px, 1.04fr) 138px;
   gap: 12px;
 }
 #${PANEL_ID}[data-gk-pure-optics="1"] .gk-hc-deck.has-3d-stage {
-  grid-template-columns: minmax(236px, 1fr) minmax(298px, 1.26fr) minmax(254px, 1.06fr);
+  grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.24fr) minmax(240px, 1.06fr);
 }
 #${PANEL_ID}[data-gk-td-layout="medium"] .gk-hc-deck,
 #${PANEL_ID}[data-gk-td-layout="medium"] .gk-hc-deck.has-3d-stage {
@@ -1856,7 +1856,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   transform-style: preserve-3d;
   transform-origin: right center;
   transform: rotateY(5deg) translateZ(8px);
@@ -1868,7 +1869,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding-left: 12px;
   border-left: 1px solid var(--holo-hairline);
   transform-style: preserve-3d;
@@ -1880,7 +1881,8 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   padding-left: 12px;
   border-left: 1px solid var(--holo-hairline);
   transform-style: preserve-3d;
@@ -1899,9 +1901,6 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
   border-top: 1px solid var(--holo-hairline);
   transform: none;
 }
-#${PANEL_ID}[data-gk-td-layout="medium"] .gk-hc-wing-right > [data-hc-slot="velocity"] {
-  grid-row: span 2;
-}
 #${PANEL_ID}[data-gk-td-compact="1"] .gk-hc-wing-left,
 #${PANEL_ID}[data-gk-td-compact="1"] .gk-hc-wing-center,
 #${PANEL_ID}[data-gk-td-compact="1"] .gk-hc-wing-right {
@@ -1918,7 +1917,7 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-hc-zone {
   position: relative;
   min-width: 0;
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-radius: 6px;
   background: linear-gradient(180deg, rgba(56, 189, 248, 0.045) 0%, rgba(15, 23, 42, 0.22) 48%, rgba(10, 16, 36, 0.14) 100%);
   border: none;
@@ -1968,9 +1967,9 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 .gk-hc-wing-right .gk-hc-zone + .gk-hc-zone {
   margin-top: 0;
 }
-/* 带鱼屏右列紧凑排布：吞吐折线 + 活跃图 + 2列5角色光谱，收敛总高 <=450px */
+/* 带鱼屏三列紧凑排布：左翼(双池+光谱) · 中枢(猫脑+缓存) · 右翼(吞吐+活跃)，收敛总高 360~420px */
 .gk-hc-stage .gk-holo-vel-stage {
-  height: 40px;
+  height: 36px;
 }
 .gk-hc-stage .gk-holo-vel-meta-row {
   margin-bottom: 3px;
@@ -3009,12 +3008,12 @@ html[data-gk-hidden="1"] #${PIN_ID} * {
 #${PANEL_ID}[data-gk-td-vcompact="1"]::before {
   inset: 0;
   border-radius: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(9, 13, 28, 0.80) 4%, rgba(9, 13, 28, 0.92) 12%, rgba(9, 13, 28, 0.92) 88%, rgba(9, 13, 28, 0.80) 96%, transparent 100%);
-  backdrop-filter: blur(20px) saturate(1.25);
-  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+  background: linear-gradient(90deg, transparent 0%, rgba(9, 14, 28, 0.66) 6%, rgba(9, 14, 28, 0.84) 14%, rgba(9, 14, 28, 0.84) 86%, rgba(9, 14, 28, 0.66) 94%, transparent 100%);
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
 }
 #${PANEL_ID}[data-gk-td-vcompact="1"][data-gk-td-scheme="light"]::before {
-  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.86) 4%, rgba(248, 250, 255, 0.94) 12%, rgba(248, 250, 255, 0.94) 88%, rgba(248, 250, 255, 0.86) 96%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(248, 250, 255, 0.74) 6%, rgba(248, 250, 255, 0.90) 14%, rgba(248, 250, 255, 0.90) 86%, rgba(248, 250, 255, 0.74) 94%, transparent 100%);
 }
 #${PANEL_ID}[data-gk-td-vcompact="1"] .gk-holo-3d-pop {
   margin-top: -4px;

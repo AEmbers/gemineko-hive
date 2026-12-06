@@ -1076,7 +1076,8 @@ export function buildHoloRenderersSnippet() {
           <div class="gk-hc-curve-arc-top" data-hc-slot="arc-top" aria-hidden="true">\${buildHoloCurveArcSvg('top', m, scheme)}</div>
           <div class="gk-hc-deck\${has3d ? ' has-3d-stage' : ''}" data-hc-deck="1">
             <div class="gk-hc-wing-left">
-              <div class="gk-hc-zone gk-hc-zone-full" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 96)}</div>
+              <div class="gk-hc-zone" data-hc-slot="quota">\${buildQuotaBlockHtml(m, scheme, zh, 96)}</div>
+              <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
             <div class="gk-hc-wing-center">
               <div class="gk-hc-zone gk-hc-zone-full" data-hc-slot="prism">\${buildPrismBlockHtml(m, scheme, zh, state)}</div>
@@ -1084,7 +1085,6 @@ export function buildHoloRenderersSnippet() {
             <div class="gk-hc-wing-right">
               <div class="gk-hc-zone" data-hc-slot="velocity">\${buildVelocityChartHtml(m, scheme, zh, state?.velUnit)}</div>
               <div class="gk-hc-zone" data-hc-slot="terrain">\${buildHoloConeTerrainZoneHtml(m, scheme, zh, actRange)}</div>
-              <div class="gk-hc-zone" data-hc-slot="roles">\${buildRoleSpectrumHtml(m, scheme, zh)}</div>
             </div>
             <div class="gk-holo-3d-stage\${has3d ? '' : ' is-empty'}" data-hc-slot="stage3d" style="--ha-c1:\${curRoleMeta.c1};--ha-c2:\${curRoleMeta.c2};">\${buildHolo3dStageHtml(m, state, zh)}</div>
           </div>
