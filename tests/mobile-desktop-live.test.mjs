@@ -14,6 +14,7 @@ import {
   normalizeTranscriptRow,
   parseAgentApiBatExe,
   parseTranscriptText,
+  pickPreferredTranscriptPath,
   readablePathToFileUri,
   resolveAgentApiCommand,
   spawnAgentApi,
@@ -1815,5 +1816,109 @@ test('GET /api/mobile/status 透传 quotaPools（gemini 与 claude 双池配额�
   } finally {
     await srv.close();
     sb.cleanup();
+  }
+});
+
+test('[Issue #40] desktop-live 优先读取 transcript_full.jsonl 避免截断破坏代码块围栏，缺省平滑回退', async () => {
+  const sb = makeTempSandbox();
+  const convId = 'e8d7c79e-82eb-41d2-ab68-2af8ae796780';
+  const logsDir = path.join(sb.appDataDir, 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  const fullMarkdown = [
+    '### 二、统一后的极简版图',
+    '',
+    '```text',
+    '  • UI/舞台 SDK：aembers-gpui-sdk',
+    '  • 复用 App 的对话核心',
+    '```',
+    '',
+    '---',
+    '',
+    '### 三、接下来最稳的 3 步走法',
+    '1. **第一步**：统一 UI 底座。',
+  ].join('\n');
+
+  const truncatedMarkdown = [
+    '### 二、',
+    '<truncated 581 bytes>',
+    '  • 复用 App 的对话核心',
+    '```',
+    '',
+    '---',
+    '',
+    '### 三、接下来最稳的 3 步走法',
+    '1. **第一步**：统一 UI 底座。',
+  ].join('\n');
+
+  fs.writeFileSync(
+    path.join(logsDir, 'transcript.jsonl'),
+    `${JSON.stringify({ step_index: 155, source: 'MODEL', type: 'PLANNER_RESPONSE', content: truncatedMarkdown, truncated_fields: ['content'] })}\n`,
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(logsDir, 'transcript_full.jsonl'),
+    `${JSON.stringify({ step_index: 155, source: 'MODEL', type: 'PLANNER_RESPONSE', content: fullMarkdown })}\n`,
+    'utf8',
+  );
+
+  const srv = await startIsolatedServer(sb);
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+    const res = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convId}/transcript`,
+      headers: authHeader,
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.entries.length, 1);
+    assert.equal(body.entries[0].text, fullMarkdown);
+    assert.ok(!body.entries[0].text.includes('<truncated'), '不应返回紧凑截断版内容');
+    assert.ok(body.entries[0].text.includes('```text'), '应完整保留开围栏');
+  } finally {
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('[PBT][Issue #40] pickPreferredTranscriptPath 优先级与空值边界不变量 (120 组确定性种子输入)', () => {
+  let state = 2026120640 >>> 0;
+  const nextRand = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  assert.equal(pickPreferredTranscriptPath('', () => true), '');
+  assert.equal(pickPreferredTranscriptPath(null, () => true), '');
+
+  for (let round = 0; round < 120; round += 1) {
+    const hasFull = nextRand() > 0.4;
+    const hasCompact = nextRand() > 0.4;
+    const throwOnFull = !hasFull && nextRand() > 0.8;
+    const fakeDir = path.resolve(os.tmpdir(), `conv-${round}`, '.system_generated', 'logs');
+    const fullPath = path.resolve(fakeDir, 'transcript_full.jsonl');
+    const compactPath = path.resolve(fakeDir, 'transcript.jsonl');
+
+    const picked = pickPreferredTranscriptPath(fakeDir, (p) => {
+      if (p === fullPath) {
+        if (throwOnFull) throw new Error('EACCES');
+        return hasFull;
+      }
+      if (p === compactPath) return hasCompact;
+      return false;
+    });
+
+    const ctx = `round=${round} hasFull=${hasFull} hasCompact=${hasCompact} throwOnFull=${throwOnFull}`;
+    if (hasFull) {
+      assert.equal(picked, fullPath, `有 full 时必选 full: ${ctx}`);
+    } else if (hasCompact) {
+      assert.equal(picked, compactPath, `无 full 有 compact 时必回退 compact: ${ctx}`);
+    } else {
+      assert.equal(picked, '', `两者均无时必返回空串: ${ctx}`);
+    }
   }
 });

@@ -774,6 +774,26 @@ function extractConversationIdFromRpc(data) {
  * 创建 L1 桌面原生会话直连服务。
  * @param {object} [deps]
  */
+/**
+ * 在指定会话日志目录中优先挑选完整无截断日志 `transcript_full.jsonl`，缺失时回退紧凑日志 `transcript.jsonl`。
+ * @param {string} logsDir 会话日志目录路径
+ * @param {(p: string) => boolean} [existsFn] 文件存在检查函数
+ * @returns {string} 命中的日志绝对路径，均不存在时返回空字符串
+ */
+export function pickPreferredTranscriptPath(logsDir, existsFn = fs.existsSync) {
+  if (!logsDir || typeof logsDir !== 'string') return '';
+  const candidates = [
+    path.resolve(logsDir, 'transcript_full.jsonl'),
+    path.resolve(logsDir, 'transcript.jsonl'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (existsFn(candidate)) return candidate;
+    } catch {}
+  }
+  return '';
+}
+
 export function createDesktopLiveService(deps = {}) {
   const {
     getAppDataDirs = null,
@@ -1024,11 +1044,12 @@ export function createDesktopLiveService(deps = {}) {
     const dirs = resolveBrainAppDataDirs();
     for (const appDir of dirs) {
       const brainRoot = path.resolve(appDir, 'brain');
-      const logPath = path.resolve(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-      if (!logPath.startsWith(brainRoot + path.sep)) continue;
-      try {
-        if (fsExists(logPath)) return logPath;
-      } catch {}
+      const logsDir = path.resolve(brainRoot, conversationId, '.system_generated', 'logs');
+      if (!logsDir.startsWith(brainRoot + path.sep)) continue;
+      const logPath = pickPreferredTranscriptPath(logsDir, fsExists);
+      if (logPath && logPath.startsWith(brainRoot + path.sep)) {
+        return logPath;
+      }
     }
     return '';
   }
@@ -1039,7 +1060,7 @@ export function createDesktopLiveService(deps = {}) {
     const dirs = resolveBrainAppDataDirs();
     if (!dirs.length || !isValidConversationId(conversationId)) return '';
     const brainRoot = path.resolve(dirs[0], 'brain');
-    const candidate = path.resolve(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    const candidate = path.resolve(brainRoot, conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
     return candidate.startsWith(brainRoot + path.sep) ? candidate : '';
   }
 
@@ -1279,6 +1300,7 @@ export function createDesktopLiveService(deps = {}) {
     let checking = false;
     let runStateInFlight = false;
     let watchedTargetPath = '';
+    let activeLogPath = '';
     let byteOffset = 0;
     let lineRemainder = '';
     let lastSentStep = afterStep;
@@ -1369,6 +1391,12 @@ export function createDesktopLiveService(deps = {}) {
     const readDeltaEntries = () => {
       const logPath = resolveTranscriptPath(conversationId);
       if (!logPath) return [];
+      if (logPath !== activeLogPath) {
+        activeLogPath = logPath;
+        byteOffset = 0;
+        lineRemainder = '';
+        utf8Decoder = new StringDecoder('utf8');
+      }
       let st;
       try {
         st = fsStat(logPath);
@@ -1806,7 +1834,7 @@ export function createDesktopLiveService(deps = {}) {
           sendJson(res, 400, { ok: false, error: 'Invalid reasoning effort' });
           return true;
         }
-        flags.push(`--effort=${effort}`);
+        // agentapi new-conversation 仅支持 --model/--title/--profile，不注入 --effort 避免回退执行失败
       }
 
       const rawProjectId = body?.projectId !== undefined && body?.projectId !== null
