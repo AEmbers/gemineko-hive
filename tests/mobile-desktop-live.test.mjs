@@ -9,13 +9,16 @@ import test from 'node:test';
 import {
   BUILTIN_PROJECT_IDS,
   buildAgentApiNewConversationEnv,
+  buildAskQuestionInteractionPayload,
   buildSideQuestionContextPrompt,
   createDesktopLiveService,
+  decideAskQuestionDispatch,
   extractAgentApiMessageText,
   extractCascadeTrajectoryReply,
   extractNewConversationIdFromOutput,
   extractTranscriptRowModel,
   fileUriToReadablePath,
+  findPendingAskQuestionStep,
   inferEffectiveSessionRunState,
   isActiveDesktopRunState,
   isModelResolutionRpcError,
@@ -30,9 +33,11 @@ import {
   readablePathToFileUri,
   resolveAgentApiCommand,
   resolveConversationModelId,
+  resolveLsServiceEndpoints,
   resolveWorkspaceTarget,
   sanitizeSideQuestionText,
   spawnAgentApi,
+  validateAskQuestionAnswerBody,
 } from '../src/sidecar/desktop-live.mjs';
 import {
   MAX_MOBILE_SSE_CLIENTS,
@@ -4027,6 +4032,531 @@ test('POST /side-question-send 在 LS 未配置或连接失败时必置 streamin
     assert.ok(snap.messages[1].text.includes('Language Server'));
   } finally {
     await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('[PBT] ask_question LS RPC 纯函数引擎：步骤提取、载荷映射与平滑回退判定 (160 组确定性种子 PRNG)', () => {
+  let seed = 0x20261207 >>> 0;
+  const nextRand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (min, max) => min + Math.floor(nextRand() * (max - min + 1));
+
+  // 1. 空/畸形/已终结步骤必须安全返回 null
+  const malformedTrajectories = [
+    null,
+    undefined,
+    'invalid',
+    {},
+    { trajectory: { steps: null } },
+    { trajectory: { trajectoryId: 't-1', steps: [null, 'x', { type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_DONE', requestedInteraction: { askQuestion: { questions: [{ question: 'q', options: [{ id: '1', text: 'a' }] }] } } }] } },
+    { trajectory: { trajectoryId: 't-1', steps: [{ type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_CANCELED', requestedInteraction: { askQuestion: { questions: [{ question: 'q', options: [{ id: '1', text: 'a' }] }] } } }] } },
+    { trajectory: { trajectoryId: 't-1', steps: [{ type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_WAITING', requestedInteraction: { askQuestion: { questions: [] } } }] } },
+    { trajectory: { steps: [{ type: 'CORTEX_STEP_TYPE_ASK_QUESTION', status: 'CORTEX_STEP_STATUS_WAITING', requestedInteraction: { askQuestion: { questions: [{ question: 'missing traj id', options: [{ id: '1', text: 'a' }] }] } } }] } },
+  ];
+  for (let i = 0; i < malformedTrajectories.length; i += 1) {
+    assert.equal(findPendingAskQuestionStep(malformedTrajectories[i]), null, `malformed[${i}] 必须返回 null`);
+  }
+
+  // 2. 160 组随机组合覆盖单选/多选/Other自定义文本/Skip跳过/多题部分作答/越界拦截/RPC回退判定
+  for (let trial = 0; trial < 160; trial += 1) {
+    const convId = `conv-rpc-pbt-${String(trial).padStart(4, '0')}`;
+    const trajId = `traj-pbt-${trial}`;
+    const qCount = randInt(1, 4);
+    const waitingStepIdx = randInt(3, 50);
+
+    const questions = [];
+    for (let qIdx = 0; qIdx < qCount; qIdx += 1) {
+      const optCount = randInt(2, 5);
+      const isMulti = nextRand() < 0.45;
+      const options = [];
+      for (let o = 0; o < optCount; o += 1) {
+        const prefix = o === 0 && nextRand() < 0.5 ? '(Recommended) ' : '';
+        options.push({
+          id: String(o + 1),
+          text: `${prefix}选项-${trial}-${qIdx}-${o}`,
+        });
+      }
+      questions.push({
+        question: `问题-${trial}-${qIdx}：请确认方案？`,
+        options,
+        isMultiSelect: isMulti,
+      });
+    }
+
+    const trajectoryData = {
+      trajectory: {
+        trajectoryId: trajId,
+        steps: [
+          {
+            type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+            status: 'CORTEX_STEP_STATUS_DONE',
+            metadata: { sourceTrajectoryStepInfo: { trajectoryId: trajId, stepIndex: 1 } },
+            askQuestion: { questions: [{ question: '旧问题', options: [{ id: '1', text: '旧选项' }] }] },
+          },
+          { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+          {
+            type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+            status: 'CORTEX_STEP_STATUS_WAITING',
+            metadata: {
+              sourceTrajectoryStepInfo: {
+                trajectoryId: trajId,
+                stepIndex: waitingStepIdx,
+                cascadeId: convId,
+              },
+            },
+            requestedInteraction: { askQuestion: { questions } },
+          },
+        ],
+      },
+    };
+
+    const pendingStep = findPendingAskQuestionStep(trajectoryData);
+    assert.ok(pendingStep, `trial=${trial}: 应准确命中最新 WAITING ask_question 步骤`);
+    assert.equal(pendingStep.trajectoryId, trajId);
+    assert.equal(pendingStep.stepIndex, waitingStepIdx);
+    assert.equal(pendingStep.questions.length, qCount);
+
+    const modeRoll = nextRand();
+    if (modeRoll < 0.22) {
+      const validated = validateAskQuestionAnswerBody({ requestId: `req-skip-${trial}`, action: 'skip' });
+      assert.equal(validated.ok, true);
+      const built = buildAskQuestionInteractionPayload({ conversationId: convId, pendingStep, validatedAnswer: validated });
+      assert.equal(built.ok, true, `trial=${trial}: skip 载荷构造应成功`);
+      assert.equal(built.matchedQuestions, 0);
+      assert.equal(built.rpcPayload.cascadeId, convId);
+      assert.equal(built.rpcPayload.interaction.trajectoryId, trajId);
+      assert.equal(built.rpcPayload.interaction.stepIndex, waitingStepIdx);
+      assert.equal(built.rpcPayload.interaction.askQuestion.cancelled, false);
+      assert.equal(built.rpcPayload.interaction.askQuestion.responses.length, qCount);
+      for (const r of built.rpcPayload.interaction.askQuestion.responses) {
+        assert.equal(r.skipped, true);
+      }
+    } else if (modeRoll < 0.85) {
+      const answerPartial = qCount > 1 && nextRand() < 0.25;
+      const ansCount = answerPartial ? randInt(1, qCount - 1) : qCount;
+      const rawAnswers = [];
+      const expectedByQIdx = new Map();
+
+      for (let qIdx = 0; qIdx < ansCount; qIdx += 1) {
+        const q = questions[qIdx];
+        const useWriteInOnly = nextRand() < 0.25;
+        const withExtraWriteIn = !useWriteInOnly && nextRand() < 0.25;
+        const customText = (useWriteInOnly || withExtraWriteIn) ? `自定义输入-${trial}-${qIdx}` : '';
+
+        let selectedIndices = [];
+        let selectedLabels = [];
+        let expectedIds = [];
+        if (!useWriteInOnly) {
+          if (q.isMultiSelect) {
+            const pickCount = randInt(1, q.options.length);
+            const pickedSet = new Set();
+            while (pickedSet.size < pickCount) {
+              pickedSet.add(randInt(0, q.options.length - 1));
+            }
+            const sortedPicked = Array.from(pickedSet).sort((a, b) => a - b);
+            const byIndexOnly = nextRand() < 0.35;
+            selectedIndices = sortedPicked;
+            if (!byIndexOnly) {
+              selectedLabels = sortedPicked.map((idx) =>
+                q.options[idx].text.replace(/^\(Recommended\)\s*/i, ''),
+              );
+            }
+            expectedIds = sortedPicked.map((idx) => q.options[idx].id);
+          } else {
+            const pickIdx = randInt(0, q.options.length - 1);
+            const byIndexOnly = nextRand() < 0.35;
+            selectedIndices = [pickIdx];
+            if (!byIndexOnly) {
+              selectedLabels = [q.options[pickIdx].text.replace(/^\(Recommended\)\s*/i, '')];
+            }
+            expectedIds = [q.options[pickIdx].id];
+          }
+        }
+
+        rawAnswers.push({
+          questionIndex: qIdx,
+          question: q.question,
+          selectedIndices,
+          selectedLabels,
+          customText,
+        });
+        expectedByQIdx.set(qIdx, { expectedIds, customText });
+      }
+
+      const validated = validateAskQuestionAnswerBody({
+        requestId: `req-sub-${trial}`,
+        action: 'submit',
+        answers: rawAnswers,
+      });
+      assert.equal(validated.ok, true, `trial=${trial}: 请求体应合法`);
+
+      const built = buildAskQuestionInteractionPayload({ conversationId: convId, pendingStep, validatedAnswer: validated });
+      assert.equal(built.ok, true, `trial=${trial}: 构造 RPC 载荷应成功: ${built.reason}`);
+      assert.equal(built.matchedQuestions, ansCount);
+      const responses = built.rpcPayload.interaction.askQuestion.responses;
+      assert.equal(responses.length, qCount);
+      for (let qIdx = 0; qIdx < qCount; qIdx += 1) {
+        const exp = expectedByQIdx.get(qIdx);
+        const resp = responses[qIdx];
+        if (!exp) {
+          assert.equal(resp.skipped, true, `trial=${trial}: 未答题应自动标记 skipped=true`);
+        } else {
+          assert.equal(Boolean(resp.skipped), false);
+          if (exp.expectedIds.length > 0) {
+            assert.deepEqual(resp.selectedOptionIds, exp.expectedIds, `trial=${trial} q=${qIdx}: optionIds 必须精准匹配`);
+          } else {
+            assert.equal(resp.selectedOptionIds, undefined);
+          }
+          if (exp.customText) {
+            assert.equal(resp.writeInResponse, exp.customText);
+          }
+        }
+      }
+    } else {
+      const outOfRange = nextRand() < 0.5;
+      const built = buildAskQuestionInteractionPayload({
+        conversationId: convId,
+        pendingStep,
+        validatedAnswer: {
+          action: 'submit',
+          answers: [
+            outOfRange
+              ? { questionIndex: qCount + 2, selectedLabels: ['不存在'], selectedIndices: [0], customText: '' }
+              : { questionIndex: 0, selectedLabels: ['完全不存在的选项'], selectedIndices: [], customText: '' },
+          ],
+        },
+      });
+      assert.equal(built.ok, false, `trial=${trial}: 无效答案禁止盲提交`);
+      assert.equal(built.error, 'option_not_matched');
+    }
+
+    const dOk = decideAskQuestionDispatch({
+      conversationId: convId,
+      requestId: `req-${trial}`,
+      action: 'submit',
+      rpcResult: { handled: true, statusCode: 200, body: { ok: true, submitted: true, transport: 'ls_rpc' } },
+      hostCount: 0,
+    });
+    assert.equal(dOk.useDomFallback, false);
+    assert.equal(dOk.statusCode, 200);
+
+    const dFallback = decideAskQuestionDispatch({
+      conversationId: convId,
+      requestId: `req-${trial}`,
+      action: 'submit',
+      rpcResult: { handled: false, rpcFailed: true, fallbackReason: 'http_500' },
+      hostCount: 2,
+    });
+    assert.equal(dFallback.useDomFallback, true);
+
+    const dNoHostRpcErr = decideAskQuestionDispatch({
+      conversationId: convId,
+      requestId: `req-${trial}`,
+      action: 'submit',
+      rpcResult: { handled: false, rpcFailed: true, fallbackReason: 'http_500' },
+      hostCount: 0,
+    });
+    assert.equal(dNoHostRpcErr.useDomFallback, false);
+    assert.equal(dNoHostRpcErr.statusCode, 503);
+    assert.equal(dNoHostRpcErr.body.error, 'ask_rpc_failed');
+
+    const dNoHostUnconfigured = decideAskQuestionDispatch({
+      conversationId: convId,
+      requestId: `req-${trial}`,
+      action: 'submit',
+      rpcResult: { handled: false, rpcFailed: false, fallbackReason: 'ls_unconfigured' },
+      hostCount: 0,
+    });
+    assert.equal(dNoHostUnconfigured.useDomFallback, false);
+    assert.equal(dNoHostUnconfigured.statusCode, 503);
+    assert.equal(dNoHostUnconfigured.body.error, 'desktop_host_not_connected');
+  }
+
+  const eps = resolveLsServiceEndpoints({
+    env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001', ANTIGRAVITY_CSRF_TOKEN: 'tok-env' },
+    daemonDirs: ['/fake/daemon'],
+    discoverHubFn: () => ({ httpPort: 42002, httpsPort: 42001, csrfToken: 'tok-daemon' }),
+  });
+  assert.deepEqual(eps, [
+    { baseUrl: 'http://127.0.0.1:41001', csrfToken: 'tok-env', source: 'env' },
+    { baseUrl: 'http://127.0.0.1:42002', csrfToken: 'tok-daemon', source: 'daemon' },
+  ]);
+});
+
+test('端到端集成：桌面停留在其他对话甚至无宿主连接时，手机提交 ask-question-answer 经 LS 原生 RPC 直达 200 OK（单选/多选/Other/Skip + 幂等）', async () => {
+  const sb = makeTempSandbox();
+  const convDesktopFocused = 'aaaa1111-2222-3333-4444-555566667777';
+  const convBgTarget = 'bbbb1111-2222-3333-4444-555566667777';
+  const trajId = 'traj-e2e-ask-001';
+
+  let stepStatus = 'CORTEX_STEP_STATUS_WAITING';
+  let currentQuestions = [
+    {
+      question: '请选择部署模式？',
+      options: [
+        { id: '1', text: '(Recommended) 方案 A：原地热部署' },
+        { id: '2', text: '方案 B：仅编译不部署' },
+      ],
+    },
+    {
+      question: '需要包含哪些检查项？',
+      isMultiSelect: true,
+      options: [
+        { id: '1', text: '单元测试' },
+        { id: '2', text: '属性测试' },
+        { id: '3', text: '打包构建' },
+      ],
+    },
+  ];
+  const recordedInteractions = [];
+
+  const mockLs = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const urlPath = (req.url || '').split('?')[0];
+      const token = req.headers['x-antigravity-csrf-token'];
+      if (token !== 'ask-e2e-csrf') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 'permission_denied' }));
+        return;
+      }
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      if (urlPath === '/exa.language_server_pb.LanguageServerService/GetCascadeTrajectory') {
+        if (body.cascadeId !== convBgTarget) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ code: 'not_found' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          trajectory: {
+            trajectoryId: trajId,
+            steps: [
+              { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+              {
+                type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+                status: stepStatus,
+                metadata: {
+                  sourceTrajectoryStepInfo: {
+                    trajectoryId: trajId,
+                    stepIndex: 42,
+                    cascadeId: convBgTarget,
+                  },
+                },
+                requestedInteraction: {
+                  askQuestion: { questions: currentQuestions },
+                },
+              },
+            ],
+          },
+        }));
+        return;
+      }
+      if (urlPath === '/exa.language_server_pb.LanguageServerService/HandleCascadeUserInteraction') {
+        recordedInteractions.push(body);
+        stepStatus = 'CORTEX_STEP_STATUS_DONE';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({}));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'not_found' }));
+    });
+  });
+
+  await new Promise((resolve) => mockLs.listen(0, '127.0.0.1', resolve));
+  const lsPort = mockLs.address().port;
+
+  // 故意不走 env 注入地址，同时验证 daemonDir + hub_*.json 自动发现能力
+  const daemonDir = path.join(sb.appDataDir, 'daemon');
+  fs.mkdirSync(daemonDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(daemonDir, `hub_${process.pid}.json`),
+    JSON.stringify({ pid: process.pid, httpPort: lsPort, csrfToken: 'ask-e2e-csrf' }),
+    'utf8',
+  );
+
+  const srv = await startIsolatedServer(sb, {
+    activeConversationId: convDesktopFocused,
+    desktopLiveOptions: {
+      env: {},
+      daemonDir,
+      askAnswerTimeoutMs: 600,
+    },
+  });
+
+  const sseStreams = [];
+  const connectHostSse = () =>
+    new Promise((resolve, reject) => {
+      const events = [];
+      let buffer = '';
+      const waiters = [];
+      const req = http.get(
+        `${srv.origin}/api/host-events?token=${encodeURIComponent(srv.sideToken)}&role=host`,
+        { agent: false },
+        (res) => {
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            buffer += chunk;
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() || '';
+            for (const blk of blocks) {
+              const evMatch = blk.match(/^event:\s*(.+)$/m);
+              const dataMatch = blk.match(/^data:\s*(.+)$/m);
+              if (!evMatch) continue;
+              const evt = {
+                event: evMatch[1].trim(),
+                data: dataMatch ? JSON.parse(dataMatch[1]) : null,
+              };
+              events.push(evt);
+              for (let i = waiters.length - 1; i >= 0; i -= 1) {
+                if (waiters[i].pred(evt)) {
+                  const w = waiters.splice(i, 1)[0];
+                  w.resolve(evt);
+                }
+              }
+            }
+          });
+          resolve({
+            events,
+            close: () => {
+              try { res.destroy(); } catch {}
+              try { req.destroy(); } catch {}
+            },
+            waitFor: (pred, timeoutMs = 1000) => {
+              const existing = events.find(pred);
+              if (existing) return Promise.resolve(existing);
+              return new Promise((resWait, rejWait) => {
+                const t = setTimeout(() => rejWait(new Error('SSE event wait timeout')), timeoutMs);
+                waiters.push({
+                  pred,
+                  resolve: (evt) => {
+                    clearTimeout(t);
+                    resWait(evt);
+                  },
+                });
+              });
+            },
+          });
+        },
+      );
+      req.on('error', reject);
+    });
+
+  try {
+    const { authHeader } = await pairMobileClient(srv);
+
+    // 场景 1：没有任何桌面宿主窗口连接，向后台会话提交单选+多选+Other自定义文本 -> 直接 200 OK
+    const r1 = await fetch(`${srv.origin}/api/mobile/desktop/sessions/${convBgTarget}/ask-question-answer`, {
+      method: 'POST',
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'e2e-rpc-no-host-1',
+        action: 'submit',
+        answers: [
+          { questionIndex: 0, selectedLabels: ['方案 A：原地热部署'], selectedIndices: [0] },
+          { questionIndex: 1, selectedLabels: ['单元测试', '打包构建'], customText: '顺便刷新 Sidecar' },
+        ],
+      }),
+    });
+    const j1 = await r1.json();
+    assert.equal(r1.status, 200);
+    assert.equal(j1.ok, true);
+    assert.equal(j1.submitted, true);
+    assert.equal(j1.matchedQuestions, 2);
+    assert.equal(j1.transport, 'ls_rpc');
+    assert.equal(recordedInteractions.length, 1);
+    assert.equal(recordedInteractions[0].cascadeId, convBgTarget);
+    assert.equal(recordedInteractions[0].interaction.trajectoryId, trajId);
+    assert.equal(recordedInteractions[0].interaction.stepIndex, 42);
+    assert.deepEqual(recordedInteractions[0].interaction.askQuestion.responses[0].selectedOptionIds, ['1']);
+    assert.deepEqual(recordedInteractions[0].interaction.askQuestion.responses[1].selectedOptionIds, ['1', '3']);
+    assert.equal(recordedInteractions[0].interaction.askQuestion.responses[1].writeInResponse, '顺便刷新 Sidecar');
+
+    // 场景 2：连接一个停留在其他对话 convDesktopFocused 的桌面窗口，再次开启 WAITING 状态并测试 Skip + 同 requestId 并发幂等
+    const bgWin = await connectHostSse();
+    sseStreams.push(bgWin);
+    await bgWin.waitFor((e) => e.event === 'hello');
+
+    stepStatus = 'CORTEX_STEP_STATUS_WAITING';
+    currentQuestions = [
+      { question: '要跳过确认吗？', options: [{ id: '1', text: '确定' }, { id: '2', text: '取消' }] },
+    ];
+
+    const [skipA, skipB] = await Promise.all([
+      fetch(`${srv.origin}/api/mobile/desktop/sessions/${convBgTarget}/ask-question-answer`, {
+        method: 'POST',
+        headers: { ...authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: 'e2e-rpc-skip-dup', action: 'skip' }),
+      }).then(async (r) => ({ status: r.status, json: await r.json() })),
+      fetch(`${srv.origin}/api/mobile/desktop/sessions/${convBgTarget}/ask-question-answer`, {
+        method: 'POST',
+        headers: { ...authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: 'e2e-rpc-skip-dup', action: 'skip' }),
+      }).then(async (r) => ({ status: r.status, json: await r.json() })),
+    ]);
+
+    assert.equal(skipA.status, 200);
+    assert.equal(skipB.status, 200);
+    assert.equal(skipA.json.transport, 'ls_rpc');
+    assert.equal(recordedInteractions.length, 2, '同 requestId 并发跳过不得重复调 HandleCascadeUserInteraction');
+    assert.equal(recordedInteractions[1].interaction.askQuestion.cancelled, false);
+    assert.equal(recordedInteractions[1].interaction.askQuestion.responses[0].skipped, true);
+    assert.equal(
+      bgWin.events.some((e) => e.event === 'desktop-ask-answer'),
+      false,
+      'LS RPC 成功时绝不广播 DOM 事件，不会触发后台窗口 409',
+    );
+
+    // 场景 3：LS 上该会话无等待步骤（404）时平滑回退到桌面 DOM 广播并成功 Ack 200 OK
+    const fallbackReqId = 'e2e-dom-fallback-1';
+    const fallbackPromise = fetch(`${srv.origin}/api/mobile/desktop/sessions/${convDesktopFocused}/ask-question-answer`, {
+      method: 'POST',
+      headers: { ...authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: fallbackReqId,
+        action: 'submit',
+        answers: [{ questionIndex: 0, selectedIndices: [0] }],
+      }),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+    const fallbackEvt = await bgWin.waitFor((e) => e.event === 'desktop-ask-answer' && e.data?.requestId === fallbackReqId);
+    assert.equal(fallbackEvt.data.conversationId, convDesktopFocused);
+    const ackRes = await srv.inject({
+      method: 'POST',
+      url: '/api/desktop/ask-question/ack',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': srv.sideToken,
+      },
+      body: JSON.stringify({
+        requestId: fallbackReqId,
+        conversationId: convDesktopFocused,
+        hostWindowId: 'hw-e2e-focused',
+        ok: true,
+        action: 'submit',
+        submitted: true,
+        matchedQuestions: 1,
+      }),
+    });
+    assert.equal(ackRes.statusCode, 200);
+
+    const fallbackRes = await fallbackPromise;
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.json.ok, true);
+    assert.equal(fallbackRes.json.transport, 'desktop_dom');
+  } finally {
+    for (const s of sseStreams) s.close();
+    await srv.close();
+    await new Promise((resolve) => mockLs.close(resolve));
     sb.cleanup();
   }
 });

@@ -495,6 +495,7 @@ test('Sidecar 端到端闭环：400/409/503/504、幂等防重入、乱序 Ack �
   let hostClients = 0;
   const broadcasts = [];
   const svc = createDesktopLiveService({
+    disableNetwork: true,
     sendJson: (res, status, payload) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
@@ -618,6 +619,7 @@ test('PBT #2（150 组确定性种子 PRNG）：协议对抗校验、跨会话�
   let broadcastCount = 0;
 
   const svc = createDesktopLiveService({
+    disableNetwork: true,
     sendJson: (res, status, payload) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
@@ -820,6 +822,7 @@ test('多窗口 SSE 广播回归：后台窗口先回 conversation_mismatch 不�
   let deliveredOnBroadcast = 2;
 
   const svc = createDesktopLiveService({
+    disableNetwork: true,
     sendJson: (res, status, payload) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
@@ -951,6 +954,7 @@ test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 �
   const initSvc = (timeoutMs) => {
     if (svc) svc.close();
     svc = createDesktopLiveService({
+      disableNetwork: true,
       sendJson: (res, status, payload) => {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(payload));

@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { resolveOptionTargetIndices } from '../cdp/ask-question-driver.mjs';
+import { discoverLiveHubDaemon } from '../telemetry/ls-quota-poller.mjs';
 
 export const CONVERSATION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/;
 export const PROJECT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
@@ -559,6 +561,360 @@ export function extractCascadeTrajectoryReply(data) {
   );
 
   return { done, running: !done && running, text, error: null, status, stepStatus };
+}
+
+/**
+ * 从 `GetCascadeTrajectory` 响应中查找最新的等待交互态 `ask_question` 步骤。
+ * @param {any} trajectoryData
+ * @returns {{ trajectoryId: string, stepIndex: number, questions: Array<{ question: string, options: Array<{ id: string, text: string }>, isMultiSelect: boolean }> } | null}
+ */
+export function findPendingAskQuestionStep(trajectoryData) {
+  if (!trajectoryData || typeof trajectoryData !== 'object') return null;
+  const trajectory = trajectoryData.trajectory && typeof trajectoryData.trajectory === 'object'
+    ? trajectoryData.trajectory
+    : null;
+  const steps = Array.isArray(trajectory?.steps)
+    ? trajectory.steps
+    : (Array.isArray(trajectoryData.steps) ? trajectoryData.steps : []);
+  if (steps.length === 0) return null;
+
+  const fallbackTrajectoryId = String(
+    trajectory?.trajectoryId ||
+    trajectory?.id ||
+    trajectoryData.trajectoryId ||
+    '',
+  ).trim();
+
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || typeof step !== 'object') continue;
+    const stepType = String(step.type || '').trim().toUpperCase();
+    if (stepType !== 'CORTEX_STEP_TYPE_ASK_QUESTION') continue;
+
+    const stepStatus = String(step.status || '').trim().toUpperCase();
+    if (stepStatus !== 'CORTEX_STEP_STATUS_WAITING') continue;
+
+    const rawQuestions =
+      step.requestedInteraction?.askQuestion?.questions ||
+      step.askQuestion?.questions;
+    if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) continue;
+
+    const questions = [];
+    for (const rawQ of rawQuestions) {
+      if (!rawQ || typeof rawQ !== 'object') continue;
+      const questionText = typeof rawQ.question === 'string' ? rawQ.question.trim() : '';
+      const rawOptions = Array.isArray(rawQ.options) ? rawQ.options : [];
+      const options = [];
+      for (let optIdx = 0; optIdx < rawOptions.length; optIdx += 1) {
+        const opt = rawOptions[optIdx];
+        if (typeof opt === 'string') {
+          const text = opt.trim();
+          if (text) options.push({ id: String(optIdx + 1), text });
+          continue;
+        }
+        if (!opt || typeof opt !== 'object') continue;
+        const text = typeof opt.text === 'string'
+          ? opt.text.trim()
+          : (typeof opt.label === 'string' ? opt.label.trim() : '');
+        const rawId = opt.id !== undefined && opt.id !== null ? String(opt.id).trim() : '';
+        const id = rawId || String(optIdx + 1);
+        if (text || rawId) {
+          options.push({ id, text: text || id });
+        }
+      }
+      if (!questionText && options.length === 0) continue;
+      questions.push({
+        question: questionText,
+        options,
+        isMultiSelect: Boolean(rawQ.isMultiSelect ?? rawQ.is_multi_select),
+      });
+    }
+
+    if (questions.length === 0) continue;
+
+    const sourceInfo = step.metadata?.sourceTrajectoryStepInfo;
+    const trajectoryId = String(sourceInfo?.trajectoryId || fallbackTrajectoryId).trim();
+    if (!trajectoryId) continue;
+
+    const rawStepIndex = sourceInfo?.stepIndex;
+    const stepIndex = Number.isInteger(rawStepIndex) && rawStepIndex >= 0 ? rawStepIndex : i;
+
+    return {
+      trajectoryId,
+      stepIndex,
+      questions,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * 将手机端已校验的 `{ action, answers }` 映射为 Antigravity LS
+ * `exa.language_server_pb.LanguageServerService/HandleCascadeUserInteraction` 请求体。
+ * @param {{ conversationId: string, pendingStep: ReturnType<typeof findPendingAskQuestionStep>, validatedAnswer: { action: 'submit'|'skip', answers?: Array<object> } }} params
+ * @returns {{ ok: true, matchedQuestions: number, rpcPayload: object } | { ok: false, error: string, reason: string }}
+ */
+export function buildAskQuestionInteractionPayload({ conversationId, pendingStep, validatedAnswer }) {
+  const cascadeId = String(conversationId || '').trim();
+  if (!cascadeId) {
+    return { ok: false, error: 'invalid_conversation_id', reason: 'missing_conversation_id' };
+  }
+  if (
+    !pendingStep ||
+    typeof pendingStep !== 'object' ||
+    !pendingStep.trajectoryId ||
+    !Number.isInteger(pendingStep.stepIndex) ||
+    pendingStep.stepIndex < 0 ||
+    !Array.isArray(pendingStep.questions) ||
+    pendingStep.questions.length === 0
+  ) {
+    return { ok: false, error: 'ask_panel_not_found', reason: 'no_waiting_ask_question_step' };
+  }
+
+  const questions = pendingStep.questions;
+  const action = validatedAnswer?.action === 'skip' ? 'skip' : 'submit';
+
+  if (action === 'skip') {
+    const responses = questions.map((q) => ({
+      question: q.question,
+      options: q.options.map((o) => ({ id: o.id, text: o.text })),
+      isMultiSelect: Boolean(q.isMultiSelect),
+      skipped: true,
+    }));
+    return {
+      ok: true,
+      matchedQuestions: 0,
+      rpcPayload: {
+        cascadeId,
+        interaction: {
+          trajectoryId: pendingStep.trajectoryId,
+          stepIndex: pendingStep.stepIndex,
+          askQuestion: {
+            responses,
+            cancelled: false,
+          },
+        },
+      },
+    };
+  }
+
+  const answers = Array.isArray(validatedAnswer?.answers) ? validatedAnswer.answers : [];
+  if (answers.length === 0) {
+    return { ok: false, error: 'option_not_matched', reason: 'empty_answers' };
+  }
+
+  /** @type {Map<number, any>} */
+  const answersByQuestionIdx = new Map();
+  for (let i = 0; i < answers.length; i += 1) {
+    const ans = answers[i];
+    if (!ans || typeof ans !== 'object') continue;
+    let targetQIdx = null;
+    if (ans.questionIndex !== undefined && ans.questionIndex !== null) {
+      const idxNum = Number(ans.questionIndex);
+      if (!Number.isInteger(idxNum) || idxNum < 0 || idxNum >= questions.length) {
+        return { ok: false, error: 'option_not_matched', reason: 'question_index_out_of_range' };
+      }
+      targetQIdx = idxNum;
+    } else {
+      const ansQText = typeof ans.question === 'string' ? ans.question.trim() : '';
+      if (ansQText) {
+        const textHit = questions.findIndex(
+          (q, idx) => !answersByQuestionIdx.has(idx) && q.question === ansQText,
+        );
+        if (textHit >= 0) targetQIdx = textHit;
+      }
+      if (targetQIdx === null) {
+        if (i >= questions.length) {
+          return { ok: false, error: 'option_not_matched', reason: 'question_index_out_of_range' };
+        }
+        targetQIdx = i;
+      }
+    }
+
+    if (answersByQuestionIdx.has(targetQIdx)) {
+      return { ok: false, error: 'option_not_matched', reason: 'duplicate_question_index' };
+    }
+    answersByQuestionIdx.set(targetQIdx, ans);
+  }
+
+  const responses = [];
+  let matchedQuestions = 0;
+
+  for (let qIdx = 0; qIdx < questions.length; qIdx += 1) {
+    const q = questions[qIdx];
+    const baseEntry = {
+      question: q.question,
+      options: q.options.map((o) => ({ id: o.id, text: o.text })),
+      isMultiSelect: Boolean(q.isMultiSelect),
+    };
+
+    const ans = answersByQuestionIdx.get(qIdx);
+    if (!ans) {
+      responses.push({
+        ...baseEntry,
+        skipped: true,
+      });
+      continue;
+    }
+
+    const optionItems = q.options.map((opt, idx) => ({
+      index: idx,
+      id: opt.id,
+      text: opt.text,
+      badge: '',
+    }));
+    const rawIndices = resolveOptionTargetIndices(optionItems, ans);
+    const chosenIndices = q.isMultiSelect ? rawIndices : rawIndices.slice(0, 1);
+    const selectedOptionIds = chosenIndices
+      .map((idx) => q.options[idx]?.id)
+      .filter((id) => typeof id === 'string' && id.length > 0);
+    const customText = typeof ans.customText === 'string' ? ans.customText.trim() : '';
+
+    if (selectedOptionIds.length === 0 && !customText) {
+      return {
+        ok: false,
+        error: 'option_not_matched',
+        reason: `question_${qIdx}_no_option_matched`,
+      };
+    }
+
+    const entry = { ...baseEntry };
+    if (selectedOptionIds.length > 0) {
+      entry.selectedOptionIds = selectedOptionIds;
+    }
+    if (customText) {
+      entry.writeInResponse = customText;
+    }
+    responses.push(entry);
+    matchedQuestions += 1;
+  }
+
+  if (matchedQuestions === 0) {
+    return { ok: false, error: 'option_not_matched', reason: 'no_question_matched' };
+  }
+
+  return {
+    ok: true,
+    matchedQuestions,
+    rpcPayload: {
+      cascadeId,
+      interaction: {
+        trajectoryId: pendingStep.trajectoryId,
+        stepIndex: pendingStep.stepIndex,
+        askQuestion: {
+          responses,
+          cancelled: false,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * 解析可用的 Antigravity Language Server 端点列表（环境变量优先，`daemon/hub_*.json` 活体守护进程回退）。
+ * @param {{ env?: NodeJS.ProcessEnv, daemonDirs?: string[], discoverHubFn?: Function }} [opts]
+ * @returns {Array<{ baseUrl: string, csrfToken: string, source: 'env' | 'daemon' }>}
+ */
+export function resolveLsServiceEndpoints({
+  env = {},
+  daemonDirs = [],
+  discoverHubFn = discoverLiveHubDaemon,
+} = {}) {
+  const endpoints = [];
+  const seen = new Set();
+
+  const pushEndpoint = (baseUrl, csrfToken, source) => {
+    const cleanUrl = normalizeLsBaseUrl(baseUrl);
+    const cleanToken = typeof csrfToken === 'string' ? csrfToken.trim() : '';
+    if (!cleanUrl || !cleanToken) return;
+    const key = `${cleanUrl}|${cleanToken}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    endpoints.push({ baseUrl: cleanUrl, csrfToken: cleanToken, source });
+  };
+
+  const envAddr = env?.ANTIGRAVITY_LS_ADDRESS;
+  const envCsrf = env?.ANTIGRAVITY_CSRF_TOKEN;
+  if (envAddr && envCsrf) {
+    pushEndpoint(envAddr, envCsrf, 'env');
+  }
+
+  if (typeof discoverHubFn === 'function' && Array.isArray(daemonDirs)) {
+    for (const dir of daemonDirs) {
+      if (!dir) continue;
+      let hub = null;
+      try {
+        hub = discoverHubFn(dir);
+      } catch {
+        hub = null;
+      }
+      if (!hub || typeof hub.csrfToken !== 'string' || !hub.csrfToken.trim()) continue;
+      const httpPort = Number(hub.httpPort);
+      const httpsPort = Number(hub.httpsPort);
+      if (Number.isInteger(httpPort) && httpPort > 0 && httpPort < 65536) {
+        pushEndpoint(`http://127.0.0.1:${httpPort}`, hub.csrfToken, 'daemon');
+      } else if (Number.isInteger(httpsPort) && httpsPort > 0 && httpsPort < 65536) {
+        pushEndpoint(`https://127.0.0.1:${httpsPort}`, hub.csrfToken, 'daemon');
+      }
+    }
+  }
+
+  return endpoints;
+}
+
+/**
+ * 判定单次 `ask-question-answer` 在 LS RPC 优先尝试后的路由决策：
+ * - LS RPC 成功 -> 直接完成并返回 200（`transport: 'ls_rpc'`，零窗口焦点依赖）；
+ * - LS 明确找到等待步骤但答案匹配失败（如 `option_not_matched`）-> 直接返回 409；
+ * - LS 不可用 / 无等待步骤 / RPC 调用失败 -> 平滑回退桌面 DOM 广播（若无桌面窗口则 503）。
+ * @param {{ conversationId: string, requestId: string, action: 'submit'|'skip', rpcResult: { handled: boolean, statusCode?: number, body?: object, rpcFailed?: boolean, fallbackReason?: string }, hostCount: number }} params
+ * @returns {{ useDomFallback: boolean, statusCode?: number, body?: object }}
+ */
+export function decideAskQuestionDispatch({
+  conversationId,
+  requestId,
+  action,
+  rpcResult,
+  hostCount,
+}) {
+  if (rpcResult?.handled) {
+    return {
+      useDomFallback: false,
+      statusCode: rpcResult.statusCode,
+      body: rpcResult.body,
+    };
+  }
+  const hasHost = Number.isFinite(Number(hostCount)) && Number(hostCount) > 0;
+  if (hasHost) {
+    return { useDomFallback: true };
+  }
+  if (rpcResult?.rpcFailed) {
+    return {
+      useDomFallback: false,
+      statusCode: 503,
+      body: {
+        ok: false,
+        error: 'ask_rpc_failed',
+        ...(rpcResult.fallbackReason ? { reason: rpcResult.fallbackReason } : {}),
+        conversationId,
+        requestId,
+        action,
+        submitted: false,
+        matchedQuestions: 0,
+      },
+    };
+  }
+  return {
+    useDomFallback: false,
+    statusCode: 503,
+    body: {
+      ok: false,
+      error: 'desktop_host_not_connected',
+      conversationId,
+      requestId,
+    },
+  };
 }
 
 /**
@@ -1659,6 +2015,8 @@ export function createDesktopLiveService(deps = {}) {
   const {
     getAppDataDirs = null,
     getCandidateAppDataDirs = null,
+    daemonDir: injectedDaemonDir = null,
+    discoverHubFn = discoverLiveHubDaemon,
     getActiveConversationId = null,
     getLiveActivity = () => null,
     projectsDir: injectedProjectsDir = null,
@@ -1709,6 +2067,8 @@ export function createDesktopLiveService(deps = {}) {
   /** @type {Map<string, { runId: number, abortController: AbortController, timer: ReturnType<typeof setTimeout> | null, cascadeId: string }>} */
   const activeSideQuestionRuns = new Map();
   let sideQuestionRunSeq = 0;
+  /** @type {Map<string, Promise<{ statusCode: number, body: object }>>} */
+  const inFlightAskQuestionRequests = new Map();
   /** @type {Map<string, { promise: Promise<object>, resolve: (val: object) => void, timer: ReturnType<typeof setTimeout> | null, conversationId: string, action: string, expectedResponders: number, broadcastCompleted: boolean, settled: boolean, mismatchResponders: Set<string>, anonymousMismatchCount: number, lastMismatchAck: object | null }>} */
   const pendingAskQuestionAcks = new Map();
 
@@ -2052,12 +2412,40 @@ export function createDesktopLiveService(deps = {}) {
     return candidate.startsWith(brainRoot + path.sep) ? candidate : '';
   }
 
+  function resolveDaemonDirs() {
+    if (typeof injectedDaemonDir === 'string' && injectedDaemonDir.trim()) {
+      return [path.resolve(injectedDaemonDir.trim())];
+    }
+    const hasExplicitAppDataProvider =
+      typeof getCandidateAppDataDirs === 'function' || typeof getAppDataDirs === 'function';
+    // 测试显式注入隔离 env 且未指定 appData/daemonDir 时，严禁扫描真实用户 ~/.gemini/antigravity/daemon
+    if (injectedEnv !== null && !hasExplicitAppDataProvider) {
+      return [];
+    }
+    const dirs = [];
+    for (const appDir of resolveCandidateAppDataDirs()) {
+      const candidate = path.join(appDir, 'daemon');
+      try {
+        if (fsExists(candidate)) dirs.push(candidate);
+      } catch {}
+    }
+    return dirs;
+  }
+
+  function resolveActiveLsEndpoints() {
+    const env = getEnv();
+    return resolveLsServiceEndpoints({
+      env,
+      daemonDirs: resolveDaemonDirs(),
+      discoverHubFn,
+    });
+  }
+
   async function callLsService(serviceFullName, methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS, externalSignal = null) {
     const env = getEnv();
-    const baseUrl = normalizeLsBaseUrl(env?.ANTIGRAVITY_LS_ADDRESS);
-    const csrfToken = typeof env?.ANTIGRAVITY_CSRF_TOKEN === 'string' ? env.ANTIGRAVITY_CSRF_TOKEN.trim() : '';
+    const endpoints = resolveActiveLsEndpoints();
 
-    if (!baseUrl || !csrfToken) {
+    if (endpoints.length === 0) {
       return { ok: false, reason: 'conversation_service_unconfigured' };
     }
     if (disableNetwork && !allowNetworkWhenDisabled) {
@@ -2068,71 +2456,81 @@ export function createDesktopLiveService(deps = {}) {
       return { ok: false, reason: 'fetch_unavailable' };
     }
 
-    const controller = new AbortController();
-    const onExternalAbort = () => {
-      try { controller.abort(externalSignal?.reason || new Error('aborted')); } catch {}
-    };
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        onExternalAbort();
-      } else {
-        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-      }
-    }
-    const timer = setTimeout(() => {
-      try { controller.abort(new Error(`timeout after ${timeoutMs}ms`)); } catch {}
-    }, Math.max(200, timeoutMs));
-    timer.unref?.();
-
-    try {
-      const resp = await fetchFn(`${baseUrl}/${serviceFullName}/${methodName}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': csrfToken,
-        },
-        body: JSON.stringify(bodyObj ?? {}),
-        signal: controller.signal,
-      });
-      if (!resp || !resp.ok) {
-        const statusCode = resp?.status ?? 0;
-        let errText = '';
-        try {
-          if (typeof resp?.text === 'function') {
-            errText = (await resp.text()).slice(0, 512);
-          } else if (typeof resp?.json === 'function') {
-            errText = JSON.stringify(await resp.json()).slice(0, 512);
-          }
-        } catch {}
-        const reasonBase = errText
-          ? `conversation_service_http_${statusCode}: ${errText}`
-          : `conversation_service_http_${statusCode}`;
-        return {
-          ok: false,
-          status: statusCode,
-          errorBody: redactSensitiveText(errText, env),
-          reason: redactSensitiveText(reasonBase, env),
-        };
-      }
-      const data = await resp.json();
-      return { ok: true, data };
-    } catch (err) {
-      const rawMsg = externalSignal?.aborted
-        ? (externalSignal.reason?.message || 'side_question_aborted')
-        : (err?.name === 'AbortError'
-          ? `conversation_service_timeout_${timeoutMs}ms`
-          : (err?.message || 'conversation_service_unreachable'));
-      return {
-        ok: false,
-        reason: redactSensitiveText(rawMsg, env),
+    let lastTransportError = null;
+    for (let epIdx = 0; epIdx < endpoints.length; epIdx += 1) {
+      const { baseUrl, csrfToken } = endpoints[epIdx];
+      const controller = new AbortController();
+      const onExternalAbort = () => {
+        try { controller.abort(externalSignal?.reason || new Error('aborted')); } catch {}
       };
-    } finally {
-      clearTimeout(timer);
       if (externalSignal) {
-        try { externalSignal.removeEventListener('abort', onExternalAbort); } catch {}
+        if (externalSignal.aborted) {
+          onExternalAbort();
+        } else {
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+      const timer = setTimeout(() => {
+        try { controller.abort(new Error(`timeout after ${timeoutMs}ms`)); } catch {}
+      }, Math.max(200, timeoutMs));
+      timer.unref?.();
+
+      try {
+        const resp = await fetchFn(`${baseUrl}/${serviceFullName}/${methodName}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Connect-Protocol-Version': '1',
+            'x-antigravity-csrf-token': csrfToken,
+            'x-codeium-csrf-token': csrfToken,
+          },
+          body: JSON.stringify(bodyObj ?? {}),
+          signal: controller.signal,
+        });
+        if (!resp || !resp.ok) {
+          const statusCode = resp?.status ?? 0;
+          let errText = '';
+          try {
+            if (typeof resp?.text === 'function') {
+              errText = (await resp.text()).slice(0, 512);
+            } else if (typeof resp?.json === 'function') {
+              errText = JSON.stringify(await resp.json()).slice(0, 512);
+            }
+          } catch {}
+          const reasonBase = errText
+            ? `conversation_service_http_${statusCode}: ${errText}`
+            : `conversation_service_http_${statusCode}`;
+          return {
+            ok: false,
+            status: statusCode,
+            errorBody: redactSensitiveText(errText, env),
+            reason: redactSensitiveText(reasonBase, env),
+          };
+        }
+        const data = await resp.json();
+        return { ok: true, data };
+      } catch (err) {
+        const rawMsg = externalSignal?.aborted
+          ? (externalSignal.reason?.message || 'side_question_aborted')
+          : (err?.name === 'AbortError'
+            ? `conversation_service_timeout_${timeoutMs}ms`
+            : (err?.message || 'conversation_service_unreachable'));
+        lastTransportError = {
+          ok: false,
+          reason: redactSensitiveText(rawMsg, env),
+        };
+        if (externalSignal?.aborted) {
+          return lastTransportError;
+        }
+      } finally {
+        clearTimeout(timer);
+        if (externalSignal) {
+          try { externalSignal.removeEventListener('abort', onExternalAbort); } catch {}
+        }
       }
     }
+
+    return lastTransportError || { ok: false, reason: 'conversation_service_unreachable' };
   }
 
   function callConversationService(methodName, bodyObj, timeoutMs = DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS) {
@@ -2530,8 +2928,7 @@ export function createDesktopLiveService(deps = {}) {
         if (deltaModel) {
           lastObservedModel = deltaModel;
         }
-        const env = getEnv();
-        const hasLs = Boolean(normalizeLsBaseUrl(env?.ANTIGRAVITY_LS_ADDRESS) && env?.ANTIGRAVITY_CSRF_TOKEN);
+        const hasLs = resolveActiveLsEndpoints().length > 0;
         if (delta.length > 0 || modelChanged) {
           const immediateRunState = lastRunState || 'RUN_STATE_RUNNING';
           lastRunState = immediateRunState;
@@ -3564,7 +3961,7 @@ export function createDesktopLiveService(deps = {}) {
         return true;
       }
 
-      // 10. POST /api/mobile/desktop/sessions/:id/ask-question-answer（手机端直接勾选并提交/跳过桌面 ask_question 卡片）
+      // 10. POST /api/mobile/desktop/sessions/:id/ask-question-answer（优先通过 LS 原生 RPC 无窗口提交，不可用时回退桌面 DOM 广播）
       if (req.method === 'POST' && action === 'ask-question-answer') {
         const body = await readJsonBody(req, MAX_DESKTOP_BODY_BYTES);
         const validated = validateAskQuestionAnswerBody(body, uuidFn);
@@ -3572,155 +3969,259 @@ export function createDesktopLiveService(deps = {}) {
           sendJson(res, 400, { ok: false, error: validated.error });
           return true;
         }
-        const hostCount = Number(getHostClientCount?.() || 0);
-        if (typeof broadcastHostEvent !== 'function' || !Number.isFinite(hostCount) || hostCount <= 0) {
-          sendJson(res, 503, {
-            ok: false,
-            error: 'desktop_host_not_connected',
-            conversationId: convId,
-            requestId: validated.requestId,
-          });
+
+        const existingFlight = inFlightAskQuestionRequests.get(validated.requestId);
+        if (existingFlight) {
+          const outcome = await existingFlight;
+          sendJson(res, outcome.statusCode, outcome.body);
           return true;
         }
 
-        // 幂等防重入：同一 requestId 正在等待桌面回执时直接复用当前 Promise，避免重复点击
-        let pending = pendingAskQuestionAcks.get(validated.requestId);
-        if (!pending) {
-          let resolveAck;
-          const promise = new Promise((resolve) => {
-            resolveAck = resolve;
-          });
-          const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
-          pending = {
-            promise,
-            resolve: resolveAck,
-            timer: null,
-            conversationId: convId,
-            action: validated.action,
-            expectedResponders: Math.max(1, Math.trunc(hostCount)),
-            broadcastCompleted: false,
-            settled: false,
-            mismatchResponders: new Set(),
-            anonymousMismatchCount: 0,
-            lastMismatchAck: null,
-          };
-          pending.timer = setTimeout(() => {
-            if (pending.settled) return;
-            // 若部分窗口已反馈 conversation_mismatch 而其余窗口断联超时，优先回退为保留的 conversation_mismatch
-            if (pending.lastMismatchAck) {
-              const fallbackReason = pending.lastMismatchAck.reason
-                ? `${pending.lastMismatchAck.reason} (remaining host window ack timed out after ${timeoutMs}ms)`
-                : `remaining host window ack timed out after ${timeoutMs}ms`;
-              finalizePendingAskAck(validated.requestId, pending, {
-                ...pending.lastMismatchAck,
-                reason: redactSensitiveText(fallbackReason.slice(0, 300), getEnv()),
-              });
-              return;
-            }
-            finalizePendingAskAck(validated.requestId, pending, {
-              ok: false,
-              error: 'ask_answer_ack_timeout',
-              reason: `desktop host did not ack within ${timeoutMs}ms`,
-              conversationId: convId,
-              requestId: validated.requestId,
-              action: validated.action,
-              submitted: false,
-              matchedQuestions: 0,
-            });
-          }, timeoutMs);
-          pending.timer.unref?.();
-          pendingAskQuestionAcks.set(validated.requestId, pending);
-
-          let deliveredCount;
-          try {
-            deliveredCount = broadcastHostEvent('desktop-ask-answer', {
-              requestId: validated.requestId,
-              conversationId: convId,
-              action: validated.action,
-              answers: validated.answers,
-            });
-          } catch (err) {
-            const errReason = redactSensitiveText(err?.message || 'broadcast_failed', getEnv());
-            finalizePendingAskAck(validated.requestId, pending, {
-              ok: false,
-              error: 'desktop_host_broadcast_failed',
-              reason: errReason,
-              conversationId: convId,
-              requestId: validated.requestId,
-              action: validated.action,
-              submitted: false,
-              matchedQuestions: 0,
-            });
-            sendJson(res, 503, {
-              ok: false,
-              error: 'desktop_host_broadcast_failed',
-              reason: errReason,
-              conversationId: convId,
-              requestId: validated.requestId,
-            });
-            return true;
+        const trySubmitViaLsRpc = async () => {
+          if (resolveActiveLsEndpoints().length === 0) {
+            return { handled: false, fallbackReason: 'ls_unconfigured' };
+          }
+          if (disableNetwork && !allowNetworkWhenDisabled) {
+            return { handled: false, fallbackReason: 'ls_network_disabled' };
           }
 
-          if (!pending.settled) {
-            const hasFiniteDelivered = typeof deliveredCount === 'number' && Number.isFinite(deliveredCount);
-            if (hasFiniteDelivered && deliveredCount <= 0) {
+          const trajRes = await callLanguageServerService(
+            'GetCascadeTrajectory',
+            { cascadeId: convId },
+            6_000,
+          );
+          if (!trajRes.ok) {
+            return { handled: false, fallbackReason: trajRes.reason || 'trajectory_fetch_failed' };
+          }
+
+          const pendingStep = findPendingAskQuestionStep(trajRes.data);
+          if (!pendingStep) {
+            return { handled: false, fallbackReason: 'no_waiting_ask_question_step' };
+          }
+
+          const built = buildAskQuestionInteractionPayload({
+            conversationId: convId,
+            pendingStep,
+            validatedAnswer: validated,
+          });
+          if (!built.ok) {
+            return {
+              handled: true,
+              statusCode: 409,
+              body: {
+                ok: false,
+                error: built.error,
+                ...(built.reason ? { reason: built.reason } : {}),
+                conversationId: convId,
+                requestId: validated.requestId,
+                action: validated.action,
+                submitted: false,
+                matchedQuestions: 0,
+              },
+            };
+          }
+
+          const rpcRes = await callLanguageServerService(
+            'HandleCascadeUserInteraction',
+            built.rpcPayload,
+            8_000,
+          );
+          if (rpcRes.ok) {
+            return {
+              handled: true,
+              statusCode: 200,
+              body: {
+                ok: true,
+                conversationId: convId,
+                requestId: validated.requestId,
+                action: validated.action,
+                submitted: true,
+                matchedQuestions: built.matchedQuestions,
+                transport: 'ls_rpc',
+              },
+            };
+          }
+
+          return {
+            handled: false,
+            rpcFailed: true,
+            fallbackReason: rpcRes.reason || 'handle_interaction_failed',
+          };
+        };
+
+        const runAskQuestionFlow = async () => {
+          const rpcResult = await trySubmitViaLsRpc();
+          const hostCount = Number(getHostClientCount?.() || 0);
+          const dispatch = decideAskQuestionDispatch({
+            conversationId: convId,
+            requestId: validated.requestId,
+            action: validated.action,
+            rpcResult,
+            hostCount: typeof broadcastHostEvent === 'function' ? hostCount : 0,
+          });
+          if (!dispatch.useDomFallback) {
+            return { statusCode: dispatch.statusCode, body: dispatch.body };
+          }
+
+          // 回退桌面 DOM 广播通道（保留 #49 多窗口防抢杀聚合机制）
+          let pending = pendingAskQuestionAcks.get(validated.requestId);
+          if (!pending) {
+            let resolveAck;
+            const promise = new Promise((resolve) => {
+              resolveAck = resolve;
+            });
+            const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
+            pending = {
+              promise,
+              resolve: resolveAck,
+              timer: null,
+              conversationId: convId,
+              action: validated.action,
+              expectedResponders: Math.max(1, Math.trunc(hostCount)),
+              broadcastCompleted: false,
+              settled: false,
+              mismatchResponders: new Set(),
+              anonymousMismatchCount: 0,
+              lastMismatchAck: null,
+            };
+            pending.timer = setTimeout(() => {
+              if (pending.settled) return;
+              if (pending.lastMismatchAck) {
+                const fallbackReason = pending.lastMismatchAck.reason
+                  ? `${pending.lastMismatchAck.reason} (remaining host window ack timed out after ${timeoutMs}ms)`
+                  : `remaining host window ack timed out after ${timeoutMs}ms`;
+                finalizePendingAskAck(validated.requestId, pending, {
+                  ...pending.lastMismatchAck,
+                  reason: redactSensitiveText(fallbackReason.slice(0, 300), getEnv()),
+                });
+                return;
+              }
               finalizePendingAskAck(validated.requestId, pending, {
                 ok: false,
-                error: 'desktop_host_not_connected',
+                error: 'ask_answer_ack_timeout',
+                reason: `desktop host did not ack within ${timeoutMs}ms`,
                 conversationId: convId,
                 requestId: validated.requestId,
                 action: validated.action,
                 submitted: false,
                 matchedQuestions: 0,
               });
-              sendJson(res, 503, {
+            }, timeoutMs);
+            pending.timer.unref?.();
+            pendingAskQuestionAcks.set(validated.requestId, pending);
+
+            let deliveredCount;
+            try {
+              deliveredCount = broadcastHostEvent('desktop-ask-answer', {
+                requestId: validated.requestId,
+                conversationId: convId,
+                action: validated.action,
+                answers: validated.answers,
+              });
+            } catch (err) {
+              const errReason = redactSensitiveText(err?.message || 'broadcast_failed', getEnv());
+              finalizePendingAskAck(validated.requestId, pending, {
                 ok: false,
-                error: 'desktop_host_not_connected',
+                error: 'desktop_host_broadcast_failed',
+                reason: errReason,
                 conversationId: convId,
                 requestId: validated.requestId,
+                action: validated.action,
+                submitted: false,
+                matchedQuestions: 0,
               });
-              return true;
+              return {
+                statusCode: 503,
+                body: {
+                  ok: false,
+                  error: 'desktop_host_broadcast_failed',
+                  reason: errReason,
+                  conversationId: convId,
+                  requestId: validated.requestId,
+                },
+              };
             }
-            if (hasFiniteDelivered) {
-              pending.expectedResponders = Math.max(1, Math.trunc(deliveredCount));
-            }
-            pending.broadcastCompleted = true;
-            if (pending.lastMismatchAck && getAskMismatchCount(pending) >= pending.expectedResponders) {
-              finalizePendingAskAck(validated.requestId, pending, pending.lastMismatchAck);
+
+            if (!pending.settled) {
+              const hasFiniteDelivered = typeof deliveredCount === 'number' && Number.isFinite(deliveredCount);
+              if (hasFiniteDelivered && deliveredCount <= 0) {
+                finalizePendingAskAck(validated.requestId, pending, {
+                  ok: false,
+                  error: 'desktop_host_not_connected',
+                  conversationId: convId,
+                  requestId: validated.requestId,
+                  action: validated.action,
+                  submitted: false,
+                  matchedQuestions: 0,
+                });
+                return {
+                  statusCode: 503,
+                  body: {
+                    ok: false,
+                    error: 'desktop_host_not_connected',
+                    conversationId: convId,
+                    requestId: validated.requestId,
+                  },
+                };
+              }
+              if (hasFiniteDelivered) {
+                pending.expectedResponders = Math.max(1, Math.trunc(deliveredCount));
+              }
+              pending.broadcastCompleted = true;
+              if (pending.lastMismatchAck && getAskMismatchCount(pending) >= pending.expectedResponders) {
+                finalizePendingAskAck(validated.requestId, pending, pending.lastMismatchAck);
+              }
             }
           }
-        }
 
-        const ack = await pending.promise;
-        if (ack.ok) {
-          sendJson(res, 200, {
-            ok: true,
-            conversationId: convId,
-            requestId: validated.requestId,
-            action: ack.action || validated.action,
-            submitted: Boolean(ack.submitted),
-            matchedQuestions: Number(ack.matchedQuestions || 0),
-          });
-          return true;
-        }
+          const ack = await pending.promise;
+          if (ack.ok) {
+            return {
+              statusCode: 200,
+              body: {
+                ok: true,
+                conversationId: convId,
+                requestId: validated.requestId,
+                action: ack.action || validated.action,
+                submitted: Boolean(ack.submitted),
+                matchedQuestions: Number(ack.matchedQuestions || 0),
+                transport: 'desktop_dom',
+              },
+            };
+          }
 
-        const errCode = String(ack.error || 'ask_answer_failed');
-        const statusCode =
-          errCode === 'conversation_mismatch' ||
-          errCode === 'ask_panel_not_found' ||
-          errCode === 'option_not_matched'
-            ? 409
-            : (errCode === 'ask_answer_ack_timeout' ? 504 : 503);
-        sendJson(res, statusCode, {
-          ok: false,
-          error: errCode,
-          ...(ack.reason ? { reason: ack.reason } : {}),
-          conversationId: convId,
-          requestId: validated.requestId,
-          action: ack.action || validated.action,
-          submitted: false,
-          matchedQuestions: Number(ack.matchedQuestions || 0),
-        });
+          const errCode = String(ack.error || 'ask_answer_failed');
+          const statusCode =
+            errCode === 'conversation_mismatch' ||
+            errCode === 'ask_panel_not_found' ||
+            errCode === 'option_not_matched'
+              ? 409
+              : (errCode === 'ask_answer_ack_timeout' ? 504 : 503);
+          return {
+            statusCode,
+            body: {
+              ok: false,
+              error: errCode,
+              ...(ack.reason ? { reason: ack.reason } : {}),
+              conversationId: convId,
+              requestId: validated.requestId,
+              action: ack.action || validated.action,
+              submitted: false,
+              matchedQuestions: Number(ack.matchedQuestions || 0),
+            },
+          };
+        };
+
+        const flightPromise = runAskQuestionFlow();
+        inFlightAskQuestionRequests.set(validated.requestId, flightPromise);
+        try {
+          const outcome = await flightPromise;
+          sendJson(res, outcome.statusCode, outcome.body);
+        } finally {
+          if (inFlightAskQuestionRequests.get(validated.requestId) === flightPromise) {
+            inFlightAskQuestionRequests.delete(validated.requestId);
+          }
+        }
         return true;
       }
     }
