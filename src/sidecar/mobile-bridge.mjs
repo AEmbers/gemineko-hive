@@ -43,6 +43,13 @@ import {
   captureDesktopImage,
   writeImageToDesktopClipboard,
 } from './desktop-clipboard-image.mjs';
+import {
+  installPluginFromGithubUrl,
+  loadCuratedCatalog,
+  resolveDefaultPluginsDir,
+  scanInstalledPlugins,
+  uninstallInstalledPlugin,
+} from './plugin-marketplace.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -799,11 +806,14 @@ export function createMobileBridge(deps = {}) {
     desktopControlOptions = null,
     desktopControl: injectedDesktopControl = null,
     desktopClipboardExecRunner = null,
+    pluginsDir = '',
+    pluginGitRunner = null,
   } = deps;
 
   const effectiveWidgetPackManager = widgetPackManager || createWidgetPackManager({ disableNetwork: true });
   const resolvedAssetsDir = assetsDir ? path.resolve(assetsDir) : '';
   const resolvedVoicePackDir = voicePackDir ? path.resolve(voicePackDir) : '';
+  const resolvedPluginsDir = pluginsDir ? path.resolve(pluginsDir) : '';
   const resolvedStorePath = storePath
     ? path.resolve(storePath)
     : (themeStore?.filePath
@@ -3002,6 +3012,97 @@ export function createMobileBridge(deps = {}) {
           return true;
         }
         sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16h. GET /api/mobile/plugins/catalog?registryUrl=...（基米窝插件广场：已装扫描 + 宁缺毋滥精选/自定义源）
+    if (req.method === 'GET' && pathname === '/api/mobile/plugins/catalog') {
+      try {
+        const registryUrl = urlObj.searchParams.get('registryUrl') || '';
+        const effectivePluginsDir = resolvedPluginsDir || resolveDefaultPluginsDir();
+        const installed = scanInstalledPlugins(effectivePluginsDir);
+        const catalogRes = await loadCuratedCatalog({
+          registryUrl,
+          fetchImpl,
+          disableNetwork,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          pluginsDir: effectivePluginsDir,
+          installed,
+          catalog: catalogRes.catalog,
+          customRegistryLoaded: catalogRes.customRegistryLoaded,
+          ...(catalogRes.customRegistryError ? { customRegistryError: catalogRes.customRegistryError } : {}),
+        });
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16i. POST /api/mobile/plugins/install（强制 admin 权限设备，校验 GitHub URL 后浅克隆预检直装）
+    if (req.method === 'POST' && pathname === '/api/mobile/plugins/install') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readJsonBody(req);
+      try {
+        const effectivePluginsDir = resolvedPluginsDir || resolveDefaultPluginsDir();
+        const result = await installPluginFromGithubUrl({
+          url: body?.url,
+          pluginsDir: effectivePluginsDir,
+          gitRunner: pluginGitRunner,
+        });
+        if (!result.ok) {
+          sendJson(res, Number(result.statusCode) || 400, {
+            ok: false,
+            error: result.error || 'Plugin installation failed',
+          });
+          return true;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          installed: result.installed,
+        });
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16j. POST /api/mobile/plugins/uninstall（强制 admin 权限设备 + confirm: true + 受保护插件拦截）
+    if (req.method === 'POST' && pathname === '/api/mobile/plugins/uninstall') {
+      if (!requireAdminDevice(authedDevice, res)) return true;
+      const body = await readJsonBody(req);
+      try {
+        const effectivePluginsDir = resolvedPluginsDir || resolveDefaultPluginsDir();
+        const result = await uninstallInstalledPlugin({
+          dirName: body?.dirName,
+          pluginsDir: effectivePluginsDir,
+          confirm: body?.confirm,
+        });
+        if (!result.ok) {
+          sendJson(res, Number(result.statusCode) || 400, {
+            ok: false,
+            error: result.error || 'Plugin uninstallation failed',
+          });
+          return true;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          removed: result.removed,
+          ...(result.deferredCleanup ? { deferredCleanup: true } : {}),
+        });
       } catch (err) {
         sendJson(res, Number(err?.statusCode) || 500, {
           ok: false,
