@@ -276,7 +276,7 @@ ${canvasPerfSnippet}
   let pinPos = null; // { left, top } | null
   let selectedQuotaGroup = ''; // '' -> follow active model group
   let activityRange = 'month'; // 'week' | 'month' | 'quarter'（默认 1 月）
-  let velUnit = 'm'; // 'm' (/min) | 's' (/sec)
+  let velUnit = 's'; // 'm' (/min) | 's' (/sec)（默认 /s TPS）
   let syncingQuota = false;
   let pollTimer = null;
   let fetchAbortCtrl = null;
@@ -1348,6 +1348,15 @@ ${canvasPerfSnippet}
     renderTriggerContent(trigger);
   }
 
+  function formatRibbonTokPerSec(rawVal) {
+    const v = Number(rawVal);
+    if (!Number.isFinite(v) || v <= 0) return '--';
+    if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M/s';
+    if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\.0$/, '') + 'K/s';
+    if (v >= 10) return Math.round(v) + '/s';
+    return v.toFixed(1).replace(/\.0$/, '') + '/s';
+  }
+
   function renderTriggerContent(triggerEl) {
     const trigger = triggerEl || document.getElementById(TRIGGER_ID);
     if (!trigger) return;
@@ -1366,22 +1375,50 @@ ${canvasPerfSnippet}
     trigger.classList.toggle('is-pinned', Boolean(panelOpen && panelPinned));
 
     const svgHtml = buildHoloTriggerSvg(renderer, m, scheme);
+
+    // 1. 实时速率：⚡ <tok/s>（无数据时显示 --）
+    const sp = m.current.speed || {};
+    const liveSpeed = Number(sp.latestTokPerSec) > 0 ? Number(sp.latestTokPerSec) : Number(sp.avgTokPerSec || 0);
+    const speedText = formatRibbonTokPerSec(liveSpeed);
+    const speedIdleCls = liveSpeed > 0 ? '' : ' is-idle';
+
+    // 2. 会话 Token 与缓存率：<total> · <cache%>
+    const splitCombined = Number(m.current.agentSplit?.combinedTotalTokens);
+    const sessTotalTok = Number.isFinite(splitCombined) && splitCombined > 0
+      ? splitCombined
+      : (Number(m.current.sessionTotalTokens) > 0 ? Number(m.current.sessionTotalTokens) : Number(m.current.usedTokens || 0));
+    const sessCachePct = Math.max(0, Math.min(100, Math.round(Number(m.current.cacheHitPct) || 0)));
+    const tokCacheText = formatCompactTokens(sessTotalTok) + ' · ' + sessCachePct + '%';
+
+    // 3. 配额余量：Q <pct>%（未同步时显示 Q --，严禁假报 0%）
+    const q = m.quota || {};
+    const qSynced = Boolean(q.synced && q.effectiveRemainingPct !== null);
+    const quotaText = qSynced ? ('Q ' + q.effectiveRemainingPct + '%') : 'Q --';
+    const isQuotaWarn = Boolean(qSynced && (q.state === 'low' || q.effectiveRemainingPct <= 20));
+    const quotaCls = 'gk-td-seg gk-td-seg-quota' + (isQuotaWarn ? ' is-warn' : '') + (qSynced ? '' : ' is-unsynced');
+
+    // 4. 上下文占用：<ctx%>（>=85% 高亮预警色；archive-console 模式保留档案标识）
+    const ctxPct = Math.max(0, Math.min(100, Number(m.current.contextPct) || 0));
     const numText = renderer === 'archive-console'
       ? (zh ? '档案' : 'Arc')
-      : (m.current.contextPct + '%');
+      : (ctxPct + '%');
+    const isCtxWarn = renderer !== 'archive-console' && ctxPct >= 85;
+    const ctxCls = 'gk-td-seg gk-td-seg-ctx gk-td-trig-num' + (isCtxWarn ? ' is-warn' : '');
+
     const offlineDot = isOffline ? '<span class="gk-td-offline-dot" title="Sidecar 离线 · 低功耗缓存光束"></span>' : '';
-    const html = \`\${offlineDot}<span class="gk-td-trig-num">\${numText}</span><span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span>\`;
+    const html = \`<span class="gk-td-trig-ribbon">\${offlineDot}<span class="gk-td-trig-segs"><span class="gk-td-seg gk-td-seg-speed\${speedIdleCls}" data-td-seg="speed"><span class="gk-td-seg-ico" aria-hidden="true">⚡</span><span>\${speedText}</span></span><span class="gk-td-sep gk-td-sep-tok" aria-hidden="true"></span><span class="gk-td-seg gk-td-seg-tok" data-td-seg="tokens">\${tokCacheText}</span><span class="gk-td-sep gk-td-sep-quota" aria-hidden="true"></span><span class="\${quotaCls}" data-td-seg="quota">\${quotaText}</span><span class="gk-td-sep gk-td-sep-speed" aria-hidden="true"></span><span class="\${ctxCls}" data-td-seg="context">\${numText}</span></span><span class="gk-td-trig-emitter"><span class="gk-td-trig-beam" aria-hidden="true"></span>\${svgHtml}</span></span>\`;
 
     if (trigger.dataset.sig !== html) {
       trigger.innerHTML = html;
       trigger.dataset.sig = html;
     }
 
-    const qTip = m.quota.synced && m.quota.effectiveRemainingPct !== null
-      ? ('配额余量 ' + m.quota.effectiveRemainingPct + '%')
+    const qTip = qSynced
+      ? ('配额余量 ' + q.effectiveRemainingPct + '%')
       : '官方配额待同步';
+    const spTip = liveSpeed > 0 ? (' · 速率 ' + speedText) : '';
     const stateTip = panelOpen && panelPinned ? '（已常驻 · 再点关闭）' : '（悬停预览 · 点击常驻 · 滚轮切范式）';
-    trigger.title = 'Gemineko 全息数据观测台 · 上下文 ' + m.current.contextPct + '% · ' + qTip + stateTip + (isOffline ? ' · 离线缓存' : '');
+    trigger.title = 'Gemineko 全息数据观测台' + spTip + ' · 会话 ' + tokCacheText + ' · ' + qTip + ' · 上下文 ' + ctxPct + '%' + stateTip + (isOffline ? ' · 离线缓存' : '');
   }
 
   /* ==================== 全息主舞台（holo-cone / holo-prism / holo-nebula） ==================== */
@@ -1578,7 +1615,7 @@ ${canvasPerfSnippet}
         if (nextVelUnit) {
           panelPinned = true;
           cancelHoverClose();
-          switchVelocityUnit(nextVelUnit);
+          switchVelocityUnit(nextVelUnit, { forceSync: true });
           return;
         }
         if (btn.getAttribute('data-td-png-download') === '1') {
@@ -1702,6 +1739,10 @@ ${canvasPerfSnippet}
       const rangeTab = ev.target?.closest?.('[data-td-act-range]');
       if (rangeTab) {
         switchActivityRange(rangeTab.getAttribute('data-td-act-range'));
+      }
+      const velTab = ev.target?.closest?.('[data-td-vel-unit]');
+      if (velTab) {
+        switchVelocityUnit(velTab.getAttribute('data-td-vel-unit'));
       }
       const node = ev.target?.closest?.('[data-td-star-date]');
       if (node && resolveRenderer() === 'holo-nebula') {
@@ -1984,9 +2025,11 @@ ${canvasPerfSnippet}
     renderAllVisibleViews();
   }
 
-  function switchVelocityUnit(nextRaw) {
-    const next = nextRaw === 's' ? 's' : 'm';
-    if (next === velUnit) return;
+  function switchVelocityUnit(nextRaw, opts) {
+    if (nextRaw !== 'm' && nextRaw !== 's') return;
+    const next = nextRaw;
+    const changed = next !== velUnit;
+    if (!changed && !opts?.forceSync) return;
     velUnit = next;
     try { localStorage.setItem(VEL_UNIT_KEY, velUnit); } catch {}
     if (activeTooltipCell && activeTooltipCell.hasAttribute?.('data-td-vel-label')) {
@@ -2000,13 +2043,24 @@ ${canvasPerfSnippet}
     const zh = isZhUi();
     const m = normalizedModel || buildNormalizedModel();
     const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
-    if (bodySlot) {
+    if (changed && bodySlot) {
       if (effectiveRenderer === 'holo-cone') {
         const velEl = bodySlot.querySelector('[data-hc-slot="velocity"]');
         if (velEl) {
           setSlotHtml(velEl, buildVelocityChartHtml(m, scheme, zh, velUnit));
           lastPanelRenderSig = '';
           renderTriggerContent();
+          if (opts?.forceSync) {
+            const barSlot = panel.querySelector(':scope > .gk-holo-bar-slot');
+            if (barSlot) {
+              const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
+              const serverOrigin = resolveServerOrigin();
+              const spriteUrl = (serverOrigin && !pureOptics)
+                ? (serverOrigin + '/gemineko-sprites/holo/' + curRoleMeta.id + '.png?v=1.0.3')
+                : '';
+              setSlotHtml(barSlot, buildHoloToolbarHtml(effectiveRenderer, { pureOptics, pinOpen, panelPinned, spriteUrl, prismFacet, prismAngleDeg, activityRange, velUnit }, m, zh));
+            }
+          }
           return;
         }
       } else if (effectiveRenderer === 'holo-prism') {
@@ -2015,9 +2069,24 @@ ${canvasPerfSnippet}
           setSlotHtml(facet0, buildPrismFacetHtml(0, m, scheme, { activityRange, velUnit, pureOptics }, zh));
           lastPanelRenderSig = '';
           renderTriggerContent();
+          if (opts?.forceSync) {
+            const barSlot = panel.querySelector(':scope > .gk-holo-bar-slot');
+            if (barSlot) {
+              const curRoleMeta = ROLE_META[m.current.role] || ROLE_META.neon;
+              const serverOrigin = resolveServerOrigin();
+              const spriteUrl = (serverOrigin && !pureOptics)
+                ? (serverOrigin + '/gemineko-sprites/holo/' + curRoleMeta.id + '.png?v=1.0.3')
+                : '';
+              setSlotHtml(barSlot, buildHoloToolbarHtml(effectiveRenderer, { pureOptics, pinOpen, panelPinned, spriteUrl, prismFacet, prismAngleDeg, activityRange, velUnit }, m, zh));
+            }
+          }
           return;
         }
       }
+    }
+    if (opts?.forceSync) {
+      renderTriggerContent();
+      lastPanelRenderSig = '';
     }
     renderMainPanel();
   }
@@ -2078,7 +2147,7 @@ ${canvasPerfSnippet}
       state.pinOpen ? 1 : 0,
       state.panelPinned ? 1 : 0,
       state.activityRange || 'month',
-      state.velUnit || 'm',
+      state.velUnit || 's',
       isOffline ? 1 : 0,
       loadState,
       syncingQuota ? 1 : 0,
@@ -2197,7 +2266,7 @@ ${canvasPerfSnippet}
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-top"]'), buildHoloCurveArcSvg('top', m, scheme));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="arc-bot"]'), buildHoloCurveArcSvg('bot', m, scheme));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="quota"]'), buildQuotaBlockHtml(m, scheme, zh, 110));
-      setSlotHtml(bodySlot.querySelector('[data-hc-slot="velocity"]'), buildVelocityChartHtml(m, scheme, zh));
+      setSlotHtml(bodySlot.querySelector('[data-hc-slot="velocity"]'), buildVelocityChartHtml(m, scheme, zh, velUnit));
       setSlotHtml(bodySlot.querySelector('[data-hc-slot="prism"]'), buildPrismBlockHtml(m, scheme, zh));
       if (!activeTooltipCell) {
         setSlotHtml(bodySlot.querySelector('[data-hc-slot="terrain"]'), buildHoloConeTerrainZoneHtml(m, scheme, zh, activityRange));

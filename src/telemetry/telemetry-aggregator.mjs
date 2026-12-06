@@ -42,6 +42,28 @@ const STREAM_CHUNK_BYTES = 256 * 1024;
 const STALE_QUOTA_THRESHOLD_MS = 6 * 3_600_000;
 const MIN_ETA_SPAN_MS = 30_000;
 const MAX_ETA_MS = 30 * 86_400_000;
+export const SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS = 1200;
+export const SPEED_SAMPLE_LARGE_OUTPUT_TOKENS = 500;
+export const SPEED_SAMPLE_MAX_TOK_PER_SEC = 2500;
+
+/**
+ * 速度采样合理性门控：过滤极短采样时间差（如 ~0.5s 落盘/时间抖动）与超物理上限导致的异常尖峰。
+ * @param {number} durationMs
+ * @param {number} outputTokens
+ * @param {number} tokPerSec
+ * @returns {boolean}
+ */
+export function isReasonableSpeedSample(durationMs, outputTokens, tokPerSec) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return false;
+  if (!Number.isFinite(outputTokens) || outputTokens <= 0) return false;
+  if (!Number.isFinite(tokPerSec) || tokPerSec < 0 || tokPerSec > SPEED_SAMPLE_MAX_TOK_PER_SEC) {
+    return false;
+  }
+  if (durationMs < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS && outputTokens > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS) {
+    return false;
+  }
+  return true;
+}
 const QUOTA_GROUPS = Object.freeze(['gemini', 'claude_gpt', 'orchestrator']);
 const ROLE_ORDER = Object.freeze(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
 const ROLE_LABELS = Object.freeze({
@@ -831,7 +853,7 @@ function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
         const stepContentDurMs = Math.max(0, stepDurationMs - stepTtftMs);
         const stepTokPerSec = Number((usage.outputTokens / (stepDurationMs / 1000)).toFixed(1));
 
-        if (Number.isFinite(stepTokPerSec) && stepTokPerSec >= 0) {
+        if (isReasonableSpeedSample(stepDurationMs, usage.outputTokens, stepTokPerSec)) {
           speedSampleCount += 1;
           speedSampleOutputTokens += usage.outputTokens;
           totalDurationMs += stepDurationMs;

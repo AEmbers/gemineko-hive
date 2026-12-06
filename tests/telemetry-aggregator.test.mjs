@@ -12,6 +12,10 @@ import {
   createTelemetryAggregator,
   extractRowTokenUsage,
   extractSubagentRefsFromRow,
+  isReasonableSpeedSample,
+  SPEED_SAMPLE_LARGE_OUTPUT_TOKENS,
+  SPEED_SAMPLE_MAX_TOK_PER_SEC,
+  SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS,
 } from '../src/telemetry/telemetry-aggregator.mjs';
 import {
   resolveModelContextLimit,
@@ -1054,9 +1058,9 @@ test('PBT [Issue #44]: deterministic-seed property tests for agent split conserv
       const ov = agg.getOverview({ conversationId: convId, forceRefresh: true });
       const sp = ov.current.speed;
       const ctxMsg = `seed=${SEED} trial=${trial} speed=${JSON.stringify(sp)}`;
-      assert.ok(Number.isFinite(sp.latestTokPerSec) && sp.latestTokPerSec >= 0, ctxMsg);
-      assert.ok(Number.isFinite(sp.avgTokPerSec) && sp.avgTokPerSec >= 0, ctxMsg);
-      assert.ok(Number.isFinite(sp.peakTokPerSec) && sp.peakTokPerSec >= sp.avgTokPerSec, ctxMsg);
+      assert.ok(Number.isFinite(sp.latestTokPerSec) && sp.latestTokPerSec >= 0 && sp.latestTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
+      assert.ok(Number.isFinite(sp.avgTokPerSec) && sp.avgTokPerSec >= 0 && sp.avgTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
+      assert.ok(Number.isFinite(sp.peakTokPerSec) && sp.peakTokPerSec >= sp.avgTokPerSec && sp.peakTokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC, ctxMsg);
       assert.ok(sp.latestTtftMs >= 0 && sp.avgTtftMs >= 0, ctxMsg);
       assert.ok(sp.totalDurationMs >= sp.contentDurationMs && sp.contentDurationMs >= 0, ctxMsg);
       assert.equal(sp.thinkingOutputTokens + sp.contentOutputTokens, sp.totalOutputTokens, ctxMsg);
@@ -1073,4 +1077,130 @@ test('PBT [Issue #44]: deterministic-seed property tests for agent split conserv
     true,
   );
   assert.deepEqual(refs.ids, ['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee']);
+});
+
+test('speed spike gating filters 0.5s timestamp jitter (8030/s) and satisfies deterministic-seed property invariants', () => {
+  const tmp = makeTmpDir('gemineko-speed-spike-');
+  try {
+    const brainDir = path.join(tmp, 'brain');
+    const baseTs = Date.parse('2026-12-06T08:00:00.000Z');
+    writeJsonl(path.join(brainDir, 'spike-conv', 'transcript.jsonl'), [
+      // 1. 正常短期样本：dt = 800ms, output = 120 -> 150/s（<= 500 tok 且 <= 2500/s，保留）
+      {
+        step_index: 0,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs).toISOString(),
+        content: 'step0',
+      },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 800).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 120,
+      },
+      // 2. 极短时间差大输出尖峰：dt = 500ms, output = 4015 -> 8030.0/s（必须过滤）
+      {
+        step_index: 2,
+        source: 'GENERIC',
+        type: 'GENERIC',
+        created_at: new Date(baseTs + 10_000).toISOString(),
+        content: 'tool done',
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 10_500).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 4015,
+      },
+      // 3. 显式超物理上限尖峰：duration_ms = 2000ms, output = 6000 -> 3000/s（> 2500/s，必须过滤）
+      {
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 14_000).toISOString(),
+        model: 'gemini-4-neon',
+        duration_ms: 2000,
+        input_tokens: 1000,
+        output_tokens: 6000,
+      },
+      // 4. 正常步：dt = 5000ms, output = 1000 -> 200/s（保留）
+      {
+        step_index: 5,
+        source: 'USER',
+        type: 'USER_INPUT',
+        created_at: new Date(baseTs + 20_000).toISOString(),
+        content: 'step4',
+      },
+      {
+        step_index: 6,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        created_at: new Date(baseTs + 25_000).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 1000,
+      },
+    ]);
+
+    const agg = createTelemetryAggregator({
+      brainDir,
+      quotaSnapshotPath: path.join(tmp, 'quota.json'),
+      nowFn: () => baseTs + 30_000,
+    });
+    const ov = agg.getOverview({ conversationId: 'spike-conv', forceRefresh: true });
+    const sp = ov.current.speed;
+
+    assert.equal(sp.sampleCount, 2, 'only the 2 reasonable speed samples should be counted');
+    assert.equal(sp.peakTokPerSec, 200, '8030/s & 3000/s spikes must never enter peakTokPerSec');
+    assert.equal(sp.latestTokPerSec, 200);
+    // avg = (120 + 1000) / (0.8 + 5.0) = 1120 / 5.8 = 193.1
+    assert.equal(sp.avgTokPerSec, 193.1);
+    // Total session output tokens must still conserve all 4 steps
+    assert.equal(sp.totalOutputTokens, 120 + 4015 + 6000 + 1000);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Deterministic-seed PBT (120 trials) for isReasonableSpeedSample gating boundary invariants
+  const SEED = 20261207;
+  const rng = makeMulberry32(SEED);
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+  const edgeCases = [
+    [500, 4015, 8030],
+    [1199, 501, 417.8],
+    [1200, 501, 417.5],
+    [1199, 500, 417.0],
+    [2000, 5001, 2500.5],
+    [2000, 5000, 2500],
+    [0, 100, 100],
+    [1000, 0, 0],
+  ];
+  for (let trial = 0; trial < 120; trial += 1) {
+    let dur;
+    let out;
+    let tps;
+    if (trial < edgeCases.length) {
+      [dur, out, tps] = edgeCases[trial];
+    } else {
+      dur = randInt(-100, 10_000);
+      out = randInt(-10, 8_000);
+      tps = dur > 0 ? Number((out / (dur / 1000)).toFixed(1)) : 0;
+    }
+    const ok = isReasonableSpeedSample(dur, out, tps);
+    const ctxMsg = `seed=${SEED} trial=${trial} dur=${dur} out=${out} tps=${tps} ok=${ok}`;
+    const expected =
+      dur > 0 &&
+      out > 0 &&
+      tps >= 0 &&
+      tps <= SPEED_SAMPLE_MAX_TOK_PER_SEC &&
+      !(dur < SPEED_SAMPLE_MIN_DT_FOR_LARGE_OUTPUT_MS && out > SPEED_SAMPLE_LARGE_OUTPUT_TOKENS);
+    assert.equal(ok, expected, ctxMsg);
+  }
 });

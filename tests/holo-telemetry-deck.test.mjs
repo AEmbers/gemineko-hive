@@ -1076,15 +1076,19 @@ test('high-readability optical filter film, typography >=11px, CSS compliance, C
     BEAM_CANVAS_ID: 'gemineko-telemetry-beam-canvas',
   });
 
-  // No bare transition: all, bare magic z-index, or cursor: grab / grabbing
+  // No bare transition: all, bare magic z-index, :has(), or cursor: grab / grabbing
   assert.equal(/transition\s*:\s*all\b/i.test(css), false, 'holo-optics-css must not contain transition: all');
+  assert.equal(/:has\s*\(/i.test(css), false, 'holo-optics-css must not contain :has()');
   assert.equal(/z-index\s*:\s*(99999|2147483647)\b/.test(css), false, 'holo-optics-css must not hardcode bare z-index 99999/2147483647');
   assert.equal(/cursor\s*:\s*grab(?:bing)?\b/i.test(css), false, 'holo-optics-css must not contain cursor: grab/grabbing');
 
-  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS
+  // Dark & light optical filter film + corner-star + off-axis beam canvas CSS + Holo Status Ribbon + anti-collision speed cells
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(165%\)/i);
   assert.match(css, /backdrop-filter\s*:\s*blur\(24px\)\s+saturate\(185%\)/i);
   assert.match(css, /\[data-gk-td-mount="corner-star"\]/);
+  assert.match(css, /\.gk-td-trig-ribbon[\s\S]*?border-radius\s*:\s*999px/);
+  assert.match(css, /@media\s*\(\s*max-width\s*:\s*680px\s*\)[\s\S]*?\.gk-td-seg-tok/);
+  assert.match(css, /\.gk-holo-speed-cell\s*\{[\s\S]*?min-width\s*:\s*0[\s\S]*?overflow\s*:\s*hidden/);
   assert.match(css, /html\[data-gk-td-corner-star="1"\]\s*\.surface-composer-card\s*\{[\s\S]*?overflow\s*:\s*visible\s*!important/i);
   assert.match(css, /#gemineko-telemetry-beam-canvas[\s\S]*?pointer-events\s*:\s*none/);
   assert.match(css, /--holo-font-sans[\s\S]*?Inter/);
@@ -1665,7 +1669,7 @@ test('性能与稳定性回归：面板关闭走轻量快径、打开自愈断�
   }
 });
 
-test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算及 localStorage 持久化', () => {
+test('telemetry-deck 吞吐猫速默认 /s、支持点击与悬停切换 /m|/s、防重绘回退、Tooltip 换算及 localStorage 持久化', () => {
   // 1. 纯函数边界换算校验
   assert.equal(telemetryRuntime.formatVelocityRate(0, 'm'), '0/m');
   assert.equal(telemetryRuntime.formatVelocityRate(0, 's'), '0/s');
@@ -1710,23 +1714,37 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     const panel = harness.getPanel();
     const velSlot = panel.querySelector('[data-hc-slot="velocity"]');
     assert.ok(velSlot, '应渲染吞吐速度区块');
-    assert.match(velSlot.innerHTML, /1\.11M\/m/);
-    assert.match(velSlot.innerHTML, /4\.59M\/m/);
-    assert.match(velSlot.innerHTML, /data-td-vel-unit="m"/);
-    assert.match(velSlot.innerHTML, /data-td-vel-unit="s"/);
+    // 默认单位即为 /s（每秒 Token）
+    assert.match(velSlot.innerHTML, /18\.5K\/s/);
+    assert.match(velSlot.innerHTML, /76\.5K\/s/);
+    const defaultBtnSec = velSlot.querySelector('button[data-td-vel-unit="s"]');
+    const defaultBtnMin = velSlot.querySelector('button[data-td-vel-unit="m"]');
+    assert.ok(defaultBtnSec && defaultBtnSec.classList.contains('is-on'), '默认应激活 /s 按钮');
+    assert.ok(defaultBtnMin && !defaultBtnMin.classList.contains('is-on'));
 
-    // 2. 点击 /s 按钮切换至每秒档位
-    const btnSec = velSlot.querySelector('button[data-td-vel-unit="s"]');
+    // 2. 悬停 (pointerover) /m 按钮即可立刻切换至每分钟档位
+    panel.dispatch('pointerover', { target: defaultBtnMin });
+    const velSlotHovered = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotHovered.innerHTML, /1\.11M\/m/);
+    assert.match(velSlotHovered.innerHTML, /4\.59M\/m/);
+    assert.equal(harness.storage.get('gemineko_telemetry_vel_unit_v1'), 'm');
+
+    // 3. 回归验证：切换后经历 onActivity 全量重绘时，holo-cone 增量更新必须保留用户选中的 /m 档位，绝不回退
+    harness.setActivity({ active: true, contextTokens: 170_000, contextLimit: 500_000, tokenRatio: 0.34, role: 'neon' });
+    const velSlotAfterAct = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotAfterAct.innerHTML, /1\.11M\/m/, 'onActivity 增量重绘后不得丢掉 velUnit 回退为默认值');
+
+    // 4. 点击 /s 按钮切回每秒档位并验证 Tooltip 在 /s 模式下展示
+    const btnSec = velSlotAfterAct.querySelector('button[data-td-vel-unit="s"]');
     assert.ok(btnSec, '应存在 /s 切换按钮');
     panel.dispatch('click', { target: btnSec });
 
-    const velSlotAfter = panel.querySelector('[data-hc-slot="velocity"]');
-    assert.match(velSlotAfter.innerHTML, /18\.5K\/s/);
-    assert.match(velSlotAfter.innerHTML, /76\.5K\/s/);
+    const velSlotAfterClick = panel.querySelector('[data-hc-slot="velocity"]');
+    assert.match(velSlotAfterClick.innerHTML, /18\.5K\/s/);
+    assert.match(velSlotAfterClick.innerHTML, /76\.5K\/s/);
     assert.equal(harness.storage.get('gemineko_telemetry_vel_unit_v1'), 's');
 
-    // 3. 验证折线图悬停 Tooltip 在 /s 模式下同样以 /s 展示
-    const hitCols = velSlotAfter.querySelectorAll('.gk-vel-hit-col');
+    const hitCols = velSlotAfterClick.querySelectorAll('.gk-vel-hit-col');
     assert.ok(hitCols.length >= 3);
     panel.dispatch('pointerover', { target: hitCols[1], clientX: 480, clientY: 500 });
     harness.advanceTime(300);
@@ -1734,7 +1752,7 @@ test('telemetry-deck 吞吐猫速支持 /m 与 /s 档位切换、Tooltip 换算�
     assert.ok(tip, 'Tooltip 节点应创建');
     assert.match(tip.textContent || '', /76\.5K\/s/);
 
-    // 4. 切换至 holo-prism 模式再切配额分组时，第 0 切面仍保留吞吐速度区且维持 /s 档位
+    // 5. 切换至 holo-prism 模式再切配额分组时，第 0 切面仍保留吞吐速度区且维持 /s 档位
     harness.engine.applyConfig({
       i18n: { mode: 'zh', autoChineseStyle: 'zh' },
       widgetSlots: { 'telemetry-deck': 'official-td-holo-prism' },
@@ -1843,12 +1861,25 @@ test('Issue #44: star-trigger single entry holographic deck integrates subagent 
     assert.match(bodyHtml, /5h 65%/);
     assert.match(bodyHtml, /约 1(?:\.00?)?M 满额/);
 
-    // 速度深度 3 列微指标（实时/均值、TTFT、峰值）与耗时/步数
+    // 速度深度 3 列双行紧凑微指标（实时/均值、TTFT、峰值）防撞字排版与耗时/步数
     const speedBlock = bodySlot.querySelector('[data-td-speed-metrics="1"]');
     assert.ok(speedBlock, '吞吐猫速区应渲染实时/均值、TTFT、峰值 3 列微指标');
-    assert.match(bodyHtml, /88\.5 \/ 72\.4/);
+    assert.match(bodyHtml, /89\/s/);
+    assert.match(bodyHtml, /均 72\/s/);
     assert.match(bodyHtml, /950ms/);
-    assert.match(bodyHtml, /112\.0\/s/);
+    assert.match(bodyHtml, /112\/s/);
+
+    // Holo Status Ribbon 长条圆滑流光显示卡 4 段核心扫视信息验证
+    const trig = harness.getTrigger();
+    const ribbon = trig.querySelector('.gk-td-trig-ribbon');
+    assert.ok(ribbon, '触发器内部应渲染长条圆滑显示卡 .gk-td-trig-ribbon');
+    assert.ok(trig.querySelector('.gk-td-trig-emitter'), '长条显示卡右侧必须保留星钻发射器');
+    const speedSeg = trig.querySelector('[data-td-seg="speed"]');
+    assert.ok(speedSeg, '应渲染实时速率段');
+    assert.match(speedSeg.children.map((c) => c.textContent).join(''), /⚡\s*89\/s/);
+    assert.match(trig.querySelector('[data-td-seg="tokens"]')?.textContent || '', /170K\s*·\s*80%/);
+    assert.match(trig.querySelector('[data-td-seg="quota"]')?.textContent || '', /Q 80%/);
+    assert.match(trig.querySelector('[data-td-seg="context"]')?.textContent || '', /24%/);
 
     // 真实窗口上限 1M、上下文构成、主/子代理拆分、三栏明账、本月用量
     assert.ok(bodySlot.querySelector('[data-td-ctx-breakdown="1"]'), '应渲染上下文缓存/新增构成条');
@@ -1858,6 +1889,47 @@ test('Issue #44: star-trigger single entry holographic deck integrates subagent 
     assert.match(bodyHtml, /122K/);
     assert.match(bodyHtml, /48K/);
     assert.match(bodyHtml, /1\.80?M/);
+  } finally {
+    harness.engine.unmount();
+  }
+});
+
+test('Holo Status Ribbon handles unsynced quota (--), idle speed (--), and >=85% context warning cleanly', () => {
+  const harness = createTelemetryRuntimeHarness({
+    server: 'http://127.0.0.1:4199',
+    cachedOverview: {
+      current: {
+        contextPct: 88,
+        sessionTotalTokens: 191_000_000,
+        cacheHitPct: 94,
+        role: 'claude',
+        speed: { latestTokPerSec: 0, avgTokPerSec: 0, peakTokPerSec: 0 },
+      },
+      quota: {
+        synced: false,
+        fiveHourRemainingPct: null,
+        weeklyRemainingPct: null,
+        remainingPct: 0,
+      },
+    },
+    activity: { active: false, contextTokens: 440_000, contextLimit: 500_000, tokenRatio: 0.88, role: 'claude' },
+  });
+
+  try {
+    const trig = harness.getTrigger();
+    assert.equal(trig.getAttribute('data-gk-td-role'), 'claude');
+    const speedSeg = trig.querySelector('[data-td-seg="speed"]');
+    assert.ok(speedSeg, '应渲染实时速率段');
+    assert.match(speedSeg.children.map((c) => c.textContent).join(''), /⚡\s*--/);
+    assert.ok(speedSeg.classList.contains('is-idle'), '无速度数据时应标记 is-idle');
+    assert.match(trig.querySelector('[data-td-seg="tokens"]')?.textContent || '', /191M\s*·\s*94%/);
+    const quotaSeg = trig.querySelector('[data-td-seg="quota"]');
+    assert.match(quotaSeg?.textContent || '', /Q --/);
+    assert.ok(quotaSeg?.classList.contains('is-unsynced'), '未同步配额应标记 is-unsynced 且显示 Q --');
+    const ctxSeg = trig.querySelector('[data-td-seg="context"]');
+    assert.match(ctxSeg?.textContent || '', /88%/);
+    assert.ok(ctxSeg?.classList.contains('is-warn'), '>=85% 上下文占比应高亮预警色');
+    assert.ok(trig.classList.contains('is-alert'));
   } finally {
     harness.engine.unmount();
   }

@@ -326,10 +326,20 @@ export function buildHoloRenderersSnippet() {
     \`;
   }
 
+  function formatTokPerSecCompact(rawVal) {
+    const v = Number(rawVal);
+    if (!Number.isFinite(v) || v <= 0) return '—';
+    if (v >= 1_000_000) return (v / 1_000_000).toFixed(1).replace(/\\.0$/, '') + 'M/s';
+    if (v >= 1_000) return (v / 1_000).toFixed(1).replace(/\\.0$/, '') + 'K/s';
+    if (v >= 10) return Math.round(v) + '/s';
+    return v.toFixed(1).replace(/\\.0$/, '') + '/s';
+  }
+
   function buildVelocityChartHtml(m, scheme, zh, velUnitArg) {
     const isDark = scheme !== 'light';
     const neko = isHoloNeko(zh);
-    const unit = (typeof velUnitArg === 'object' && velUnitArg !== null ? velUnitArg.velUnit : velUnitArg) === 's' ? 's' : 'm';
+    const rawUnit = typeof velUnitArg === 'object' && velUnitArg !== null ? velUnitArg.velUnit : velUnitArg;
+    const unit = rawUnit === 'm' ? 'm' : 's';
     const vel = m.velocity || {};
     const series = Array.isArray(vel.series) && vel.series.length >= 2 ? vel.series : [];
     const curRate = Math.max(0, Number(vel.currentTokPerMin) || 0);
@@ -419,7 +429,8 @@ export function buildHoloRenderersSnippet() {
       <div class="gk-holo-speed-trio" data-td-speed-metrics="1">
         <div class="gk-holo-speed-cell">
           <span class="gk-holo-speed-k">\${zh ? '实时 / 均值' : 'Live / Avg'}</span>
-          <span class="gk-holo-speed-v" style="color:\${pal[0]};">\${spLatest > 0 ? spLatest.toFixed(1) : '—'} / \${spAvg > 0 ? spAvg.toFixed(1) : '—'}</span>
+          <span class="gk-holo-speed-v" style="color:\${pal[0]};">\${spLatest > 0 ? formatTokPerSecCompact(spLatest) : '—'}</span>
+          <span class="gk-holo-speed-sub">\${zh ? '均 ' : 'Avg '}\${spAvg > 0 ? formatTokPerSecCompact(spAvg) : '—'}</span>
         </div>
         <div class="gk-holo-speed-cell">
           <span class="gk-holo-speed-k">\${zh ? '首字 TTFT' : 'TTFT'}</span>
@@ -427,7 +438,7 @@ export function buildHoloRenderersSnippet() {
         </div>
         <div class="gk-holo-speed-cell">
           <span class="gk-holo-speed-k">\${zh ? '输出峰值' : 'Peak tok/s'}</span>
-          <span class="gk-holo-speed-v" style="color:var(--holo-amber);">\${spPeak > 0 ? (spPeak.toFixed(1) + '/s') : '—'}</span>
+          <span class="gk-holo-speed-v" style="color:var(--holo-amber);">\${spPeak > 0 ? formatTokPerSecCompact(spPeak) : '—'}</span>
         </div>
       </div>
       <div class="gk-holo-speed-foot">
