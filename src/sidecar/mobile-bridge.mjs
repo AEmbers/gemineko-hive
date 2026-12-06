@@ -23,6 +23,133 @@ import {
   ALLOWED_VOICE_ROLES,
   PUBLIC_EASTER_EGG_IDS,
 } from '../theme/host-theme-config.mjs';
+
+/**
+ * 从会话 transcript.jsonl 尾部提取通过 `invoke_subagent` 派发的子代理列表（用于手机端 Swarm 面板聚合展示）。
+ *
+ * - 依据 `invoke_subagent` 的 `Role` / `Model` / `Prompt` 参数与返回结果中的 `conversationId` 建立子代理条目；
+ * - 若后续日志已出现 `sender=<conversationId>` 回传消息，则状态判为 `done`，否则为 `working`；
+ * - 纯函数、零异常、结果去重并按最近顺序截断。
+ */
+export function extractSubagentMembersFromTranscript(transcriptText = '', maxMembers = 12) {
+  if (typeof transcriptText !== 'string' || !transcriptText.trim()) return [];
+  const lines = transcriptText.split(/\r?\n/);
+  const completedSenders = new Set();
+  const byKey = new Map();
+  const pendingCalls = new Map();
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i].trim();
+    if (!raw) continue;
+    const senderMatches = raw.matchAll(/sender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi);
+    for (const m of senderMatches) {
+      completedSenders.add(String(m[1]).toLowerCase());
+    }
+    let row = null;
+    try {
+      row = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const calls = Array.isArray(row?.toolCalls)
+      ? row.toolCalls
+      : Array.isArray(row?.plannerResponse?.toolCalls)
+        ? row.plannerResponse.toolCalls
+        : row?.toolCall
+          ? [row.toolCall]
+          : [];
+    for (const tc of calls) {
+      const name = String(tc?.name || tc?.function?.name || '').trim();
+      if (name !== 'invoke_subagent') continue;
+      let args = tc?.args || tc?.arguments || tc?.argumentsJson || {};
+      if (typeof args === 'string') {
+        try {
+          args = JSON.parse(args);
+        } catch {
+          args = {};
+        }
+      }
+      const role = String(args?.Role || args?.role || 'Subagent').trim().slice(0, 64) || 'Subagent';
+      const model = String(args?.Model || args?.model || 'flash').trim().slice(0, 40) || 'flash';
+      const prompt = String(args?.Prompt || args?.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      const callId = String(tc?.id || tc?.callId || `${i}-${role}`);
+      const entry = {
+        key: callId,
+        name: role,
+        role: 'subagent',
+        model,
+        conversationId: null,
+        state: 'working',
+        taskSummary: prompt || role,
+      };
+      pendingCalls.set(callId, entry);
+      byKey.set(callId, entry);
+    }
+    const rawStr = typeof row?.text === 'string'
+      ? row.text
+      : typeof row?.output === 'string'
+        ? row.output
+        : typeof row?.toolResponse?.output === 'string'
+          ? row.toolResponse.output
+          : raw;
+    if (rawStr.includes('Created the following subagent') || rawStr.includes('conversationId')) {
+      const cidMatch = /"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i.exec(rawStr);
+      if (cidMatch) {
+        const cid = cidMatch[1].toLowerCase();
+        const callId = String(row?.toolCallId || row?.callId || row?.id || '');
+        let target = callId && pendingCalls.get(callId);
+        if (!target) {
+          for (const v of byKey.values()) {
+            if (!v.conversationId) {
+              target = v;
+              break;
+            }
+          }
+        }
+        if (target) {
+          target.conversationId = cid;
+        }
+      }
+    }
+  }
+
+  const out = [];
+  for (const item of byKey.values()) {
+    const done = Boolean(item.conversationId && completedSenders.has(item.conversationId));
+    out.push({
+      name: item.name,
+      role: item.role,
+      model: item.model,
+      state: done ? 'done' : 'working',
+      taskSummary: item.taskSummary,
+    });
+  }
+  return out.slice(-Math.max(1, Math.min(24, Number(maxMembers) || 12)));
+}
+
+function readSubagentMembersForConversation(convId, appDataDirs) {
+  if (!convId || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/.test(convId)) return [];
+  const dirs = Array.isArray(appDataDirs) ? appDataDirs.filter(Boolean) : [];
+  for (const base of dirs) {
+    const logPath = path.join(base, 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl');
+    try {
+      const stat = fs.statSync(logPath);
+      if (!stat.isFile() || stat.size <= 0) continue;
+      const tailBytes = Math.min(stat.size, 196 * 1024);
+      const fd = fs.openSync(logPath, 'r');
+      try {
+        const buf = Buffer.alloc(tailBytes);
+        fs.readSync(fd, buf, 0, tailBytes, stat.size - tailBytes);
+        return extractSubagentMembersFromTranscript(buf.toString('utf8'), 12);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      // ignore missing/unreadable log
+    }
+  }
+  return [];
+}
 import { decodeThemeShareCode, encodeThemeShareCode } from '../theme/theme-store.mjs';
 import {
   WIDGET_SLOT_CATALOG,
@@ -2168,9 +2295,10 @@ export function createMobileBridge(deps = {}) {
       });
     }
 
-    // 5c. GET /api/mobile/swarm/state（同步桌面端真实 Swarm 蜂巢成员、任务与公告板消息）
+    // 5c. GET /api/mobile/swarm/state（同步桌面端真实 Swarm 蜂巢成员、任务与公告板消息，同时聚合普通 invoke_subagent 子代理）
     if (req.method === 'GET' && pathname === '/api/mobile/swarm/state') {
-      const requestedConv = String(urlObj.searchParams.get('conversationId') || '').trim();
+      const activeConv = typeof getActiveConversationId === 'function' ? String(getActiveConversationId() || '').trim() : '';
+      const requestedConv = String(urlObj.searchParams.get('conversationId') || '').trim() || activeConv;
       let snap = null;
       try {
         snap = typeof getSwarmSnapshot === 'function' ? getSwarmSnapshot(requestedConv) : null;
@@ -2185,6 +2313,19 @@ export function createMobileBridge(deps = {}) {
         state: String(m?.killed ? 'killed' : (m?.action || m?.status || 'idle')),
         taskSummary: String(m?.currentTask || m?.note || '').slice(0, 240),
       }));
+      // 聚合当前会话通过 invoke_subagent 派发的活跃/已完成子代理（补齐非 /swarm 模式的子代理可见性）
+      const appDirs = typeof getAppDataDirs === 'function' ? (getAppDataDirs() || []) : [];
+      const subagentMembers = readSubagentMembersForConversation(
+        snap?.sourceConversationId || snap?.conversationId || requestedConv,
+        appDirs,
+      );
+      const existingNames = new Set(members.map((m) => m.name.toLowerCase()));
+      for (const sm of subagentMembers) {
+        if (!existingNames.has(sm.name.toLowerCase())) {
+          members.push(sm);
+          existingNames.add(sm.name.toLowerCase());
+        }
+      }
       const rawGroups = Array.isArray(snap?.view?.groups) ? snap.view.groups : [];
       const tasks = [];
       for (let gi = 0; gi < rawGroups.length; gi += 1) {
@@ -2229,10 +2370,11 @@ export function createMobileBridge(deps = {}) {
         time: String(msg?.time || ''),
         text: String(msg?.text || '').slice(0, 1200),
       }));
+      const hasActiveSubagent = subagentMembers.some((m) => m.state === 'working');
       const hasSwarm = Boolean(snap?.swarm || members.length > 0 || messages.length > 0);
       sendJson(res, 200, {
         conversationId: snap?.sourceConversationId || snap?.conversationId || (requestedConv || null),
-        active: hasSwarm && !snap?.finished,
+        active: (hasSwarm && !snap?.finished) || hasActiveSubagent,
         title: String(snap?.title || 'Gemineko Hive · 基米窝'),
         members,
         tasks: tasks.slice(0, 40),

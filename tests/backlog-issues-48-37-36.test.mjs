@@ -28,6 +28,7 @@ import {
   sanitizeZipEntryPath,
   selectZipExtractionPlan,
 } from '../src/sidecar/asset-pack-manager.mjs';
+import { extractSubagentMembersFromTranscript } from '../src/sidecar/mobile-bridge.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
 import {
   canTriggerQuotaPoll,
@@ -919,5 +920,50 @@ test('PBT #3 [Issue #36]: ZIP 解压回退链选型偏序与路径穿越拦截�
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('PBT #4 [Swarm 子代理聚合]: extractSubagentMembersFromTranscript 状态判定、上限截断与容错不变量（120 组确定性种子 PRNG）', () => {
+  const SEED = 2026120699;
+  const rng = createPrng(SEED);
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+
+  for (let trial = 0; trial < 120; trial += 1) {
+    const n = randInt(1, 16);
+    const maxMembers = randInt(3, 12);
+    const lines = [];
+    const expectedStates = [];
+    for (let i = 0; i < n; i += 1) {
+      const hex = (trial * 100 + i).toString(16).padStart(12, '0');
+      const cid = `11111111-2222-3333-4444-${hex}`;
+      const callId = `call-${trial}-${i}`;
+      const role = `Worker-${i}`;
+      const isDone = rng() < 0.5;
+      lines.push(JSON.stringify({
+        toolCalls: [{
+          id: callId,
+          name: 'invoke_subagent',
+          args: { Role: role, Model: 'flash', Prompt: `执行任务 ${i}` },
+        }],
+      }));
+      lines.push(JSON.stringify({
+        toolCallId: callId,
+        output: `Created the following subagent:\n{"conversationId":"${cid}"}`,
+      }));
+      if (isDone) {
+        lines.push(`{"text":"[Message] sender=${cid} content=done"}`);
+      }
+      expectedStates.push({ name: role, state: isDone ? 'done' : 'working' });
+    }
+    lines.push('{corrupted json line');
+    const out = extractSubagentMembersFromTranscript(lines.join('\n'), maxMembers);
+    assert.ok(out.length <= maxMembers, `seed=${SEED} trial=${trial}: 不得超过上限 ${maxMembers}`);
+    const tailExpected = expectedStates.slice(-maxMembers);
+    assert.equal(out.length, tailExpected.length);
+    for (let k = 0; k < tailExpected.length; k += 1) {
+      assert.equal(out[k].name, tailExpected[k].name);
+      assert.equal(out[k].state, tailExpected[k].state);
+      assert.equal(out[k].model, 'flash');
+    }
   }
 });
