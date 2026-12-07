@@ -2090,6 +2090,54 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
+    if (req.method === 'GET' && pathname === '/api/desktop/mobile/devices') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const devices = mobileBridge?.listOnlineMobileDevices?.() || [];
+      sendJson(res, 200, { ok: true, devices });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/desktop/mobile/rpc') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const rpcRes = await mobileBridge.invokeReverseRpc(body, {
+        onAbort: (cancel) => {
+          res.on('close', () => {
+            if (!res.writableEnded) cancel();
+          });
+        },
+      });
+      if (!res.writableEnded) {
+        sendJson(res, rpcRes.statusCode, rpcRes.payload);
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/desktop/mobile/push-apk') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const pushRes = await mobileBridge.pushApkToMobile(body, {
+        onAbort: (cancel) => {
+          res.on('close', () => {
+            if (!res.writableEnded) cancel();
+          });
+        },
+      });
+      if (!res.writableEnded) {
+        sendJson(res, pushRes.statusCode, pushRes.payload);
+      }
+      return;
+    }
+
     if (req.method === 'POST' && pathname === '/api/telemetry/quota-snapshot') {
       if (!verifyAuth(req)) {
         sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
