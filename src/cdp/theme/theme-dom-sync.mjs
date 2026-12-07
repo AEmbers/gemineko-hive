@@ -530,8 +530,10 @@ export function getThemeDomSyncSnippet() {
         const SB_NAV_RE = /(?:Automations|自动托管喵|自动任务|Customizations|猫窝装扮|定制|自定义设置|Settings|猫窝设置)/i;
         const autoBtn = sidebarRoot.querySelector('[data-testid="automations-button"]');
         const setBtn = sidebarRoot.querySelector('[data-testid="settings-button"]');
+        const sidebarHiveBtn = sidebarRoot.querySelector('[data-gk-sidebar-hive-entry="1"]');
         if (autoBtn) sbNavBtns.add(autoBtn);
         if (setBtn) sbNavBtns.add(setBtn);
+        if (sidebarHiveBtn) sbNavBtns.add(sidebarHiveBtn);
         const tryAddNavCand = (el) => {
           if (!el || isSelfOverlayEl(el)) return;
           if (el.matches?.('[data-testid="new-conversation-button"], [data-testid="app-icon-new-conversation-button"], [data-testid="project-header"], [data-testid="conversation-row-sidebar"], .agy-sidebar-row')) return;
