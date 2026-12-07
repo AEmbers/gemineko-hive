@@ -233,7 +233,7 @@ const MOBILE_CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sidecar-Token, X-File-Name, Range, If-None-Match',
-  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length, X-Image-Source, X-Image-Width, X-Image-Height, X-File-Name',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length, X-Image-Source, X-Image-Width, X-Image-Height, X-File-Name, X-Apk-Sha256',
 });
 
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
@@ -243,6 +243,140 @@ const PAIR_CODE_RE = /^\d{6}$/;
 const ACP_APP_DATA_DIR_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 export const WIDGET_DOWNLOAD_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/;
 export const MAX_WIDGET_DOWNLOAD_BYTES = 64 * 1024;
+export const MAX_APK_PUSH_BYTES = 120 * 1024 * 1024;
+export const APK_PUSH_TOKEN_TTL_MS = 5 * 60 * 1000;
+export const APK_PUSH_MAX_DOWNLOADS = 3;
+export const DEFAULT_MOBILE_RPC_TIMEOUT_MS = 30_000;
+export const MAX_MOBILE_RPC_TIMEOUT_MS = 120_000;
+export const DEFAULT_APK_PUSH_TIMEOUT_MS = 120_000;
+export const APK_DOWNLOAD_TOKEN_RE = /^[0-9a-f]{64}$/i;
+
+/**
+ * 校验远程推包 APK 的路径元信息与体积约束（纯函数）：
+ * 1. 路径非空且不含空字节/换行，不能以路径分隔符结尾；
+ * 2. 文件名主干非空且扩展名严格为 `.apk`（大小写不敏感）；
+ * 3. 文件体积为合法非负有限数字且 `<= 120 MiB`。
+ * @param {{ filePath?: string, size?: number }} [meta]
+ * @returns {{ ok: true, fileName: string, size: number } | { ok: false, error: string }}
+ */
+export function validateApkPushFileMeta(meta = {}) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    return { ok: false, error: 'Invalid APK file metadata' };
+  }
+  if (typeof meta.filePath !== 'string' || /[\0\r\n]/.test(meta.filePath)) {
+    return { ok: false, error: 'Missing or invalid apkPath' };
+  }
+  const rawPath = meta.filePath.trim();
+  if (!rawPath || /[\\/]$/.test(rawPath)) {
+    return { ok: false, error: 'Missing or invalid apkPath' };
+  }
+  const fileName = path.posix.basename(rawPath.replace(/\\/g, '/'));
+  if (!fileName || fileName === '.' || fileName === '..' || fileName.toLowerCase() === '.apk') {
+    return { ok: false, error: 'Invalid APK file name' };
+  }
+  const ext = path.posix.extname(fileName).toLowerCase();
+  if (ext !== '.apk') {
+    return { ok: false, error: `Unsupported file extension: ${ext || '(none)'}; expected .apk` };
+  }
+  const size = meta.size;
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
+    return { ok: false, error: 'Invalid APK file size' };
+  }
+  if (size > MAX_APK_PUSH_BYTES) {
+    return { ok: false, error: `APK file exceeds limit of ${MAX_APK_PUSH_BYTES} bytes (120 MiB)` };
+  }
+  return { ok: true, fileName, size };
+}
+
+/**
+ * 构造下发至手机端 SSE 的反向 RPC 请求载荷（纯函数）。
+ * @param {{
+ *   requestId?: string,
+ *   kind?: 'mcp_tool' | 'install_apk',
+ *   toolName?: string,
+ *   arguments?: Record<string, any>,
+ *   downloadPath?: string,
+ *   fileName?: string,
+ *   sha256?: string,
+ *   size?: number,
+ *   silentInstall?: boolean,
+ * }} [input]
+ */
+export function createReverseRpcPayload(input = {}) {
+  const src = input && typeof input === 'object' ? input : {};
+  const requestId = typeof src.requestId === 'string' && src.requestId.trim()
+    ? src.requestId.trim()
+    : `rpc-${randomBytes(12).toString('hex')}`;
+  if (src.kind === 'install_apk') {
+    return {
+      requestId,
+      kind: 'install_apk',
+      downloadPath: String(src.downloadPath || ''),
+      fileName: String(src.fileName || ''),
+      sha256: String(src.sha256 || ''),
+      size: Number.isFinite(Number(src.size)) ? Number(src.size) : 0,
+      silentInstall: Boolean(src.silentInstall),
+    };
+  }
+  const rawArgs = src.arguments;
+  const normalizedArgs = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+  return {
+    requestId,
+    kind: 'mcp_tool',
+    toolName: String(src.toolName || '').trim(),
+    arguments: normalizedArgs,
+  };
+}
+
+/**
+ * 从 `/api/mobile/events` 在线连接集合中选取目标移动设备（纯函数）：
+ * - 自动过滤 `kind === 'desktop-stream'` 与已销毁/关闭的流；
+ * - 指定 `requestedDeviceId` 时精确匹配该设备；
+ * - 未指定 `requestedDeviceId` 时选取 `connectedAt` 最新的在线设备（同时间戳取后接入者）。
+ * @param {Map<any, any> | Iterable<any>} clients
+ * @param {string} [requestedDeviceId]
+ * @returns {{ client: any, deviceId: string, deviceName: string, connectedAt: number, meta: any } | null}
+ */
+export function resolveTargetMobileDevice(clients, requestedDeviceId = '') {
+  if (!clients) return null;
+  const reqId = typeof requestedDeviceId === 'string' ? requestedDeviceId.trim() : '';
+  let best = null;
+  let bestConnectedAt = -Infinity;
+
+  const entries = clients instanceof Map
+    ? clients.entries()
+    : (typeof clients[Symbol.iterator] === 'function' ? clients : []);
+
+  for (const entry of entries) {
+    let client = null;
+    let meta = null;
+    if (Array.isArray(entry) && entry.length >= 2) {
+      [client, meta] = entry;
+    } else if (entry && typeof entry === 'object') {
+      meta = entry.meta && typeof entry.meta === 'object' ? entry.meta : entry;
+      client = entry.client ?? null;
+    }
+    if (!meta || typeof meta !== 'object') continue;
+    if (meta.kind === 'desktop-stream') continue;
+    if (client && (client.destroyed || client.writableEnded)) continue;
+    if (meta.destroyed || meta.writableEnded) continue;
+    const deviceId = typeof meta.deviceId === 'string' ? meta.deviceId.trim() : '';
+    if (!deviceId) continue;
+    if (reqId && deviceId !== reqId) continue;
+    const connectedAt = Number.isFinite(Number(meta.connectedAt)) ? Number(meta.connectedAt) : 0;
+    if (!best || connectedAt >= bestConnectedAt) {
+      bestConnectedAt = connectedAt;
+      best = {
+        client,
+        deviceId,
+        deviceName: String(meta.deviceName || 'Gemineko Mobile'),
+        connectedAt,
+        meta,
+      };
+    }
+  }
+  return best;
+}
 
 /**
  * 校验移动控件包下载接口的 :id 参数是否合法（防路径穿越，并与移动端字符集/64 长度严格对齐）。
@@ -935,6 +1069,8 @@ export function createMobileBridge(deps = {}) {
     desktopClipboardExecRunner = null,
     pluginsDir = '',
     pluginGitRunner = null,
+    apkPushTokenTtlMs = APK_PUSH_TOKEN_TTL_MS,
+    apkPushMaxDownloads = APK_PUSH_MAX_DOWNLOADS,
   } = deps;
 
   const effectiveWidgetPackManager = widgetPackManager || createWidgetPackManager({ disableNetwork: true });
@@ -1046,9 +1182,355 @@ export function createMobileBridge(deps = {}) {
   }
 
   // ==================== 独立移动 SSE 池（上限 16、20s 心跳） ====================
-  /** @type {Map<import('node:http').ServerResponse, { deviceId: string, connectedAt: number, kind?: string, closeStream?: () => void }>} */
+  /** @type {Map<import('node:http').ServerResponse, { deviceId: string, deviceName?: string, connectedAt: number, kind?: string, closeStream?: () => void }>} */
   const mobileSseClients = new Map();
   let mobileEventSeq = 0;
+
+  // ==================== 桌面 → 手机反向 RPC / 推包隧道状态 ====================
+  /** @type {Map<string, { deviceId: string, resolve: (val: any) => void, timer: ReturnType<typeof setTimeout> | null, createdAt: number }>} */
+  const pendingMobileRpcs = new Map();
+  /** @type {Map<string, { filePath: string, fileName: string, sha256: string, size: number, deviceId: string, createdAt: number, expiresAt: number, remainingDownloads: number }>} */
+  const apkPushTokens = new Map();
+  /** @type {Map<string, { deviceId: string, expiresAt: number }>} */
+  const asyncRpcDevices = new Map();
+
+  function purgeExpiredApkTokens(now = nowFn()) {
+    for (const [tok, entry] of apkPushTokens.entries()) {
+      if (entry.expiresAt <= now || entry.remainingDownloads <= 0) {
+        apkPushTokens.delete(tok);
+      }
+    }
+  }
+
+  function purgeExpiredAsyncRpcs(now = nowFn()) {
+    for (const [reqId, entry] of asyncRpcDevices.entries()) {
+      if (entry.expiresAt <= now) {
+        asyncRpcDevices.delete(reqId);
+      }
+    }
+  }
+
+  function failPendingRpcsByDeviceIds(deviceIdSet, errorCode = 'mobile_device_disconnected') {
+    for (const [reqId, entry] of Array.from(pendingMobileRpcs.entries())) {
+      if (!deviceIdSet.has(entry.deviceId)) continue;
+      pendingMobileRpcs.delete(reqId);
+      if (entry.timer) clearTimeout(entry.timer);
+      try {
+        entry.resolve({
+          ok: false,
+          statusCode: 503,
+          error: errorCode,
+        });
+      } catch {}
+    }
+  }
+
+  function listOnlineMobileDevices() {
+    const byDevice = new Map();
+    for (const [client, meta] of Array.from(mobileSseClients.entries())) {
+      if (!meta || meta.kind === 'desktop-stream') continue;
+      if (client.destroyed || client.writableEnded) {
+        mobileSseClients.delete(client);
+        continue;
+      }
+      const deviceId = typeof meta.deviceId === 'string' ? meta.deviceId.trim() : '';
+      if (!deviceId) continue;
+      const connectedAt = Number(meta.connectedAt) || 0;
+      const deviceName = String(
+        meta.deviceName
+        || persisted.devices.find((d) => d.deviceId === deviceId)?.deviceName
+        || 'Gemineko Mobile',
+      );
+      const prev = byDevice.get(deviceId);
+      if (!prev || connectedAt >= prev.connectedAt) {
+        byDevice.set(deviceId, { deviceId, deviceName, connectedAt });
+      }
+    }
+    return Array.from(byDevice.values()).sort((a, b) => b.connectedAt - a.connectedAt);
+  }
+
+  function computeFileSha256Async(absPath) {
+    return new Promise((resolve, reject) => {
+      const hash = createHash('sha256');
+      const stream = fs.createReadStream(absPath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('end', () => resolve(hash.digest('hex')));
+      stream.on('error', (err) => reject(err));
+    });
+  }
+
+  function sendSseRpcPayload(requestedDeviceId, payload) {
+    const excludedClients = new Set();
+    while (true) {
+      const candidates = [];
+      for (const [client, meta] of mobileSseClients.entries()) {
+        if (excludedClients.has(client)) continue;
+        candidates.push([client, meta]);
+      }
+      const target = resolveTargetMobileDevice(candidates, requestedDeviceId);
+      if (!target || !target.client) {
+        return null;
+      }
+      const frame = `event: mobile_rpc_request\ndata: ${JSON.stringify(payload)}\n\n`;
+      try {
+        target.client.write(frame);
+        return target;
+      } catch {
+        excludedClients.add(target.client);
+        mobileSseClients.delete(target.client);
+      }
+    }
+  }
+
+  function awaitMobileRpcReply(requestId, deviceId, timeoutMs, onAbort) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        pendingMobileRpcs.delete(requestId);
+        if (timer) clearTimeout(timer);
+        resolve(outcome);
+      };
+      const timer = setTimeout(() => {
+        finish({ timedOut: true, ok: false, error: 'mobile_rpc_timeout' });
+      }, timeoutMs);
+      timer.unref?.();
+
+      pendingMobileRpcs.set(requestId, {
+        deviceId,
+        createdAt: nowFn(),
+        timer,
+        resolve: (reply) => finish({ timedOut: false, ...reply }),
+      });
+
+      if (typeof onAbort === 'function') {
+        onAbort(() => {
+          finish({ aborted: true, ok: false, error: 'desktop_request_aborted' });
+        });
+      }
+    });
+  }
+
+  async function invokeReverseRpc(body = {}, opts = {}) {
+    const kind = body?.kind === undefined || body?.kind === null || body?.kind === ''
+      ? 'mcp_tool'
+      : String(body.kind).trim();
+    if (kind !== 'mcp_tool') {
+      return { statusCode: 400, payload: { ok: false, error: 'Unsupported rpc kind; expected mcp_tool' } };
+    }
+    const toolName = typeof body?.toolName === 'string' ? body.toolName.trim() : '';
+    if (!toolName || toolName.length > 128 || /[\0\r\n]/.test(toolName)) {
+      return { statusCode: 400, payload: { ok: false, error: 'Missing or invalid toolName' } };
+    }
+    const rawArgs = body?.arguments;
+    if (rawArgs !== undefined && rawArgs !== null && (typeof rawArgs !== 'object' || Array.isArray(rawArgs))) {
+      return { statusCode: 400, payload: { ok: false, error: 'Invalid arguments: expected object' } };
+    }
+    const requestedDeviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : '';
+    const rawTimeout = Number(body?.timeoutMs);
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.max(100, Math.min(MAX_MOBILE_RPC_TIMEOUT_MS, Math.trunc(rawTimeout)))
+      : DEFAULT_MOBILE_RPC_TIMEOUT_MS;
+
+    const requestId = `rpc-${nowFn()}-${randomBytes(8).toString('hex')}`;
+    const rpcPayload = createReverseRpcPayload({
+      requestId,
+      kind: 'mcp_tool',
+      toolName,
+      arguments: rawArgs || {},
+    });
+
+    const target = resolveTargetMobileDevice(mobileSseClients, requestedDeviceId);
+    if (!target || !target.client) {
+      return { statusCode: 503, payload: { ok: false, error: 'no_mobile_device_online' } };
+    }
+
+    // 先注册挂起映射再下发 SSE，杜绝本地回环快响应竞态丢包
+    const waitPromise = awaitMobileRpcReply(requestId, target.deviceId, timeoutMs, opts.onAbort);
+    const deliveredTarget = sendSseRpcPayload(requestedDeviceId, rpcPayload);
+    if (!deliveredTarget) {
+      const pending = pendingMobileRpcs.get(requestId);
+      if (pending) {
+        pendingMobileRpcs.delete(requestId);
+        if (pending.timer) clearTimeout(pending.timer);
+      }
+      return { statusCode: 503, payload: { ok: false, error: 'no_mobile_device_online' } };
+    }
+    if (deliveredTarget.deviceId !== target.deviceId) {
+      const pending = pendingMobileRpcs.get(requestId);
+      if (pending) pending.deviceId = deliveredTarget.deviceId;
+    }
+
+    const reply = await waitPromise;
+    if (reply.timedOut) {
+      return { statusCode: 504, payload: { ok: false, error: 'mobile_rpc_timeout', requestId } };
+    }
+    if (reply.statusCode === 503) {
+      return { statusCode: 503, payload: { ok: false, error: reply.error || 'mobile_device_disconnected', requestId } };
+    }
+    return {
+      statusCode: 200,
+      payload: {
+        ok: Boolean(reply.ok),
+        requestId,
+        deviceId: deliveredTarget.deviceId,
+        ...(reply.result !== undefined ? { result: reply.result } : {}),
+        ...(reply.error !== undefined ? { error: reply.error } : {}),
+      },
+    };
+  }
+
+  async function pushApkToMobile(body = {}, opts = {}) {
+    if (typeof body?.apkPath !== 'string' || /[\0\r\n]/.test(body.apkPath)) {
+      return { statusCode: 400, payload: { ok: false, error: 'Missing or invalid apkPath' } };
+    }
+    const rawApkPath = body.apkPath.trim();
+    const normalized = normalizeReadableFilePath(rawApkPath);
+    if (!normalized) {
+      return { statusCode: 400, payload: { ok: false, error: 'Missing or invalid apkPath' } };
+    }
+    const extPrecheck = validateApkPushFileMeta({ filePath: normalized, size: 0 });
+    if (!extPrecheck.ok) {
+      return { statusCode: 400, payload: { ok: false, error: extPrecheck.error } };
+    }
+
+    let realPath = '';
+    let stat = null;
+    try {
+      realPath = fs.realpathSync(normalized);
+      stat = fs.statSync(realPath);
+    } catch {
+      return { statusCode: 404, payload: { ok: false, error: 'APK file not found' } };
+    }
+    if (!stat || !stat.isFile()) {
+      return { statusCode: 400, payload: { ok: false, error: 'apkPath is not a regular file' } };
+    }
+
+    const metaCheck = validateApkPushFileMeta({ filePath: realPath, size: stat.size });
+    if (!metaCheck.ok) {
+      const status = stat.size > MAX_APK_PUSH_BYTES ? 413 : 400;
+      return { statusCode: status, payload: { ok: false, error: metaCheck.error } };
+    }
+
+    const requestedDeviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : '';
+    const targetPrecheck = resolveTargetMobileDevice(mobileSseClients, requestedDeviceId);
+    if (!targetPrecheck || !targetPrecheck.client) {
+      return { statusCode: 503, payload: { ok: false, error: 'no_mobile_device_online' } };
+    }
+
+    let sha256 = '';
+    try {
+      sha256 = await computeFileSha256Async(realPath);
+    } catch {
+      return { statusCode: 500, payload: { ok: false, error: 'Failed to read APK file for hashing' } };
+    }
+
+    const now = nowFn();
+    purgeExpiredApkTokens(now);
+    purgeExpiredAsyncRpcs(now);
+
+    const ttlMs = Math.max(1000, Number(apkPushTokenTtlMs) || APK_PUSH_TOKEN_TTL_MS);
+    const maxDownloads = Math.max(1, Math.trunc(Number(apkPushMaxDownloads) || APK_PUSH_MAX_DOWNLOADS));
+    const downloadToken = randomBytes(32).toString('hex');
+    const requestId = `apk-${now}-${randomBytes(8).toString('hex')}`;
+    const downloadPath = `/api/mobile/apk-push/${downloadToken}`;
+    const silentInstall = Boolean(body?.silentInstall);
+    const isAsync = body?.async === true;
+
+    const tokenEntry = {
+      filePath: realPath,
+      fileName: metaCheck.fileName,
+      sha256,
+      size: metaCheck.size,
+      deviceId: targetPrecheck.deviceId,
+      createdAt: now,
+      expiresAt: now + ttlMs,
+      remainingDownloads: maxDownloads,
+    };
+    apkPushTokens.set(downloadToken, tokenEntry);
+
+    const rpcPayload = createReverseRpcPayload({
+      requestId,
+      kind: 'install_apk',
+      downloadPath,
+      fileName: metaCheck.fileName,
+      sha256,
+      size: metaCheck.size,
+      silentInstall,
+    });
+
+    if (isAsync) {
+      const deliveredTarget = sendSseRpcPayload(requestedDeviceId, rpcPayload);
+      if (!deliveredTarget) {
+        apkPushTokens.delete(downloadToken);
+        return { statusCode: 503, payload: { ok: false, error: 'no_mobile_device_online' } };
+      }
+      tokenEntry.deviceId = deliveredTarget.deviceId;
+      asyncRpcDevices.set(requestId, {
+        deviceId: deliveredTarget.deviceId,
+        expiresAt: now + ttlMs,
+      });
+      return {
+        statusCode: 200,
+        payload: {
+          ok: true,
+          requestId,
+          deviceId: deliveredTarget.deviceId,
+          downloadToken,
+          downloadPath,
+          fileName: metaCheck.fileName,
+          sha256,
+          size: metaCheck.size,
+        },
+      };
+    }
+
+    const rawTimeout = Number(body?.timeoutMs);
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.max(100, Math.min(MAX_MOBILE_RPC_TIMEOUT_MS, Math.trunc(rawTimeout)))
+      : DEFAULT_APK_PUSH_TIMEOUT_MS;
+
+    const waitPromise = awaitMobileRpcReply(requestId, targetPrecheck.deviceId, timeoutMs, opts.onAbort);
+    const deliveredTarget = sendSseRpcPayload(requestedDeviceId, rpcPayload);
+    if (!deliveredTarget) {
+      apkPushTokens.delete(downloadToken);
+      const pending = pendingMobileRpcs.get(requestId);
+      if (pending) {
+        pendingMobileRpcs.delete(requestId);
+        if (pending.timer) clearTimeout(pending.timer);
+      }
+      return { statusCode: 503, payload: { ok: false, error: 'no_mobile_device_online' } };
+    }
+    if (deliveredTarget.deviceId !== targetPrecheck.deviceId) {
+      tokenEntry.deviceId = deliveredTarget.deviceId;
+      const pending = pendingMobileRpcs.get(requestId);
+      if (pending) pending.deviceId = deliveredTarget.deviceId;
+    }
+
+    const reply = await waitPromise;
+    if (reply.timedOut) {
+      return { statusCode: 504, payload: { ok: false, error: 'mobile_rpc_timeout', requestId } };
+    }
+    if (reply.statusCode === 503) {
+      return { statusCode: 503, payload: { ok: false, error: reply.error || 'mobile_device_disconnected', requestId } };
+    }
+    return {
+      statusCode: 200,
+      payload: {
+        ok: Boolean(reply.ok),
+        requestId,
+        deviceId: deliveredTarget.deviceId,
+        downloadToken,
+        downloadPath,
+        fileName: metaCheck.fileName,
+        sha256,
+        size: metaCheck.size,
+        ...(reply.result !== undefined ? { result: reply.result } : {}),
+        ...(reply.error !== undefined ? { error: reply.error } : {}),
+      },
+    };
+  }
 
   function writeMobileSseRaw(frame, filterFn = null) {
     for (const [client, meta] of Array.from(mobileSseClients.entries())) {
@@ -1091,6 +1573,7 @@ export function createMobileBridge(deps = {}) {
       } catch {}
       try { meta?.closeStream?.(); } catch {}
     }
+    failPendingRpcsByDeviceIds(deviceIdSet, 'mobile_device_revoked');
   }
 
   function evictExcessMobileSseClients() {
@@ -2395,7 +2878,9 @@ export function createMobileBridge(deps = {}) {
       });
       mobileSseClients.set(res, {
         deviceId: authedDevice.deviceId,
+        deviceName: authedDevice.deviceName || 'Gemineko Mobile',
         connectedAt: nowFn(),
+        kind: 'mobile-events',
       });
       const statusSnap = buildSanitizedStatus();
       res.write(
@@ -3254,6 +3739,115 @@ export function createMobileBridge(deps = {}) {
       return true;
     }
 
+    // 16k. POST /api/mobile/rpc/reply（手机端反向 RPC 执行回执，强校验 requestId 归属设备防串单）
+    if (req.method === 'POST' && pathname === '/api/mobile/rpc/reply') {
+      const body = await readBodyCapped(req, DEFAULT_MOBILE_MAX_BODY_BYTES);
+      const requestId = typeof body?.requestId === 'string' ? body.requestId.trim() : '';
+      if (!requestId) {
+        sendJson(res, 400, { ok: false, error: 'Missing requestId' });
+        return true;
+      }
+      const pending = pendingMobileRpcs.get(requestId);
+      if (!pending) {
+        purgeExpiredAsyncRpcs(nowFn());
+        const asyncEntry = asyncRpcDevices.get(requestId);
+        if (asyncEntry) {
+          if (asyncEntry.deviceId !== authedDevice.deviceId) {
+            sendJson(res, 403, { ok: false, error: 'Forbidden: requestId belongs to another device' });
+            return true;
+          }
+          asyncRpcDevices.delete(requestId);
+          sendJson(res, 200, { ok: true, async: true });
+          return true;
+        }
+        sendJson(res, 404, { ok: false, error: 'Unknown or expired requestId' });
+        return true;
+      }
+      if (pending.deviceId !== authedDevice.deviceId) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: requestId belongs to another device' });
+        return true;
+      }
+      pendingMobileRpcs.delete(requestId);
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.resolve({
+        ok: Boolean(body?.ok),
+        result: body?.result,
+        error: body?.error,
+      });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // 16l. GET /api/mobile/apk-push/:downloadToken（手机端凭 64-hex 一次性随机 token 下载远程推送 APK）
+    if (req.method === 'GET' && pathname.startsWith('/api/mobile/apk-push/')) {
+      const rawToken = pathname.slice('/api/mobile/apk-push/'.length).trim();
+      if (!APK_DOWNLOAD_TOKEN_RE.test(rawToken)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid APK download token format' });
+        return true;
+      }
+      const tokenKey = rawToken.toLowerCase();
+      const now = nowFn();
+      const entry = apkPushTokens.get(tokenKey);
+      if (!entry) {
+        sendJson(res, 404, { ok: false, error: 'Invalid or expired download token' });
+        return true;
+      }
+      if (entry.expiresAt <= now) {
+        apkPushTokens.delete(tokenKey);
+        sendJson(res, 410, { ok: false, error: 'APK download token expired' });
+        return true;
+      }
+      if (entry.remainingDownloads <= 0) {
+        apkPushTokens.delete(tokenKey);
+        sendJson(res, 410, { ok: false, error: 'APK download limit exceeded' });
+        return true;
+      }
+      if (entry.deviceId && entry.deviceId !== authedDevice.deviceId) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: download token belongs to another device' });
+        return true;
+      }
+      let stat = null;
+      try {
+        stat = fs.statSync(entry.filePath);
+      } catch {
+        stat = null;
+      }
+      if (!stat || !stat.isFile()) {
+        apkPushTokens.delete(tokenKey);
+        sendJson(res, 404, { ok: false, error: 'APK file no longer available' });
+        return true;
+      }
+      if (stat.size > MAX_APK_PUSH_BYTES) {
+        apkPushTokens.delete(tokenKey);
+        sendJson(res, 413, { ok: false, error: 'APK file exceeds 120 MiB limit' });
+        return true;
+      }
+
+      entry.remainingDownloads -= 1;
+      if (entry.remainingDownloads <= 0) {
+        apkPushTokens.delete(tokenKey);
+      }
+
+      res.writeHead(200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Length': String(stat.size),
+        'X-Apk-Sha256': entry.sha256,
+        'Content-Disposition': `attachment; filename="${entry.fileName.replace(/["\\\r\n]/g, '_')}"`,
+        'Cache-Control': 'no-store',
+      });
+      const stream = fs.createReadStream(entry.filePath);
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { ok: false, error: 'Failed to stream APK file' });
+        } else {
+          try { res.destroy(); } catch {}
+        }
+      });
+      stream.pipe(res);
+      return true;
+    }
+
     // 17. GET /api/mobile/acp/tunnel（未带 Upgrade 头时的明确提示）
     if (req.method === 'GET' && pathname === '/api/mobile/acp/tunnel') {
       sendJson(res, 400, { ok: false, error: 'Upgrade: gemineko-acp header required' });
@@ -3591,6 +4185,16 @@ export function createMobileBridge(deps = {}) {
 
   function close() {
     clearInterval(mobileHeartbeatTimer);
+    for (const [reqId, entry] of Array.from(pendingMobileRpcs.entries())) {
+      if (entry.timer) clearTimeout(entry.timer);
+      try {
+        entry.resolve({ ok: false, statusCode: 503, error: 'mobile_bridge_closed' });
+      } catch {}
+      pendingMobileRpcs.delete(reqId);
+    }
+    pendingMobileRpcs.clear();
+    apkPushTokens.clear();
+    asyncRpcDevices.clear();
     try { desktopLive.close(); } catch {}
     for (const [client, meta] of Array.from(mobileSseClients.entries())) {
       try { meta?.closeStream?.(); } catch {}
@@ -3610,9 +4214,14 @@ export function createMobileBridge(deps = {}) {
     notifyDesktopConfigChange,
     notifyDesktopEvent,
     desktopLive,
+    listOnlineMobileDevices,
+    invokeReverseRpc,
+    pushApkToMobile,
     getSseClientCount: () => mobileSseClients.size,
     getActiveAcpTunnelCount: () => activeAcpTunnels.size,
     getPairedDeviceCount: () => persisted.devices.length,
+    getPendingRpcCount: () => pendingMobileRpcs.size,
+    getApkPushTokenCount: () => apkPushTokens.size,
     close,
   };
 }
