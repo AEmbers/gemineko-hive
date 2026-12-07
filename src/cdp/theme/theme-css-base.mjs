@@ -1064,6 +1064,88 @@ html[data-gk-theme] [data-testid="overview-panel"] span[class*="rounded"] {
   border: 1px solid color-mix(in srgb, var(--gk-role-primary, #6366f1) 26%, transparent) !important;
 }
 
+/* 左侧边栏顶部导航区「猫窝插件」正下方常驻《基米窝》一级直达入口 */
+.gk-sidebar-hive-entry-wrap {
+  margin-top: 4px !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+}
+.gk-sidebar-hive-entry {
+  appearance: none !important;
+  width: 100% !important;
+  min-height: 36px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 8px !important;
+  padding: 6px 10px !important;
+  border-radius: 10px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--foreground, #f1f5f9) !important;
+  font-size: inherit !important;
+  font-weight: 500 !important;
+  line-height: 1.35 !important;
+  text-align: left !important;
+  cursor: pointer !important;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease !important;
+}
+.gk-sidebar-hive-entry:hover,
+.gk-sidebar-hive-entry:focus-visible {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--gk-role-primary, #6366f1) 16%, transparent), color-mix(in srgb, var(--gk-role-accent2, #ec4899) 10%, transparent)) !important;
+  border-color: color-mix(in srgb, var(--gk-role-primary, #6366f1) 30%, transparent) !important;
+  color: var(--gk-role-primary, #a5b4fc) !important;
+}
+.gk-sidebar-hive-entry:active {
+  transform: scale(0.985) !important;
+}
+.gk-sidebar-hive-entry .gk-sh-icon-box {
+  width: 16px !important;
+  height: 16px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+.gk-sidebar-hive-entry .gk-sh-icon {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 4px !important;
+  object-fit: contain !important;
+  display: block !important;
+}
+.gk-sidebar-hive-entry .gk-sh-icon-fallback {
+  font-size: 14px !important;
+  line-height: 1 !important;
+  color: var(--gk-role-primary, #818cf8) !important;
+}
+.gk-sidebar-hive-entry .gk-sh-label {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.gk-sidebar-hive-entry .gk-sh-badge {
+  flex-shrink: 0 !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  padding: 1px 6px !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--gk-role-primary, #6366f1) 14%, transparent) !important;
+  color: var(--gk-role-primary, #818cf8) !important;
+  border: 1px solid color-mix(in srgb, var(--gk-role-primary, #6366f1) 28%, transparent) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gk-sidebar-hive-entry {
+    transition: none !important;
+  }
+  .gk-sidebar-hive-entry:active {
+    transform: none !important;
+  }
+}
+
 /* === 5. 对话区底部角色极光 + 角落透明角色立绘纹章水印 === */
 #\${AURORA_HOST_ID} {
   position: absolute;

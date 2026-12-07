@@ -9849,6 +9849,46 @@ test('全息速率 /m /s 防遮挡、调色板悬停自动弹出、商店直达�
   assert.match(wsSrc, /window\.scrollY/);
 });
 
+test('Issue #54 回归：左侧边栏「猫窝插件」正下方常驻《基米窝》一级直达入口（独立挂载、防递归自点与降级合规）', () => {
+  const hostRuntimeSrc = buildCdpOverlayScript('http://127.0.0.1:39999', 'test-token');
+  // 编译语法校验（确保模板字符串转义零异常）
+  assert.doesNotThrow(() => new Function(hostRuntimeSrc));
+  assert.match(hostRuntimeSrc, /syncSidebarHiveEntry/);
+
+  const interSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-bridge-interactions.mjs'), 'utf8');
+  const cssBaseSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-css-base.mjs'), 'utf8');
+  const domSyncSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/cdp/theme/theme-dom-sync.mjs'), 'utf8');
+
+  // 1. 挂载在 [data-testid="sidebar-navigation-items"] 正下方（afterend），绝不插入 React 列表子节点中间
+  assert.match(interSrc, /function syncSidebarHiveEntry\(/);
+  assert.match(interSrc, /querySelectorAll\('\[data-testid="sidebar-navigation-items"\]'\)/);
+  assert.match(interSrc, /navBox\.insertAdjacentElement\('afterend',\s*wrap\)/);
+  assert.match(interSrc, /openNativeSidecarWorkshop\('store'\)/);
+
+  // 2. findNativeGeminekoTabButton 与 findGeminekoMenuEntry 严格排除自身入口，杜绝点击后递归匹配自己
+  const tabFnSrc = interSrc.slice(
+    interSrc.indexOf('function findNativeGeminekoTabButton'),
+    interSrc.indexOf('function findPluginsMenuTrigger'),
+  );
+  const menuFnSrc = interSrc.slice(
+    interSrc.indexOf('function findGeminekoMenuEntry'),
+    interSrc.indexOf('function clearUnifiedHiveMenuEntries'),
+  );
+  assert.match(tabFnSrc, /data-gk-sidebar-hive-entry/);
+  assert.match(menuFnSrc, /data-gk-sidebar-hive-entry/);
+
+  // 3. 停用主题或卸载时彻底清理，且纳入 sbNavBtns 共享侧边栏导航皮肤
+  assert.match(interSrc, /\[data-gk-unified-entry="1"\],\s*\[data-gk-sidebar-hive-wrap="1"\]/);
+  assert.match(domSyncSrc, /\[data-gk-sidebar-hive-entry="1"\]/);
+
+  // 4. CSS 样式与 prefers-reduced-motion 降级合规（严禁 transition: all）
+  assert.match(cssBaseSrc, /\.gk-sidebar-hive-entry-wrap\s*\{/);
+  assert.match(cssBaseSrc, /\.gk-sidebar-hive-entry\s*\{/);
+  assert.doesNotMatch(cssBaseSrc.slice(cssBaseSrc.indexOf('.gk-sidebar-hive-entry-wrap')), /transition\s*:\s*all/i);
+  assert.match(cssBaseSrc.slice(cssBaseSrc.indexOf('.gk-sidebar-hive-entry-wrap')), /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+
 
 
 

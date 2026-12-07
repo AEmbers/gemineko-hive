@@ -842,7 +842,11 @@ export function getThemeBridgeInteractionsSnippet() {
     function findNativeGeminekoTabButton() {
       const cands = [...document.querySelectorAll('button, [role="tab"]')];
       for (const el of cands) {
-        if (isSelfOverlayEl(el) || el.getAttribute('data-gk-unified-entry') === '1') continue;
+        if (
+          isSelfOverlayEl(el)
+          || el.getAttribute('data-gk-unified-entry') === '1'
+          || el.getAttribute('data-gk-sidebar-hive-entry') === '1'
+        ) continue;
         const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '');
         if (!txt || !UNIFIED_SWARM_TAB_RE.test(txt)) continue;
         const r = el.getBoundingClientRect();
@@ -922,7 +926,11 @@ export function getThemeBridgeInteractionsSnippet() {
         if (!txt || txt.length > 48) continue;
         if (UNIFIED_SWARM_TAB_RE.test(txt)) {
           const target = el.closest('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li') || el;
-          if (target.getAttribute('data-gk-unified-entry') === '1') continue;
+          if (
+            target.getAttribute('data-gk-unified-entry') === '1'
+            || target.getAttribute('data-gk-sidebar-hive-entry') === '1'
+            || target.closest?.('[data-gk-sidebar-hive-wrap="1"]')
+          ) continue;
           const isInteractive = Boolean(target.matches?.('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li'));
           const isNativeSwarm = /^Swarm$/i.test(txt);
           matches.push({ target, inFloatingMenu, isInteractive, isNativeSwarm, childCount: el.children.length });
@@ -934,7 +942,7 @@ export function getThemeBridgeInteractionsSnippet() {
     }
 
     function clearUnifiedHiveMenuEntries() {
-      document.querySelectorAll('[data-gk-unified-entry="1"]').forEach((n) => n.remove());
+      document.querySelectorAll('[data-gk-unified-entry="1"], [data-gk-sidebar-hive-wrap="1"]').forEach((n) => n.remove());
     }
 
     function isTrustedHostOrigin(originStr) {
@@ -1011,7 +1019,83 @@ export function getThemeBridgeInteractionsSnippet() {
       }
     }
 
-    /** 在右侧「猫窝总览」、新建标签页与「+」面板菜单中紧贴「猫窝插件」正上方注入唯一的一级入口「基米窝 · Swarm」（严格排除会话三点菜单且杜绝重复行） */
+    /** 在左侧边栏顶部导航区「猫窝插件」正下方注入常驻「基米窝」一级直达入口（独立挂载避免 React 列表协调冲突） */
+    function syncSidebarHiveEntry(isZh, iconUrl) {
+      const navBoxes = [...document.querySelectorAll('[data-testid="sidebar-navigation-items"]')];
+      if (!navBoxes.length) {
+        document.querySelectorAll('[data-gk-sidebar-hive-wrap="1"]').forEach((n) => n.remove());
+        return;
+      }
+      const labelText = isZh ? '基米窝' : 'Gemineko Hive';
+      const titleText = isZh
+        ? '直达《基米窝》设置面板（主题商店 · 控件商店 · 精细工坊 · 观测台 · 手机互联）'
+        : 'Open Gemineko Hive panel (Theme Store, Widget Store, Workshop & Mobile Connect)';
+      const validWraps = new Set();
+
+      for (const navBox of navBoxes) {
+        const hostParent = navBox.parentElement;
+        if (!hostParent) continue;
+        const existingWraps = [...hostParent.querySelectorAll(':scope > [data-gk-sidebar-hive-wrap="1"]')];
+        if (existingWraps.length > 1) {
+          existingWraps.slice(1).forEach((dup) => dup.remove());
+        }
+        let wrap = existingWraps[0] || null;
+        if (!wrap) {
+          wrap = document.createElement('div');
+          wrap.className = 'gk-sidebar-hive-entry-wrap';
+          wrap.setAttribute('data-gk-sidebar-hive-wrap', '1');
+          wrap.setAttribute('data-gemineko-own', '1');
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'gk-sidebar-hive-entry agy-button agy-button-custom inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer rounded-lg py-1.5 w-full justify-start min-w-0 gap-2 px-2.5 overflow-hidden bg-transparent text-foreground hover:bg-sidebar-muted';
+          btn.setAttribute('data-gk-sidebar-hive-entry', '1');
+          btn.setAttribute('data-gk-sb-nav-btn', '1');
+          btn.setAttribute('data-gemineko-own', '1');
+          btn.title = titleText;
+
+          const iconHtml = iconUrl
+            ? '<img class="gk-sh-icon" src="' + iconUrl + '" alt="" draggable="false" />'
+            : '<span class="gk-sh-icon-fallback" aria-hidden="true">✦</span>';
+          btn.innerHTML =
+            '<span class="shrink-0 flex items-center gk-sh-icon-box">' + iconHtml + '</span>'
+            + '<span class="truncate gk-sh-label">' + labelText + '</span>'
+            + '<span class="gk-sh-badge" aria-hidden="true">✦</span>';
+
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            void openNativeSidecarWorkshop('store');
+          });
+          wrap.appendChild(btn);
+          navBox.insertAdjacentElement('afterend', wrap);
+        } else {
+          // 确保始终紧贴在 sidebar-navigation-items 正下方，并同步中英文案与图标
+          if (navBox.nextElementSibling !== wrap) {
+            navBox.insertAdjacentElement('afterend', wrap);
+          }
+          const btn = wrap.querySelector('[data-gk-sidebar-hive-entry="1"]');
+          if (btn) {
+            if (btn.title !== titleText) btn.title = titleText;
+            const lbl = btn.querySelector('.gk-sh-label');
+            if (lbl && lbl.textContent !== labelText) lbl.textContent = labelText;
+            if (iconUrl) {
+              const img = btn.querySelector('.gk-sh-icon');
+              if (img && img.getAttribute('src') !== iconUrl) {
+                img.setAttribute('src', iconUrl);
+              }
+            }
+          }
+        }
+        validWraps.add(wrap);
+      }
+
+      document.querySelectorAll('[data-gk-sidebar-hive-wrap="1"]').forEach((n) => {
+        if (!validWraps.has(n)) n.remove();
+      });
+    }
+
+    /** 在右侧「猫窝总览」、新建标签页与「+」面板菜单中紧贴「猫窝插件」正上方注入唯一的一级入口「基米窝 · Swarm」（严格排除会话三点菜单且杜绝重复行），同时在左侧边栏「猫窝插件」正下方挂载常驻「基米窝」一级直达入口 */
     function syncUnifiedHiveMenuEntry() {
       if (!cfg.enabled) {
         clearUnifiedHiveMenuEntries();
@@ -1022,6 +1106,7 @@ export function getThemeBridgeInteractionsSnippet() {
       const isZh = cfg?.i18n?.mode !== 'off';
       const labelText = isZh ? '基米窝 · Swarm' : 'Gemineko Hive';
       const iconUrl = ctx.server ? (String(ctx.server).replace(/\\/+$/, '') + '/gemineko-sprites/reasoning-star-gem.png') : '';
+      syncSidebarHiveEntry(isZh, iconUrl);
 
       for (const box of containers) {
         if (!box || isExcludedHostRegion(box)) continue;
