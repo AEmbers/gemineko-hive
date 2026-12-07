@@ -708,3 +708,12 @@ test('Theme Studio MCP server integrates sidecar_ensure_running & antigravity_re
     fs.rmSync(sb.root, { recursive: true, force: true });
   }
 });
+
+// 关联 AEmbers/gemineko-app#68 真机复盘回归测试：
+// Windows 重启脚本严禁带 /T（防连坐杀掉重启器自身导致只关不启），且必含单实例锁等待与交互桌面拉起校验。
+test('regression (Issue #68): Windows restart script avoids /T tree-kill and includes relaunch verification', () => {
+  const script = buildAntigravityRestartScript({ platform: 'win32' });
+  assert.equal(script.includes('"/T"'), false, '严禁使用 taskkill /T 杀进程树');
+  assert.equal(script.includes('explorer.exe'), true, '应通过 explorer.exe 在交互桌面拉起 GUI');
+  assert.equal(script.includes('launchDirect'), true, '轮询未起时应具备直接拉起兜底');
+});
