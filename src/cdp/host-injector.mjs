@@ -332,14 +332,39 @@ async function fetchCdpTargets(port) {
 }
 
 /**
- * 挑选 Antigravity 主对话窗口对应的 CDP page target。
+ * 判断 CDP target URL 是否属于托盘隐藏页、空白页或非宿主可注入调试页。
+ * @param {string} rawUrl
+ * @param {string[]} [excludeOrigins]
+ * @returns {boolean}
+ */
+function isNonInjectableTargetUrl(rawUrl, excludeOrigins = []) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return true;
+  if (/^(data|about|devtools|chrome-extension|chrome):/i.test(trimmed)) return true;
+  if (Array.isArray(excludeOrigins) && excludeOrigins.length > 0) {
+    const curOrigin = normalizeOriginUrl(trimmed);
+    if (curOrigin && excludeOrigins.some((ex) => normalizeOriginUrl(ex) === curOrigin)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 挑选 Antigravity 主对话窗口对应的 CDP page target（Issue #50）：
+ * 严格排除 `data:text/html`、`about:blank`、`devtools://` 及自身 Sidecar 页；
+ * 当主窗口关闭至托盘、仅剩隐藏占位页时返回 `null` 以继续指数退避重连，绝不误绑隐藏页。
  * @param {Array<any>} targets
+ * @param {{ excludeOrigins?: string[] }} [options]
  * @returns {any|null}
  */
-function pickPrimaryPageTarget(targets) {
+export function pickPrimaryPageTarget(targets, options = {}) {
+  if (!Array.isArray(targets) || targets.length === 0) return null;
+  const excludeOrigins = Array.isArray(options?.excludeOrigins) ? options.excludeOrigins : [];
   const pages = targets.filter((t) => {
     if (!t || !t.webSocketDebuggerUrl) return false;
     if (t.type !== 'page' && t.type !== 'webview') return false;
+    if (isNonInjectableTargetUrl(t.url || '', excludeOrigins)) return false;
     try {
       const u = new URL(t.webSocketDebuggerUrl);
       return isLoopbackHost(u.hostname);
@@ -348,10 +373,12 @@ function pickPrimaryPageTarget(targets) {
     }
   });
   if (pages.length === 0) return null;
-  const preferred = pages.find(
-    (t) => /\/c\//i.test(t.url || '') || (/antigravity|workbench/i.test(`${t.title || ''} ${t.url || ''}`) && !/^data:/i.test(t.url || '')),
+  return (
+    pages.find((t) => /\/c\//i.test(t.url || '')) ||
+    pages.find((t) => /antigravity|workbench/i.test(`${t.title || ''} ${t.url || ''}`)) ||
+    pages.find((t) => /^https?:\/\/(127\.0\.0\.1|localhost):\d+\//i.test(t.url || '')) ||
+    pages[0]
   );
-  return preferred || pages[0];
 }
 
 /**
@@ -3679,6 +3706,9 @@ export class CdpHostInjector {
     this.probeOriginAlive = typeof options.probeOriginAlive === 'function'
       ? options.probeOriginAlive
       : probeLoopbackOriginAlive;
+    this.fetchTargets = typeof options.fetchTargets === 'function'
+      ? options.fetchTargets
+      : fetchCdpTargets;
     this.getThemeConfig = typeof options.getThemeConfig === 'function' ? options.getThemeConfig : () => null;
     this.enabled = true;
     this.state = 'idle';
@@ -3819,8 +3849,19 @@ export class CdpHostInjector {
       });
     if (!this.heartbeatTimer) {
       this.heartbeatTimer = setInterval(() => {
-        if (this.enabled && this.state === 'attached') {
+        if (!this.enabled || this.state === 'stopped') return;
+        if (this.state === 'attached') {
           this.verifyAndReinject().catch(() => {});
+        } else if (!this.retryTimer) {
+          this.tryAttach()
+            .then(() => {
+              if (this.state !== 'attached') {
+                this.scheduleAttachRetry();
+              }
+            })
+            .catch(() => {
+              this.scheduleAttachRetry();
+            });
         }
       }, HEARTBEAT_INTERVAL_MS);
       this.heartbeatTimer.unref?.();
@@ -3924,12 +3965,56 @@ export class CdpHostInjector {
   }
 
   /**
-   * 探测主窗口当前挂载状态、绑定 SERVER 与连接健康度；若缺失、Token 失配或绑定了已死亡端口，则自动重注接管。
+   * 扫描当前可用 CDP 目标列表并挑选最佳主对话窗口 Target。
+   * @returns {Promise<{ target: any|null, targets: Array<any>, triedPorts: number[] }>}
+   */
+  async discoverPrimaryTarget() {
+    const candidates = discoverCdpPortCandidates({
+      fallbackPort: this.debugPort || DEFAULT_CDP_DEBUG_PORT,
+    });
+    const triedPorts = [];
+    let firstTargets = [];
+    for (const cand of candidates) {
+      triedPorts.push(cand.port);
+      const targets = await this.fetchTargets(cand.port);
+      if (firstTargets.length === 0 && Array.isArray(targets) && targets.length > 0) {
+        firstTargets = targets;
+      }
+      const picked = pickPrimaryPageTarget(targets, {
+        excludeOrigins: [this.serverBaseUrl].filter(Boolean),
+      });
+      if (picked) {
+        return { target: picked, targets, triedPorts };
+      }
+    }
+    return { target: null, targets: firstTargets, triedPorts };
+  }
+
+  /**
+   * 探测主窗口当前挂载状态、绑定 SERVER 与连接健康度；若主窗口切新 Target、缺失、Token 失配或绑定了已死亡端口，则自动迁徙/重注接管。
    * @returns {Promise<{ reinjected: boolean, reason: string }>}
    */
   async verifyAndReinject() {
     if (!this.enabled || !this.ws || this.ws.readyState !== 1) {
       return { reinjected: false, reason: 'not-connected' };
+    }
+    // Issue #50: 若记录了已连接 Target URL，心跳期间同时核对 /json/list 是否出现更新的主窗口（如托盘关闭再重开）
+    if (this.connectedUrl) {
+      const { target: liveBest, targets } = await this.discoverPrimaryTarget();
+      if (liveBest && liveBest.webSocketDebuggerUrl !== this.connectedUrl) {
+        await this.tryAttach();
+        return {
+          reinjected: this.state === 'attached',
+          reason: this.state === 'attached' ? 'reattached-primary-target' : 'primary-target-reattach-pending',
+        };
+      }
+      if (!liveBest && Array.isArray(targets) && targets.length > 0) {
+        this.closeWs();
+        this.state = 'disconnected';
+        this.attachRetryAttempt = 0;
+        this.scheduleAttachRetry();
+        return { reinjected: false, reason: 'primary-target-hidden' };
+      }
     }
     const probe = await this.evaluateOnTarget(
       `(() => ({
@@ -3970,20 +4055,7 @@ export class CdpHostInjector {
   async tryAttach() {
     if (!this.enabled) return this.getStatus();
 
-    const candidates = discoverCdpPortCandidates({
-      fallbackPort: this.debugPort || DEFAULT_CDP_DEBUG_PORT,
-    });
-    let target = null;
-    const triedPorts = [];
-    for (const cand of candidates) {
-      triedPorts.push(cand.port);
-      const targets = await fetchCdpTargets(cand.port);
-      const picked = pickPrimaryPageTarget(targets);
-      if (picked) {
-        target = picked;
-        break;
-      }
-    }
+    const { target, triedPorts } = await this.discoverPrimaryTarget();
 
     if (!target) {
       this.state = 'debug-port-disabled';

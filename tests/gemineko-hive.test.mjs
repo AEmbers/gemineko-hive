@@ -39,6 +39,7 @@ import {
   formatDockModelDisplay,
   formatDockToolDisplay,
   parseHostSelectedModel,
+  pickPrimaryPageTarget,
   resolveEffectiveDockActivity,
 } from '../src/cdp/host-injector.mjs';
 import {
@@ -9887,6 +9888,110 @@ test('Issue #54 回归：左侧边栏「猫窝插件」正下方常驻《基米�
   assert.doesNotMatch(cssBaseSrc.slice(cssBaseSrc.indexOf('.gk-sidebar-hive-entry-wrap')), /transition\s*:\s*all/i);
   assert.match(cssBaseSrc.slice(cssBaseSrc.indexOf('.gk-sidebar-hive-entry-wrap')), /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });
+
+test('Issue #50 属性与托盘重开重连：pickPrimaryPageTarget 绝不误绑 data/hidden 页且心跳自动切绑新主窗口', async () => {
+  // 1. 确定性 PRNG 属性测试（160 组对抗样本）：无论隐藏页排序多靠前，绝不误选 data:text/html / about:blank / devtools / Sidecar 页
+  let seed = 0x50cafe12;
+  const nextInt = (max) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % max;
+  };
+  const hiddenTemplates = [
+    { type: 'page', title: '', url: 'data:text/html,<html></html>' },
+    { type: 'page', title: 'Blank', url: 'about:blank' },
+    { type: 'page', title: 'DevTools', url: 'devtools://devtools/bundled/inspector.html' },
+    { type: 'page', title: 'Ext', url: 'chrome-extension://abc/bg.html' },
+    { type: 'page', title: 'Sidecar', url: 'http://127.0.0.1:28016/sidecar.html' },
+    { type: 'service_worker', title: 'SW', url: 'http://127.0.0.1:19222/c/fake' },
+  ];
+  const primaryTemplates = [
+    { type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:41234/c/session-1' },
+    { type: 'page', title: 'Antigravity Workbench', url: 'vscode-file://vscode-app/workbench.html' },
+    { type: 'page', title: 'Workspace', url: 'http://127.0.0.1:45120/index.html' },
+  ];
+
+  for (let round = 0; round < 160; round++) {
+    const targets = [];
+    const hiddenCount = 1 + nextInt(4);
+    for (let i = 0; i < hiddenCount; i++) {
+      const tpl = hiddenTemplates[nextInt(hiddenTemplates.length)];
+      targets.push({
+        ...tpl,
+        webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/page/H${round}_${i}`,
+      });
+    }
+    const includePrimary = (round % 3) !== 0;
+    if (includePrimary) {
+      const pTpl = primaryTemplates[nextInt(primaryTemplates.length)];
+      const pTarget = {
+        ...pTpl,
+        webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/page/MAIN_${round}`,
+      };
+      const insertAt = nextInt(targets.length + 1);
+      targets.splice(insertAt, 0, pTarget);
+    }
+
+    const picked = pickPrimaryPageTarget(targets, {
+      excludeOrigins: ['http://127.0.0.1:28016'],
+    });
+    if (!includePrimary) {
+      assert.equal(picked, null, `seed=${seed} round=${round}: 仅隐藏页时必须返回 null`);
+    } else {
+      assert.ok(picked, `seed=${seed} round=${round}: 存在主窗口时必须命中`);
+      assert.match(picked.webSocketDebuggerUrl, new RegExp(`/MAIN_${round}$`), `seed=${seed} round=${round}: 不得误选隐藏页`);
+    }
+  }
+
+  // 2. 状态机与心跳验证：主窗口已连接 -> 托盘关闭仅剩 data:text/html（进入等待重连） -> 托盘重开新主窗口（自动切绑并重注）
+  let liveTargets = [
+    { type: 'page', title: '', url: 'data:text/html,loading', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/HIDDEN' },
+    { type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:31000/c/conv-old', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/OLD' },
+  ];
+  const attachedUrls = [];
+  const injector = new CdpHostInjector({
+    debugPort: 19222,
+    serverBaseUrl: 'http://127.0.0.1:28016',
+    sideToken: 'tok-50',
+    fetchTargets: async () => liveTargets,
+  });
+  injector.ws = { readyState: 1, close() {} };
+  injector.state = 'attached';
+  injector.connectedUrl = 'ws://127.0.0.1:19222/devtools/page/OLD';
+  injector.tryAttach = async () => {
+    const picked = pickPrimaryPageTarget(liveTargets, { excludeOrigins: [injector.serverBaseUrl] });
+    if (!picked) {
+      injector.state = 'debug-port-disabled';
+      injector.connectedUrl = '';
+      return injector.getStatus();
+    }
+    injector.ws = { readyState: 1, close() {} };
+    injector.state = 'attached';
+    injector.connectedUrl = picked.webSocketDebuggerUrl;
+    attachedUrls.push(picked.webSocketDebuggerUrl);
+    return injector.getStatus();
+  };
+
+  // 2a. 托盘重开后旧主窗口已被新主窗口取代 -> 心跳立即发现并迁移至 NEW
+  liveTargets = [
+    { type: 'page', title: '', url: 'data:text/html,loading', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/HIDDEN' },
+    { type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:31001/c/conv-new', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/NEW' },
+  ];
+  const rSwitch = await injector.verifyAndReinject();
+  assert.deepEqual(rSwitch, { reinjected: true, reason: 'reattached-primary-target' });
+  assert.equal(injector.connectedUrl, 'ws://127.0.0.1:19222/devtools/page/NEW');
+  assert.deepEqual(attachedUrls, ['ws://127.0.0.1:19222/devtools/page/NEW']);
+
+  // 2b. 再次关窗到托盘（仅剩 data:text/html） -> 心跳立刻退出假 attached 态并安排退避重连
+  liveTargets = [
+    { type: 'page', title: '', url: 'data:text/html,loading', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/HIDDEN' },
+  ];
+  const rHidden = await injector.verifyAndReinject();
+  assert.deepEqual(rHidden, { reinjected: false, reason: 'primary-target-hidden' });
+  assert.equal(injector.state, 'disconnected');
+  assert.equal(injector.connectedUrl, '');
+  injector.stop();
+});
+
 
 
 
