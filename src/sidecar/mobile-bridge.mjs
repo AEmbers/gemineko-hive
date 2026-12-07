@@ -754,6 +754,7 @@ export function parseByteRangeHeader(rangeHeader, totalSize) {
 export const READABLE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 export const READABLE_TEXT_TRUNCATED_BYTES = 512 * 1024;
 export const READABLE_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
+export const READABLE_DOWNLOAD_MAX_BYTES = 150 * 1024 * 1024;
 const READABLE_BINARY_PROBE_BYTES = 8 * 1024;
 
 const READABLE_MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdx']);
@@ -775,6 +776,39 @@ export const READABLE_AUDIO_MIME_MAP = Object.freeze({
   '.flac': 'audio/flac',
   '.aac': 'audio/aac',
   '.opus': 'audio/opus',
+  '.amr': 'audio/amr',
+});
+
+export const READABLE_FILE_MIME_MAP = Object.freeze({
+  '.apk': 'application/vnd.android.package-archive',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.avi': 'video/x-msvideo',
+  '.flv': 'video/x-flv',
+  '.3gp': 'video/3gpp',
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.wps': 'application/vnd.ms-works',
+  '.et': 'application/vnd.ms-excel',
+  '.dps': 'application/vnd.ms-powerpoint',
+  '.rtf': 'application/rtf',
+  '.odt': 'application/vnd.oasis.opendocument.text',
+  '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  '.odp': 'application/vnd.oasis.opendocument.presentation',
+  '.zip': 'application/zip',
+  '.7z': 'application/x-7z-compressed',
+  '.tar': 'application/x-tar',
+  '.gz': 'application/gzip',
+  '.tgz': 'application/gzip',
+  '.rar': 'application/vnd.rar',
 });
 
 const SENSITIVE_EXACT_SEGMENTS = new Set([
@@ -896,19 +930,22 @@ export function isSensitiveReadablePath(targetPath) {
   return false;
 }
 
-function guessReadableMime(ext, isBinary) {
-  const imageMime = READABLE_IMAGE_MIME_MAP[ext];
+export function guessReadableMime(ext, isBinary) {
+  const normExt = String(ext || '').trim().toLowerCase();
+  const imageMime = READABLE_IMAGE_MIME_MAP[normExt];
   if (imageMime) return imageMime;
-  const audioMime = READABLE_AUDIO_MIME_MAP[ext];
+  const audioMime = READABLE_AUDIO_MIME_MAP[normExt];
   if (audioMime) return audioMime;
+  const fileMime = READABLE_FILE_MIME_MAP[normExt];
+  if (fileMime) return fileMime;
   if (isBinary) return 'application/octet-stream';
-  if (READABLE_MARKDOWN_EXTS.has(ext)) return 'text/markdown; charset=utf-8';
-  if (ext === '.json' || ext === '.jsonl') return 'application/json; charset=utf-8';
-  if (ext === '.html' || ext === '.htm') return 'text/html; charset=utf-8';
-  if (ext === '.css') return 'text/css; charset=utf-8';
-  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') return 'text/javascript; charset=utf-8';
-  if (ext === '.xml') return 'application/xml; charset=utf-8';
-  if (ext === '.csv') return 'text/csv; charset=utf-8';
+  if (READABLE_MARKDOWN_EXTS.has(normExt)) return 'text/markdown; charset=utf-8';
+  if (normExt === '.json' || normExt === '.jsonl') return 'application/json; charset=utf-8';
+  if (normExt === '.html' || normExt === '.htm') return 'text/html; charset=utf-8';
+  if (normExt === '.css') return 'text/css; charset=utf-8';
+  if (normExt === '.js' || normExt === '.mjs' || normExt === '.cjs') return 'text/javascript; charset=utf-8';
+  if (normExt === '.xml') return 'application/xml; charset=utf-8';
+  if (normExt === '.csv') return 'text/csv; charset=utf-8';
   return 'text/plain; charset=utf-8';
 }
 
@@ -3486,6 +3523,107 @@ export function createMobileBridge(deps = {}) {
       return true;
     }
 
+    // 16a. GET / HEAD /api/mobile/fs/download?path=<abs_or_file_uri>（全类型安全文件流式下载，含 APK/视频/PDF/Office/WPS/压缩包，上限 150 MiB）
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/mobile/fs/download') {
+      const rawPath = urlObj.searchParams.get('path') || '';
+      const resolved = resolveSafeReadableFile(rawPath);
+      if (!resolved.ok) {
+        sendJson(res, resolved.status, { ok: false, error: resolved.error });
+        return true;
+      }
+
+      const { absPath, stat } = resolved;
+      if (stat.size > READABLE_DOWNLOAD_MAX_BYTES) {
+        sendJson(res, 413, {
+          ok: false,
+          error: `File exceeds download limit of ${READABLE_DOWNLOAD_MAX_BYTES} bytes`,
+        });
+        return true;
+      }
+
+      const fileName = path.basename(absPath);
+      const ext = path.extname(fileName).toLowerCase();
+      const mime = guessReadableMime(ext, true);
+      const mtimeKey = Math.trunc(stat.mtimeMs);
+      const etag = `"${sha256Hex(`${absPath}|${stat.size}|${mtimeKey}`)}"`;
+      const asciiFallback = fileName.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
+      const contentDisposition = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, {
+          ...MOBILE_CORS_HEADERS,
+          ETag: etag,
+          'Cache-Control': 'private, max-age=60',
+        });
+        res.end();
+        return true;
+      }
+
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+      let start = 0;
+      let end = Math.max(0, stat.size - 1);
+      let isPartial = false;
+
+      if (rangeHeader && stat.size > 0) {
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+        if (!m || (!m[1] && !m[2])) {
+          res.writeHead(416, {
+            ...MOBILE_CORS_HEADERS,
+            'Content-Range': `bytes */${stat.size}`,
+          });
+          res.end();
+          return true;
+        }
+        if (m[1] && m[2]) {
+          start = Number(m[1]);
+          end = Number(m[2]);
+        } else if (m[1]) {
+          start = Number(m[1]);
+          end = stat.size - 1;
+        } else {
+          const suffixLen = Number(m[2]);
+          start = Math.max(0, stat.size - suffixLen);
+          end = stat.size - 1;
+        }
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= stat.size || end < start) {
+          res.writeHead(416, {
+            ...MOBILE_CORS_HEADERS,
+            'Content-Range': `bytes */${stat.size}`,
+          });
+          res.end();
+          return true;
+        }
+        end = Math.min(end, stat.size - 1);
+        isPartial = true;
+      }
+
+      const contentLength = stat.size === 0 ? 0 : (end - start + 1);
+      res.writeHead(isPartial ? 206 : 200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': mime,
+        'Content-Length': contentLength,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': contentDisposition,
+        ETag: etag,
+        'Cache-Control': 'private, max-age=60',
+        ...(isPartial ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}),
+      });
+      if (req.method === 'HEAD' || contentLength === 0) {
+        res.end();
+        return true;
+      }
+      const stream = fs.createReadStream(absPath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { ok: false, error: 'Failed to read file' });
+        } else {
+          try { res.destroy(); } catch {}
+        }
+      });
+      stream.pipe(res);
+      return true;
+    }
+
     // 16b. POST /api/mobile/fs/upload?name=<filename>（受 Bearer Token 强制保护，流式上限 15 MiB，落盘 <appDataDir>/mobile_uploads/）
     if (req.method === 'POST' && pathname === '/api/mobile/fs/upload') {
       const headerName = typeof req.headers['x-file-name'] === 'string'
@@ -3865,6 +4003,107 @@ export function createMobileBridge(deps = {}) {
       stream.on('error', () => {
         if (!res.headersSent) {
           sendJson(res, 500, { ok: false, error: 'Failed to stream APK file' });
+        } else {
+          try { res.destroy(); } catch {}
+        }
+      });
+      stream.pipe(res);
+      return true;
+    }
+
+    // 16a. GET / HEAD /api/mobile/fs/download?path=<abs_or_file_uri>（全类型安全文件流式下载，含 APK/视频/PDF/Office/WPS/压缩包，上限 150 MiB）
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/api/mobile/fs/download') {
+      const rawPath = urlObj.searchParams.get('path') || '';
+      const resolved = resolveSafeReadableFile(rawPath);
+      if (!resolved.ok) {
+        sendJson(res, resolved.status, { ok: false, error: resolved.error });
+        return true;
+      }
+
+      const { absPath, stat } = resolved;
+      if (stat.size > READABLE_DOWNLOAD_MAX_BYTES) {
+        sendJson(res, 413, {
+          ok: false,
+          error: `File exceeds download limit of ${READABLE_DOWNLOAD_MAX_BYTES} bytes`,
+        });
+        return true;
+      }
+
+      const fileName = path.basename(absPath);
+      const ext = path.extname(fileName).toLowerCase();
+      const mime = guessReadableMime(ext, true);
+      const mtimeKey = Math.trunc(stat.mtimeMs);
+      const etag = `"${sha256Hex(`${absPath}|${stat.size}|${mtimeKey}`)}"`;
+      const asciiFallback = fileName.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
+      const contentDisposition = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, {
+          ...MOBILE_CORS_HEADERS,
+          ETag: etag,
+          'Cache-Control': 'private, max-age=60',
+        });
+        res.end();
+        return true;
+      }
+
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+      let start = 0;
+      let end = Math.max(0, stat.size - 1);
+      let isPartial = false;
+
+      if (rangeHeader && stat.size > 0) {
+        const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+        if (!m || (!m[1] && !m[2])) {
+          res.writeHead(416, {
+            ...MOBILE_CORS_HEADERS,
+            'Content-Range': `bytes */${stat.size}`,
+          });
+          res.end();
+          return true;
+        }
+        if (m[1] && m[2]) {
+          start = Number(m[1]);
+          end = Number(m[2]);
+        } else if (m[1]) {
+          start = Number(m[1]);
+          end = stat.size - 1;
+        } else {
+          const suffixLen = Number(m[2]);
+          start = Math.max(0, stat.size - suffixLen);
+          end = stat.size - 1;
+        }
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= stat.size || end < start) {
+          res.writeHead(416, {
+            ...MOBILE_CORS_HEADERS,
+            'Content-Range': `bytes */${stat.size}`,
+          });
+          res.end();
+          return true;
+        }
+        end = Math.min(end, stat.size - 1);
+        isPartial = true;
+      }
+
+      const contentLength = stat.size === 0 ? 0 : (end - start + 1);
+      res.writeHead(isPartial ? 206 : 200, {
+        ...MOBILE_CORS_HEADERS,
+        'Content-Type': mime,
+        'Content-Length': contentLength,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': contentDisposition,
+        ETag: etag,
+        'Cache-Control': 'private, max-age=60',
+        ...(isPartial ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}),
+      });
+      if (req.method === 'HEAD' || contentLength === 0) {
+        res.end();
+        return true;
+      }
+      const stream = fs.createReadStream(absPath, { start, end });
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendJson(res, 500, { ok: false, error: 'Failed to read file' });
         } else {
           try { res.destroy(); } catch {}
         }
