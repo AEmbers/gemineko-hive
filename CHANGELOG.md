@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-07
+
+### Added
+- **插件广场官方精选收录 `gemini-ultra-worker`（[plugin-marketplace.mjs](src/sidecar/plugin-marketplace.mjs)、[plugin-marketplace.test.mjs](tests/plugin-marketplace.test.mjs)）**：
+  - 将已开源的 `AEmbers/gemini-ultra-worker`（Google Gemini 网页端 Ultra 20x / Pro 外部子代理与本地 Streamable HTTP MCP Bridge）加入插件广场内置官方精选目录，支持在桌面端与手机端 Gemineko App 插件广场中一键安装、更新与卸载。
+
 ## [1.2.6] - 2026-12-07
 
 ### Added
