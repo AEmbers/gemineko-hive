@@ -30,6 +30,10 @@ if (isMain) {
       console.log(`[gemineko-hive/hive_board] 收到热重启请求 (${reason || 'upgrade'})，以退出码 75 交由宿主 on-failure 策略拉起新版 Sidecar...`);
       triggerExit(75);
     },
+    onShutdownRequested: (reason) => {
+      console.log(`[gemineko-hive/hive_board] 收到优雅关闭请求 (${reason || 'lifecycle'})，正在退出...`);
+      triggerExit(0);
+    },
   });
   console.log(`[gemineko-hive/hive_board] listening on ${srv.origin} (pid=${process.pid})`);
   const shutdown = () => triggerExit(0);

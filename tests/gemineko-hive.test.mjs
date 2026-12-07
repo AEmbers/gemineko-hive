@@ -3165,12 +3165,14 @@ test('v0.9.4 Gemineko Theme Studio MCP：全控件槽位编译、Stdio 协议、
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
 
     const toolsRes = await rpcCall('tools/list');
-    assert.equal(toolsRes.tools.length, 11);
+    assert.equal(toolsRes.tools.length, 13);
     assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_patch_theme'));
     assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_list_widgets'));
     assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_set_widget_slot'));
     assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_validate_widget_pack'));
     assert.ok(toolsRes.tools.some((t) => t.name === 'theme_studio_export_widget_share'));
+    assert.ok(toolsRes.tools.some((t) => t.name === 'sidecar_ensure_running'));
+    assert.ok(toolsRes.tools.some((t) => t.name === 'antigravity_restart'));
 
     const specCall = await rpcCall('tools/call', { name: 'theme_studio_get_spec', arguments: {} });
     const specData = JSON.parse(specCall.content[0].text);
@@ -7819,7 +7821,7 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
       widgetsDir,
     });
 
-    assert.equal(offlineHandler.tools.length, 11);
+    assert.equal(offlineHandler.tools.length, 13);
     const expectedTools = [
       'theme_studio_get_spec',
       'theme_studio_inspect_current',
@@ -7832,6 +7834,8 @@ test('v1.0 Theme Studio MCP：11 工具完整注册、4 个控件商店新工具
       'theme_studio_set_widget_slot',
       'theme_studio_validate_widget_pack',
       'theme_studio_export_widget_share',
+      'sidecar_ensure_running',
+      'antigravity_restart',
     ];
     for (const name of expectedTools) {
       assert.ok(offlineHandler.tools.some((t) => t.name === name), `缺少 MCP 工具: ${name}`);

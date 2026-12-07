@@ -126,6 +126,7 @@ $backendFiles = @(
     (Join-Path $TargetDir "src\cdp\telemetry-holo\holo-optics-css.mjs"),
     (Join-Path $TargetDir "src\cdp\telemetry-holo\holo-renderers.mjs"),
     (Join-Path $TargetDir "src\meta\brand.mjs"),
+    (Join-Path $TargetDir "src\mcp\lifecycle-tools.mjs"),
     (Join-Path $TargetDir "src\mcp\theme-studio-server.mjs"),
     (Join-Path $TargetDir "src\theme\host-theme-config.mjs"),
     (Join-Path $TargetDir "src\theme\theme-store.mjs"),

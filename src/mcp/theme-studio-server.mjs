@@ -13,6 +13,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getDefaultRuntimeEndpointPath } from '../host-asar-patcher.mjs';
+import {
+  LIFECYCLE_TOOLS,
+  createLifecycleToolsHandler,
+  sanitizeEndpointForMcpOutput,
+  validateLifecycleToolArgs,
+} from './lifecycle-tools.mjs';
+
+export { sanitizeEndpointForMcpOutput, validateLifecycleToolArgs };
 import { BRAND_META } from '../meta/brand.mjs';
 import {
   ALLOWED_PRESETS,
@@ -246,6 +254,7 @@ const THEME_STUDIO_TOOLS = [
       },
     },
   },
+  ...LIFECYCLE_TOOLS,
 ];
 
 function isPlainObject(val) {
@@ -336,6 +345,7 @@ export function createThemeStudioHandler(options = {}) {
   const endpointPath = options.endpointPath || process.env.GEMINEKO_RUNTIME_ENDPOINT || getDefaultRuntimeEndpointPath();
   const fetchFn = options.fetchImpl || globalThis.fetch;
   const execGhFn = options.execGhImpl || (async (args) => execFileAsync('gh', args, { timeout: 15000, windowsHide: true }));
+  const lifecycleTools = createLifecycleToolsHandler({ ...options, endpointPath, fetchImpl: fetchFn });
 
   function readLiveEndpoint() {
     try {
@@ -1452,6 +1462,8 @@ export function createThemeStudioHandler(options = {}) {
       if (name === 'theme_studio_set_widget_slot') return await handleSetWidgetSlot(safeArgs);
       if (name === 'theme_studio_validate_widget_pack') return await handleValidateWidgetPack(safeArgs);
       if (name === 'theme_studio_export_widget_share') return await handleExportWidgetShare(safeArgs);
+      if (name === 'sidecar_ensure_running') return await lifecycleTools.handleSidecarEnsureRunning(safeArgs);
+      if (name === 'antigravity_restart') return await lifecycleTools.handleAntigravityRestart(safeArgs);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
