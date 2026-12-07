@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-07
+
+### Added
+- **手机端同步桌面插件与 Skills 斜杠命令清单（AEmbers/gemineko-app#69，[mobile-commands.mjs](src/sidecar/mobile-commands.mjs)、[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-commands.test.mjs](tests/mobile-commands.test.mjs)）**：
+  - 新增受 Bearer Token 保护的 `GET /api/mobile/commands`，按需扫描已启用 Antigravity 插件与用户 Skills/Commands 目录（仅读前 4 KiB 元数据、忽略凭据与禁用插件、拦截越界符号链接，去重排序上限 120 条），供手机端输入框 `/` 实时合并补全。
+- **全类型安全文件流式下载与精确 MIME 识别（[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-file-download.test.mjs](tests/mobile-file-download.test.mjs)）**：
+  - 补全 `guessReadableMime` 对 APK、视频（MP4/MKV/WEBM/MOV/AVI 等）、音频、PDF、Office/WPS 文档及压缩包的精确 MIME 识别；
+  - 新增 `GET / HEAD /api/mobile/fs/download`（复用敏感路径硬黑名单与符号链接安全门禁，支持 `Range` 断点续传与流式传输，单文件上限 150 MiB），供手机端直接下载并唤起系统安装器或对应应用打开。
+
+### Fixed
+- **补抓未落盘的桌面 Agent 执行异常中断并实时推送手机（[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[desktop-live-error-sync.test.mjs](tests/desktop-live-error-sync.test.mjs)）**：
+  - 针对 Antigravity 发生 `Error Unknown: Agent execution terminated due to error.` 时 `CORTEX_STEP_TYPE_ERROR_MESSAGE` 未写入 `transcript.jsonl` 且 `GetConversation` 回到 `RUN_STATE_IDLE` 的问题，新增 `extractTrajectoryErrorEntries`，在 `/transcript` 与 SSE 实时流退出边沿/空闲探测时从 `GetCascadeTrajectory` 补抓错误正文与 `Error ID`，附带「继续 / `/compact`」恢复建议并推送 `RUN_STATE_ERROR`。
+
 ## [1.2.5] - 2026-12-07
 
 ### Added
