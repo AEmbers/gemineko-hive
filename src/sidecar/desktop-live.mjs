@@ -573,6 +573,95 @@ export function extractCascadeTrajectoryReply(data) {
 }
 
 /**
+ * 从 `GetCascadeTrajectory` 响应中提取未落盘到 `transcript.jsonl` 的 `CORTEX_STEP_TYPE_ERROR_MESSAGE` 等异常步骤，
+ * 用于同步桌面 Agent 执行异常中断（如 `Error Unknown: Agent execution terminated due to error.`）到手机端。
+ * @param {any} trajectoryData
+ * @param {number} [afterStep]
+ * @returns {Array<{ stepIndex: number, role: 'assistant', kind: 'error', status: 'ERROR', text: string, createdAt?: string }>}
+ */
+export function extractTrajectoryErrorEntries(trajectoryData, afterStep = -1) {
+  if (!trajectoryData || typeof trajectoryData !== 'object') return [];
+  const steps = Array.isArray(trajectoryData?.trajectory?.steps)
+    ? trajectoryData.trajectory.steps
+    : (Array.isArray(trajectoryData?.steps) ? trajectoryData.steps : []);
+  if (steps.length === 0) return [];
+
+  const minAfter = Number.isFinite(Number(afterStep)) ? Math.trunc(Number(afterStep)) : -1;
+  /** @type {Map<number, { stepIndex: number, role: 'assistant', kind: 'error', status: 'ERROR', text: string, createdAt?: string }>} */
+  const byStepIndex = new Map();
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (!step || typeof step !== 'object') continue;
+
+    const rawIdx = step.stepIndex ?? step.step_index;
+    const stepIndex = Number.isFinite(Number(rawIdx)) ? Math.trunc(Number(rawIdx)) : i;
+    if (stepIndex <= minAfter) continue;
+
+    const stepType = String(step.type || '').trim().toUpperCase();
+    const stepStatus = String(step.status || '').trim().toUpperCase();
+    const hasErrorFields = Boolean(
+      step.errorMessage ||
+      step.error ||
+      (typeof step.message === 'string' && step.message.trim()),
+    );
+
+    const isErrorStep =
+      stepType === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
+      (stepType.includes('ERROR') && hasErrorFields) ||
+      (stepStatus === 'CORTEX_STEP_STATUS_ERROR' && hasErrorFields);
+    if (!isErrorStep) continue;
+
+    const errInner =
+      step.errorMessage?.error && typeof step.errorMessage.error === 'object'
+        ? step.errorMessage.error
+        : (step.error && typeof step.error === 'object' ? step.error : null);
+
+    const rawMsg =
+      [
+        errInner?.userErrorMessage,
+        errInner?.shortError,
+        errInner?.modelErrorMessage,
+        errInner?.message,
+        typeof step.errorMessage === 'string' ? step.errorMessage : step.errorMessage?.message,
+        typeof step.error === 'string' ? step.error : '',
+        step.message,
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .find(Boolean) || 'Error Unknown: Agent execution terminated due to error.';
+
+    const errorId =
+      [
+        step.errorMessage?.errorId,
+        errInner?.errorId,
+        step.errorId,
+        step.metadata?.errorId,
+      ]
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .find(Boolean) || '';
+
+    const lines = [rawMsg];
+    if (errorId && !rawMsg.includes(errorId)) {
+      lines.push(`Error ID: ${errorId}`);
+    }
+    lines.push('提示：可发送「继续」重试，或发送 /compact 压缩过长上下文。');
+
+    const createdAtRaw = step.createdAt || step.created_at || step.metadata?.createdAt;
+    const entry = {
+      stepIndex,
+      role: 'assistant',
+      kind: 'error',
+      status: 'ERROR',
+      text: lines.join('\n'),
+      ...(typeof createdAtRaw === 'string' && createdAtRaw.trim() ? { createdAt: createdAtRaw.trim() } : {}),
+    };
+    byStepIndex.set(stepIndex, entry);
+  }
+
+  return Array.from(byStepIndex.values()).sort((a, b) => a.stepIndex - b.stepIndex);
+}
+
+/**
  * 从 `GetCascadeTrajectory` 响应中查找最新的等待交互态 `ask_question` 步骤。
  * @param {any} trajectoryData
  * @returns {{ trajectoryId: string, stepIndex: number, questions: Array<{ question: string, options: Array<{ id: string, text: string }>, isMultiSelect: boolean }> } | null}
@@ -3517,6 +3606,9 @@ export function createDesktopLiveService(deps = {}) {
     let lastRunState = null;
     let lastObservedModel = null;
     let utf8Decoder = new StringDecoder('utf8');
+    const emittedLsErrorSteps = new Set();
+    let lastTrajectoryErrorProbeAt = 0;
+    let initialIdleErrorProbeDone = false;
 
     const writeFrame = (chunk) => {
       if (closed || res.destroyed || res.writableEnded) return;
@@ -3691,6 +3783,67 @@ export function createDesktopLiveService(deps = {}) {
       };
     };
 
+    const isRunningStateText = (rs) => /RUNNING|QUEUED|PENDING|GENERATING/i.test(String(rs || ''));
+
+    const probeAndEmitTrajectoryErrors = async (onlyIfTailError = false) => {
+      if (closed || resolveActiveLsEndpoints().length === 0) return false;
+      const now = nowFn();
+      if (!onlyIfTailError && now - lastTrajectoryErrorProbeAt < 1500) {
+        return false;
+      }
+      lastTrajectoryErrorProbeAt = now;
+      let trajRes = null;
+      try {
+        trajRes = await callLanguageServerService('GetCascadeTrajectory', { cascadeId: conversationId }, 2500);
+      } catch {
+        trajRes = null;
+      }
+      if (closed || !trajRes?.ok || !trajRes?.data) return false;
+
+      let candidateErrors = extractTrajectoryErrorEntries(trajRes.data, lastSentStep)
+        .filter((e) => !emittedLsErrorSteps.has(e.stepIndex));
+      if (candidateErrors.length === 0) return false;
+
+      if (onlyIfTailError) {
+        const allSteps = Array.isArray(trajRes.data?.trajectory?.steps)
+          ? trajRes.data.trajectory.steps
+          : (Array.isArray(trajRes.data?.steps) ? trajRes.data.steps : []);
+        const lastStepObj = allSteps.length > 0 ? allSteps[allSteps.length - 1] : null;
+        const rawLastIdx = lastStepObj?.stepIndex ?? lastStepObj?.step_index;
+        const tailIdx = Number.isFinite(Number(rawLastIdx)) ? Math.trunc(Number(rawLastIdx)) : (allSteps.length - 1);
+        const latestErr = candidateErrors[candidateErrors.length - 1];
+        if (!latestErr || latestErr.stepIndex < tailIdx) {
+          return false;
+        }
+        candidateErrors = [latestErr];
+      }
+
+      const redactedErrors = redactTranscriptEntries(candidateErrors);
+      for (const errEntry of redactedErrors) {
+        emittedLsErrorSteps.add(errEntry.stepIndex);
+        if (errEntry.stepIndex > lastSentStep) {
+          lastSentStep = errEntry.stepIndex;
+        }
+      }
+      lastRunState = 'RUN_STATE_ERROR';
+      writeFrame(
+        `event: transcript_delta\ndata: ${JSON.stringify({
+          conversationId,
+          entries: redactedErrors,
+          lastStepIndex: lastSentStep,
+          activeModel: lastObservedModel,
+          runState: 'RUN_STATE_ERROR',
+        })}\n\n`,
+      );
+      writeFrame(
+        `event: run_state\ndata: ${JSON.stringify({
+          conversationId,
+          runState: 'RUN_STATE_ERROR',
+        })}\n\n`,
+      );
+      return true;
+    };
+
     const checkForUpdates = async () => {
       if (closed || checking) return;
       checking = true;
@@ -3708,7 +3861,16 @@ export function createDesktopLiveService(deps = {}) {
         }
         const hasLs = resolveActiveLsEndpoints().length > 0;
         if (delta.length > 0 || modelChanged) {
-          const immediateRunState = lastRunState || 'RUN_STATE_RUNNING';
+          for (const d of delta) {
+            if (d?.kind === 'error' && Number.isInteger(d.stepIndex)) {
+              emittedLsErrorSteps.add(d.stepIndex);
+            }
+          }
+          const wasRunning = isRunningStateText(lastRunState);
+          const hasErrorInDelta = delta.some((d) => d?.kind === 'error');
+          const immediateRunState = hasErrorInDelta
+            ? 'RUN_STATE_ERROR'
+            : (lastRunState || 'RUN_STATE_RUNNING');
           lastRunState = immediateRunState;
           writeFrame(
             `event: transcript_delta\ndata: ${JSON.stringify({
@@ -3722,8 +3884,12 @@ export function createDesktopLiveService(deps = {}) {
           if (hasLs && !runStateInFlight) {
             runStateInFlight = true;
             void fetchConversationRunState(conversationId)
-              .then((actualRunState) => {
+              .then(async (actualRunState) => {
                 if (closed) return;
+                if ((wasRunning || isRunningStateText(lastRunState)) && !isRunningStateText(actualRunState) && !hasErrorInDelta) {
+                  const emittedErr = await probeAndEmitTrajectoryErrors(false);
+                  if (emittedErr || closed) return;
+                }
                 if (actualRunState !== lastRunState) {
                   lastRunState = actualRunState;
                   writeFrame(
@@ -3740,10 +3906,16 @@ export function createDesktopLiveService(deps = {}) {
               });
           }
         } else if (hasLs) {
+          const prevRunState = lastRunState;
           const runState = await fetchConversationRunState(conversationId);
           if (closed) return;
-          if (lastRunState === null) {
+          if (prevRunState === null) {
             lastRunState = runState;
+            if (!isRunningStateText(runState) && !initialIdleErrorProbeDone) {
+              initialIdleErrorProbeDone = true;
+              const emittedErr = await probeAndEmitTrajectoryErrors(true);
+              if (emittedErr || closed) return;
+            }
             if (runState !== 'RUN_STATE_IDLE') {
               writeFrame(
                 `event: run_state\ndata: ${JSON.stringify({
@@ -3752,7 +3924,11 @@ export function createDesktopLiveService(deps = {}) {
                 })}\n\n`,
               );
             }
-          } else if (runState !== lastRunState) {
+          } else if (runState !== prevRunState) {
+            if (isRunningStateText(prevRunState) && !isRunningStateText(runState)) {
+              const emittedErr = await probeAndEmitTrajectoryErrors(false);
+              if (emittedErr || closed) return;
+            }
             lastRunState = runState;
             writeFrame(
               `event: run_state\ndata: ${JSON.stringify({
@@ -3760,6 +3936,9 @@ export function createDesktopLiveService(deps = {}) {
                 runState,
               })}\n\n`,
             );
+          } else if (isRunningStateText(runState)) {
+            // 运行态仍标为 RUNNING 时也允许节流探测一次隐藏报错步骤
+            await probeAndEmitTrajectoryErrors(false);
           }
         }
       } finally {
@@ -4303,21 +4482,59 @@ export function createDesktopLiveService(deps = {}) {
         const parsedLimit = rawLimit !== null && rawLimit.trim() !== '' ? Number(rawLimit) : 120;
         const limit = Number.isFinite(parsedLimit) ? Math.min(500, Math.max(1, Math.trunc(parsedLimit))) : 120;
 
-        const [snap, convState] = await Promise.all([
+        const hasLs = resolveActiveLsEndpoints().length > 0;
+        const [snap, convState, trajRes] = await Promise.all([
           Promise.resolve(readTranscriptSnapshot(convId, afterStep, limit)),
           fetchConversationState(convId),
+          hasLs
+            ? callLanguageServerService('GetCascadeTrajectory', { cascadeId: convId }, 2500).catch(() => null)
+            : Promise.resolve(null),
         ]);
-        const runState = convState.runState;
+        let runState = convState.runState;
         const activeModel = snap.activeModel || convState.activeModel || null;
 
-        const entriesOut = Array.isArray(snap.entries) ? [...snap.entries] : [];
+        let entriesOut = Array.isArray(snap.entries) ? [...snap.entries] : [];
+        let effectiveLastStepIndex = snap.lastStepIndex;
+
+        const lsErrorEntries = trajRes?.ok && trajRes?.data
+          ? redactTranscriptEntries(extractTrajectoryErrorEntries(trajRes.data, afterStep))
+          : [];
+        if (lsErrorEntries.length > 0) {
+          const existingErrorSteps = new Set(
+            entriesOut
+              .filter((e) => e && e.kind === 'error' && Number.isInteger(e.stepIndex))
+              .map((e) => e.stepIndex),
+          );
+          let appendedTrajectoryError = false;
+          for (const errEntry of lsErrorEntries) {
+            if (!existingErrorSteps.has(errEntry.stepIndex)) {
+              entriesOut.push(errEntry);
+              existingErrorSteps.add(errEntry.stepIndex);
+              appendedTrajectoryError = true;
+            }
+            if (errEntry.stepIndex > effectiveLastStepIndex) {
+              effectiveLastStepIndex = errEntry.stepIndex;
+            }
+          }
+          if (appendedTrajectoryError) {
+            entriesOut.sort((a, b) => (a.stepIndex ?? 0) - (b.stepIndex ?? 0));
+            if (entriesOut.length > limit) {
+              entriesOut = afterStep < 0 ? entriesOut.slice(-limit) : entriesOut.slice(0, limit);
+            }
+            const lastEntry = entriesOut[entriesOut.length - 1];
+            if (lastEntry?.kind === 'error' && String(runState || '').toUpperCase() === 'RUN_STATE_IDLE') {
+              runState = 'RUN_STATE_ERROR';
+            }
+          }
+        }
+
         const upperRunState = String(runState || '').toUpperCase();
         if (
           (upperRunState.includes('ERROR') || upperRunState.includes('FAILED') || upperRunState.includes('TERMINATED')) &&
-          !entriesOut.some((e) => e && e.kind === 'error' && e.stepIndex >= snap.lastStepIndex)
+          !entriesOut.some((e) => e && e.kind === 'error' && e.stepIndex >= effectiveLastStepIndex)
         ) {
           entriesOut.push({
-            stepIndex: snap.lastStepIndex + 1,
+            stepIndex: effectiveLastStepIndex + 1,
             role: 'assistant',
             kind: 'error',
             status: upperRunState,
@@ -4330,7 +4547,7 @@ export function createDesktopLiveService(deps = {}) {
           ok: true,
           conversationId: convId,
           entries: entriesOut,
-          lastStepIndex: snap.lastStepIndex,
+          lastStepIndex: effectiveLastStepIndex,
           totalEntries: snap.totalEntries,
           activeModel,
           runState,
