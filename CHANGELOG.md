@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.2.8] - 2026-12-07
+
+### Added
+- **桌面移动桥新增会话重命名、归档、取消归档、删除 API 与归档筛选（[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)）**：
+  - `GET /api/mobile/desktop/sessions` 支持 `includeArchived` 查询参数（默认为 `false`），并在会话条目中返回 `archived` 状态字段，优先读取 `annotations.title`；
+  - 新增 `POST /api/mobile/desktop/sessions/:id/update` 与 `PATCH /api/mobile/desktop/sessions/:id`，经 `validateDesktopSessionUpdatePayload` 校验 `title`（1~120 Unicode 字符）与 `archived` 布尔值后调用 Language Server `UpdateConversation` 完成重命名、归档与取消归档；
+  - 新增 `POST /api/mobile/desktop/sessions/:id/delete` 与 `DELETE /api/mobile/desktop/sessions/:id`，调用 `DeleteConversation` 删除指定桌面原生会话，上游 404/502/503 错误均脱敏后透传；
+  - 补充 160 组确定性种子 PRNG 属性测试与端到端集成测试覆盖参数校验、增删改查闭环及 CSRF 脱敏。
+
+### Fixed
+- **根治 Antigravity 更新整目录覆写 `builtin/plugins/swarm/` 后原生换肤自愈失效的问题（#51，[native-patcher.mjs](src/native-patcher.mjs)、[server.mjs](src/sidecar/server.mjs)、[native-patch-auto-heal.test.mjs](tests/native-patch-auto-heal.test.mjs)）**：
+  - 将原生换肤启用意图持久化至独立于 `swarm/` 目录之外的 `sidecar_data/gemineko-hive/native-patch-state.json`（测试沙箱落在沙箱 `swarm/` 外侧），彻底摆脱对易被更新清空的 `.bak` 文件的依赖；
+  - 保留对尚未落盘状态文件的老用户的平滑静默迁移（`syncNativePatchIntent`），并在 Sidecar 运行期补充低频守护定时器（默认 `60s`，服务关闭时自动清理），热更新覆写后亦可自动补回；
+  - 新增 125 组确定性种子 PRNG 属性测试（涵盖整目录清盘重建、部分覆写、状态文件损坏与显式还原优先级）及 3 项端到端回归测试。
+
 ## [1.2.7] - 2026-12-07
 
 ### Added

@@ -3,7 +3,7 @@
   "args": ["main.mjs"],
   "restart_policy": "on-failure",
   "display_name": "Gemineko Hive · 基米窝",
-  "description": "《Gemineko Hive · 基米窝》v1.2.7 后台服务（驱动主窗口主题引擎、17 槽位开放控件商店、无框全息数据观测台、Theme Studio MCP 实时热预览与生命周期运维、手机互联 L1 桌面原生直连与 4G/5G 反向 RPC 移动桥）。",
+  "description": "《Gemineko Hive · 基米窝》v1.2.8 后台服务（驱动主窗口主题引擎、17 槽位开放控件商店、无框全息数据观测台、Theme Studio MCP 实时热预览与生命周期运维、手机互联 L1 桌面原生直连与 4G/5G 反向 RPC 移动桥）。",
   "has_web_ui": false,
   "agent_permissions": {
     "allows_user_interactions": false

@@ -29,9 +29,17 @@ const LOGO_MARKER = '<!-- GEMINEKO_HIVE_LOGO_V2 -->';
  */
 export function resolveSwarmPaths(opts = {}) {
   const homeDir = os.homedir();
-  const swarmBoardDir = opts.swarmDir
-    ? path.resolve(opts.swarmDir)
-    : path.join(homeDir, '.gemini', 'antigravity', 'builtin', 'plugins', 'swarm', 'sidecars', 'swarm_board');
+  const defaultSwarmBoardDir = path.join(
+    homeDir,
+    '.gemini',
+    'antigravity',
+    'builtin',
+    'plugins',
+    'swarm',
+    'sidecars',
+    'swarm_board',
+  );
+  const swarmBoardDir = opts.swarmDir ? path.resolve(opts.swarmDir) : defaultSwarmBoardDir;
   const bundlePath = opts.bundlePath
     ? path.resolve(opts.bundlePath)
     : path.join(REPO_ROOT, 'dist', 'gemineko-hive.js');
@@ -43,6 +51,15 @@ export function resolveSwarmPaths(opts = {}) {
     : path.join(REPO_ROOT, 'assets', 'logo.png');
   const swarmLogoSvgPath = path.resolve(swarmBoardDir, '..', '..', 'assets', 'logo.svg');
   const swarmLogoBakPath = `${swarmLogoSvgPath}.gemineko.bak`;
+  const isSameDir = (a, b) =>
+    process.platform === 'win32'
+      ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+      : path.resolve(a) === path.resolve(b);
+  const stateFilePath = opts.stateFilePath
+    ? path.resolve(opts.stateFilePath)
+    : !opts.swarmDir || isSameDir(swarmBoardDir, defaultSwarmBoardDir)
+      ? path.join(homeDir, '.gemini', 'antigravity', 'sidecar_data', 'gemineko-hive', 'native-patch-state.json')
+      : path.resolve(swarmBoardDir, '..', '..', '..', '.gemineko-native-patch-state.json');
 
   return {
     swarmBoardDir,
@@ -51,6 +68,7 @@ export function resolveSwarmPaths(opts = {}) {
     logoPngPath,
     swarmLogoSvgPath,
     swarmLogoBakPath,
+    stateFilePath,
   };
 }
 
@@ -114,12 +132,50 @@ function buildReplacementLogoSvg(logoPngPath) {
 }
 
 /**
+ * 安全读取原生换肤持久化意图状态（独立于 builtin/plugins/swarm 目录，抗更新清盘）。
+ * 文件不存在或内容损坏时安全回退，绝不抛异常。
+ */
+function readNativePatchState(stateFilePath) {
+  try {
+    if (!stateFilePath || !fs.existsSync(stateFilePath)) {
+      return { exists: false, enabled: false };
+    }
+    const raw = fs.readFileSync(stateFilePath, 'utf8');
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.enabled !== 'boolean') {
+      return { exists: false, enabled: false };
+    }
+    return {
+      exists: true,
+      enabled: data.enabled,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+      bundleSha256: typeof data.bundleSha256 === 'string' ? data.bundleSha256 : '',
+    };
+  } catch {
+    return { exists: false, enabled: false };
+  }
+}
+
+/**
+ * 原子写入原生换肤持久化意图状态。
+ */
+function writeNativePatchState(stateFilePath, { enabled, bundleSha256 = '' }) {
+  fs.mkdirSync(path.dirname(stateFilePath), { recursive: true });
+  const payload = {
+    enabled: Boolean(enabled),
+    updatedAt: new Date().toISOString(),
+    bundleSha256: String(bundleSha256 || ''),
+  };
+  writeAtomic(stateFilePath, `${JSON.stringify(payload, null, 2)}\n`);
+}
+
+/**
  * 查询官方原生 Swarm 面板当前的《基米窝》换肤状态。
  * @param {object} [opts]
  */
 export function getNativePatchStatus(opts = {}) {
   const paths = resolveSwarmPaths(opts);
-  const { swarmBoardDir, bundlePath, spritesSourceDir, swarmLogoSvgPath, swarmLogoBakPath } = paths;
+  const { swarmBoardDir, bundlePath, spritesSourceDir, swarmLogoSvgPath, swarmLogoBakPath, stateFilePath } = paths;
   const indexPath = path.join(swarmBoardDir, 'index.html');
   const mainPath = path.join(swarmBoardDir, 'main.mjs');
   const targetBundlePath = path.join(swarmBoardDir, 'gemineko-hive.js');
@@ -127,6 +183,7 @@ export function getNativePatchStatus(opts = {}) {
 
   const swarmExists = fs.existsSync(indexPath) && fs.existsSync(mainPath);
   const bundleBuilt = fs.existsSync(bundlePath);
+  const state = readNativePatchState(stateFilePath);
 
   if (!swarmExists) {
     return {
@@ -138,6 +195,10 @@ export function getNativePatchStatus(opts = {}) {
       upToDate: false,
       logoPatched: false,
       spriteCount: 0,
+      stateFilePath,
+      stateFileExists: state.exists,
+      desiredEnabled: state.exists ? state.enabled : false,
+      shouldAutoHeal: false,
       reason: 'not-found',
     };
   }
@@ -168,6 +229,8 @@ export function getNativePatchStatus(opts = {}) {
   const dstSha = sha256OrEmpty(targetBundlePath);
   const patched = htmlPatched && mainPatched && routesPatched && targetExists;
   const upToDate = Boolean(patched && spritesReady && srcSha && dstSha && srcSha === dstSha);
+  const desiredEnabled = state.exists ? state.enabled : Boolean(patched || logoBackupExists);
+  const shouldAutoHeal = Boolean(swarmExists && bundleBuilt && desiredEnabled && !upToDate);
 
   return {
     ok: true,
@@ -185,7 +248,28 @@ export function getNativePatchStatus(opts = {}) {
     patched,
     upToDate,
     bundleSha256: dstSha || '',
+    stateFilePath,
+    stateFileExists: state.exists,
+    desiredEnabled,
+    shouldAutoHeal,
   };
+}
+
+/**
+ * 为尚未落盘状态文件的老用户平滑同步持久化换肤意图。
+ * 仅当持久化状态文件尚不存在且当前原生目录已启用或保留了 .bak 备份时，静默落盘 enabled: true。
+ * @param {object} [opts]
+ */
+export function syncNativePatchIntent(opts = {}) {
+  const st = getNativePatchStatus(opts);
+  if (st.swarmExists && !st.stateFileExists && (st.patched || st.logoBackupExists)) {
+    writeNativePatchState(st.stateFilePath, {
+      enabled: true,
+      bundleSha256: st.bundleSha256 || '',
+    });
+    return { synced: true, stateFilePath: st.stateFilePath };
+  }
+  return { synced: false, stateFilePath: st.stateFilePath };
 }
 
 /**
@@ -194,7 +278,7 @@ export function getNativePatchStatus(opts = {}) {
  */
 export function applyNativePatch(opts = {}) {
   const paths = resolveSwarmPaths(opts);
-  const { swarmBoardDir, bundlePath, spritesSourceDir, logoPngPath, swarmLogoSvgPath, swarmLogoBakPath } = paths;
+  const { swarmBoardDir, bundlePath, spritesSourceDir, logoPngPath, swarmLogoSvgPath, swarmLogoBakPath, stateFilePath } = paths;
   const indexPath = path.join(swarmBoardDir, 'index.html');
   const mainPath = path.join(swarmBoardDir, 'main.mjs');
   const targetBundlePath = path.join(swarmBoardDir, 'gemineko-hive.js');
@@ -300,6 +384,11 @@ export function applyNativePatch(opts = {}) {
     writeAtomic(swarmLogoSvgPath, buildReplacementLogoSvg(logoPngPath));
   }
 
+  writeNativePatchState(stateFilePath, {
+    enabled: true,
+    bundleSha256: sha256OrEmpty(targetBundlePath),
+  });
+
   return {
     ...getNativePatchStatus(opts),
     action: 'applied',
@@ -312,7 +401,7 @@ export function applyNativePatch(opts = {}) {
  */
 export function restoreNativePatch(opts = {}) {
   const paths = resolveSwarmPaths(opts);
-  const { swarmBoardDir, swarmLogoSvgPath, swarmLogoBakPath } = paths;
+  const { swarmBoardDir, swarmLogoSvgPath, swarmLogoBakPath, stateFilePath } = paths;
   const indexPath = path.join(swarmBoardDir, 'index.html');
   const mainPath = path.join(swarmBoardDir, 'main.mjs');
   const targetBundlePath = path.join(swarmBoardDir, 'gemineko-hive.js');
@@ -363,6 +452,11 @@ export function restoreNativePatch(opts = {}) {
     fs.copyFileSync(swarmLogoBakPath, swarmLogoSvgPath);
     fs.rmSync(swarmLogoBakPath, { force: true });
   }
+
+  writeNativePatchState(stateFilePath, {
+    enabled: false,
+    bundleSha256: '',
+  });
 
   return {
     ...getNativePatchStatus(opts),

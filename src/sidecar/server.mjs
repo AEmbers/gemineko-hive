@@ -25,7 +25,13 @@ import {
   restoreHostAsarPatch,
 } from '../host-asar-patcher.mjs';
 import { BRAND_META } from '../meta/brand.mjs';
-import { applyNativePatch, getNativePatchStatus, resolveSwarmPaths, restoreNativePatch } from '../native-patcher.mjs';
+import {
+  applyNativePatch,
+  getNativePatchStatus,
+  resolveSwarmPaths,
+  restoreNativePatch,
+  syncNativePatchIntent,
+} from '../native-patcher.mjs';
 import { applyStartupAsarPatch, getStartupAsarStatus, restoreStartupAsarPatch } from '../startup-asar-patcher.mjs';
 import { buildDemoSwarmSnapshot } from '../theme/demo-data.js';
 import {
@@ -552,7 +558,15 @@ export async function createHiveSidecarServer(options = {}) {
     bundlePath,
     spritesSourceDir,
     logoPngPath,
+    ...(options.nativePatchStatePath ? { stateFilePath: options.nativePatchStatePath } : {}),
   });
+  const nativePatchOpts = {
+    swarmDir: swarmPaths.swarmBoardDir,
+    bundlePath: swarmPaths.bundlePath,
+    spritesSourceDir: swarmPaths.spritesSourceDir,
+    logoPngPath: swarmPaths.logoPngPath,
+    stateFilePath: swarmPaths.stateFilePath,
+  };
 
   const generatedToken = options.sideToken || randomBytes(24).toString('hex');
   const hostEnvToken = String(
@@ -604,20 +618,16 @@ export async function createHiveSidecarServer(options = {}) {
   let nativePatchAutoHealed = false;
   const runNativePatchAutoHeal = () => {
     try {
-      const nativeSt = getNativePatchStatus({
-        swarmDir: swarmPaths.swarmBoardDir,
-        bundlePath: swarmPaths.bundlePath,
-        spritesSourceDir: swarmPaths.spritesSourceDir,
-        logoPngPath: swarmPaths.logoPngPath,
-      });
-      if (nativeSt.swarmExists && nativeSt.bundleBuilt && nativeSt.logoBackupExists && !nativeSt.upToDate) {
-        applyNativePatch({
-          swarmDir: swarmPaths.swarmBoardDir,
-          bundlePath: swarmPaths.bundlePath,
-          spritesSourceDir: swarmPaths.spritesSourceDir,
-          logoPngPath: swarmPaths.logoPngPath,
-        });
+      const nativeSt = getNativePatchStatus(nativePatchOpts);
+      if (nativeSt.shouldAutoHeal) {
+        applyNativePatch(nativePatchOpts);
         nativePatchAutoHealed = true;
+      } else if (
+        nativeSt.swarmExists &&
+        !nativeSt.stateFileExists &&
+        (nativeSt.patched || nativeSt.logoBackupExists)
+      ) {
+        syncNativePatchIntent(nativePatchOpts);
       }
     } catch {
       /* 自愈失败不阻断 Sidecar 启动 */
@@ -846,19 +856,9 @@ export async function createHiveSidecarServer(options = {}) {
     onAfterFilesUpdated: async () => {
       const out = { nativePatched: false, asarUpdateHint: '' };
       try {
-        const nativeSt = getNativePatchStatus({
-          swarmDir: swarmPaths.swarmBoardDir,
-          bundlePath: swarmPaths.bundlePath,
-          spritesSourceDir: swarmPaths.spritesSourceDir,
-          logoPngPath: swarmPaths.logoPngPath,
-        });
-        if (nativeSt.swarmExists && nativeSt.bundleBuilt && (nativeSt.patched || nativeSt.logoBackupExists)) {
-          applyNativePatch({
-            swarmDir: swarmPaths.swarmBoardDir,
-            bundlePath: swarmPaths.bundlePath,
-            spritesSourceDir: swarmPaths.spritesSourceDir,
-            logoPngPath: swarmPaths.logoPngPath,
-          });
+        const nativeSt = getNativePatchStatus(nativePatchOpts);
+        if (nativeSt.swarmExists && nativeSt.bundleBuilt && nativeSt.desiredEnabled) {
+          applyNativePatch(nativePatchOpts);
           out.nativePatched = true;
         }
       } catch {
@@ -3388,7 +3388,7 @@ export async function createHiveSidecarServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/native-patch/status') {
-      sendJson(res, 200, getNativePatchStatus({ swarmDir: swarmPaths.swarmBoardDir, bundlePath: swarmPaths.bundlePath, spritesSourceDir: swarmPaths.spritesSourceDir, logoPngPath: swarmPaths.logoPngPath }));
+      sendJson(res, 200, getNativePatchStatus(nativePatchOpts));
       return;
     }
 
@@ -3398,7 +3398,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       try {
-        sendJson(res, 200, applyNativePatch({ swarmDir: swarmPaths.swarmBoardDir, bundlePath: swarmPaths.bundlePath, spritesSourceDir: swarmPaths.spritesSourceDir, logoPngPath: swarmPaths.logoPngPath }));
+        sendJson(res, 200, applyNativePatch(nativePatchOpts));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
@@ -3411,7 +3411,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       try {
-        sendJson(res, 200, restoreNativePatch({ swarmDir: swarmPaths.swarmBoardDir }));
+        sendJson(res, 200, restoreNativePatch(nativePatchOpts));
       } catch (err) {
         sendJson(res, 500, { ok: false, error: err?.message || String(err) });
       }
@@ -3827,6 +3827,16 @@ export async function createHiveSidecarServer(options = {}) {
     }
   }
 
+  // 运行期轻量低频守护：Antigravity 在 Sidecar 常驻期间热更新内置插件目录后，自动补回原生换肤
+  const nativePatchWatchIntervalMs = Number.isFinite(Number(options.nativePatchWatchIntervalMs))
+    ? Math.max(0, Number(options.nativePatchWatchIntervalMs))
+    : 60_000;
+  let nativePatchWatchTimer = null;
+  if (options.autoHealNativePatch !== false && nativePatchWatchIntervalMs > 0) {
+    nativePatchWatchTimer = setInterval(runNativePatchAutoHeal, nativePatchWatchIntervalMs);
+    nativePatchWatchTimer.unref?.();
+  }
+
   if (shouldEnableCdpInjector(options)) {
     cdpInjector = new CdpHostInjector({
       serverBaseUrl: origin,
@@ -3879,6 +3889,10 @@ export async function createHiveSidecarServer(options = {}) {
       try { liveQuotaPoller?.stop?.(); } catch {}
       try { await mobileConnectManager?.close(); } catch {}
       try { mobileBridge?.close(); } catch {}
+      if (nativePatchWatchTimer) {
+        clearInterval(nativePatchWatchTimer);
+        nativePatchWatchTimer = null;
+      }
       if (autoUpdateTimer) {
         clearTimeout(autoUpdateTimer);
         autoUpdateTimer = null;
