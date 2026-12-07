@@ -38,6 +38,7 @@ import {
   sanitizeSideQuestionText,
   spawnAgentApi,
   validateAskQuestionAnswerBody,
+  validateDesktopSessionUpdatePayload,
 } from '../src/sidecar/desktop-live.mjs';
 import {
   MAX_MOBILE_SSE_CLIENTS,
@@ -4555,6 +4556,481 @@ test('端到端集成：桌面停留在其他对话甚至无宿主连接时，�
     assert.equal(fallbackRes.json.transport, 'desktop_dom');
   } finally {
     for (const s of sseStreams) s.close();
+    await srv.close();
+    await new Promise((resolve) => mockLs.close(resolve));
+    sb.cleanup();
+  }
+});
+
+test('[PBT] validateDesktopSessionUpdatePayload 校验与归一化不变量 (160 组确定性种子 PRNG)', () => {
+  const SEED = 0x20261207;
+  let state = SEED >>> 0;
+  const rng = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (min, max) => min + Math.floor(rng() * (max - min + 1));
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+
+  const validAlphabet = ['a', 'Z', '0', ' ', '-', '_', '猫', '窝', 'α', '🚀', '🐱', '✨'];
+  const wsAlphabet = [' ', '\t', '\n', '\r', '\u3000'];
+
+  const genRandomText = (minChars, maxChars, allowWs = true) => {
+    const len = randInt(minChars, maxChars);
+    const out = [];
+    for (let i = 0; i < len; i += 1) {
+      const ch = pick(validAlphabet);
+      out.push(!allowWs && ch === ' ' ? 'x' : ch);
+    }
+    return out.join('');
+  };
+
+  for (let trial = 0; trial < 160; trial += 1) {
+    const padL = Array.from({ length: randInt(0, 3) }, () => pick(wsAlphabet)).join('');
+    const padR = Array.from({ length: randInt(0, 3) }, () => pick(wsAlphabet)).join('');
+    const ctxBase = `seed=${SEED} trial=${trial}`;
+
+    // 1. 合法组合：仅 title / 仅 archived / 两者都有（带边缘 1 与 120 Unicode 码点 + 冗余字段隔离）
+    const mode = trial % 3;
+    const validCharLen = trial === 0 ? 1 : (trial === 1 ? 120 : randInt(1, 120));
+    const coreCore = validCharLen === 1
+      ? pick(['a', '猫', '🚀'])
+      : `${pick(['A', '测', '🐱'])}${genRandomText(Math.max(0, validCharLen - 2), Math.max(0, validCharLen - 2), true)}${validCharLen >= 2 ? pick(['z', '试', '✨']) : ''}`;
+    const rawValidTitle = `${padL}${coreCore}${padR}`;
+    const expectedTrimmed = rawValidTitle.trim();
+    const expectedArchived = rng() < 0.5;
+    const validPayload = {
+      ...(mode === 0 || mode === 2 ? { title: rawValidTitle } : {}),
+      ...(mode === 1 || mode === 2 ? { archived: expectedArchived } : {}),
+      unexpectedExtraField: 'must_be_ignored',
+    };
+    const okRes = validateDesktopSessionUpdatePayload(validPayload);
+    assert.equal(okRes.ok, true, `${ctxBase} 合法载荷被误拒: ${JSON.stringify(validPayload)} -> ${JSON.stringify(okRes)}`);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(okRes.annotations, 'unexpectedExtraField'),
+      false,
+      `${ctxBase} 严禁透传未知字段`,
+    );
+    if (mode === 0 || mode === 2) {
+      assert.equal(okRes.annotations.title, expectedTrimmed, `${ctxBase} title trim 不一致`);
+      assert.equal(okRes.title, expectedTrimmed, `${ctxBase} 返回 title 不一致`);
+      const cpLen = Array.from(okRes.annotations.title).length;
+      assert.ok(cpLen >= 1 && cpLen <= 120, `${ctxBase} 字符数越界: ${cpLen}`);
+    } else {
+      assert.equal(Object.prototype.hasOwnProperty.call(okRes.annotations, 'title'), false, `${ctxBase} 未传 title 时不得构造`);
+    }
+    if (mode === 1 || mode === 2) {
+      assert.equal(okRes.annotations.archived, expectedArchived, `${ctxBase} archived 不一致`);
+      assert.equal(okRes.archived, expectedArchived, `${ctxBase} 返回 archived 不一致`);
+    } else {
+      assert.equal(Object.prototype.hasOwnProperty.call(okRes.annotations, 'archived'), false, `${ctxBase} 未传 archived 时不得构造`);
+    }
+
+    // 2. 非法 title：空串 / 纯空白 / 超长 >120 码点 / 非字符串（即使带合法 archived 也必拒绝）
+    const badTitleKind = trial % 4;
+    let badTitle;
+    if (badTitleKind === 0) {
+      badTitle = '';
+    } else if (badTitleKind === 1) {
+      badTitle = Array.from({ length: randInt(1, 16) }, () => pick(wsAlphabet)).join('');
+    } else if (badTitleKind === 2) {
+      const overLen = randInt(121, 160);
+      badTitle = `${padL}${Array.from({ length: overLen }, () => pick(['a', '猫', '🚀'])).join('')}${padR}`;
+    } else {
+      badTitle = pick([null, 123, 0, true, false, [], { text: 'hi' }]);
+    }
+    const badTitlePayload = rng() < 0.5 ? { title: badTitle } : { title: badTitle, archived: true };
+    const badTitleRes = validateDesktopSessionUpdatePayload(badTitlePayload);
+    assert.deepEqual(
+      badTitleRes,
+      { ok: false, error: 'invalid_title' },
+      `${ctxBase} 非法 title(${badTitleKind}) 未返回 invalid_title: ${JSON.stringify(badTitlePayload)}`,
+    );
+
+    // 3. 非法 archived：非 boolean（即使带合法 title 也必拒绝）
+    const badArchived = pick(['true', 'false', '1', '0', 1, 0, null, [], { value: true }]);
+    const badArchPayload = rng() < 0.5 ? { archived: badArchived } : { title: 'Valid Title', archived: badArchived };
+    const badArchRes = validateDesktopSessionUpdatePayload(badArchPayload);
+    assert.deepEqual(
+      badArchRes,
+      { ok: false, error: 'invalid_archived' },
+      `${ctxBase} 非法 archived 未返回 invalid_archived: ${JSON.stringify(badArchPayload)}`,
+    );
+
+    // 4. 空载荷 / 非对象载荷必返回 empty_annotations
+    const emptyPayload = pick([{}, { title: undefined, archived: undefined }, { foo: 'bar' }, null, undefined, [], 'str', 42]);
+    const emptyRes = validateDesktopSessionUpdatePayload(emptyPayload);
+    assert.deepEqual(
+      emptyRes,
+      { ok: false, error: 'empty_annotations' },
+      `${ctxBase} 空载荷未返回 empty_annotations: ${JSON.stringify(emptyPayload)}`,
+    );
+  }
+});
+
+test('端到端集成：会话列表 includeArchived、重命名、归档/取消归档、删除与鉴权/脱敏/超限防护', async () => {
+  const sb = makeTempSandbox();
+  const secretCsrf = 'csrf-mutation-secret-9988';
+  const convA = 'conv-rename-archive-01';
+  const convB = 'conv-already-archived-02';
+
+  const conversationStore = new Map([
+    [convA, {
+      id: convA,
+      state: { summary: '初始摘要标题 A', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-07T10:00:00Z' },
+      annotations: {},
+    }],
+    [convB, {
+      id: convB,
+      state: { summary: '初始摘要标题 B', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-07T09:00:00Z' },
+      annotations: { title: '已归档自定义标题 B', archived: true },
+    }],
+  ]);
+
+  const rpcLog = [];
+  let lsMode = 'ok'; // 'ok' | 'http500' | 'http404' | 'unreachable'
+
+  const mockLs = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      } catch {}
+      const urlPath = (req.url || '').split('?')[0];
+
+      if (lsMode === 'http500') {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `upstream exploded with ${secretCsrf}` }));
+        return;
+      }
+      if (lsMode === 'http404') {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: `conversation not found (${secretCsrf})` }));
+        return;
+      }
+
+      if (urlPath === '/product.v1.ConversationService/ListConversations') {
+        rpcLog.push({ method: 'ListConversations', body });
+        const includeArchived = Boolean(body?.includeArchived);
+        const list = Array.from(conversationStore.values()).filter((c) => includeArchived || !c.annotations?.archived);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ conversations: list }));
+        return;
+      }
+
+      if (urlPath === '/product.v1.ConversationService/UpdateConversation') {
+        rpcLog.push({ method: 'UpdateConversation', body });
+        const cid = String(body?.conversationId || '');
+        const existing = conversationStore.get(cid);
+        if (!existing) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'conversation_not_found' }));
+          return;
+        }
+        existing.annotations = {
+          ...(existing.annotations || {}),
+          ...(body?.annotations || {}),
+        };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ conversation: existing }));
+        return;
+      }
+
+      if (urlPath === '/product.v1.ConversationService/DeleteConversation') {
+        rpcLog.push({ method: 'DeleteConversation', body });
+        const cid = String(body?.conversationId || '');
+        if (!conversationStore.has(cid)) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'conversation_not_found' }));
+          return;
+        }
+        conversationStore.delete(cid);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({}));
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unknown_rpc' }));
+    });
+  });
+
+  await new Promise((resolve) => mockLs.listen(0, '127.0.0.1', resolve));
+  const lsPort = mockLs.address().port;
+
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
+        ANTIGRAVITY_CSRF_TOKEN: secretCsrf,
+      },
+      fetchImpl: async (url, init) => {
+        if (lsMode === 'unreachable') {
+          throw new Error(`connect ECONNREFUSED using ${secretCsrf}`);
+        }
+        return globalThis.fetch(url, init);
+      },
+    },
+  });
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // 1. 鉴权（401）校验
+    for (const [method, url] of [
+      ['POST', `/api/mobile/desktop/sessions/${convA}/update`],
+      ['PATCH', `/api/mobile/desktop/sessions/${convA}`],
+      ['POST', `/api/mobile/desktop/sessions/${convA}/delete`],
+      ['DELETE', `/api/mobile/desktop/sessions/${convA}`],
+    ]) {
+      const noAuth = await srv.inject({ method, url });
+      assert.equal(noAuth.statusCode, 401, `${method} ${url} 无令牌必须 401`);
+    }
+
+    // 2. 会话 ID 路径穿越与非法 ID（400）校验
+    const rpcCountBeforeBad = rpcLog.length;
+    for (const badId of ['..%2F..%2Fetc', 'short', 'bad$id!123', '%ZZ', '-leading-dash']) {
+      for (const [method, url] of [
+        ['POST', `/api/mobile/desktop/sessions/${badId}/update`],
+        ['PATCH', `/api/mobile/desktop/sessions/${badId}`],
+        ['POST', `/api/mobile/desktop/sessions/${badId}/delete`],
+        ['DELETE', `/api/mobile/desktop/sessions/${badId}`],
+      ]) {
+        const resBad = await srv.inject({
+          method,
+          url,
+          headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+          ...(method === 'POST' && url.endsWith('/update') || method === 'PATCH'
+            ? { body: JSON.stringify({ title: 'New Name' }) }
+            : {}),
+        });
+        assert.equal(resBad.statusCode, 400, `非法 ID ${badId} (${method} ${url}) 必须返回 400`);
+      }
+    }
+    assert.equal(rpcLog.length, rpcCountBeforeBad, '非法 ID 不得触发下游 RPC');
+
+    // 3. 请求体格式错误（400）与大小超限（413）
+    for (const [method, url] of [
+      ['POST', `/api/mobile/desktop/sessions/${convA}/update`],
+      ['PATCH', `/api/mobile/desktop/sessions/${convA}`],
+    ]) {
+      const emptyRes = await srv.inject({
+        method,
+        url,
+        headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(emptyRes.statusCode, 400);
+      assert.equal(emptyRes.json().error, 'empty_annotations');
+
+      const badTitleRes = await srv.inject({
+        method,
+        url,
+        headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '   ' }),
+      });
+      assert.equal(badTitleRes.statusCode, 400);
+      assert.equal(badTitleRes.json().error, 'invalid_title');
+
+      const badArchivedRes = await srv.inject({
+        method,
+        url,
+        headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archived: 'true' }),
+      });
+      assert.equal(badArchivedRes.statusCode, 400);
+      assert.equal(badArchivedRes.json().error, 'invalid_archived');
+
+      const tooBigRes = await srv.inject({
+        method,
+        url,
+        headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'ok', padding: 'x'.repeat(70 * 1024) }),
+      });
+      assert.equal(tooBigRes.statusCode, 413);
+    }
+
+    // 4. GET /sessions 默认 includeArchived=false，?includeArchived=true/1 返回归档会话与 archived 字段
+    const listDefault = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions?limit=50',
+      headers: paired.authHeader,
+    });
+    assert.equal(listDefault.statusCode, 200);
+    assert.equal(rpcLog.at(-1).method, 'ListConversations');
+    assert.equal(rpcLog.at(-1).body.includeArchived, false);
+    assert.equal(listDefault.json().sessions.length, 1);
+    assert.equal(listDefault.json().sessions[0].id, convA);
+    assert.equal(listDefault.json().sessions[0].title, '初始摘要标题 A');
+    assert.equal(listDefault.json().sessions[0].archived, false);
+
+    for (const q of ['true', '1']) {
+      const listAll = await srv.inject({
+        method: 'GET',
+        url: `/api/mobile/desktop/sessions?limit=50&includeArchived=${q}`,
+        headers: paired.authHeader,
+      });
+      assert.equal(listAll.statusCode, 200);
+      assert.equal(rpcLog.at(-1).body.includeArchived, true);
+      assert.equal(listAll.json().sessions.length, 2);
+      const sB = listAll.json().sessions.find((s) => s.id === convB);
+      assert.equal(sB.archived, true);
+      assert.equal(sB.title, '已归档自定义标题 B');
+    }
+
+    // 5. 重命名（POST /update）后立即反映在 GET /sessions，且纯空白 annotations.title 可回退 summary
+    conversationStore.get(convA).annotations.title = '   ';
+    const listFallback = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions',
+      headers: paired.authHeader,
+    });
+    assert.equal(listFallback.json().sessions[0].title, '初始摘要标题 A');
+
+    const renameRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/update`,
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '  🚀 重命名后的标题  ' }),
+    });
+    assert.equal(renameRes.statusCode, 200);
+    assert.deepEqual(renameRes.json(), {
+      ok: true,
+      sessionId: convA,
+      title: '🚀 重命名后的标题',
+    });
+    const listAfterRename = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions',
+      headers: paired.authHeader,
+    });
+    assert.equal(listAfterRename.json().sessions[0].title, '🚀 重命名后的标题');
+
+    // 6. 归档（PATCH /:id）与取消归档（POST /update）闭环
+    const archiveRes = await srv.inject({
+      method: 'PATCH',
+      url: `/api/mobile/desktop/sessions/${convA}`,
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(archiveRes.statusCode, 200);
+    assert.deepEqual(archiveRes.json(), {
+      ok: true,
+      sessionId: convA,
+      title: '🚀 重命名后的标题',
+      archived: true,
+    });
+
+    const listOnlyActive = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions',
+      headers: paired.authHeader,
+    });
+    assert.equal(listOnlyActive.json().sessions.length, 0);
+
+    const unarchiveRes = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/update`,
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '解封并改名', archived: false }),
+    });
+    assert.equal(unarchiveRes.statusCode, 200);
+    assert.deepEqual(unarchiveRes.json(), {
+      ok: true,
+      sessionId: convA,
+      title: '解封并改名',
+      archived: false,
+    });
+
+    const listRestored = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions',
+      headers: paired.authHeader,
+    });
+    assert.equal(listRestored.json().sessions.length, 1);
+    assert.equal(listRestored.json().sessions[0].title, '解封并改名');
+    assert.equal(listRestored.json().sessions[0].archived, false);
+
+    // 7. 删除（POST /delete 与 DELETE /:id）闭环
+    const delA = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/delete`,
+      headers: paired.authHeader,
+    });
+    assert.equal(delA.statusCode, 200);
+    assert.deepEqual(delA.json(), { ok: true, sessionId: convA, deleted: true });
+
+    const delB = await srv.inject({
+      method: 'DELETE',
+      url: `/api/mobile/desktop/sessions/${convB}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(delB.statusCode, 200);
+    assert.deepEqual(delB.json(), { ok: true, sessionId: convB, deleted: true });
+
+    const listEmpty = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/desktop/sessions?includeArchived=true',
+      headers: paired.authHeader,
+    });
+    assert.equal(listEmpty.statusCode, 200);
+    assert.equal(listEmpty.json().sessions.length, 0);
+
+    // 8. 上游错误透传（502 / 503 / 404）且严格脱敏 CSRF
+    lsMode = 'http500';
+    const upd502 = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/update`,
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'x' }),
+    });
+    assert.equal(upd502.statusCode, 502);
+    assert.equal(upd502.json().ok, false);
+    assert.equal(JSON.stringify(upd502.json()).includes(secretCsrf), false);
+
+    const del502 = await srv.inject({
+      method: 'DELETE',
+      url: `/api/mobile/desktop/sessions/${convA}`,
+      headers: paired.authHeader,
+    });
+    assert.equal(del502.statusCode, 502);
+    assert.equal(del502.json().ok, false);
+    assert.equal(JSON.stringify(del502.json()).includes(secretCsrf), false);
+
+    lsMode = 'http404';
+    const del404 = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/delete`,
+      headers: paired.authHeader,
+    });
+    assert.equal(del404.statusCode, 404);
+    assert.equal(del404.json().error, 'conversation_not_found');
+    assert.equal(JSON.stringify(del404.json()).includes(secretCsrf), false);
+
+    lsMode = 'unreachable';
+    const upd503 = await srv.inject({
+      method: 'PATCH',
+      url: `/api/mobile/desktop/sessions/${convA}`,
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(upd503.statusCode, 503);
+    assert.equal(upd503.json().ok, false);
+    assert.equal(JSON.stringify(upd503.json()).includes(secretCsrf), false);
+
+    const del503 = await srv.inject({
+      method: 'POST',
+      url: `/api/mobile/desktop/sessions/${convA}/delete`,
+      headers: paired.authHeader,
+    });
+    assert.equal(del503.statusCode, 503);
+    assert.equal(del503.json().ok, false);
+    assert.equal(JSON.stringify(del503.json()).includes(secretCsrf), false);
+  } finally {
     await srv.close();
     await new Promise((resolve) => mockLs.close(resolve));
     sb.cleanup();

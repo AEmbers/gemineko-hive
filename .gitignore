@@ -6,3 +6,4 @@ tmp/
 coverage/
 docs/showcase/raw/
 dist-release/
+.local/

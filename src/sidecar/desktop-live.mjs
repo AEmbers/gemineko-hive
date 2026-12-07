@@ -164,6 +164,51 @@ export function validateAskQuestionAnswerBody(body, uuidFn = randomUUID) {
 }
 
 /**
+ * 校验并规范化手机端提交的会话更新（重命名 / 归档）请求体：
+ * `POST /api/mobile/desktop/sessions/:id/update` 与 `PATCH /api/mobile/desktop/sessions/:id`。
+ * @param {any} body
+ * @returns {{ ok: true, annotations: { title?: string, archived?: boolean }, title?: string, archived?: boolean } | { ok: false, error: 'invalid_title' | 'invalid_archived' | 'empty_annotations' }}
+ */
+export function validateDesktopSessionUpdatePayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'empty_annotations' };
+  }
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const hasTitle = hasOwn.call(body, 'title') && body.title !== undefined;
+  const hasArchived = hasOwn.call(body, 'archived') && body.archived !== undefined;
+  if (!hasTitle && !hasArchived) {
+    return { ok: false, error: 'empty_annotations' };
+  }
+
+  const annotations = {};
+  if (hasTitle) {
+    if (typeof body.title !== 'string') {
+      return { ok: false, error: 'invalid_title' };
+    }
+    const trimmed = body.title.trim();
+    const charCount = Array.from(trimmed).length;
+    if (charCount < 1 || charCount > MAX_TITLE_CHARS) {
+      return { ok: false, error: 'invalid_title' };
+    }
+    annotations.title = trimmed;
+  }
+
+  if (hasArchived) {
+    if (typeof body.archived !== 'boolean') {
+      return { ok: false, error: 'invalid_archived' };
+    }
+    annotations.archived = body.archived;
+  }
+
+  return {
+    ok: true,
+    annotations,
+    ...(hasTitle ? { title: annotations.title } : {}),
+    ...(hasArchived ? { archived: annotations.archived } : {}),
+  };
+}
+
+/**
  * 校验对话 ID 是否合法（仅允许 8~80 位字母数字及 _-，彻底杜绝路径穿越）。
  * @param {string} rawId
  * @returns {boolean}
@@ -3972,8 +4017,153 @@ export function createDesktopLiveService(deps = {}) {
     }
   }
 
+  function resolveValidatedConversationId(res, rawId) {
+    let convId = '';
+    try {
+      convId = decodeURIComponent(rawId);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Invalid conversation id encoding' });
+      return '';
+    }
+    if (!isValidConversationId(convId)) {
+      sendJson(res, 400, { ok: false, error: 'Invalid conversation id' });
+      return '';
+    }
+    return convId;
+  }
+
+  function sendConversationMutationError(res, rpcRes, { sessionId, errorCode, env }) {
+    const reasonText = redactSensitiveText(rpcRes?.reason || rpcRes?.errorBody || errorCode, env);
+    const lsStatus = Number(rpcRes?.status || 0);
+    const isUnavailable =
+      lsStatus === 0 ||
+      lsStatus === 503 ||
+      reasonText === 'conversation_service_unconfigured' ||
+      reasonText === 'conversation_service_network_disabled' ||
+      reasonText === 'fetch_unavailable' ||
+      reasonText === 'conversation_service_unreachable' ||
+      reasonText.startsWith('conversation_service_timeout_');
+
+    if (isUnavailable) {
+      sendJson(res, 503, {
+        ok: false,
+        sessionId,
+        error: errorCode,
+        reason: reasonText,
+      });
+      return true;
+    }
+
+    if (lsStatus === 404 || /not_found|not found|conversation.*not.*exist/i.test(reasonText)) {
+      sendJson(res, 404, {
+        ok: false,
+        sessionId,
+        error: 'conversation_not_found',
+        reason: reasonText,
+      });
+      return true;
+    }
+
+    sendJson(res, 502, {
+      ok: false,
+      sessionId,
+      error: errorCode,
+      ...(lsStatus > 0 ? { lsStatus } : {}),
+      reason: reasonText,
+    });
+    return true;
+  }
+
+  async function handleUpdateSession(req, res, convId) {
+    const body = await readJsonBody(req, MAX_DESKTOP_BODY_BYTES);
+    const validated = validateDesktopSessionUpdatePayload(body);
+    if (!validated.ok) {
+      sendJson(res, 400, { ok: false, error: validated.error });
+      return true;
+    }
+
+    const env = getEnv();
+    const rpcRes = await callConversationService(
+      'UpdateConversation',
+      { conversationId: convId, annotations: validated.annotations },
+      DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
+    );
+    if (!rpcRes.ok) {
+      return sendConversationMutationError(res, rpcRes, {
+        sessionId: convId,
+        errorCode: 'update_conversation_failed',
+        env,
+      });
+    }
+
+    const payload = rpcRes.data && typeof rpcRes.data === 'object' ? rpcRes.data : {};
+    if (payload.ok === false || (typeof payload.error === 'string' && payload.error.trim())) {
+      return sendConversationMutationError(res, {
+        ok: false,
+        status: 502,
+        reason: payload.error || payload.errorMessage || payload.message || 'update_conversation_failed',
+      }, {
+        sessionId: convId,
+        errorCode: 'update_conversation_failed',
+        env,
+      });
+    }
+
+    const rpcAnnotations = payload.annotations || payload.conversation?.annotations || null;
+    const resolvedTitle = validated.title !== undefined
+      ? validated.title
+      : (typeof rpcAnnotations?.title === 'string' && rpcAnnotations.title.trim() ? rpcAnnotations.title.trim() : undefined);
+    const resolvedArchived = validated.archived !== undefined
+      ? validated.archived
+      : (typeof rpcAnnotations?.archived === 'boolean' ? rpcAnnotations.archived : undefined);
+
+    sendJson(res, 200, {
+      ok: true,
+      sessionId: convId,
+      ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
+      ...(resolvedArchived !== undefined ? { archived: resolvedArchived } : {}),
+    });
+    return true;
+  }
+
+  async function handleDeleteSession(req, res, convId) {
+    const env = getEnv();
+    const rpcRes = await callConversationService(
+      'DeleteConversation',
+      { conversationId: convId },
+      DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
+    );
+    if (!rpcRes.ok) {
+      return sendConversationMutationError(res, rpcRes, {
+        sessionId: convId,
+        errorCode: 'delete_conversation_failed',
+        env,
+      });
+    }
+
+    const payload = rpcRes.data && typeof rpcRes.data === 'object' ? rpcRes.data : {};
+    if (payload.ok === false || (typeof payload.error === 'string' && payload.error.trim())) {
+      return sendConversationMutationError(res, {
+        ok: false,
+        status: 502,
+        reason: payload.error || payload.errorMessage || payload.message || 'delete_conversation_failed',
+      }, {
+        sessionId: convId,
+        errorCode: 'delete_conversation_failed',
+        env,
+      });
+    }
+
+    sendJson(res, 200, {
+      ok: true,
+      sessionId: convId,
+      deleted: true,
+    });
+    return true;
+  }
+
   /**
-   * 处理 `/api/mobile/desktop/*` 6 个已鉴权端点。
+   * 处理 `/api/mobile/desktop/*` 已鉴权端点。
    * @param {import('node:http').IncomingMessage} req
    * @param {import('node:http').ServerResponse} res
    * @param {URL} urlObj
@@ -3992,14 +4182,16 @@ export function createDesktopLiveService(deps = {}) {
       return true;
     }
 
-    // 2. GET /api/mobile/desktop/sessions?limit=50
+    // 2. GET /api/mobile/desktop/sessions?limit=50&includeArchived=false
     if (req.method === 'GET' && pathname === '/api/mobile/desktop/sessions') {
       const rawLimit = Number(urlObj.searchParams.get('limit') || '50');
       const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.trunc(rawLimit))) : 50;
+      const rawIncludeArchived = String(urlObj.searchParams.get('includeArchived') || '').trim().toLowerCase();
+      const includeArchived = rawIncludeArchived === '1' || rawIncludeArchived === 'true';
 
       const rpc = await callConversationService(
         'ListConversations',
-        { pageSize: limit, includeArchived: false },
+        { pageSize: limit, includeArchived },
         DEFAULT_CONVERSATION_SERVICE_TIMEOUT_MS,
       );
       if (!rpc.ok) {
@@ -4071,8 +4263,10 @@ export function createDesktopLiveService(deps = {}) {
             return null;
           }
           const summary = String(c?.state?.summary || c?.summary || '');
-          const rawTitle = String(c?.annotations?.title || summary || '').trim();
+          const annotationTitle = typeof c?.annotations?.title === 'string' ? c.annotations.title.trim() : '';
+          const rawTitle = annotationTitle || summary.trim();
           const title = rawTitle || '未命名会话';
+          const archived = Boolean(c?.annotations?.archived);
           const rawRunState = String(c?.state?.runState || c?.runState || '').trim() || 'RUN_STATE_IDLE';
           const updateTime = c?.state?.updateTime || c?.updateTime || c?.metadata?.updateTime || c?.metadata?.createTime || null;
           const updateMs = updateTime ? Date.parse(String(updateTime)) : NaN;
@@ -4105,6 +4299,7 @@ export function createDesktopLiveService(deps = {}) {
           return {
             id,
             title,
+            archived,
             summary,
             runState,
             updateTime,
@@ -4455,20 +4650,11 @@ export function createDesktopLiveService(deps = {}) {
       return true;
     }
 
-    // 4-10. /api/mobile/desktop/sessions/:id/{transcript|stream|message|side-question|side-question-send|ask-question-answer}
-    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message|side-question|side-question-send|ask-question-answer)$/.exec(pathname);
+    // 4-10. /api/mobile/desktop/sessions/:id/{transcript|stream|message|side-question|side-question-send|ask-question-answer|update|delete}
+    const sessionMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)\/(transcript|stream|message|side-question|side-question-send|ask-question-answer|update|delete)$/.exec(pathname);
     if (sessionMatch) {
-      let convId = '';
-      try {
-        convId = decodeURIComponent(sessionMatch[1]);
-      } catch {
-        sendJson(res, 400, { ok: false, error: 'Invalid conversation id encoding' });
-        return true;
-      }
-      if (!isValidConversationId(convId)) {
-        sendJson(res, 400, { ok: false, error: 'Invalid conversation id' });
-        return true;
-      }
+      const convId = resolveValidatedConversationId(res, sessionMatch[1]);
+      if (!convId) return true;
 
       const action = sessionMatch[2];
 
@@ -5219,6 +5405,27 @@ export function createDesktopLiveService(deps = {}) {
         }
         return true;
       }
+
+      // 10a. POST /api/mobile/desktop/sessions/:id/update（会话重命名 / 归档 / 取消归档）
+      if (req.method === 'POST' && action === 'update') {
+        return handleUpdateSession(req, res, convId);
+      }
+
+      // 10b. POST /api/mobile/desktop/sessions/:id/delete（删除桌面原生会话）
+      if (req.method === 'POST' && action === 'delete') {
+        return handleDeleteSession(req, res, convId);
+      }
+    }
+
+    // 10c. PATCH /api/mobile/desktop/sessions/:id 与 DELETE /api/mobile/desktop/sessions/:id 兼容路由
+    const sessionDirectMatch = /^\/api\/mobile\/desktop\/sessions\/([^/]+)$/.exec(pathname);
+    if (sessionDirectMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const convId = resolveValidatedConversationId(res, sessionDirectMatch[1]);
+      if (!convId) return true;
+      if (req.method === 'PATCH') {
+        return handleUpdateSession(req, res, convId);
+      }
+      return handleDeleteSession(req, res, convId);
     }
 
     // 11-12. /api/mobile/desktop/conversations/:id/{cancel|telemetry}
