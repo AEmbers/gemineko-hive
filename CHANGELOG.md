@@ -8,6 +8,12 @@
   - 保留对尚未落盘状态文件的老用户的平滑静默迁移（`syncNativePatchIntent`），并在 Sidecar 运行期补充低频守护定时器（默认 `60s`，服务关闭时自动清理），热更新覆写后亦可自动补回；
   - 新增 125 组确定性种子 PRNG 属性测试（涵盖整目录清盘重建、部分覆写、状态文件损坏与显式还原优先级）及 3 项端到端回归测试。
 
+## [1.2.7] - 2026-12-07
+
+### Added
+- **插件广场官方精选收录 `gemini-ultra-worker`（[plugin-marketplace.mjs](src/sidecar/plugin-marketplace.mjs)、[plugin-marketplace.test.mjs](tests/plugin-marketplace.test.mjs)）**：
+  - 将已开源的 `AEmbers/gemini-ultra-worker`（Google Gemini 网页端 Ultra 20x / Pro 外部子代理与本地 Streamable HTTP MCP Bridge）加入插件广场内置官方精选目录，支持在桌面端与手机端 Gemineko App 插件广场中一键安装、更新与卸载。
+
 ## [1.2.6] - 2026-12-07
 
 ### Added

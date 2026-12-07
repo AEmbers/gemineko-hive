@@ -337,13 +337,15 @@ test('scanInstalledPlugins infers capabilities, marks protected core plugin, and
 });
 
 test('loadCuratedCatalog provides lean builtin catalog, validates/dedupes custom HTTPS registry, and blocks SSRF/oversize', async () => {
-  // 默认精选目录宁缺毋滥，仅内置成熟官方插件 gemineko-hive
+  // 默认精选目录仅内置官方成熟插件（gemineko-hive 与 gemini-ultra-worker）
   const defaultRes = await loadCuratedCatalog();
   assert.equal(defaultRes.customRegistryLoaded, false);
-  assert.equal(BUILTIN_CURATED_PLUGINS.length, 1);
-  assert.equal(defaultRes.catalog.length, 1);
+  assert.equal(BUILTIN_CURATED_PLUGINS.length, 2);
+  assert.equal(defaultRes.catalog.length, 2);
   assert.equal(defaultRes.catalog[0].dirName, 'gemineko-hive');
   assert.equal(defaultRes.catalog[0].official, true);
+  assert.equal(defaultRes.catalog[1].dirName, 'gemini-ultra-worker');
+  assert.equal(defaultRes.catalog[1].official, true);
 
   // 拒绝 SSRF 与非 https 自定义源
   for (const badReg of [
@@ -361,7 +363,7 @@ test('loadCuratedCatalog provides lean builtin catalog, validates/dedupes custom
     });
     assert.equal(blocked.customRegistryLoaded, false);
     assert.ok(blocked.customRegistryError);
-    assert.equal(blocked.catalog.length, 1);
+    assert.equal(blocked.catalog.length, 2);
   }
 
   // 合法自定义源合并去重并过滤恶意条目
@@ -396,11 +398,12 @@ test('loadCuratedCatalog provides lean builtin catalog, validates/dedupes custom
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   });
   assert.equal(customRes.customRegistryLoaded, true);
-  assert.equal(customRes.catalog.length, 2);
+  assert.equal(customRes.catalog.length, 3);
   assert.equal(customRes.catalog[0].dirName, 'gemineko-hive');
   assert.equal(customRes.catalog[0].official, true);
-  assert.equal(customRes.catalog[1].dirName, 'awesome-skill-pack');
-  assert.deepEqual(customRes.catalog[1].capabilities, ['skills', 'rules']);
+  assert.equal(customRes.catalog[1].dirName, 'gemini-ultra-worker');
+  assert.equal(customRes.catalog[2].dirName, 'awesome-skill-pack');
+  assert.deepEqual(customRes.catalog[2].capabilities, ['skills', 'rules']);
 
   // 超过 1 MiB 限制应拒绝自定义源并保留内置精选
   const hugeRes = await loadCuratedCatalog({
@@ -409,7 +412,7 @@ test('loadCuratedCatalog provides lean builtin catalog, validates/dedupes custom
   });
   assert.equal(hugeRes.customRegistryLoaded, false);
   assert.ok(hugeRes.customRegistryError.includes('exceeds'));
-  assert.equal(hugeRes.catalog.length, 1);
+  assert.equal(hugeRes.catalog.length, 2);
 });
 
 test('installPluginFromGithubUrl validates manifest, passes array args to gitRunner, and blocks protected overwrites', async () => {
@@ -609,7 +612,7 @@ test('HTTP E2E (#47): mobile-bridge /api/mobile/plugins/* enforces auth, role, i
     const memberCatalogJson = await memberCatalog.json();
     assert.equal(memberCatalogJson.ok, true);
     assert.equal(memberCatalogJson.installed.length, 1);
-    assert.equal(memberCatalogJson.catalog.length, 1);
+    assert.equal(memberCatalogJson.catalog.length, 2);
 
     const memberInstall = await fetch(`${base}/api/mobile/plugins/install`, {
       method: 'POST',
@@ -633,7 +636,7 @@ test('HTTP E2E (#47): mobile-bridge /api/mobile/plugins/* enforces auth, role, i
     assert.equal(adminCatalog.status, 200);
     const adminCatalogJson = await adminCatalog.json();
     assert.equal(adminCatalogJson.customRegistryLoaded, true);
-    assert.equal(adminCatalogJson.catalog.length, 2);
+    assert.equal(adminCatalogJson.catalog.length, 3);
 
     // 4. admin 安装非法 URL 与缺失 plugin.json 拒绝 (400)
     const badUrlInstall = await fetch(`${base}/api/mobile/plugins/install`, {
