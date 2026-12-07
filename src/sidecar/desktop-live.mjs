@@ -16,6 +16,15 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { resolveOptionTargetIndices } from '../cdp/ask-question-driver.mjs';
 import { discoverLiveHubDaemon } from '../telemetry/ls-quota-poller.mjs';
+import { parseDurationMs } from '../telemetry/ls-context-inspector.mjs';
+import {
+  SPEED_SAMPLE_MAX_TOK_PER_SEC,
+  extractNormalizedTools,
+  extractRowTokenUsage,
+  extractSubagentRefsFromRow,
+  isReasonableSpeedSample,
+  parseTranscriptFile,
+} from '../telemetry/telemetry-aggregator.mjs';
 
 export const CONVERSATION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{7,79}$/;
 export const PROJECT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,79}$/;
@@ -808,6 +817,769 @@ export function buildAskQuestionInteractionPayload({ conversationId, pendingStep
         },
       },
     },
+  };
+}
+
+const TOOL_STEP_TYPE_RE = /(?:RUN_COMMAND|CODE_ACTION|VIEW_FILE|WRITE_TO_FILE|REPLACE_FILE|MULTI_REPLACE|GREP_SEARCH|FIND_BY_NAME|LIST_DIR|SEARCH_WEB|READ_URL|MCP_TOOL|CALL_MCP_TOOL|INVOKE_SUBAGENT|COMMAND_STATUS|SEND_COMMAND_INPUT|BROWSER_ACTION|SEND_MESSAGE)/i;
+const MAX_TELEMETRY_COUNT = 1_000_000_000_000;
+const MAX_TELEMETRY_TS_MS = 8_640_000_000_000_000;
+
+/**
+ * 安全解析非负整数（拒绝 NaN、Infinity、负数、布尔与非数字串，并夹紧安全整数上界防止溢出）。
+ * @param {any} val
+ * @param {number} [maxVal]
+ * @returns {number}
+ */
+function safeNonNegInt(val, maxVal = MAX_TELEMETRY_COUNT) {
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    return Math.min(maxVal, Math.trunc(val));
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return 0;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(maxVal, Math.trunc(n));
+  }
+  return 0;
+}
+
+/**
+ * 安全解析非负浮点数。
+ * @param {any} val
+ * @returns {number}
+ */
+function safeNonNegFloat(val) {
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val) || val <= 0) return 0;
+    return Math.min(MAX_TELEMETRY_COUNT, val);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return 0;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(MAX_TELEMETRY_COUNT, n);
+  }
+  return 0;
+}
+
+/**
+ * 安全解析步骤时间戳为毫秒整数（兼容 ISO 字符串、Unix 秒/毫秒、protobuf Timestamp）。
+ * @param {any} raw
+ * @returns {number}
+ */
+function parseTelemetryTimestampMs(raw) {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    const ms = raw >= 1e9 && raw < 1e12 ? Math.round(raw * 1000) : Math.round(raw);
+    return Number.isFinite(ms) && ms > 0 ? Math.min(MAX_TELEMETRY_TS_MS, ms) : 0;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      return parseTelemetryTimestampMs(Number(trimmed));
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(MAX_TELEMETRY_TS_MS, Math.round(parsed)) : 0;
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const sec = Number(raw.seconds);
+    const nanos = Number(raw.nanos || 0);
+    if (Number.isFinite(sec) && sec > 0) {
+      const ms = sec * 1000 + (Number.isFinite(nanos) && nanos > 0 ? Math.round(nanos / 1e6) : 0);
+      return Number.isFinite(ms) && ms > 0 ? Math.min(MAX_TELEMETRY_TS_MS, Math.round(ms)) : 0;
+    }
+  }
+  return 0;
+}
+
+/**
+ * 从任意 step / generatorMetadata / usage 对象提取统一的三元组：(总输入, 总输出, 缓存命中)。
+ * 严格保证 0 <= cachedTokens <= totalInput，且所有值非负有限。
+ * @param {any} candidate
+ * @param {any} [fallbackPr]
+ * @returns {{ hasUsage: boolean, inputTokens: number, outputTokens: number, cachedTokens: number }}
+ */
+function extractNormalizedTelemetryUsage(candidate, fallbackPr = null) {
+  if (!candidate || typeof candidate !== 'object') {
+    return { hasUsage: false, inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
+  }
+
+  // 先尝试复用全局 telemetry-aggregator 的统一多格式提取器
+  const rowTarget =
+    candidate.usage || candidate.usageMetadata || candidate.input_tokens !== undefined
+      ? candidate
+      : fallbackPr && typeof fallbackPr === 'object'
+        ? fallbackPr
+        : candidate;
+  const rowParsed = extractRowTokenUsage(rowTarget, fallbackPr);
+
+  const rawUsage =
+    (candidate.usageMetadata && typeof candidate.usageMetadata === 'object' ? candidate.usageMetadata : null) ||
+    (candidate.usage && typeof candidate.usage === 'object' ? candidate.usage : null) ||
+    (fallbackPr?.usageMetadata && typeof fallbackPr.usageMetadata === 'object' ? fallbackPr.usageMetadata : null) ||
+    (fallbackPr?.usage && typeof fallbackPr.usage === 'object' ? fallbackPr.usage : null) ||
+    candidate;
+
+  const explicitCached = safeNonNegInt(rawUsage.cachedTokens ?? rawUsage.cached_tokens);
+  const explicitCacheRead = safeNonNegInt(
+    rawUsage.cacheReadTokens ??
+      rawUsage.cache_read_tokens ??
+      rawUsage.cache_read_input_tokens ??
+      rawUsage.cacheReadInputTokens ??
+      rawUsage.cachedContentTokenCount ??
+      rawUsage.prompt_tokens_details?.cached_tokens,
+  );
+  const explicitCacheWrite = safeNonNegInt(
+    rawUsage.cacheWriteTokens ??
+      rawUsage.cache_write_tokens ??
+      rawUsage.cache_write_input_tokens ??
+      rawUsage.cacheCreationInputTokens ??
+      rawUsage.cache_creation_input_tokens,
+  );
+  const rawInput = safeNonNegInt(rawUsage.inputTokens ?? rawUsage.input_tokens);
+  const rawPrompt = safeNonNegInt(rawUsage.promptTokenCount ?? rawUsage.promptTokens ?? rawUsage.prompt_tokens);
+  const rawOutput = safeNonNegInt(
+    rawUsage.outputTokens ??
+      rawUsage.output_tokens ??
+      rawUsage.candidatesTokenCount ??
+      rawUsage.completion_tokens,
+  );
+  const rawThinkingOutput = safeNonNegInt(
+    rawUsage.thinkingOutputTokens ?? rawUsage.thinking_tokens ?? rawUsage.thoughtsTokenCount,
+  );
+  const explicitTotal = safeNonNegInt(rawUsage.totalTokens ?? rawUsage.total_tokens ?? rawUsage.totalTokenCount);
+
+  if (rowParsed.hasUsage) {
+    const parsedIn = safeNonNegInt(rowParsed.inputTokens);
+    const parsedCacheRead = safeNonNegInt(rowParsed.cacheReadTokens);
+    const parsedCacheWrite = safeNonNegInt(rowParsed.cacheWriteTokens);
+    const parsedContext = safeNonNegInt(rowParsed.contextTokens);
+    const parsedOut = safeNonNegInt(rowParsed.outputTokens);
+    const cached = Math.max(parsedCacheRead, explicitCached);
+    const baseInput = Math.max(
+      parsedContext,
+      safeNonNegInt(parsedIn + parsedCacheRead + parsedCacheWrite),
+    );
+    const out = parsedOut > 0 ? parsedOut : rawThinkingOutput;
+    // 若仅有 cachedTokens（无 cacheReadTokens 且无 prompt*）且传入了包含式/并列式 totalTokens，自适应校准总输入
+    const hasInclusivePrompt = rawPrompt > 0;
+    const hasParallelCacheRead =
+      explicitCacheRead > 0 ||
+      rawUsage.cacheReadTokens !== undefined ||
+      rawUsage.cache_read_tokens !== undefined ||
+      rawUsage.cache_read_input_tokens !== undefined ||
+      rawUsage.cacheReadInputTokens !== undefined;
+    let totalInput = baseInput;
+    if (!hasInclusivePrompt && !hasParallelCacheRead && explicitCached > 0) {
+      if ((explicitTotal > 0 && explicitTotal === rawInput + explicitCached + out) || explicitCached > rawInput) {
+        totalInput = rawInput + explicitCached + explicitCacheWrite;
+      } else {
+        totalInput = Math.max(rawInput + explicitCacheWrite, explicitCached);
+      }
+    }
+    totalInput = Math.max(totalInput, cached);
+    return {
+      hasUsage: totalInput > 0 || out > 0 || cached > 0,
+      inputTokens: totalInput,
+      outputTokens: out,
+      cachedTokens: Math.min(totalInput, cached),
+    };
+  }
+
+  // 回退处理仅含 cachedTokens / thinkingOutputTokens / totalTokens 的自定义 usage
+  const cached = Math.max(explicitCacheRead, explicitCached);
+  const out = rawOutput > 0 ? rawOutput : rawThinkingOutput;
+  let totalInput = 0;
+  if (rawPrompt > 0) {
+    totalInput = Math.max(rawPrompt, rawInput + cached + explicitCacheWrite, cached);
+  } else if (explicitCacheRead > 0) {
+    totalInput = rawInput + explicitCacheRead + explicitCacheWrite;
+  } else if (explicitCached > 0) {
+    if ((explicitTotal > 0 && explicitTotal === rawInput + explicitCached + out) || explicitCached > rawInput) {
+      totalInput = rawInput + explicitCached + explicitCacheWrite;
+    } else {
+      totalInput = Math.max(rawInput + explicitCacheWrite, explicitCached);
+    }
+  } else {
+    totalInput = rawInput + explicitCacheWrite;
+  }
+  if (totalInput === 0 && explicitTotal > 0 && explicitTotal >= out) {
+    totalInput = explicitTotal - out;
+  }
+  totalInput = Math.max(totalInput, cached);
+  return {
+    hasUsage: totalInput > 0 || out > 0 || cached > 0,
+    inputTokens: totalInput,
+    outputTokens: out,
+    cachedTokens: Math.min(totalInput, cached),
+  };
+}
+
+/**
+ * 解析单条耗时或 TTFT 字段为非负毫秒数。
+ * @param {any} raw
+ * @returns {number | null}
+ */
+function parseTelemetryDurationMs(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : null;
+  }
+  if (typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim())) {
+    const n = Number(raw.trim());
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+  }
+  const parsed = parseDurationMs(raw);
+  return parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : null;
+}
+
+/**
+ * 纯函数：将 `GetCascadeTrajectory` 响应或步骤数组与子代理统计聚合成手机端统计抽屉对齐的遥测结构。
+ * 支持输入：`GetCascadeTrajectory` 响应、`trajectory` 对象、`steps` 数组或 `parseTranscriptFile` 摘要对象。
+ * 严格保证：所有数值永不为负数/NaN/Infinity，且 `totalTokens === inputTokens + outputTokens`、
+ * `inputTokens === mainInputTokens + subagentInputTokens`、`outputTokens === mainOutputTokens + subagentOutputTokens`、
+ * `cachedTokens === mainCachedTokens + subagentCachedTokens`、`cachedTokens <= inputTokens`。
+ * @param {any} trajectoryOrSteps
+ * @param {any} [subagentStats]
+ * @param {{ conversationId?: string, nowMs?: number }} [options]
+ */
+export function aggregateDesktopConversationTelemetry(trajectoryOrSteps, subagentStats = [], options = {}) {
+  const conversationId = typeof options?.conversationId === 'string' ? options.conversationId.trim() : '';
+  const fallbackNowMs = safeNonNegInt(options?.nowMs, MAX_TELEMETRY_TS_MS);
+
+  let mainInputTokens = 0;
+  let mainOutputTokens = 0;
+  let mainCachedTokens = 0;
+  let subagentInputTokens = 0;
+  let subagentOutputTokens = 0;
+  let subagentCachedTokens = 0;
+  let explicitSubagentCount = 0;
+
+  let userTurnCount = 0;
+  let modelStepCount = 0;
+  let messageCount = 0;
+  let explicitToolCallCount = 0;
+  let toolStepCount = 0;
+  let maxTsMs = 0;
+
+  let speedDurationMs = 0;
+  let speedOutputTokens = 0;
+  let ttftSumMs = 0;
+  let ttftCount = 0;
+
+  const seenSubagentIds = new Set();
+  let anonymousInlineSubagentCount = 0;
+  let anonymousExternalSubagentCount = 0;
+
+  const recordInlineSubagentEntry = (subObj) => {
+    if (!subObj || typeof subObj !== 'object' || Array.isArray(subObj)) return;
+    const subId = typeof (subObj.conversationId ?? subObj.subagentId ?? subObj.cascadeId ?? subObj.id) === 'string'
+      ? String(subObj.conversationId ?? subObj.subagentId ?? subObj.cascadeId ?? subObj.id).trim()
+      : '';
+    if (subId && seenSubagentIds.has(subId)) return;
+    if (subId) {
+      seenSubagentIds.add(subId);
+    } else {
+      anonymousInlineSubagentCount += 1;
+    }
+
+    if (
+      Array.isArray(subObj.steps) ||
+      (subObj.trajectory && typeof subObj.trajectory === 'object') ||
+      Array.isArray(subObj.generatorMetadata) ||
+      Array.isArray(subObj.generatorMetadatas)
+    ) {
+      const subAgg = aggregateDesktopConversationTelemetry(subObj, []);
+      subagentInputTokens += subAgg.inputTokens;
+      subagentOutputTokens += subAgg.outputTokens;
+      subagentCachedTokens += subAgg.cachedTokens;
+      if (subAgg.updatedAt > maxTsMs) maxTsMs = subAgg.updatedAt;
+      return;
+    }
+
+    if (subObj.sessionInputTokens !== undefined || subObj.sessionCacheReadTokens !== undefined) {
+      const sIn = safeNonNegInt(subObj.sessionInputTokens);
+      const sCache = safeNonNegInt(subObj.sessionCacheReadTokens);
+      const sCacheWrite = safeNonNegInt(subObj.sessionCacheWriteTokens);
+      const sOut = safeNonNegInt(subObj.sessionOutputTokens);
+      subagentInputTokens += sIn + sCache + sCacheWrite;
+      subagentCachedTokens += sCache;
+      subagentOutputTokens += sOut;
+      return;
+    }
+
+    const parsed = extractNormalizedTelemetryUsage(subObj);
+    subagentInputTokens += parsed.inputTokens;
+    subagentOutputTokens += parsed.outputTokens;
+    subagentCachedTokens += parsed.cachedTokens;
+  };
+
+  // 检测是否直接传入了 `parseTranscriptFile` 的主会话摘要对象
+  const isTranscriptSummary =
+    trajectoryOrSteps &&
+    typeof trajectoryOrSteps === 'object' &&
+    !Array.isArray(trajectoryOrSteps) &&
+    !Array.isArray(trajectoryOrSteps.steps) &&
+    !trajectoryOrSteps.trajectory &&
+    (trajectoryOrSteps.sessionInputTokens !== undefined || trajectoryOrSteps.sessionOutputTokens !== undefined);
+
+  if (isTranscriptSummary) {
+    const sIn = safeNonNegInt(trajectoryOrSteps.sessionInputTokens);
+    const sCache = safeNonNegInt(trajectoryOrSteps.sessionCacheReadTokens);
+    const sCacheWrite = safeNonNegInt(trajectoryOrSteps.sessionCacheWriteTokens);
+    const sOut = safeNonNegInt(trajectoryOrSteps.sessionOutputTokens);
+    mainInputTokens = sIn + sCache + sCacheWrite;
+    mainCachedTokens = sCache;
+    mainOutputTokens = sOut;
+    userTurnCount = safeNonNegInt(trajectoryOrSteps.userTurns);
+    modelStepCount = safeNonNegInt(trajectoryOrSteps.modelSteps || trajectoryOrSteps.sessionTurns);
+    messageCount = userTurnCount + modelStepCount;
+    explicitToolCallCount = safeNonNegInt(trajectoryOrSteps.sessionToolCalls);
+    maxTsMs = safeNonNegInt(trajectoryOrSteps.latestTsMs, MAX_TELEMETRY_TS_MS) ||
+      safeNonNegInt(trajectoryOrSteps.mtimeMs, MAX_TELEMETRY_TS_MS);
+    const sp = trajectoryOrSteps.speed && typeof trajectoryOrSteps.speed === 'object' ? trajectoryOrSteps.speed : null;
+    if (sp) {
+      const totDur = safeNonNegInt(sp.totalDurationMs);
+      const totOut = safeNonNegInt(sp.totalOutputTokens || sOut);
+      if (totDur > 0 && totOut > 0) {
+        const rate = totOut / (totDur / 1000);
+        if (Number.isFinite(rate) && rate >= 0 && rate <= SPEED_SAMPLE_MAX_TOK_PER_SEC) {
+          speedDurationMs = totDur;
+          speedOutputTokens = totOut;
+        }
+      } else {
+        const directRate = safeNonNegFloat(sp.avgTokPerSec || sp.latestTokPerSec);
+        if (directRate > 0 && directRate <= SPEED_SAMPLE_MAX_TOK_PER_SEC) {
+          speedDurationMs = 1000;
+          speedOutputTokens = directRate;
+        }
+      }
+      const avgTtft = safeNonNegInt(sp.avgTtftMs || sp.latestTtftMs);
+      if (avgTtft > 0) {
+        ttftSumMs = avgTtft;
+        ttftCount = 1;
+      }
+    }
+  } else {
+    const traj =
+      trajectoryOrSteps &&
+      typeof trajectoryOrSteps === 'object' &&
+      !Array.isArray(trajectoryOrSteps) &&
+      trajectoryOrSteps.trajectory &&
+      typeof trajectoryOrSteps.trajectory === 'object' &&
+      !Array.isArray(trajectoryOrSteps.trajectory)
+        ? trajectoryOrSteps.trajectory
+        : trajectoryOrSteps;
+
+    const steps = Array.isArray(trajectoryOrSteps)
+      ? trajectoryOrSteps
+      : Array.isArray(traj?.steps)
+        ? traj.steps
+        : Array.isArray(traj?.rows)
+          ? traj.rows
+          : [];
+
+    const topGenerators = Array.isArray(traj?.generatorMetadata)
+      ? traj.generatorMetadata
+      : Array.isArray(traj?.generatorMetadatas)
+        ? traj.generatorMetadatas
+        : [];
+
+    const seenGenKeys = new Set();
+    const coveredStepIndices = new Set();
+    let prevNonModelTsMs = 0;
+
+    const recordSpeedAndTtft = (outputTokens, durMs, ttftMs, isEstimatedDuration = false) => {
+      if (durMs !== null && durMs > 0 && outputTokens > 0) {
+        const tokPerSec = outputTokens / (durMs / 1000);
+        const acceptable = isEstimatedDuration
+          ? isReasonableSpeedSample(durMs, outputTokens, tokPerSec)
+          : Number.isFinite(tokPerSec) && tokPerSec >= 0 && tokPerSec <= SPEED_SAMPLE_MAX_TOK_PER_SEC;
+        if (acceptable) {
+          speedDurationMs += durMs;
+          speedOutputTokens += outputTokens;
+        }
+      }
+      if (ttftMs !== null && ttftMs >= 0) {
+        ttftSumMs += ttftMs;
+        ttftCount += 1;
+      }
+    };
+
+    const getGenDedupKey = (genObj) => {
+      if (!genObj || typeof genObj !== 'object') return '';
+      const chat = genObj.chatModel && typeof genObj.chatModel === 'object' ? genObj.chatModel : genObj;
+      const usage = (chat.usage && typeof chat.usage === 'object' ? chat.usage : null) ||
+        (genObj.usage && typeof genObj.usage === 'object' ? genObj.usage : null) ||
+        {};
+      if (usage.responseId) return `resp:${String(usage.apiProvider || '')}:${String(usage.responseId)}`;
+      if (usage.messageId) return `msg:${String(usage.messageId)}`;
+      return '';
+    };
+
+    const processGeneratorEntry = (genObj, fallbackStepTsMs = 0) => {
+      if (!genObj || typeof genObj !== 'object' || Array.isArray(genObj)) return false;
+      const dedupKey = getGenDedupKey(genObj);
+      if (dedupKey) {
+        if (seenGenKeys.has(dedupKey)) return false;
+        seenGenKeys.add(dedupKey);
+      }
+
+      const chat = genObj.chatModel && typeof genObj.chatModel === 'object' && !Array.isArray(genObj.chatModel)
+        ? genObj.chatModel
+        : genObj;
+      const usage = extractNormalizedTelemetryUsage(chat, genObj);
+      if (!usage.hasUsage) return false;
+
+      mainInputTokens += usage.inputTokens;
+      mainOutputTokens += usage.outputTokens;
+      mainCachedTokens += usage.cachedTokens;
+
+      const durMs = parseTelemetryDurationMs(
+        chat.streamingDuration ??
+          chat.streamingDurationMs ??
+          genObj.streamingDuration ??
+          genObj.streamingDurationMs ??
+          chat.durationMs ??
+          chat.duration_ms,
+      );
+      const ttftMs = parseTelemetryDurationMs(
+        chat.timeToFirstToken ??
+          chat.timeToFirstTokenMs ??
+          genObj.timeToFirstToken ??
+          genObj.timeToFirstTokenMs ??
+          chat.ttftMs ??
+          chat.ttft_ms,
+      );
+      recordSpeedAndTtft(usage.outputTokens, durMs, ttftMs, false);
+
+      const genTs = parseTelemetryTimestampMs(
+        chat.createdAt ?? genObj.createdAt ?? chat.completedAt ?? fallbackStepTsMs,
+      );
+      if (genTs > maxTsMs) maxTsMs = genTs;
+      return true;
+    };
+
+    for (let stepIdx = 0; stepIdx < steps.length; stepIdx += 1) {
+      const step = steps[stepIdx];
+      if (!step || typeof step !== 'object' || Array.isArray(step)) continue;
+
+      const pr =
+        (step.plannerResponse && typeof step.plannerResponse === 'object' && !Array.isArray(step.plannerResponse)
+          ? step.plannerResponse
+          : null) ||
+        (step.planner_response && typeof step.planner_response === 'object' && !Array.isArray(step.planner_response)
+          ? step.planner_response
+          : null);
+      const meta = step.metadata && typeof step.metadata === 'object' && !Array.isArray(step.metadata)
+        ? step.metadata
+        : null;
+
+      const stepTsMs = Math.max(
+        parseTelemetryTimestampMs(step.createdAt),
+        parseTelemetryTimestampMs(step.created_at),
+        parseTelemetryTimestampMs(step.completedAt),
+        parseTelemetryTimestampMs(step.timestamp),
+        parseTelemetryTimestampMs(meta?.createdAt),
+        parseTelemetryTimestampMs(meta?.completedAt),
+        parseTelemetryTimestampMs(pr?.createdAt),
+      );
+      if (stepTsMs > maxTsMs) maxTsMs = stepTsMs;
+
+      const stepType = String(step.type || '').toUpperCase();
+      const stepSource = String(step.source || '').toUpperCase();
+      const stepRole = String(step.role || '').toLowerCase();
+
+      const isUserStep =
+        stepType.includes('USER_INPUT') ||
+        stepType.includes('USER_MESSAGE') ||
+        stepSource === 'USER' ||
+        stepSource === 'USER_EXPLICIT' ||
+        stepRole === 'user';
+      const isPlannerStep =
+        stepType.includes('PLANNER_RESPONSE') ||
+        Boolean(pr) ||
+        stepRole === 'assistant' ||
+        stepRole === 'model';
+      const isErrorStep = stepType.includes('ERROR_MESSAGE');
+
+      if (isUserStep) {
+        userTurnCount += 1;
+        messageCount += 1;
+      } else if (isPlannerStep) {
+        modelStepCount += 1;
+        messageCount += 1;
+      } else if (isErrorStep) {
+        messageCount += 1;
+      }
+
+      const tools = extractNormalizedTools(step, pr);
+      if (tools.length > 0) {
+        explicitToolCallCount += tools.length;
+      } else if (!isUserStep && !isPlannerStep && (meta?.toolCall || TOOL_STEP_TYPE_RE.test(stepType))) {
+        toolStepCount += 1;
+      }
+
+      // 处理步骤内嵌子代理统计（如 step.subagent / step.metadata.subagent）
+      const inlineSubRaw = step.subagent ?? meta?.subagent ?? null;
+      if (Array.isArray(inlineSubRaw)) {
+        for (const subItem of inlineSubRaw) {
+          recordInlineSubagentEntry(subItem);
+        }
+      } else if (inlineSubRaw && typeof inlineSubRaw === 'object') {
+        recordInlineSubagentEntry(inlineSubRaw);
+      }
+
+      // 处理步骤级 metadata.generatorMetadata / step.generatorMetadata
+      const stepGensRaw = meta?.generatorMetadata ?? meta?.generatorMetadatas ?? step.generatorMetadata ?? null;
+      const stepGens = Array.isArray(stepGensRaw)
+        ? stepGensRaw
+        : stepGensRaw && typeof stepGensRaw === 'object'
+          ? [stepGensRaw]
+          : [];
+
+      let stepHandledByGen = false;
+      for (const genItem of stepGens) {
+        if (processGeneratorEntry(genItem, stepTsMs)) {
+          stepHandledByGen = true;
+          coveredStepIndices.add(stepIdx);
+          if (Array.isArray(genItem?.stepIndices)) {
+            for (const si of genItem.stepIndices) {
+              if (Number.isInteger(si) && si >= 0) coveredStepIndices.add(si);
+            }
+          }
+        }
+      }
+
+      // 若步骤未通过 generatorMetadata 计费，再从 step.usage / meta.usage / plannerResponse 提取
+      if (!stepHandledByGen) {
+        const directCandidate =
+          step.usage || step.usageMetadata || step.input_tokens !== undefined || step.inputTokens !== undefined
+            ? step
+            : meta?.usage || meta?.usageMetadata
+              ? meta
+              : pr;
+        const stepUsage = extractNormalizedTelemetryUsage(directCandidate, pr);
+        if (stepUsage.hasUsage) {
+          mainInputTokens += stepUsage.inputTokens;
+          mainOutputTokens += stepUsage.outputTokens;
+          mainCachedTokens += stepUsage.cachedTokens;
+          coveredStepIndices.add(stepIdx);
+          if (!isUserStep && !isPlannerStep) {
+            modelStepCount += 1;
+          }
+
+          const explicitDurMs = parseTelemetryDurationMs(
+            step.streamingDuration ??
+              step.streamingDurationMs ??
+              step.durationMs ??
+              step.duration_ms ??
+              meta?.streamingDuration ??
+              meta?.durationMs ??
+              pr?.durationMs ??
+              pr?.duration_ms,
+          );
+          let effectiveDurMs = explicitDurMs;
+          let isEstimated = false;
+          if (effectiveDurMs === null && stepTsMs > 0 && prevNonModelTsMs > 0 && stepTsMs > prevNonModelTsMs) {
+            effectiveDurMs = stepTsMs - prevNonModelTsMs;
+            isEstimated = true;
+          }
+          const explicitTtftMs = parseTelemetryDurationMs(
+            step.timeToFirstToken ??
+              step.timeToFirstTokenMs ??
+              step.ttftMs ??
+              step.ttft_ms ??
+              meta?.timeToFirstToken ??
+              meta?.ttftMs ??
+              pr?.ttftMs ??
+              pr?.ttft_ms,
+          );
+          recordSpeedAndTtft(stepUsage.outputTokens, effectiveDurMs, explicitTtftMs, isEstimated);
+        }
+      }
+
+      if (!isPlannerStep && stepTsMs > 0) {
+        prevNonModelTsMs = stepTsMs;
+      } else if (isPlannerStep && stepTsMs > 0) {
+        prevNonModelTsMs = stepTsMs;
+      }
+    }
+
+    // 补充扫描顶层 trajectory.generatorMetadata（自动跳过已被 step 级去重或覆盖的调用）
+    for (let i = 0; i < topGenerators.length; i += 1) {
+      const gen = topGenerators[i];
+      if (!gen || typeof gen !== 'object' || Array.isArray(gen)) continue;
+      const dedupKey = getGenDedupKey(gen);
+      if (!dedupKey && Array.isArray(gen.stepIndices) && gen.stepIndices.length > 0) {
+        const allCovered = gen.stepIndices.every((si) => coveredStepIndices.has(si));
+        if (allCovered) continue;
+      }
+      if (processGeneratorEntry(gen, 0) && steps.length === 0) {
+        modelStepCount += 1;
+        messageCount += 1;
+      }
+    }
+  }
+
+  // 合并外部传入的 subagentStats（支持数组、Map、字典或聚合汇总对象）
+  const recordExternalSubagentItem = (item, fallbackKey = '') => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+    const subId =
+      typeof (item.conversationId ?? item.subagentId ?? item.cascadeId ?? item.id) === 'string'
+        ? String(item.conversationId ?? item.subagentId ?? item.cascadeId ?? item.id).trim()
+        : String(fallbackKey || '').trim();
+    if (subId && seenSubagentIds.has(subId)) return;
+    if (subId) {
+      seenSubagentIds.add(subId);
+    } else {
+      anonymousExternalSubagentCount += 1;
+    }
+
+    if (
+      Array.isArray(item.steps) ||
+      (item.trajectory && typeof item.trajectory === 'object') ||
+      Array.isArray(item.generatorMetadata) ||
+      Array.isArray(item.generatorMetadatas)
+    ) {
+      const subAgg = aggregateDesktopConversationTelemetry(item, []);
+      subagentInputTokens += subAgg.inputTokens;
+      subagentOutputTokens += subAgg.outputTokens;
+      subagentCachedTokens += subAgg.cachedTokens;
+      if (subAgg.updatedAt > maxTsMs) maxTsMs = subAgg.updatedAt;
+      return;
+    }
+
+    if (item.sessionInputTokens !== undefined || item.sessionCacheReadTokens !== undefined) {
+      const sIn = safeNonNegInt(item.sessionInputTokens);
+      const sCache = safeNonNegInt(item.sessionCacheReadTokens);
+      const sCacheWrite = safeNonNegInt(item.sessionCacheWriteTokens);
+      const sOut = safeNonNegInt(item.sessionOutputTokens);
+      subagentInputTokens += sIn + sCache + sCacheWrite;
+      subagentCachedTokens += sCache;
+      subagentOutputTokens += sOut;
+      const ts = safeNonNegInt(item.latestTsMs, MAX_TELEMETRY_TS_MS) || safeNonNegInt(item.mtimeMs, MAX_TELEMETRY_TS_MS);
+      if (ts > maxTsMs) maxTsMs = ts;
+      return;
+    }
+
+    const parsed = extractNormalizedTelemetryUsage(item);
+    subagentInputTokens += parsed.inputTokens;
+    subagentOutputTokens += parsed.outputTokens;
+    subagentCachedTokens += parsed.cachedTokens;
+    const itemTs = parseTelemetryTimestampMs(item.updatedAt);
+    if (itemTs > maxTsMs) maxTsMs = itemTs;
+  };
+
+  if (Array.isArray(subagentStats)) {
+    for (const item of subagentStats) {
+      recordExternalSubagentItem(item);
+    }
+  } else if (subagentStats instanceof Map) {
+    for (const [k, v] of subagentStats.entries()) {
+      recordExternalSubagentItem(v, k);
+    }
+  } else if (subagentStats && typeof subagentStats === 'object') {
+    const isAggregatedSummary =
+      subagentStats.subagentInputTokens !== undefined ||
+      subagentStats.subagentOutputTokens !== undefined ||
+      subagentStats.subagentCachedTokens !== undefined ||
+      subagentStats.subagentCount !== undefined ||
+      subagentStats.inputTokens !== undefined ||
+      subagentStats.outputTokens !== undefined ||
+      subagentStats.cachedTokens !== undefined ||
+      Array.isArray(subagentStats.subagents);
+
+    if (isAggregatedSummary) {
+      if (Array.isArray(subagentStats.subagents) && subagentStats.subagents.length > 0) {
+        for (const item of subagentStats.subagents) {
+          recordExternalSubagentItem(item);
+        }
+        explicitSubagentCount = safeNonNegInt(subagentStats.subagentCount);
+      } else {
+        const subIn = safeNonNegInt(
+          subagentStats.subagentInputTokens ?? subagentStats.inputTokens,
+        );
+        const subCacheRead = safeNonNegInt(subagentStats.subagentCacheReadTokens ?? subagentStats.cacheReadTokens);
+        const subCacheWrite = safeNonNegInt(subagentStats.subagentCacheWriteTokens ?? subagentStats.cacheWriteTokens);
+        const subCached = safeNonNegInt(
+          subagentStats.subagentCachedTokens ?? subagentStats.cachedTokens ?? subCacheRead,
+        );
+        const subOut = safeNonNegInt(
+          subagentStats.subagentOutputTokens ?? subagentStats.outputTokens,
+        );
+        const effectiveIn =
+          subagentStats.subagentCacheReadTokens !== undefined || subagentStats.cacheReadTokens !== undefined
+            ? subIn + subCacheRead + subCacheWrite
+            : Math.max(subIn, subCached);
+        subagentInputTokens += effectiveIn;
+        subagentOutputTokens += subOut;
+        subagentCachedTokens += Math.min(effectiveIn, subCached);
+        explicitSubagentCount = safeNonNegInt(
+          subagentStats.subagentCount ?? (effectiveIn > 0 || subOut > 0 || subCached > 0 ? 1 : 0),
+        );
+      }
+    } else {
+      for (const [k, v] of Object.entries(subagentStats)) {
+        recordExternalSubagentItem(v, k);
+      }
+    }
+  }
+
+  mainInputTokens = safeNonNegInt(mainInputTokens);
+  mainOutputTokens = safeNonNegInt(mainOutputTokens);
+  mainCachedTokens = Math.min(mainInputTokens, safeNonNegInt(mainCachedTokens));
+
+  subagentInputTokens = safeNonNegInt(subagentInputTokens);
+  subagentOutputTokens = safeNonNegInt(subagentOutputTokens);
+  subagentCachedTokens = Math.min(subagentInputTokens, safeNonNegInt(subagentCachedTokens));
+
+  const inputTokens = mainInputTokens + subagentInputTokens;
+  const outputTokens = mainOutputTokens + subagentOutputTokens;
+  const cachedTokens = mainCachedTokens + subagentCachedTokens;
+  const totalTokens = inputTokens + outputTokens;
+
+  const countedSubagents = seenSubagentIds.size + anonymousInlineSubagentCount + anonymousExternalSubagentCount;
+  const subagentCount = Math.max(countedSubagents, explicitSubagentCount);
+
+  let tokensPerSec = 0;
+  if (speedDurationMs > 0 && speedOutputTokens > 0) {
+    const rawRate = speedOutputTokens / (speedDurationMs / 1000);
+    if (Number.isFinite(rawRate) && rawRate > 0) {
+      tokensPerSec = Number(Math.min(SPEED_SAMPLE_MAX_TOK_PER_SEC, rawRate).toFixed(1));
+    }
+  }
+  const ttftMs = ttftCount > 0 ? Math.max(0, Math.round(ttftSumMs / ttftCount)) : 0;
+  const turnCount = userTurnCount > 0 ? userTurnCount : (modelStepCount > 0 ? 1 : 0);
+  const toolCallCount = explicitToolCallCount > 0 ? explicitToolCallCount : toolStepCount;
+  const updatedAt = maxTsMs > 0 ? maxTsMs : fallbackNowMs;
+
+  return {
+    ok: true,
+    conversationId,
+    source: 'desktop_live',
+    inputTokens,
+    outputTokens,
+    cachedTokens,
+    totalTokens,
+    mainInputTokens,
+    mainOutputTokens,
+    mainCachedTokens,
+    subagentInputTokens,
+    subagentOutputTokens,
+    subagentCachedTokens,
+    subagentCount,
+    tokensPerSec,
+    ttftMs,
+    turnCount,
+    messageCount: safeNonNegInt(messageCount),
+    toolCallCount: safeNonNegInt(toolCallCount),
+    updatedAt: safeNonNegInt(updatedAt, MAX_TELEMETRY_TS_MS),
   };
 }
 
@@ -2507,7 +3279,13 @@ export function createDesktopLiveService(deps = {}) {
             reason: redactSensitiveText(reasonBase, env),
           };
         }
-        const data = await resp.json();
+        let data = {};
+        if (typeof resp.text === 'function') {
+          const rawText = await resp.text();
+          data = rawText && rawText.trim() ? JSON.parse(rawText) : {};
+        } else if (typeof resp.json === 'function') {
+          data = await resp.json();
+        }
         return { ok: true, data };
       } catch (err) {
         const rawMsg = externalSignal?.aborted
@@ -4222,6 +5000,255 @@ export function createDesktopLiveService(deps = {}) {
             inFlightAskQuestionRequests.delete(validated.requestId);
           }
         }
+        return true;
+      }
+    }
+
+    // 11-12. /api/mobile/desktop/conversations/:id/{cancel|telemetry}
+    const conversationMatch = /^\/api\/mobile\/desktop\/conversations\/([^/]+)\/(cancel|telemetry)$/.exec(pathname);
+    if (conversationMatch) {
+      let convId = '';
+      try {
+        convId = decodeURIComponent(conversationMatch[1]);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid conversation id encoding' });
+        return true;
+      }
+      if (!isValidConversationId(convId)) {
+        sendJson(res, 400, { ok: false, error: 'Invalid conversation id' });
+        return true;
+      }
+
+      const action = conversationMatch[2];
+      const env = getEnv();
+
+      // 11. POST /api/mobile/desktop/conversations/:id/cancel（经 LS RPC 脱离桌面窗口焦点后台精准打断）
+      if (req.method === 'POST' && action === 'cancel') {
+        const rpcRes = await callLanguageServerService(
+          'CancelCascadeInvocation',
+          { cascadeId: convId },
+          8_000,
+        );
+
+        if (rpcRes.ok) {
+          const payload = rpcRes.data && typeof rpcRes.data === 'object' ? rpcRes.data : {};
+          const explicitErrMsg =
+            typeof payload.error === 'string' && payload.error.trim()
+              ? payload.error.trim()
+              : typeof payload.errorMessage === 'string' && payload.errorMessage.trim()
+                ? payload.errorMessage.trim()
+                : typeof payload.message === 'string' && payload.ok === false && payload.message.trim()
+                  ? payload.message.trim()
+                  : '';
+          if (payload.ok === false || explicitErrMsg) {
+            sendJson(res, 409, {
+              ok: false,
+              conversationId: convId,
+              error: 'cancel_cascade_rejected',
+              reason: redactSensitiveText(explicitErrMsg || 'cancel_cascade_rejected', env),
+            });
+            return true;
+          }
+
+          sendJson(res, 200, {
+            ok: true,
+            conversationId: convId,
+            method: 'ls_rpc',
+          });
+          return true;
+        }
+
+        const reasonText = redactSensitiveText(rpcRes.reason || rpcRes.errorBody || 'cancel_cascade_failed', env);
+        const lsStatus = Number(rpcRes.status || 0);
+        const isUnavailable =
+          reasonText === 'conversation_service_unconfigured' ||
+          reasonText === 'conversation_service_network_disabled' ||
+          reasonText === 'fetch_unavailable' ||
+          reasonText === 'conversation_service_unreachable' ||
+          reasonText.startsWith('conversation_service_timeout_');
+
+        if (isUnavailable) {
+          sendJson(res, 503, {
+            ok: false,
+            conversationId: convId,
+            error: 'ls_rpc_unavailable',
+            reason: reasonText,
+          });
+          return true;
+        }
+        if (lsStatus === 404 || /not_found|not found|cascade.*not.*exist/i.test(reasonText)) {
+          sendJson(res, 404, {
+            ok: false,
+            conversationId: convId,
+            error: 'conversation_not_found',
+            reason: reasonText,
+          });
+          return true;
+        }
+        if (lsStatus === 409 || /not_running|not running|failed_precondition|already.*(?:idle|done)/i.test(reasonText)) {
+          sendJson(res, 409, {
+            ok: false,
+            conversationId: convId,
+            error: 'cancel_cascade_precondition_failed',
+            reason: reasonText,
+          });
+          return true;
+        }
+        if (lsStatus === 400 || lsStatus === 422) {
+          sendJson(res, 400, {
+            ok: false,
+            conversationId: convId,
+            error: 'cancel_cascade_invalid_request',
+            reason: reasonText,
+          });
+          return true;
+        }
+
+        sendJson(res, lsStatus === 503 ? 503 : 502, {
+          ok: false,
+          conversationId: convId,
+          error: 'cancel_cascade_failed',
+          ...(lsStatus > 0 ? { lsStatus } : {}),
+          reason: reasonText,
+        });
+        return true;
+      }
+
+      // 12. GET /api/mobile/desktop/conversations/:id/telemetry（聚合当前会话及关联子代理的 Token/缓存/速率/TTFT）
+      if (req.method === 'GET' && action === 'telemetry') {
+        const readLocalTranscriptSummary = (targetConvId) => {
+          const logPath = resolveTranscriptPath(targetConvId);
+          if (!logPath) return null;
+          try {
+            const st = fsStat(logPath);
+            if (!st?.isFile() || Number(st.size || 0) <= 0) return null;
+            return parseTranscriptFile(logPath, targetConvId, Number(st.mtimeMs || 0), Number(st.size));
+          } catch {
+            return null;
+          }
+        };
+
+        const lsEnabled = resolveActiveLsEndpoints().length > 0 && !(disableNetwork && !allowNetworkWhenDisabled);
+        const mainTranscriptSummary = readLocalTranscriptSummary(convId);
+        const trajRes = lsEnabled
+          ? await callLanguageServerService('GetCascadeTrajectory', { cascadeId: convId }, 6_000)
+          : { ok: false };
+
+        const trajData = trajRes?.ok && trajRes.data && typeof trajRes.data === 'object' ? trajRes.data : null;
+        const trajObj = trajData?.trajectory && typeof trajData.trajectory === 'object' ? trajData.trajectory : trajData;
+        const trajSteps = Array.isArray(trajObj?.steps) ? trajObj.steps : [];
+
+        // 收集内嵌在主轨迹 step.subagent 中的子代理 ID（交由聚合器主流程统计，避免外部重复加载）
+        const inlineSubagentIds = new Set();
+        const queuedSubIds = [];
+        const visitedSubIds = new Set([convId]);
+        const enqueueSubId = (rawId) => {
+          const clean = String(rawId || '').trim();
+          if (!clean || visitedSubIds.has(clean) || !isValidConversationId(clean)) return;
+          visitedSubIds.add(clean);
+          queuedSubIds.push(clean);
+        };
+
+        if (Array.isArray(mainTranscriptSummary?.subagentIds)) {
+          for (const sid of mainTranscriptSummary.subagentIds) {
+            enqueueSubId(sid);
+          }
+        }
+        let pendingSubResult = false;
+        for (const step of trajSteps) {
+          if (!step || typeof step !== 'object') continue;
+          const inlineSub = step.subagent ?? step.metadata?.subagent;
+          if (Array.isArray(inlineSub)) {
+            for (const sItem of inlineSub) {
+              const sid = String(sItem?.conversationId ?? sItem?.subagentId ?? sItem?.cascadeId ?? sItem?.id ?? '').trim();
+              if (sid) inlineSubagentIds.add(sid);
+            }
+          } else if (inlineSub && typeof inlineSub === 'object') {
+            const sid = String(inlineSub.conversationId ?? inlineSub.subagentId ?? inlineSub.cascadeId ?? inlineSub.id ?? '').trim();
+            if (sid) inlineSubagentIds.add(sid);
+          }
+
+          const pr = step.plannerResponse || step.planner_response || null;
+          const refs = extractSubagentRefsFromRow(step, pr, convId, pendingSubResult);
+          for (const sid of refs.ids) {
+            enqueueSubId(sid);
+          }
+          const stType = String(step.type || '').toUpperCase();
+          if (refs.invokedSubagent) {
+            pendingSubResult = true;
+          } else if (stType.includes('GENERIC') || stType.includes('USER_INPUT') || stType.includes('USER_MESSAGE')) {
+            pendingSubResult = false;
+          }
+        }
+
+        // 递归读取子代理本地 transcript（缺失且 LS 可用时回退查询子代理轨迹，限制总数防风暴）
+        const subagentStats = [];
+        let subIdx = 0;
+        let lsSubProbeCount = 0;
+        while (subIdx < queuedSubIds.length && subagentStats.length < 64) {
+          const subId = queuedSubIds[subIdx];
+          subIdx += 1;
+          const subSummary = readLocalTranscriptSummary(subId);
+          if (subSummary) {
+            if (!inlineSubagentIds.has(subId)) {
+              subagentStats.push(subSummary);
+            }
+            if (Array.isArray(subSummary.subagentIds)) {
+              for (const nextSid of subSummary.subagentIds) {
+                enqueueSubId(nextSid);
+              }
+            }
+            continue;
+          }
+
+          if (lsEnabled && !inlineSubagentIds.has(subId) && lsSubProbeCount < 8) {
+            lsSubProbeCount += 1;
+            const subTrajRes = await callLanguageServerService('GetCascadeTrajectory', { cascadeId: subId }, 2_000);
+            if (subTrajRes?.ok && subTrajRes.data && typeof subTrajRes.data === 'object') {
+              const subTrajPayload = { ...subTrajRes.data, conversationId: subId };
+              subagentStats.push(subTrajPayload);
+              const subInnerSteps = Array.isArray(subTrajRes.data?.trajectory?.steps)
+                ? subTrajRes.data.trajectory.steps
+                : (Array.isArray(subTrajRes.data?.steps) ? subTrajRes.data.steps : []);
+              let subPending = false;
+              for (const sStep of subInnerSteps) {
+                if (!sStep || typeof sStep !== 'object') continue;
+                const sRefs = extractSubagentRefsFromRow(sStep, sStep.plannerResponse || sStep.planner_response || null, subId, subPending);
+                for (const nextSid of sRefs.ids) enqueueSubId(nextSid);
+                const sType = String(sStep.type || '').toUpperCase();
+                if (sRefs.invokedSubagent) subPending = true;
+                else if (sType.includes('GENERIC') || sType.includes('USER_INPUT')) subPending = false;
+              }
+            }
+          }
+        }
+
+        const nowMs = nowFn();
+        const trajAgg = trajData
+          ? aggregateDesktopConversationTelemetry(trajData, subagentStats, { conversationId: convId, nowMs })
+          : null;
+        const transcriptAgg = mainTranscriptSummary
+          ? aggregateDesktopConversationTelemetry(mainTranscriptSummary, subagentStats, { conversationId: convId, nowMs })
+          : null;
+
+        let finalTelemetry;
+        if (trajAgg && (trajAgg.totalTokens > 0 || !transcriptAgg || transcriptAgg.totalTokens === 0)) {
+          finalTelemetry = trajAgg;
+          if (transcriptAgg) {
+            if (finalTelemetry.updatedAt === nowMs && transcriptAgg.updatedAt > 0 && transcriptAgg.updatedAt !== nowMs) {
+              finalTelemetry = { ...finalTelemetry, updatedAt: transcriptAgg.updatedAt };
+            }
+            if (finalTelemetry.toolCallCount === 0 && transcriptAgg.toolCallCount > 0) {
+              finalTelemetry = { ...finalTelemetry, toolCallCount: transcriptAgg.toolCallCount };
+            }
+          }
+        } else if (transcriptAgg) {
+          finalTelemetry = transcriptAgg;
+        } else {
+          finalTelemetry = aggregateDesktopConversationTelemetry(null, subagentStats, { conversationId: convId, nowMs });
+        }
+
+        sendJson(res, 200, finalTelemetry);
         return true;
       }
     }

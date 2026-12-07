@@ -647,6 +647,8 @@ export async function createHiveSidecarServer(options = {}) {
     path.join(REPO_ROOT, 'src', 'cdp', 'cdp-port-discovery.mjs'),
     path.join(REPO_ROOT, 'src', 'native-patcher.mjs'),
     path.join(REPO_ROOT, 'src', 'meta', 'brand.mjs'),
+    path.join(REPO_ROOT, 'src', 'mcp', 'lifecycle-tools.mjs'),
+    path.join(REPO_ROOT, 'src', 'mcp', 'theme-studio-server.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'host-theme-config.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'theme-store.mjs'),
     path.join(REPO_ROOT, 'src', 'theme', 'widget-store.mjs'),
@@ -1479,7 +1481,7 @@ export async function createHiveSidecarServer(options = {}) {
       return;
     }
 
-    if (pathname === '/healthz') {
+    if (pathname === '/healthz' || pathname === '/api/health') {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, CORS_HEADERS);
         res.end();
@@ -3076,6 +3078,32 @@ export async function createHiveSidecarServer(options = {}) {
         previousPid: process.pid,
         reason,
       });
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/dev/shutdown') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const reason = String(body?.reason || 'lifecycle-shutdown').trim().slice(0, 64) || 'lifecycle-shutdown';
+      const handler = typeof options.onShutdownRequested === 'function' ? options.onShutdownRequested : null;
+      sendJson(res, 200, {
+        ok: true,
+        shuttingDown: true,
+        hasShutdownHandler: Boolean(handler),
+        pid: process.pid,
+        reason,
+      });
+      if (handler) {
+        const t = setTimeout(() => {
+          try {
+            handler(reason);
+          } catch {}
+        }, 80);
+        t.unref?.();
+      }
       return;
     }
 

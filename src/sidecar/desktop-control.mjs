@@ -235,6 +235,91 @@ function makeHttpError(statusCode, message, extra = {}) {
 }
 
 /**
+ * 探测 Antigravity 桌面主程序可执行文件路径（Windows 下优先 `%LOCALAPPDATA%/Programs/antigravity/Antigravity.exe`，支持 `ANTIGRAVITY_EXE_PATH` 覆盖）。
+ * @param {object} [deps]
+ * @returns {string}
+ */
+export function resolveAntigravityExecutablePath(deps = {}) {
+  if (deps.antigravityExePath && String(deps.antigravityExePath).trim()) {
+    return path.resolve(String(deps.antigravityExePath).trim());
+  }
+  const homeDir = deps.homeDir || os.homedir();
+  const platform = deps.platform || process.platform;
+  const env = deps.env || process.env;
+  const localAppData =
+    deps.localAppData ||
+    env.LOCALAPPDATA ||
+    path.join(homeDir, 'AppData', 'Local');
+
+  if (deps.antigravityDir && String(deps.antigravityDir).trim()) {
+    return path.join(String(deps.antigravityDir).trim(), 'Antigravity.exe');
+  }
+
+  const envExePath = typeof env.ANTIGRAVITY_EXE_PATH === 'string' ? env.ANTIGRAVITY_EXE_PATH.trim() : '';
+  if (envExePath) {
+    return path.resolve(envExePath);
+  }
+
+  const existsFn = typeof deps.existsSyncImpl === 'function' ? deps.existsSyncImpl : fs.existsSync;
+
+  if (platform === 'win32') {
+    const primary = path.join(localAppData, 'Programs', 'antigravity', 'Antigravity.exe');
+    const progFiles = env.ProgramFiles || 'C:\\Program Files';
+    const candidates = [
+      primary,
+      path.join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
+      path.join(progFiles, 'Antigravity', 'Antigravity.exe'),
+    ];
+    for (const candidate of candidates) {
+      if (existsFn(candidate)) return candidate;
+    }
+    return primary;
+  }
+
+  if (platform === 'darwin') {
+    const candidates = [
+      '/Applications/Antigravity.app/Contents/MacOS/Antigravity',
+      path.join(homeDir, 'Applications', 'Antigravity.app', 'Contents', 'MacOS', 'Antigravity'),
+    ];
+    for (const candidate of candidates) {
+      if (existsFn(candidate)) return candidate;
+    }
+    return candidates[0];
+  }
+
+  const linuxCandidates = [
+    '/usr/share/antigravity/antigravity',
+    '/opt/Antigravity/antigravity',
+    path.join(homeDir, '.local', 'share', 'antigravity', 'antigravity'),
+  ];
+  for (const candidate of linuxCandidates) {
+    if (existsFn(candidate)) return candidate;
+  }
+  return linuxCandidates[0];
+}
+
+/**
+ * 检测 Antigravity 桌面端是否正在运行。
+ * @param {object} [deps]
+ * @returns {Promise<boolean>}
+ */
+export async function isAntigravityRunning(deps = {}) {
+  const platform = deps.platform || process.platform;
+  const execFn = deps.execFileImpl || execFileAsync;
+  if (platform !== 'win32') return false;
+  try {
+    const { stdout } = await execFn(
+      'tasklist',
+      ['/FI', 'IMAGENAME eq Antigravity.exe', '/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 4000 },
+    );
+    return /antigravity\.exe/i.test(String(stdout || ''));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 创建桌面特权控制器。
  * @param {object} [deps]
  */
@@ -255,10 +340,9 @@ export function createDesktopControl(deps = {}) {
   const relayConfigPath =
     deps.relayConfigPath || path.join(sidecarDataDir, 'relay-config.json');
 
+  const antigravityExePath = resolveAntigravityExecutablePath(deps);
   const antigravityDir =
-    deps.antigravityDir || path.join(localAppData, 'Programs', 'antigravity');
-  const antigravityExePath =
-    deps.antigravityExePath || path.join(antigravityDir, 'Antigravity.exe');
+    deps.antigravityDir || path.dirname(antigravityExePath) || path.join(localAppData, 'Programs', 'antigravity');
   const antigravityAsarPath =
     deps.antigravityAsarPath || path.join(antigravityDir, 'resources', 'app.asar');
   const appUpdateYmlPath =
@@ -289,19 +373,7 @@ export function createDesktopControl(deps = {}) {
 
   const isRunningFn =
     deps.isRunningFn ||
-    (async () => {
-      if (platform !== 'win32') return false;
-      try {
-        const { stdout } = await execFileAsync(
-          'tasklist',
-          ['/FI', 'IMAGENAME eq Antigravity.exe', '/FO', 'CSV', '/NH'],
-          { windowsHide: true, timeout: 4000 },
-        );
-        return /antigravity\.exe/i.test(String(stdout || ''));
-      } catch {
-        return false;
-      }
-    });
+    (() => isAntigravityRunning({ platform, execFileImpl: deps.execFileImpl }));
 
   // ── 1. 全局规则（~/.gemini/AGENTS.md）读写 ─────────────────────────────────
   function readGlobalRules() {

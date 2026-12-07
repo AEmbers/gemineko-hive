@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-07
+
 ### Added
+- **电脑 ⇄ 手机 4G/5G 反向 RPC / MCP 隧道与远程 APK 推送（[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[server.mjs](src/sidecar/server.mjs)、[reverse-mobile-rpc.test.mjs](tests/reverse-mobile-rpc.test.mjs)）**：
+  - 复用现有手机 SSE 长连接，新增本机回环 + `X-Sidecar-Token` 鉴权的 `GET /api/desktop/mobile/devices`、`POST /api/desktop/mobile/rpc`、`POST /api/desktop/mobile/push-apk` 与手机 Bearer 鉴权的 `POST /api/mobile/rpc/reply`、`GET /api/mobile/apk-push/:downloadToken`（流式 SHA-256 校验、64-hex 短时效一次性令牌防路径穿越），无需手机开放公网端口即可远程调用手机 26 个内置 MCP 工具与一键推送 APK 安装。
+- **桌面直连脱离焦点一键打断与单会话遥测聚合（AEmbers/gemineko-app#68，[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[telemetry-aggregator.mjs](src/telemetry/telemetry-aggregator.mjs)、[desktop-live-cancel-telemetry.test.mjs](tests/desktop-live-cancel-telemetry.test.mjs)）**：
+  - 新增 `POST /api/mobile/desktop/conversations/:id/cancel`，直接调用 Language Server `CancelCascadeInvocation` 实现后台任意会话脱离窗口焦点秒打断；
+  - 新增 `GET /api/mobile/desktop/conversations/:id/telemetry`，聚合主/子代理 Token 三栏明账、吞吐速率 `tok/s`、首字 `TTFT`、轮次与工具数，供手机端统计抽屉同步展示。
+- **生命周期运维 MCP 工具（AEmbers/gemineko-app#68，[lifecycle-tools.mjs](src/mcp/lifecycle-tools.mjs)、[theme-studio-server.mjs](src/mcp/theme-studio-server.mjs)、[mcp-lifecycle-tools.test.mjs](tests/mcp-lifecycle-tools.test.mjs)）**：
+  - MCP 工具数由 11 增至 13，新增 `sidecar_ensure_running`（自动检测并无窗拉起/强重启 Sidecar，剥离凭据防泄露）与 `antigravity_restart`（受控拉起或经 `confirm: true` 二次确认后安全重启 Antigravity 桌面端，Windows 下避免 `taskkill /T` 连坐并等待单实例锁释放后通过 `explorer.exe` 拉起交互窗口）。
 - **全息数据观测台「双池猫粮」后台 RPC 定时自动刷新与实时 SSE 同步（#48，[ls-quota-poller.mjs](src/telemetry/ls-quota-poller.mjs)、[server.mjs](src/sidecar/server.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[holo-renderers.mjs](src/cdp/telemetry-holo/holo-renderers.mjs)）**：
   - `ls-quota-poller.mjs` 新增基于状态机的节流（默认 `15s`）与指数退避（默认 `60s` 起步、上限 `600s`）后台轮询调度器 `start()` / `stop()`（在 `server.close()` 时清理定时器），支持同时从 `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` 环境变量与 `daemon/hub_*.json` 发现本机回环端点；兼容 `{ response: { groups } }` 与顶层 `{ groups }` 响应，并拦截 `null`/空串被 `Number()` 伪造为 `0%`；
   - `server.mjs` 新增 `POST /api/telemetry/quota/refresh` 并在后台轮询或快照入库成功后通过 `broadcastSse('quota-updated', ...)` 主动推送；主窗口全息观测台订阅 `quota-updated` 事件并透传 `stale` 过期标记，快照超过重置时间或 6 小时后自动标记过期并重新显示刷新按钮（点击优先走后台 RPC 刷新，免弹出设置页）。
