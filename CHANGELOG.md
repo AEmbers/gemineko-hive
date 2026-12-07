@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- **根治 Antigravity 更新整目录覆写 `builtin/plugins/swarm/` 后原生换肤自愈失效的问题（#51，[native-patcher.mjs](src/native-patcher.mjs)、[server.mjs](src/sidecar/server.mjs)、[native-patch-auto-heal.test.mjs](tests/native-patch-auto-heal.test.mjs)）**：
+  - 将原生换肤启用意图持久化至独立于 `swarm/` 目录之外的 `sidecar_data/gemineko-hive/native-patch-state.json`（测试沙箱落在沙箱 `swarm/` 外侧），彻底摆脱对易被更新清空的 `.bak` 文件的依赖；
+  - 保留对尚未落盘状态文件的老用户的平滑静默迁移（`syncNativePatchIntent`），并在 Sidecar 运行期补充低频守护定时器（默认 `60s`，服务关闭时自动清理），热更新覆写后亦可自动补回；
+  - 新增 125 组确定性种子 PRNG 属性测试（涵盖整目录清盘重建、部分覆写、状态文件损坏与显式还原优先级）及 3 项端到端回归测试。
+
 ## [1.2.6] - 2026-12-07
 
 ### Added
