@@ -177,6 +177,7 @@ import {
   scanInstalledPlugins,
   uninstallInstalledPlugin,
 } from './plugin-marketplace.mjs';
+import { scanDesktopSlashCommands } from './mobile-commands.mjs';
 
 export const MOBILE_BRIDGE_PROTOCOL = 1;
 export const MAX_MOBILE_SSE_CLIENTS = 16;
@@ -1068,6 +1069,9 @@ export function createMobileBridge(deps = {}) {
     desktopControl: injectedDesktopControl = null,
     desktopClipboardExecRunner = null,
     pluginsDir = '',
+    userSkillsDir = undefined,
+    userCommandsDir = undefined,
+    commandsConfigPath = undefined,
     pluginGitRunner = null,
     apkPushTokenTtlMs = APK_PUSH_TOKEN_TTL_MS,
     apkPushMaxDownloads = APK_PUSH_MAX_DOWNLOADS,
@@ -3667,6 +3671,27 @@ export function createMobileBridge(deps = {}) {
           customRegistryLoaded: catalogRes.customRegistryLoaded,
           ...(catalogRes.customRegistryError ? { customRegistryError: catalogRes.customRegistryError } : {}),
         });
+      } catch (err) {
+        sendJson(res, Number(err?.statusCode) || 500, {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return true;
+    }
+
+    // 16h-2. GET /api/mobile/commands（只读同步桌面已启用插件、用户技能与内置斜杠命令，AEmbers/gemineko-app#69）
+    if (req.method === 'GET' && pathname === '/api/mobile/commands') {
+      try {
+        const effectivePluginsDir = resolvedPluginsDir || resolveDefaultPluginsDir();
+        const payload = scanDesktopSlashCommands({
+          pluginsDir: effectivePluginsDir,
+          ...(userSkillsDir !== undefined ? { userSkillsDir } : {}),
+          ...(userCommandsDir !== undefined ? { userCommandsDir } : {}),
+          ...(commandsConfigPath !== undefined ? { configPath: commandsConfigPath } : {}),
+          nowFn,
+        });
+        sendJson(res, 200, payload);
       } catch (err) {
         sendJson(res, Number(err?.statusCode) || 500, {
           ok: false,
