@@ -113,6 +113,77 @@ function summarizeStderr(raw) {
 }
 
 /**
+ * 将 Windows 命令行输出安全解码为文本：
+ * 中文 Windows 下 `schtasks.exe` 输出 GBK/CP936 字节流，Node 默认 UTF-8 解码会把「正在运行」变成 U+FFFD 乱码；
+ * 当收到 Buffer 且 UTF-8 解码包含替换字符时，自动使用 `gb18030` 解码还原真实中文。
+ * @param {string | Uint8Array | Buffer | null | undefined} rawOutput
+ * @returns {string}
+ */
+export function decodeWindowsCliOutput(rawOutput) {
+  if (rawOutput == null) return '';
+  if (typeof rawOutput === 'string') return rawOutput;
+  const buf = Buffer.isBuffer(rawOutput) ? rawOutput : Buffer.from(rawOutput);
+  if (buf.length === 0) return '';
+  const utf8Text = buf.toString('utf8');
+  if (!utf8Text.includes('\ufffd')) {
+    return utf8Text;
+  }
+  try {
+    return new TextDecoder('gb18030', { fatal: false }).decode(buf);
+  } catch {
+    return utf8Text;
+  }
+}
+
+/**
+ * 解析 Windows 计划任务运行态（兼容 PowerShell `Get-ScheduledTask` 纯英文枚举与 `schtasks /FO LIST /V` 中英文/GBK 输出）。
+ * @param {string | Uint8Array | Buffer | null | undefined} rawOutput
+ * @returns {{ running: boolean, state: 'running' | 'ready' | 'disabled' | 'queued' }}
+ */
+export function parseWindowsDaemonStatus(rawOutput) {
+  const text = decodeWindowsCliOutput(rawOutput).trim();
+  if (!text) return { running: false, state: 'ready' };
+
+  // 1. PowerShell `(Get-ScheduledTask ...).State` 单行纯英文枚举值（零本地化编码风险）
+  const singleLine = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (singleLine.length === 1 && !singleLine[0].includes(':') && !singleLine[0].includes('：')) {
+    const token = singleLine[0].toLowerCase();
+    if (token === 'running' || token === '正在运行') return { running: true, state: 'running' };
+    if (token === 'disabled' || token === '已禁用') return { running: false, state: 'disabled' };
+    if (token === 'queued' || token === '已排队') return { running: false, state: 'queued' };
+    return { running: false, state: 'ready' };
+  }
+
+  // 2. `schtasks /FO LIST /V` 键值行：优先只解析 Status / Mode / 模式 / 状态 字段，防止备注/路径里的 "Running" 误判
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const m = /^\s*(?:Status|State|Mode|Scheduled Task State|状态|模式)\s*[:：]\s*(.+?)\s*$/i.exec(line);
+    if (!m) continue;
+    const val = m[1].trim();
+    if (/^(?:Running|正在运行)$/i.test(val)) return { running: true, state: 'running' };
+    if (/^(?:Disabled|已禁用)$/i.test(val)) return { running: false, state: 'disabled' };
+    if (/^(?:Queued|已排队)$/i.test(val)) return { running: false, state: 'queued' };
+    if (/^(?:Ready|就绪|Could not start|未运行)$/i.test(val)) return { running: false, state: 'ready' };
+  }
+
+  // 3. 兼容极简或非标准单测模拟文本
+  if (/\bRunning\b|正在运行/i.test(text)) {
+    return { running: true, state: 'running' };
+  }
+  return { running: false, state: 'ready' };
+}
+
+/**
+ * 判断内置 Sidecar 是否必须将 SSH 反向隧道托管权让渡给外部常驻守护进程，
+ * 避免伴生 Sidecar（`companion`）与计划任务（`start-desktop-relay.ps1`）同时拉起两条 SSH 隧道争抢远端同一端口。
+ * @param {{ externalRelayManaged?: boolean, bridgeMode?: string, daemonRunning?: boolean }} ctx
+ * @returns {boolean}
+ */
+export function shouldDeferRelayToExternalDaemon(ctx = {}) {
+  return Boolean(ctx.externalRelayManaged) || ctx.bridgeMode === 'external-daemon' || Boolean(ctx.daemonRunning);
+}
+
+/**
  * 创建桌面直连桥接与远程中继管理器。
  * @param {object} [options]
  */
@@ -263,6 +334,43 @@ export function createMobileConnectManager(options = {}) {
   let relayConnectedAt = 0;
   let relayManualStop = false;
   let relayExitChunks = [];
+  let externalDaemonRunning = false;
+
+  function isRelayExternallyManaged() {
+    return shouldDeferRelayToExternalDaemon({
+      externalRelayManaged,
+      bridgeMode,
+      daemonRunning: externalDaemonRunning,
+    });
+  }
+
+  function reconcileRelayOwnership(daemonRunning) {
+    externalDaemonRunning = Boolean(daemonRunning);
+    const relayCfg = loadRelayConfigInternal();
+    if (isRelayExternallyManaged()) {
+      // 外部常驻守护已接管 SSH 反向隧道：立刻停掉 Sidecar 内置重复 SSH 进程与重连定时器，清除端口冲突红框
+      stopRelayProcessOnly();
+      relayState = relayCfg.enabled && relayCfg.host ? 'external' : 'stopped';
+      relayError = '';
+      return;
+    }
+
+    // 外部守护已停止：若此前处于 external 让渡态且配置允许自动中继，平滑由 Sidecar 接管
+    if (
+      relayState === 'external'
+      && !relayManualStop
+      && !closed
+      && bridgeConfig.bridgeEnabled
+      && bridgeConfig.autoStartRelay
+      && relayCfg.enabled
+      && relayCfg.host
+    ) {
+      spawnRelayTunnelNow();
+    } else if (relayState === 'external') {
+      relayState = 'stopped';
+      relayError = '';
+    }
+  }
 
   async function probeLocalHealthz(port) {
     if (!fetchFn || !port) return null;
@@ -442,8 +550,10 @@ export function createMobileConnectManager(options = {}) {
     if (closed) return;
     clearRelayTimer();
 
-    if (bridgeMode === 'external-daemon') {
-      relayState = 'external';
+    if (isRelayExternallyManaged()) {
+      stopRelayProcessOnly();
+      const relayCfg = loadRelayConfigInternal();
+      relayState = relayCfg.enabled && relayCfg.host ? 'external' : 'stopped';
       relayError = '';
       return;
     }
@@ -567,7 +677,7 @@ export function createMobileConnectManager(options = {}) {
   function disconnectRelay() {
     relayManualStop = true;
     stopRelayProcessOnly();
-    if (bridgeMode === 'external-daemon') {
+    if (isRelayExternallyManaged()) {
       const current = loadRelayConfigInternal();
       if (current.enabled) {
         saveRelayConfigInternal({ ...current, enabled: false });
@@ -585,10 +695,10 @@ export function createMobileConnectManager(options = {}) {
   function connectRelay() {
     relayBackoffSec = 2;
     stopRelayProcessOnly();
-    if (bridgeMode === 'external-daemon') {
+    if (isRelayExternallyManaged()) {
       const current = loadRelayConfigInternal();
       saveRelayConfigInternal({ ...current, enabled: Boolean(current.host) });
-      relayState = 'external';
+      relayState = current.host ? 'external' : 'stopped';
       relayError = '';
       return;
     }
@@ -596,10 +706,10 @@ export function createMobileConnectManager(options = {}) {
   }
 
   function reconnectRelay() {
-    if (bridgeMode === 'external-daemon') {
+    if (isRelayExternallyManaged()) {
       const current = loadRelayConfigInternal();
       saveRelayConfigInternal({ ...current, enabled: Boolean(current.host) });
-      relayState = 'external';
+      relayState = current.host ? 'external' : 'stopped';
       relayError = '';
       return;
     }
@@ -650,8 +760,8 @@ export function createMobileConnectManager(options = {}) {
     const cfg = loadRelayConfigInternal();
     const hasPrivateKey = fs.existsSync(cfg.privateKeyPath);
     const publicKey = readPublicKeyFor(cfg.privateKeyPath);
-    const effectiveState = bridgeMode === 'external-daemon' && cfg.enabled && cfg.host
-      ? 'external'
+    const effectiveState = isRelayExternallyManaged()
+      ? (cfg.enabled && cfg.host ? 'external' : 'stopped')
       : relayState;
     return {
       enabled: cfg.enabled,
@@ -679,7 +789,7 @@ export function createMobileConnectManager(options = {}) {
     };
     bridgeConfig = saveBridgeConfig(next);
     await ensureCompanionBridge();
-    if (bridgeMode !== 'external-daemon') {
+    if (!isRelayExternallyManaged()) {
       const relayCfg = loadRelayConfigInternal();
       if (bridgeConfig.bridgeEnabled && bridgeConfig.autoStartRelay && relayCfg.enabled && relayCfg.host) {
         reconnectRelay();
@@ -719,7 +829,7 @@ export function createMobileConnectManager(options = {}) {
       privateKeyPath: current.privateKeyPath,
     });
 
-    if (bridgeMode !== 'external-daemon') {
+    if (!isRelayExternallyManaged()) {
       if (saved.enabled && saved.host) {
         connectRelay();
       } else {
@@ -794,19 +904,58 @@ export function createMobileConnectManager(options = {}) {
       return { supported: false, installed: false, running: false, state: 'unsupported', taskName: WINDOWS_DAEMON_TASK_NAME };
     }
     const scriptPath = path.join(repoRoot, 'scripts', 'start-desktop-relay.ps1');
+
+    // 优先通过 PowerShell Get-ScheduledTask 读取结构化纯英文枚举态（彻底绕开中文 Windows schtasks 的 GBK 编码乱码）
+    try {
+      const psRes = await execFileAsync(
+        'pwsh',
+        [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `$t = Get-ScheduledTask -TaskName '${WINDOWS_DAEMON_TASK_NAME}' -ErrorAction SilentlyContinue; if ($null -eq $t) { '__NOT_FOUND__' } else { $t.State.ToString() }`,
+        ],
+        { windowsHide: true, timeout: 5000 },
+      );
+      const out = decodeWindowsCliOutput(psRes?.stdout).trim();
+      if (out === '__NOT_FOUND__') {
+        return {
+          supported: true,
+          installed: false,
+          running: false,
+          state: 'not-installed',
+          taskName: WINDOWS_DAEMON_TASK_NAME,
+          scriptPath,
+        };
+      }
+      if (out) {
+        const parsed = parseWindowsDaemonStatus(out);
+        return {
+          supported: true,
+          installed: true,
+          running: parsed.running,
+          state: parsed.state,
+          taskName: WINDOWS_DAEMON_TASK_NAME,
+          scriptPath,
+        };
+      }
+    } catch {
+      // pwsh 不可用或测试环境未 mock pwsh 时平滑回退到 schtasks + GBK/UTF-8 兼容解析
+    }
+
     try {
       const { stdout } = await execFileAsync(
         'schtasks',
         ['/Query', '/TN', WINDOWS_DAEMON_TASK_NAME, '/FO', 'LIST', '/V'],
-        { windowsHide: true, timeout: 5000 },
+        { encoding: 'buffer', windowsHide: true, timeout: 5000 },
       );
-      const text = String(stdout || '');
-      const isRunning = /Running|正在运行/i.test(text);
+      const parsed = parseWindowsDaemonStatus(stdout);
       return {
         supported: true,
         installed: true,
-        running: isRunning,
-        state: isRunning ? 'running' : 'ready',
+        running: parsed.running,
+        state: parsed.state,
         taskName: WINDOWS_DAEMON_TASK_NAME,
         scriptPath,
       };
@@ -820,6 +969,38 @@ export function createMobileConnectManager(options = {}) {
         scriptPath,
       };
     }
+  }
+
+  async function waitForExternalDaemonReady(maxWaitMs = 3000) {
+    const deadline = Date.now() + maxWaitMs;
+    const targetPort = clampPort(bridgeConfig.bridgePort, DEFAULT_BRIDGE_PORT);
+    while (Date.now() < deadline) {
+      const [probe, daemon] = await Promise.all([
+        probeLocalHealthz(targetPort).catch(() => null),
+        getDaemonStatus().catch(() => ({ running: false })),
+      ]);
+      if (probe || daemon.running) {
+        return { probe, daemon };
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return { probe: null, daemon: await getDaemonStatus().catch(() => ({ running: false })) };
+  }
+
+  async function cleanupOrphanRelayProcesses() {
+    if (platform !== 'win32') return;
+    const keyMarker = path.basename(loadRelayConfigInternal().privateKeyPath || defaultKeyPath).replace(/'/g, "''");
+    const psExpr = [
+      `$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -ieq 'pwsh.exe' -and $_.CommandLine -like '*start-desktop-relay.ps1*') -or ($_.Name -ieq 'ssh.exe' -and $_.CommandLine -like '*${keyMarker}*') };`,
+      `foreach ($p in $procs) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }`,
+    ].join(' ');
+    try {
+      await execFileAsync(
+        'pwsh',
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psExpr],
+        { windowsHide: true, timeout: 6000 },
+      );
+    } catch {}
   }
 
   async function installDaemon() {
@@ -840,17 +1021,19 @@ export function createMobileConnectManager(options = {}) {
       `Start-ScheduledTask -TaskName '${WINDOWS_DAEMON_TASK_NAME}'`,
     ].join(' ');
 
+    // 外部守护启动前先让步，避免与当前 Sidecar 伴生端口与远端 SSH 端口争抢
+    await stopCompanionServer();
+    stopRelayProcessOnly();
+
     await execFileAsync(
       'pwsh',
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', psExpr],
       { windowsHide: true, timeout: 15_000 },
     );
 
-    // 外部守护启动后让步，避免与当前 Sidecar 伴生端口争抢
-    await stopCompanionServer();
-    stopRelayProcessOnly();
-    await new Promise((r) => setTimeout(r, 900));
+    const { daemon } = await waitForExternalDaemonReady(3000);
     await ensureCompanionBridge();
+    reconcileRelayOwnership(daemon.running);
     return getStatus();
   }
 
@@ -861,12 +1044,14 @@ export function createMobileConnectManager(options = {}) {
     try {
       await execFileAsync('schtasks', ['/End', '/TN', WINDOWS_DAEMON_TASK_NAME], { windowsHide: true, timeout: 5000 });
     } catch {}
+    await cleanupOrphanRelayProcesses();
     try {
       await execFileAsync('schtasks', ['/Delete', '/TN', WINDOWS_DAEMON_TASK_NAME, '/F'], { windowsHide: true, timeout: 8000 });
     } catch {}
     await new Promise((r) => setTimeout(r, 400));
+    externalDaemonRunning = false;
     await ensureCompanionBridge();
-    if (bridgeMode === 'companion' && bridgeConfig.autoStartRelay) {
+    if (!isRelayExternallyManaged() && bridgeMode === 'companion' && bridgeConfig.autoStartRelay) {
       const relayCfg = loadRelayConfigInternal();
       if (relayCfg.enabled && relayCfg.host) connectRelay();
     }
@@ -880,8 +1065,9 @@ export function createMobileConnectManager(options = {}) {
     await stopCompanionServer();
     stopRelayProcessOnly();
     await execFileAsync('schtasks', ['/Run', '/TN', WINDOWS_DAEMON_TASK_NAME], { windowsHide: true, timeout: 8000 });
-    await new Promise((r) => setTimeout(r, 900));
+    const { daemon } = await waitForExternalDaemonReady(3000);
     await ensureCompanionBridge();
+    reconcileRelayOwnership(daemon.running);
     return getStatus();
   }
 
@@ -892,8 +1078,11 @@ export function createMobileConnectManager(options = {}) {
     try {
       await execFileAsync('schtasks', ['/End', '/TN', WINDOWS_DAEMON_TASK_NAME], { windowsHide: true, timeout: 8000 });
     } catch {}
+    await cleanupOrphanRelayProcesses();
     await new Promise((r) => setTimeout(r, 400));
+    externalDaemonRunning = false;
     await ensureCompanionBridge();
+    reconcileRelayOwnership(false);
     return getStatus();
   }
 
@@ -931,6 +1120,7 @@ export function createMobileConnectManager(options = {}) {
         json: { ok: false, devices: [] },
       })),
     ]);
+    reconcileRelayOwnership(daemon.running);
     return {
       ok: true,
       bridge: getBridgeSnapshot(),
@@ -942,7 +1132,9 @@ export function createMobileConnectManager(options = {}) {
 
   async function start() {
     await ensureCompanionBridge();
-    if (!externalRelayManaged && bridgeMode !== 'external-daemon' && bridgeConfig.bridgeEnabled && bridgeConfig.autoStartRelay) {
+    const daemon = await getDaemonStatus().catch(() => ({ running: false }));
+    reconcileRelayOwnership(daemon.running);
+    if (!isRelayExternallyManaged() && bridgeConfig.bridgeEnabled && bridgeConfig.autoStartRelay) {
       const relayCfg = loadRelayConfigInternal();
       if (relayCfg.enabled && relayCfg.host) {
         connectRelay();
