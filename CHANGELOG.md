@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-07
+
 ### Fixed
 - **兼容旧版占位 `deviceId` 防止多台手机/平板配对互踢失效（#52，[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[mobile-bridge.test.mjs](tests/mobile-bridge.test.mjs)）**：
   - 在 `POST /api/mobile/pair/exchange` 引入 `resolvePairExchangeDeviceId`：当尚未升级的旧版 `Gemineko app` 携带全局通用占位值 `"gemineko-android"`（或 `"gemineko-mobile"`）配对且服务端已登记同名设备时，自动为新设备分配独立的 `mob-<hex>` 身份，不再覆盖已有设备的令牌并踢掉其 SSE/ACP 连接；
