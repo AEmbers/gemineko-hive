@@ -24,6 +24,7 @@ import {
   normalizeReadableFilePath,
   parseByteRangeHeader,
   resolveAgyBinary,
+  resolvePairExchangeDeviceId,
   spawnAgyProcess,
 } from '../src/sidecar/mobile-bridge.mjs';
 import { createHiveSidecarServer } from '../src/sidecar/server.mjs';
@@ -2254,5 +2255,136 @@ test('mobile-bridge 控件商店目录与单体下载接口 (/api/mobile/widgets
   } finally {
     await srv.close();
     sb.cleanup();
+  }
+});
+
+test('多设备兼容 (Issue #52)：两台旧版占位 deviceId=gemineko-android 同时配对互不踢掉线，独立 deviceId 重配仍原地刷新', async () => {
+  const sb = makeTempSandbox();
+  const srv = await startIsolatedServer(sb);
+  let sse1 = null;
+  let sse2 = null;
+  try {
+    // 1. 第一台设备用历史默认 gemineko-android 配对并建立 SSE
+    const dev1 = await pairMobileClient(srv, { deviceId: 'gemineko-android', deviceName: 'Gemineko Android' });
+    assert.equal(dev1.exchange.deviceId, 'gemineko-android');
+    assert.equal(dev1.exchange.isAdmin, true);
+    sse1 = await openSseStream(`${srv.origin}/api/mobile/events`, dev1.authHeader);
+    const hello1 = await sse1.waitForEvent((e) => e.event === 'hello');
+    assert.equal(hello1.data.deviceId, 'gemineko-android');
+
+    // 2. 第二台设备（未升级旧版）同样发 gemineko-android 配对 -> 自动分配独立 ID，绝不覆盖/踢掉设备 1
+    const dev2 = await pairMobileClient(srv, { deviceId: 'gemineko-android', deviceName: 'Gemineko Android' });
+    assert.notEqual(dev2.exchange.deviceId, 'gemineko-android');
+    assert.match(dev2.exchange.deviceId, /^mob-[0-9a-f]+$/);
+    assert.equal(dev2.exchange.isAdmin, false);
+
+    // 3. 验证设备 1 的令牌与 SSE 均未失效，设备 2 也可同时建连
+    const status1 = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/status',
+      headers: dev1.authHeader,
+    });
+    assert.equal(status1.statusCode, 200);
+    assert.equal(status1.json().isAdmin, true);
+
+    const status2 = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/status',
+      headers: dev2.authHeader,
+    });
+    assert.equal(status2.statusCode, 200);
+    assert.equal(status2.json().isAdmin, false);
+
+    sse2 = await openSseStream(`${srv.origin}/api/mobile/events`, dev2.authHeader);
+    const hello2 = await sse2.waitForEvent((e) => e.event === 'hello');
+    assert.equal(hello2.data.deviceId, dev2.exchange.deviceId);
+
+    const listRes = await srv.inject({ method: 'GET', url: '/api/mobile/pair/devices' });
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.json().devices.length, 2);
+
+    // 4. 独立唯一 ID（如新版客户端 UUID）重复配对同一台设备时，仍原地刷新并踢掉自己的旧连接
+    const uniqueA = await pairMobileClient(srv, { deviceId: 'gemineko-unique-uuid-1', deviceName: 'Xiaomi Pad' });
+    assert.equal(uniqueA.exchange.deviceId, 'gemineko-unique-uuid-1');
+    const uniqueARefresh = await pairMobileClient(srv, { deviceId: 'gemineko-unique-uuid-1', deviceName: 'Xiaomi Pad' });
+    assert.equal(uniqueARefresh.exchange.deviceId, 'gemineko-unique-uuid-1');
+    assert.notEqual(uniqueARefresh.exchange.token, uniqueA.exchange.token);
+    const staleStatus = await srv.inject({
+      method: 'GET',
+      url: '/api/mobile/status',
+      headers: uniqueA.authHeader,
+    });
+    assert.equal(staleStatus.statusCode, 401);
+  } finally {
+    sse1?.close();
+    sse2?.close();
+    await srv.close();
+    sb.cleanup();
+  }
+});
+
+test('属性测试 (Issue #52)：resolvePairExchangeDeviceId 永不覆盖已占用的历史占位 ID 且保留独立合法 ID', () => {
+  // 确定性 Mulberry32 PRNG（种子固定，失败可精确复现）
+  let seed = 0x52a1c907;
+  const nextU32 = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+  const nextInt = (max) => nextU32() % max;
+
+  const placeholders = ['gemineko-android', 'gemineko-mobile', 'GEMINEKO-ANDROID'];
+  const badIds = ['', '  ', 'a', 'bad id with space', 'bad/slash', 'x'.repeat(81)];
+  const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-';
+
+  for (let round = 0; round < 120; round += 1) {
+    const existingCount = nextInt(5);
+    const existing = [];
+    for (let i = 0; i < existingCount; i += 1) {
+      if (i === 0 && nextInt(2) === 0) {
+        existing.push({ deviceId: placeholders[nextInt(placeholders.length)] });
+      } else {
+        existing.push({ deviceId: `gemineko-dev-${round}-${i}` });
+      }
+    }
+    const existingSet = new Set(existing.map((d) => d.deviceId));
+
+    const kind = nextInt(3);
+    let candidate = '';
+    if (kind === 0) {
+      candidate = placeholders[nextInt(placeholders.length)];
+    } else if (kind === 1) {
+      candidate = badIds[nextInt(badIds.length)];
+    } else {
+      const len = 4 + nextInt(20);
+      for (let k = 0; k < len; k += 1) {
+        candidate += alphabet[nextInt(alphabet.length)];
+      }
+      if (placeholders.includes(candidate.toLowerCase())) {
+        candidate = `uniq-${candidate}`;
+      }
+    }
+
+    let seq = 0;
+    const out = resolvePairExchangeDeviceId(
+      candidate,
+      existing,
+      () => `mob-seed-${round}-${++seq}`,
+    );
+
+    assert.match(out, /^[a-zA-Z0-9._:-]{2,80}$/, `seed=${seed} candidate=${candidate} out=${out}`);
+    if (kind === 0) {
+      const hasSameExact = existingSet.has(candidate);
+      if (hasSameExact) {
+        assert.equal(existingSet.has(out), false, `占位 ID 已被占用时绝不可碰撞覆盖 (out=${out})`);
+      } else {
+        assert.equal(out, candidate);
+      }
+    } else if (kind === 1) {
+      assert.equal(existingSet.has(out), false);
+    } else {
+      assert.equal(out, candidate);
+    }
   }
 });
