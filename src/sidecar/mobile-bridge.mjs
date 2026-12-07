@@ -240,6 +240,54 @@ const MOBILE_CORS_HEADERS = Object.freeze({
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
 const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|carbon|claude|gpt)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i;
 const DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,80}$/;
+export const LEGACY_SHARED_DEVICE_IDS = new Set([
+  'gemineko-android',
+  'gemineko-mobile',
+]);
+
+/**
+ * 解析 `/api/mobile/pair/exchange` 落盘的唯一设备 ID（关联 AEmbers/gemineko-hive#52）。
+ * - 非法或空白 `deviceId`：自动生成唯一 `mob-<hex>`；
+ * - 历史通用占位 ID（如旧版客户端硬编码的 `gemineko-android`）且已存在同 ID 设备：
+ *   分配全新唯一 `mob-<hex>`，防止未升级的手机与平板同时配对时互相覆盖 Token 并踢掉线；
+ * - 独立合法 `deviceId`：保留原 ID，允许同一设备重配对时原地刷新令牌。
+ *
+ * @param {string} rawDeviceId
+ * @param {Iterable<{ deviceId?: string } | string> | Set<string>} [existingDevices]
+ * @param {() => string} [generateIdFn]
+ * @returns {string}
+ */
+export function resolvePairExchangeDeviceId(
+  rawDeviceId,
+  existingDevices = [],
+  generateIdFn = () => `mob-${randomBytes(8).toString('hex')}`,
+) {
+  const existingIds = existingDevices instanceof Set
+    ? existingDevices
+    : new Set(
+        Array.from(existingDevices || [])
+          .map((d) => (typeof d === 'string' ? d : String(d?.deviceId || '')).trim())
+          .filter(Boolean),
+      );
+  const allocUniqueId = () => {
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const candidate = String(generateIdFn() || '').trim();
+      if (DEVICE_ID_RE.test(candidate) && !existingIds.has(candidate)) {
+        return candidate;
+      }
+    }
+    return `mob-${randomBytes(12).toString('hex')}`;
+  };
+
+  const trimmed = String(rawDeviceId || '').trim();
+  if (!DEVICE_ID_RE.test(trimmed)) {
+    return allocUniqueId();
+  }
+  if (LEGACY_SHARED_DEVICE_IDS.has(trimmed.toLowerCase()) && existingIds.has(trimmed)) {
+    return allocUniqueId();
+  }
+  return trimmed;
+}
 const PAIR_CODE_RE = /^\d{6}$/;
 const ACP_APP_DATA_DIR_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 export const WIDGET_DOWNLOAD_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/;
@@ -2534,8 +2582,7 @@ export function createMobileBridge(deps = {}) {
 
       const rawDevName = String(body?.deviceName || '').replace(/[\r\n\t\0]/g, ' ').trim().slice(0, 64);
       const deviceName = rawDevName || 'Gemineko Android';
-      const rawDevId = String(body?.deviceId || '').trim();
-      const deviceId = DEVICE_ID_RE.test(rawDevId) ? rawDevId : `mob-${randomBytes(8).toString('hex')}`;
+      const deviceId = resolvePairExchangeDeviceId(body?.deviceId, persisted.devices);
 
       const token = randomBytes(32).toString('hex');
       const tokenHash = sha256Hex(token);
