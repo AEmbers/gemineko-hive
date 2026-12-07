@@ -814,7 +814,7 @@ export function computeContextBreakdown(uncachedInputTokens, cacheReadTokens, ou
  * @param {any} pr
  * @returns {string[]}
  */
-function extractNormalizedTools(obj, pr) {
+export function extractNormalizedTools(obj, pr) {
   const list = Array.isArray(pr?.toolCalls)
     ? pr.toolCalls
     : Array.isArray(pr?.tool_calls)
@@ -1019,7 +1019,7 @@ export function extractRowTokenUsage(obj, pr = null) {
  * @param {number} mtimeMs
  * @param {number} fileSize
  */
-function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
+export function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) {
   let maxRowTsMs = 0;
   let lastModel = '';
   let title = '';
