@@ -27,6 +27,10 @@ export const RESTART_DELAY_MIN_MS = 500;
 export const RESTART_DELAY_MAX_MS = 10000;
 export const RESTART_DELAY_DEFAULT_MS = 1500;
 
+export const MOBILE_RPC_TIMEOUT_MIN_MS = 1000;
+export const MOBILE_RPC_TIMEOUT_MAX_MS = 120000;
+export const MOBILE_RPC_TIMEOUT_DEFAULT_MS = 25000;
+
 export const LIFECYCLE_TOOLS = [
   {
     name: 'sidecar_ensure_running',
@@ -74,6 +78,43 @@ export const LIFECYCLE_TOOLS = [
           minimum: RESTART_DELAY_MIN_MS,
           maximum: RESTART_DELAY_MAX_MS,
           description: 'mode="restart" 时重启前延时毫秒数（范围 500..10000，默认 1500），用于留出 MCP 回执时间',
+        },
+      },
+    },
+  },
+];
+
+export const MOBILE_BRIDGE_TOOLS = [
+  {
+    name: 'mobile_rpc',
+    description:
+      '通过本地 Gemineko Hive Sidecar 反向 RPC 桥接查询在线手机端 Gemineko App 设备（action="list_devices"）或远程调用手机端内置 MCP 工具（action="call_tool"，如 neko_clone_action 发送小号猫娘群聊/私聊语音消息）。返回值严格脱敏，绝不泄露 sidecar token。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list_devices', 'call_tool'],
+          description: '操作类型：list_devices 查看在线手机列表；call_tool 调用手机端 MCP 工具（传入 tool 时默认 call_tool，未传默认 list_devices）',
+        },
+        tool: {
+          type: 'string',
+          description: 'action="call_tool" 时要调用的手机端 MCP 工具名（如 neko_clone_action）',
+        },
+        arguments: {
+          type: 'object',
+          description: '传递给手机端 MCP 工具的参数 JSON 对象',
+        },
+        deviceId: {
+          type: 'string',
+          description: '可选目标手机 deviceId（多台在线时指定）',
+        },
+        timeoutMs: {
+          type: 'number',
+          default: MOBILE_RPC_TIMEOUT_DEFAULT_MS,
+          minimum: MOBILE_RPC_TIMEOUT_MIN_MS,
+          maximum: MOBILE_RPC_TIMEOUT_MAX_MS,
+          description: '反向 RPC 等待超时毫秒数（范围 1000..120000，默认 25000）',
         },
       },
     },
@@ -262,6 +303,74 @@ export function validateLifecycleToolArgs(toolName, rawArgs = {}) {
       ok: true,
       toolName,
       args: { mode, confirm, delayMs },
+    };
+  }
+
+  if (toolName === 'mobile_rpc') {
+    const rawTool = args.tool === undefined || args.tool === null ? '' : String(args.tool).trim();
+    let action = '';
+    if (args.action !== undefined && args.action !== null && args.action !== '') {
+      if (args.action !== 'list_devices' && args.action !== 'call_tool') {
+        return { ok: false, error: `无效的 action: "${args.action}"，可选值：list_devices / call_tool` };
+      }
+      action = args.action;
+    } else {
+      action = rawTool ? 'call_tool' : 'list_devices';
+    }
+
+    let timeoutMs = MOBILE_RPC_TIMEOUT_DEFAULT_MS;
+    if (args.timeoutMs !== undefined && args.timeoutMs !== null) {
+      if (
+        typeof args.timeoutMs !== 'number'
+        || !Number.isFinite(args.timeoutMs)
+        || args.timeoutMs < MOBILE_RPC_TIMEOUT_MIN_MS
+        || args.timeoutMs > MOBILE_RPC_TIMEOUT_MAX_MS
+      ) {
+        return {
+          ok: false,
+          error: `timeoutMs 必须是 ${MOBILE_RPC_TIMEOUT_MIN_MS}..${MOBILE_RPC_TIMEOUT_MAX_MS} 之间的有限数字`,
+        };
+      }
+      timeoutMs = Math.round(args.timeoutMs);
+    }
+
+    let deviceId = '';
+    if (args.deviceId !== undefined && args.deviceId !== null && args.deviceId !== '') {
+      if (typeof args.deviceId !== 'string' || /[\0\r\n]/.test(args.deviceId) || args.deviceId.trim().length > 128) {
+        return { ok: false, error: 'deviceId 格式无效' };
+      }
+      deviceId = args.deviceId.trim();
+    }
+
+    if (action === 'list_devices') {
+      return {
+        ok: true,
+        toolName,
+        args: { action, timeoutMs, ...(deviceId ? { deviceId } : {}) },
+      };
+    }
+
+    if (typeof args.tool !== 'string' || !rawTool || rawTool.length > 128 || /[\0\r\n]/.test(rawTool)) {
+      return { ok: false, error: 'action="call_tool" 时必须提供有效的非空字符串 tool（1..128 字符）' };
+    }
+    let toolArgs = {};
+    if (args.arguments !== undefined && args.arguments !== null) {
+      if (!isPlainObject(args.arguments)) {
+        return { ok: false, error: 'arguments 必须是 JSON 对象' };
+      }
+      toolArgs = args.arguments;
+    }
+
+    return {
+      ok: true,
+      toolName,
+      args: {
+        action,
+        tool: rawTool,
+        arguments: toolArgs,
+        timeoutMs,
+        ...(deviceId ? { deviceId } : {}),
+      },
     };
   }
 
@@ -745,6 +854,84 @@ export function createLifecycleToolsHandler(options = {}) {
     };
   }
 
+  async function handleMobileRpc(rawArgs = {}) {
+    const valid = validateLifecycleToolArgs('mobile_rpc', rawArgs);
+    if (!valid.ok) return valid;
+    const { action, tool, arguments: toolArgs, deviceId, timeoutMs } = valid.args;
+
+    const knownSecrets = new Set();
+    const wrapOutput = (payload) => sanitizeEndpointForMcpOutput(payload, { knownSecrets: [...knownSecrets] });
+
+    const ep = readRuntimeEndpointSafe(knownSecrets);
+    if (!ep?.url) {
+      return wrapOutput({
+        ok: false,
+        error: 'Sidecar 未运行或未写入 runtime-endpoint.json（请先调用 sidecar_ensure_running 或启动 Gemineko Hive Sidecar）',
+      });
+    }
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (ep.token) headers['x-sidecar-token'] = ep.token;
+
+    if (action === 'list_devices') {
+      const res = await fetchJsonWithTimeout(
+        `${ep.url}/api/desktop/mobile/devices`,
+        { method: 'GET', headers },
+        Math.min(timeoutMs, 8000),
+      );
+      if (res.networkError) {
+        return wrapOutput({
+          ok: false,
+          error: '连接本地 Sidecar 失败，请先确保 Gemineko Hive Sidecar 已启动',
+        });
+      }
+      if (!res.ok) {
+        return wrapOutput({
+          ok: false,
+          status: res.status,
+          error: res.data?.error || `查询在线手机设备失败 (HTTP ${res.status})`,
+        });
+      }
+      const devices = Array.isArray(res.data?.devices) ? res.data.devices : [];
+      return wrapOutput({
+        ok: true,
+        action: 'list_devices',
+        count: devices.length,
+        devices,
+      });
+    }
+
+    const res = await fetchJsonWithTimeout(
+      `${ep.url}/api/desktop/mobile/rpc`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          kind: 'mcp_tool',
+          toolName: tool,
+          arguments: toolArgs || {},
+          timeoutMs,
+          ...(deviceId ? { deviceId } : {}),
+        }),
+      },
+      timeoutMs + 2000,
+    );
+    if (res.networkError) {
+      return wrapOutput({
+        ok: false,
+        error: '调用本地 Sidecar 反向 RPC 桥失败，请检查 Sidecar 是否运行及网络超时',
+      });
+    }
+    const payload = isPlainObject(res.data) ? res.data : {};
+    return wrapOutput({
+      ...payload,
+      ok: Boolean(res.ok && payload.ok !== false),
+      action: 'call_tool',
+      tool,
+      ...(res.ok ? {} : { status: res.status }),
+    });
+  }
+
   async function callTool(name, args = {}) {
     if (name === 'sidecar_ensure_running') {
       return handleSidecarEnsureRunning(args);
@@ -752,13 +939,18 @@ export function createLifecycleToolsHandler(options = {}) {
     if (name === 'antigravity_restart') {
       return handleAntigravityRestart(args);
     }
+    if (name === 'mobile_rpc') {
+      return handleMobileRpc(args);
+    }
     throw new Error(`Unknown lifecycle tool: ${name}`);
   }
 
   return {
     tools: LIFECYCLE_TOOLS,
+    mobileTools: MOBILE_BRIDGE_TOOLS,
     callTool,
     handleSidecarEnsureRunning,
     handleAntigravityRestart,
+    handleMobileRpc,
   };
 }

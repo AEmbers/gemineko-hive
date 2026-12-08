@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   LIFECYCLE_TOOLS,
+  MOBILE_BRIDGE_TOOLS,
   buildAntigravityRestartScript,
   createLifecycleToolsHandler,
   isSensitiveCredentialKey,
@@ -667,7 +668,8 @@ test('Theme Studio MCP server integrates sidecar_ensure_running & antigravity_re
       isRunningImpl: async () => true,
     });
 
-    assert.equal(mcp.tools.length, 13);
+    assert.equal(mcp.tools.length, 14);
+    assert.ok(mcp.tools.some((t) => t.name === 'mobile_rpc'));
     const ensureRes = await mcp.callTool('sidecar_ensure_running', {});
     assert.equal(ensureRes.ok, true);
     assert.equal(ensureRes.alreadyRunning, true);
@@ -716,4 +718,116 @@ test('regression (Issue #68): Windows restart script avoids /T tree-kill and inc
   assert.equal(script.includes('"/T"'), false, '严禁使用 taskkill /T 杀进程树');
   assert.equal(script.includes('explorer.exe'), true, '应通过 explorer.exe 在交互桌面拉起 GUI');
   assert.equal(script.includes('launchDirect'), true, '轮询未起时应具备直接拉起兜底');
+});
+
+test('mobile_rpc integrates with real Sidecar desktop->mobile routes and enforces validation & token redaction (120 PBT cases)', async () => {
+  assert.equal(MOBILE_BRIDGE_TOOLS.length, 1);
+  assert.equal(MOBILE_BRIDGE_TOOLS[0].name, 'mobile_rpc');
+
+  // 参数校验边界
+  assert.deepEqual(validateLifecycleToolArgs('mobile_rpc', {}), {
+    ok: true,
+    toolName: 'mobile_rpc',
+    args: { action: 'list_devices', timeoutMs: 25000 },
+  });
+  assert.equal(validateLifecycleToolArgs('mobile_rpc', { action: 'call_tool' }).ok, false);
+  assert.equal(validateLifecycleToolArgs('mobile_rpc', { tool: 'neko_clone_action', arguments: [] }).ok, false);
+  assert.equal(validateLifecycleToolArgs('mobile_rpc', { tool: 'neko_clone_action', timeoutMs: 500 }).ok, false);
+
+  // 120 组确定性 PRNG 属性测试：随机注入 token/secret 字符串与参数组合，验证绝不泄漏真实凭据且映射完整
+  const rng = createPrng(20261208);
+  for (let i = 0; i < 120; i += 1) {
+    const secret = randomSecret(rng, i);
+    const isList = rng() < 0.4;
+    const reqArgs = isList
+      ? { action: 'list_devices', timeoutMs: 1000 + Math.floor(rng() * 20000) }
+      : {
+          tool: pickRandom(rng, ['neko_clone_action', 'qq_send_voice', 'device_ping']),
+          arguments: { text: `hello-${i}`, nested: { xSidecarToken: secret, keep: `ok-${i}` } },
+          timeoutMs: 1500 + Math.floor(rng() * 50000),
+          deviceId: rng() < 0.5 ? `dev-${i}` : undefined,
+        };
+    const fakeHandler = createLifecycleToolsHandler({
+      endpointPath: `C:/fake/ep-${i}.json`,
+      existsSyncImpl: () => true,
+      readFileSyncImpl: () => JSON.stringify({ url: 'http://127.0.0.1:28016', token: secret, pid: 100 + i }),
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith('/api/desktop/mobile/devices')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              devices: [{ deviceId: `mob-${i}`, tokenLeak: secret, note: `token=${secret}` }],
+            }),
+          };
+        }
+        const body = JSON.parse(init.body);
+        assert.equal(body.kind, 'mcp_tool');
+        assert.equal(body.toolName, reqArgs.tool);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            deviceId: body.deviceId || 'mob-default',
+            result: { forwarded: true, secretEcho: `x-sidecar-token=${secret}`, secretKey: secret },
+          }),
+        };
+      },
+    });
+    const out = await fakeHandler.handleMobileRpc(reqArgs);
+    assert.equal(out.ok, true);
+    const serialized = JSON.stringify(out);
+    assert.equal(serialized.includes(secret), false, `iter ${i}: secret must never leak`);
+  }
+
+  // 真实 Sidecar 集成验证（list_devices + call_tool 无手机在线返回 503 且脱敏）
+  const sb = makeSandbox();
+  let srv = null;
+  try {
+    srv = await createHiveSidecarServer({
+      port: 0,
+      disableNetwork: true,
+      disableStaleCheck: true,
+      runtimeEndpointPath: sb.endpointPath,
+      themeConfigPath: path.join(sb.root, 'theme-config.json'),
+      themePacksDir: path.join(sb.root, 'themes'),
+      widgetPacksDir: path.join(sb.root, 'widgets'),
+      storePath: path.join(sb.root, 'mobile-bridge.json'),
+      githubCachePath: path.join(sb.root, 'github-cache.json'),
+      spriteCacheDir: path.join(sb.root, 'sprite-cache'),
+      quotaSnapshotPath: path.join(sb.root, 'quota-snapshot.json'),
+    });
+    const epRaw = JSON.parse(fs.readFileSync(sb.endpointPath, 'utf8'));
+    const mcp = createThemeStudioHandler({
+      endpointPath: sb.endpointPath,
+      themeConfigPath: path.join(sb.root, 'theme-config.json'),
+      themePacksDir: path.join(sb.root, 'themes'),
+      widgetsDir: path.join(sb.root, 'widgets'),
+      localAppData: sb.localAppData,
+      homeDir: sb.homeDir,
+      platform: 'win32',
+      env: { LOCALAPPDATA: sb.localAppData },
+    });
+
+    const devRes = await mcp.callTool('mobile_rpc', { action: 'list_devices' });
+    assert.equal(devRes.ok, true);
+    assert.equal(devRes.action, 'list_devices');
+    assert.deepEqual(devRes.devices, []);
+    assert.equal(JSON.stringify(devRes).includes(epRaw.token), false);
+
+    const rpcRes = await mcp.callTool('mobile_rpc', {
+      tool: 'neko_clone_action',
+      arguments: { action: 'send_voice', uin: '973540084', text: 'test' },
+      timeoutMs: 2000,
+    });
+    assert.equal(rpcRes.ok, false);
+    assert.equal(rpcRes.status, 503);
+    assert.equal(rpcRes.error, 'no_mobile_device_online');
+    assert.equal(JSON.stringify(rpcRes).includes(epRaw.token), false);
+  } finally {
+    if (srv) await srv.close().catch(() => {});
+    fs.rmSync(sb.root, { recursive: true, force: true });
+  }
 });

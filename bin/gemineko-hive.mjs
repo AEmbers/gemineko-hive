@@ -7,9 +7,12 @@
  *   node bin/gemineko-hive.mjs restore [--json] [--swarm-dir <path>]
  *   node bin/gemineko-hive.mjs host-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]
  *   node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]
+ *   node bin/gemineko-hive.mjs mobile-devices [--json]
+ *   node bin/gemineko-hive.mjs mobile-rpc --tool <name> [--args <json>] [--device <id>] [--timeout <ms>] [--json]
  */
 
 import { applyHostAsarPatch, getHostAsarStatus, restoreHostAsarPatch } from '../src/host-asar-patcher.mjs';
+import { createLifecycleToolsHandler } from '../src/mcp/lifecycle-tools.mjs';
 import { applyNativePatch, getNativePatchStatus, restoreNativePatch } from '../src/native-patcher.mjs';
 import {
   applyStartupAsarPatch,
@@ -43,7 +46,7 @@ function parseArgs(argv) {
   return { positional, flags };
 }
 
-function main() {
+async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const cmd = positional[0] || 'status';
   const asJson = Boolean(flags.json);
@@ -119,6 +122,43 @@ function main() {
     console.log(res.ok ? `[基米窝 原生 0ms 引导] 操作成功 (${res.action})` : `[基米窝 原生 0ms 引导] ${res.message || '未完成'}`);
     return;
   }
+  if (cmd === 'mobile-devices' || cmd === 'mobile-rpc') {
+    const lifecycle = createLifecycleToolsHandler();
+    const timeoutRaw = flags.timeout !== undefined ? Number(flags.timeout) : undefined;
+    const deviceId = typeof flags.device === 'string' ? flags.device : undefined;
+    let payload;
+    if (cmd === 'mobile-devices') {
+      payload = await lifecycle.handleMobileRpc({
+        action: 'list_devices',
+        ...(deviceId ? { deviceId } : {}),
+        ...(Number.isFinite(timeoutRaw) ? { timeoutMs: timeoutRaw } : {}),
+      });
+    } else {
+      const toolName = typeof flags.tool === 'string' ? flags.tool : '';
+      let parsedArgs = {};
+      if (typeof flags.args === 'string' && flags.args.trim()) {
+        try {
+          parsedArgs = JSON.parse(flags.args);
+        } catch (err) {
+          console.error(`[基米窝 Mobile RPC] --args JSON 解析失败: ${err?.message || err}`);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      payload = await lifecycle.handleMobileRpc({
+        action: 'call_tool',
+        tool: toolName,
+        arguments: parsedArgs,
+        ...(deviceId ? { deviceId } : {}),
+        ...(Number.isFinite(timeoutRaw) ? { timeoutMs: timeoutRaw } : {}),
+      });
+    }
+    console.log(JSON.stringify(payload, null, 2));
+    if (!payload?.ok) {
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (cmd === 'status') {
     res = getNativePatchStatus(opts);
   } else if (cmd === 'apply') {
@@ -135,6 +175,8 @@ function main() {
       '  node bin/gemineko-hive.mjs restore [--json] [--swarm-dir <path>]',
       '  node bin/gemineko-hive.mjs host-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]',
       '  node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]',
+      '  node bin/gemineko-hive.mjs mobile-devices [--json]',
+      '  node bin/gemineko-hive.mjs mobile-rpc --tool <name> [--args <json>] [--device <id>] [--timeout <ms>] [--json]',
       '',
       '安全提示:',
       '  - host-asar / startup-asar 会对 Antigravity app.asar 写入极薄引导钩子并自动保留 .bak 原版备份，可随时执行 restore 无损还原。',
@@ -162,9 +204,7 @@ function main() {
   console.log(`[基米窝] 原生目录: ${res.swarmBoardDir}`);
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error(`[gemineko-hive error] ${err?.message || String(err)}`);
   process.exit(1);
-}
+});
