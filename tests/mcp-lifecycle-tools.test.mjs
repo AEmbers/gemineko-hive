@@ -731,6 +731,8 @@ test('mobile_rpc integrates with real Sidecar desktop->mobile routes and enforce
     args: { action: 'list_devices', timeoutMs: 25000 },
   });
   assert.equal(validateLifecycleToolArgs('mobile_rpc', { action: 'call_tool' }).ok, false);
+  assert.equal(validateLifecycleToolArgs('mobile_rpc', { action: 'push_apk', apkPath: 'bad.zip' }).ok, false);
+  assert.equal(validateLifecycleToolArgs('mobile_rpc', { action: 'push_apk', apkPath: 'D:/a.apk', silentInstall: 'yes' }).ok, false);
   assert.equal(validateLifecycleToolArgs('mobile_rpc', { tool: 'neko_clone_action', arguments: [] }).ok, false);
   assert.equal(validateLifecycleToolArgs('mobile_rpc', { tool: 'neko_clone_action', timeoutMs: 500 }).ok, false);
 
@@ -738,15 +740,26 @@ test('mobile_rpc integrates with real Sidecar desktop->mobile routes and enforce
   const rng = createPrng(20261208);
   for (let i = 0; i < 120; i += 1) {
     const secret = randomSecret(rng, i);
-    const isList = rng() < 0.4;
+    const modeRoll = rng();
+    const isList = modeRoll < 0.3;
+    const isPushApk = modeRoll >= 0.3 && modeRoll < 0.6;
     const reqArgs = isList
       ? { action: 'list_devices', timeoutMs: 1000 + Math.floor(rng() * 20000) }
-      : {
-          tool: pickRandom(rng, ['neko_clone_action', 'qq_send_voice', 'device_ping']),
-          arguments: { text: `hello-${i}`, nested: { xSidecarToken: secret, keep: `ok-${i}` } },
-          timeoutMs: 1500 + Math.floor(rng() * 50000),
-          deviceId: rng() < 0.5 ? `dev-${i}` : undefined,
-        };
+      : isPushApk
+        ? {
+            action: 'push_apk',
+            apkPath: `D:/build/app-${i}.apk`,
+            silentInstall: rng() < 0.8,
+            async: rng() < 0.5,
+            timeoutMs: 2000 + Math.floor(rng() * 120000),
+            deviceId: rng() < 0.5 ? `dev-${i}` : undefined,
+          }
+        : {
+            tool: pickRandom(rng, ['neko_clone_action', 'qq_send_voice', 'device_ping']),
+            arguments: { text: `hello-${i}`, nested: { xSidecarToken: secret, keep: `ok-${i}` } },
+            timeoutMs: 1500 + Math.floor(rng() * 50000),
+            deviceId: rng() < 0.5 ? `dev-${i}` : undefined,
+          };
     const fakeHandler = createLifecycleToolsHandler({
       endpointPath: `C:/fake/ep-${i}.json`,
       existsSyncImpl: () => true,
@@ -763,6 +776,20 @@ test('mobile_rpc integrates with real Sidecar desktop->mobile routes and enforce
           };
         }
         const body = JSON.parse(init.body);
+        if (String(url).endsWith('/api/desktop/mobile/push-apk')) {
+          assert.equal(body.apkPath, reqArgs.apkPath);
+          assert.equal(body.silentInstall, reqArgs.silentInstall);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              deviceId: body.deviceId || 'mob-default',
+              downloadToken: secret,
+              fileName: `app-${i}.apk`,
+            }),
+          };
+        }
         assert.equal(body.kind, 'mcp_tool');
         assert.equal(body.toolName, reqArgs.tool);
         return {

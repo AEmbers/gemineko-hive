@@ -28,7 +28,7 @@ export const RESTART_DELAY_MAX_MS = 10000;
 export const RESTART_DELAY_DEFAULT_MS = 1500;
 
 export const MOBILE_RPC_TIMEOUT_MIN_MS = 1000;
-export const MOBILE_RPC_TIMEOUT_MAX_MS = 120000;
+export const MOBILE_RPC_TIMEOUT_MAX_MS = 180000;
 export const MOBILE_RPC_TIMEOUT_DEFAULT_MS = 25000;
 
 export const LIFECYCLE_TOOLS = [
@@ -88,14 +88,14 @@ export const MOBILE_BRIDGE_TOOLS = [
   {
     name: 'mobile_rpc',
     description:
-      '通过本地 Gemineko Hive Sidecar 反向 RPC 桥接查询在线手机端 Gemineko App 设备（action="list_devices"）或远程调用手机端内置 MCP 工具（action="call_tool"，如 neko_clone_action 发送小号猫娘群聊/私聊语音消息）。返回值严格脱敏，绝不泄露 sidecar token。',
+      '通过本地 Gemineko Hive Sidecar（直连或云中继均支持）反向操控在线手机端 Gemineko App：支持查询在线设备（list_devices）、远程调用手机端内置 MCP 工具（call_tool，如 neko_clone_action / neko_poll_messages / neko_send_message / phone_run_safe_shell），以及经中继推送 APK 并校验后静音覆盖安装（push_apk，不依赖局域网 ADB）。返回值严格脱敏，绝不泄露 sidecar token 或 downloadToken。',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list_devices', 'call_tool'],
-          description: '操作类型：list_devices 查看在线手机列表；call_tool 调用手机端 MCP 工具（传入 tool 时默认 call_tool，未传默认 list_devices）',
+          enum: ['list_devices', 'call_tool', 'push_apk'],
+          description: '操作类型：list_devices 查看在线手机列表；call_tool 调用手机端 MCP 工具；push_apk 经 Sidecar 推送 APK 到手机安装（传入 tool 时默认 call_tool，传入 apkPath 时默认 push_apk，其余默认 list_devices）',
         },
         tool: {
           type: 'string',
@@ -104,6 +104,20 @@ export const MOBILE_BRIDGE_TOOLS = [
         arguments: {
           type: 'object',
           description: '传递给手机端 MCP 工具的参数 JSON 对象',
+        },
+        apkPath: {
+          type: 'string',
+          description: 'action="push_apk" 时电脑端待推送安装的 .apk 文件绝对路径',
+        },
+        silentInstall: {
+          type: 'boolean',
+          default: true,
+          description: 'action="push_apk" 时是否优先走手机 Root/Shizuku 延迟静默覆盖安装并自动拉回前台（默认 true）',
+        },
+        async: {
+          type: 'boolean',
+          default: false,
+          description: 'action="push_apk" 时是否异步推送后立即返回 requestId（默认 false 等待安装调度回执）',
         },
         deviceId: {
           type: 'string',
@@ -114,7 +128,7 @@ export const MOBILE_BRIDGE_TOOLS = [
           default: MOBILE_RPC_TIMEOUT_DEFAULT_MS,
           minimum: MOBILE_RPC_TIMEOUT_MIN_MS,
           maximum: MOBILE_RPC_TIMEOUT_MAX_MS,
-          description: '反向 RPC 等待超时毫秒数（范围 1000..120000，默认 25000）',
+          description: '反向 RPC 等待超时毫秒数（范围 1000..180000，默认 25000）',
         },
       },
     },
@@ -308,17 +322,22 @@ export function validateLifecycleToolArgs(toolName, rawArgs = {}) {
 
   if (toolName === 'mobile_rpc') {
     const rawTool = args.tool === undefined || args.tool === null ? '' : String(args.tool).trim();
+    const rawApkPath = args.apkPath === undefined || args.apkPath === null ? '' : String(args.apkPath).trim();
     let action = '';
     if (args.action !== undefined && args.action !== null && args.action !== '') {
-      if (args.action !== 'list_devices' && args.action !== 'call_tool') {
-        return { ok: false, error: `无效的 action: "${args.action}"，可选值：list_devices / call_tool` };
+      if (args.action !== 'list_devices' && args.action !== 'call_tool' && args.action !== 'push_apk') {
+        return { ok: false, error: `无效的 action: "${args.action}"，可选值：list_devices / call_tool / push_apk` };
       }
       action = args.action;
+    } else if (rawTool) {
+      action = 'call_tool';
+    } else if (rawApkPath) {
+      action = 'push_apk';
     } else {
-      action = rawTool ? 'call_tool' : 'list_devices';
+      action = 'list_devices';
     }
 
-    let timeoutMs = MOBILE_RPC_TIMEOUT_DEFAULT_MS;
+    let timeoutMs = action === 'push_apk' ? 90000 : MOBILE_RPC_TIMEOUT_DEFAULT_MS;
     if (args.timeoutMs !== undefined && args.timeoutMs !== null) {
       if (
         typeof args.timeoutMs !== 'number'
@@ -347,6 +366,38 @@ export function validateLifecycleToolArgs(toolName, rawArgs = {}) {
         ok: true,
         toolName,
         args: { action, timeoutMs, ...(deviceId ? { deviceId } : {}) },
+      };
+    }
+
+    if (action === 'push_apk') {
+      if (typeof args.apkPath !== 'string' || !rawApkPath || /[\0\r\n]/.test(rawApkPath) || !rawApkPath.toLowerCase().endsWith('.apk')) {
+        return { ok: false, error: 'action="push_apk" 时必须提供有效的 .apk 文件路径 apkPath' };
+      }
+      let silentInstall = true;
+      if (args.silentInstall !== undefined && args.silentInstall !== null) {
+        if (typeof args.silentInstall !== 'boolean') {
+          return { ok: false, error: 'silentInstall 必须是布尔值 (boolean)' };
+        }
+        silentInstall = args.silentInstall;
+      }
+      let isAsync = false;
+      if (args.async !== undefined && args.async !== null) {
+        if (typeof args.async !== 'boolean') {
+          return { ok: false, error: 'async 必须是布尔值 (boolean)' };
+        }
+        isAsync = args.async;
+      }
+      return {
+        ok: true,
+        toolName,
+        args: {
+          action,
+          apkPath: rawApkPath,
+          silentInstall,
+          async: isAsync,
+          timeoutMs,
+          ...(deviceId ? { deviceId } : {}),
+        },
       };
     }
 
@@ -857,7 +908,16 @@ export function createLifecycleToolsHandler(options = {}) {
   async function handleMobileRpc(rawArgs = {}) {
     const valid = validateLifecycleToolArgs('mobile_rpc', rawArgs);
     if (!valid.ok) return valid;
-    const { action, tool, arguments: toolArgs, deviceId, timeoutMs } = valid.args;
+    const {
+      action,
+      tool,
+      arguments: toolArgs,
+      apkPath,
+      silentInstall,
+      async: isAsync,
+      deviceId,
+      timeoutMs,
+    } = valid.args;
 
     const knownSecrets = new Set();
     const wrapOutput = (payload) => sanitizeEndpointForMcpOutput(payload, { knownSecrets: [...knownSecrets] });
@@ -898,6 +958,40 @@ export function createLifecycleToolsHandler(options = {}) {
         action: 'list_devices',
         count: devices.length,
         devices,
+      });
+    }
+
+    if (action === 'push_apk') {
+      const res = await fetchJsonWithTimeout(
+        `${ep.url}/api/desktop/mobile/push-apk`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            apkPath,
+            silentInstall,
+            async: isAsync,
+            timeoutMs,
+            ...(deviceId ? { deviceId } : {}),
+          }),
+        },
+        timeoutMs + 2000,
+      );
+      if (res.networkError) {
+        return wrapOutput({
+          ok: false,
+          error: '调用 Sidecar 远程推包安装失败，请检查 Sidecar 是否运行及传输超时',
+        });
+      }
+      if (typeof res.data?.downloadToken === 'string' && res.data.downloadToken) {
+        knownSecrets.add(res.data.downloadToken);
+      }
+      const payload = isPlainObject(res.data) ? res.data : {};
+      return wrapOutput({
+        ...payload,
+        ok: Boolean(res.ok && payload.ok !== false),
+        action: 'push_apk',
+        ...(res.ok ? {} : { status: res.status }),
       });
     }
 
