@@ -9,6 +9,7 @@
  *   node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]
  *   node bin/gemineko-hive.mjs mobile-devices [--json]
  *   node bin/gemineko-hive.mjs mobile-rpc --tool <name> [--args <json>] [--device <id>] [--timeout <ms>] [--json]
+ *   node bin/gemineko-hive.mjs mobile-push-apk --apk <path> [--no-silent] [--async] [--device <id>] [--timeout <ms>] [--json]
  */
 
 import { applyHostAsarPatch, getHostAsarStatus, restoreHostAsarPatch } from '../src/host-asar-patcher.mjs';
@@ -122,7 +123,7 @@ async function main() {
     console.log(res.ok ? `[基米窝 原生 0ms 引导] 操作成功 (${res.action})` : `[基米窝 原生 0ms 引导] ${res.message || '未完成'}`);
     return;
   }
-  if (cmd === 'mobile-devices' || cmd === 'mobile-rpc') {
+  if (cmd === 'mobile-devices' || cmd === 'mobile-rpc' || cmd === 'mobile-push-apk') {
     const lifecycle = createLifecycleToolsHandler();
     const timeoutRaw = flags.timeout !== undefined ? Number(flags.timeout) : undefined;
     const deviceId = typeof flags.device === 'string' ? flags.device : undefined;
@@ -130,6 +131,16 @@ async function main() {
     if (cmd === 'mobile-devices') {
       payload = await lifecycle.handleMobileRpc({
         action: 'list_devices',
+        ...(deviceId ? { deviceId } : {}),
+        ...(Number.isFinite(timeoutRaw) ? { timeoutMs: timeoutRaw } : {}),
+      });
+    } else if (cmd === 'mobile-push-apk') {
+      const apkPath = typeof flags.apk === 'string' ? flags.apk : typeof flags.path === 'string' ? flags.path : '';
+      payload = await lifecycle.handleMobileRpc({
+        action: 'push_apk',
+        apkPath,
+        silentInstall: !flags['no-silent'],
+        async: Boolean(flags.async),
         ...(deviceId ? { deviceId } : {}),
         ...(Number.isFinite(timeoutRaw) ? { timeoutMs: timeoutRaw } : {}),
       });
@@ -177,6 +188,7 @@ async function main() {
       '  node bin/gemineko-hive.mjs startup-asar <status|apply|restore> [--no-kill] [--no-restart] [--force-self] [--json]',
       '  node bin/gemineko-hive.mjs mobile-devices [--json]',
       '  node bin/gemineko-hive.mjs mobile-rpc --tool <name> [--args <json>] [--device <id>] [--timeout <ms>] [--json]',
+      '  node bin/gemineko-hive.mjs mobile-push-apk --apk <path> [--no-silent] [--async] [--device <id>] [--timeout <ms>] [--json]',
       '',
       '安全提示:',
       '  - host-asar / startup-asar 会对 Antigravity app.asar 写入极薄引导钩子并自动保留 .bak 原版备份，可随时执行 restore 无损还原。',

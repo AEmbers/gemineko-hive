@@ -3,10 +3,9 @@
 ## [Unreleased]
 
 ### Added
-- **Desktop -> Mobile Sidecar 反向 RPC 桥接 CLI 与 MCP 工具（[lifecycle-tools.mjs](src/mcp/lifecycle-tools.mjs)、[theme-studio-server.mjs](src/mcp/theme-studio-server.mjs)、[bin/gemineko-hive.mjs](bin/gemineko-hive.mjs)、[mcp-lifecycle-tools.test.mjs](tests/mcp-lifecycle-tools.test.mjs)）**：
-  - 新增 MCP 工具 `mobile_rpc`（挂入 Theme Studio MCP 工具列表，支持 `action="list_devices"` 查询在线手机与 `action="call_tool"` 调用手机端内置 MCP 工具，如 `neko_clone_action`，返回值全程脱敏绝不泄露 Sidecar Token）；
-  - 新增 CLI 子命令 `node bin/gemineko-hive.mjs mobile-devices` 与 `mobile-rpc --tool <name> --args '<json>' [--device <id>] [--timeout <ms>]`；
-  - 补充 120 组确定性 PRNG 属性测试与真实 Sidecar 集成回归验证。
+- **`mobile_rpc` 与 CLI 新增中继推包安装 (`push_apk` / `mobile-push-apk`) 及群聊猫娘子代理引导**：
+  - `mobile_rpc` MCP 工具与 `bin/gemineko-hive.mjs mobile-push-apk` 对接 Sidecar `/api/desktop/mobile/push-apk`，支持脱离局域网时经云中继推送 APK 到手机端并校验 SHA-256 后触发 Root/Shizuku 延迟静默覆盖安装（不泄露 `downloadToken`）；
+  - 更新 `skills/gemineko-hive/SKILL.md`，规范桌面会话通过 `mobile_rpc` 驱动手机猫娘子代理入群互动与中继推包升级流程，补充 120 组 PRNG 属性测试覆盖 `push_apk`。
 
 ## [1.2.9] - 2026-12-07
 
