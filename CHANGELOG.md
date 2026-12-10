@@ -6,6 +6,20 @@
 - **`mobile_rpc` 与 CLI 新增中继推包安装 (`push_apk` / `mobile-push-apk`) 及群聊猫娘子代理引导**：
   - `mobile_rpc` MCP 工具与 `bin/gemineko-hive.mjs mobile-push-apk` 对接 Sidecar `/api/desktop/mobile/push-apk`，支持脱离局域网时经云中继推送 APK 到手机端并校验 SHA-256 后触发 Root/Shizuku 延迟静默覆盖安装（不泄露 `downloadToken`）；
   - 更新 `skills/gemineko-hive/SKILL.md`，规范桌面会话通过 `mobile_rpc` 驱动手机猫娘子代理入群互动与中继推包升级流程，补充 120 组 PRNG 属性测试覆盖 `push_apk`。
+- **移动端新增本机只读目录浏览接口 `GET /api/mobile/fs/list`（[mobile-bridge.mjs](src/sidecar/mobile-bridge.mjs)、[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-workspace.test.mjs](tests/mobile-workspace.test.mjs)）**：
+  - 新增 `listMobileFsDirectories()` 与受 Bearer 鉴权保护的 `GET /api/mobile/fs/list?path=...`：当 `path` 为空时返回本机可用盘符与常用根目录，传入目录时复用 `validateAndResolveWorkspacePath` 与 `isSensitiveReadablePath` 校验安全边界并返回最多 200 条子目录（拦截 UNC 路径、非目录路径与敏感凭据目录）；
+  - 补充 120 组确定性种子 PRNG 属性测试与 HTTP 端到端集成测试。
+
+### Fixed
+- **缩短 Theme Studio MCP 配置键为 `studio` 以满足宿主 64 字符工具全名限制（[mcp_config.json](mcp_config.json)、[tool-names.mjs](src/mcp/tool-names.mjs)、[mcp-tool-name-length.test.mjs](tests/mcp-tool-name-length.test.mjs)）**：
+  - Antigravity 宿主将插件工具拼接为 `mcp_<pluginName>_<serverKey>_<toolName>` 并限制在 `64` 字符内（`/^[a-zA-Z0-9_-]{1,64}$/`），原 `gemineko-theme-studio` 键导致 14 个工具中有 9 个超长（65~73 字符）在启动时被丢弃；将 `mcp_config.json` 配置键缩短为 `studio` 后，最长工具全名降至 58 字符，全部 14 个工具均可正常注册；
+  - 新增 `src/mcp/tool-names.mjs` 与属性测试 `tests/mcp-tool-name-length.test.mjs`（覆盖 14 个真实导出工具、63/64/65 边界及 240 组随机对抗样本），并同步更新文档与技能说明。
+- **修复手机端 `ask_question` 返回 503 与重启后旧孤儿伴生桥抢占 `28016` 端口的问题（[desktop-live.mjs](src/sidecar/desktop-live.mjs)、[mobile-connect-manager.mjs](src/sidecar/mobile-connect-manager.mjs)、[server.mjs](src/sidecar/server.mjs)、[mobile-desktop-live.test.mjs](tests/mobile-desktop-live.test.mjs)、[mobile-connect-manager.test.mjs](tests/mobile-connect-manager.test.mjs)）**：
+  - `desktop-live.mjs` 新增 `inspectLatestAskQuestionState()` 与 `reconcileTranscriptAskQuestionStatuses()`，结合 LS `GetCascadeTrajectory` 步骤状态与转录时间序核销已取消/已作答卡片；当环境变量 LS 端点失效返回 `401/403/5xx` 时自动回退至活体 `daemon/hub_*.json` 端点；无等待步骤时由 `decideAskQuestionDispatch` 返回明确的 `409`（而非 `503`），无直连宿主窗口时通过 `/api/desktop/ask-question/delegate` 自动委派给 `runtime-endpoint.json` 记录的活跃宿主 Sidecar；
+  - `mobile-connect-manager.mjs` 新增 `classifyMobileBridgePortHolder()` 与 `/_internal/companion/yield` 令牌鉴权和平让渡机制，新启动 Sidecar 可识别无主窗口连接的旧孤儿伴生桥并安全接管 `28016` 端口（同时保持对外部常驻守护的礼让）。
+- **修复空 `swarm_board` 自愈与 Antigravity 2.39.0 三点菜单应用内打开原生 Swarm 面板（[native-patcher.mjs](src/native-patcher.mjs)、[server.mjs](src/sidecar/server.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[native-patch-auto-heal.test.mjs](tests/native-patch-auto-heal.test.mjs)）**：
+  - 新增 `healEmptySwarmBuiltinChecksum()` 并在 Sidecar 启动自愈中调用：当 `swarm_board` 目录为空但 `builtin/.checksum` 仍存在时，在多重路径与符号链接安全校验后自动清理 `.checksum`，使重启 Antigravity 后自动重解包恢复原生面板；
+  - 适配 Antigravity 2.39.0 将插件入口收拢至右上角 `[data-testid="titlebar-more-actions"]` → `[data-testid="plugins-submenu-trigger"]` 的菜单结构，补充 `[data-sidecar-id="swarm/swarm_board"]` 与汉化标签识别、隐藏槽位 `resize` 脉冲唤醒及禁止自动 `window.open()` 弹出外部浏览器（仅展示应用内引导提示）。
 
 ## [1.2.9] - 2026-12-07
 

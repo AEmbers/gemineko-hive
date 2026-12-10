@@ -159,7 +159,7 @@ import {
   encodeWidgetShareCode,
   sanitizeWidgetPack,
 } from '../theme/widget-store.mjs';
-import { createDesktopLiveService } from './desktop-live.mjs';
+import { createDesktopLiveService, validateAndResolveWorkspacePath } from './desktop-live.mjs';
 import { createDesktopControl, GLOBAL_RULES_MAX_BYTES } from './desktop-control.mjs';
 import {
   execTerminalCommand,
@@ -976,6 +976,166 @@ export function isSensitiveReadablePath(targetPath) {
     return true;
   }
   return false;
+}
+
+/**
+ * 只读列出本机可用盘符/常用根目录（path 为空）或指定目录下的安全子目录列表（上限 200 条）。
+ * 支持通过依赖注入 fsImpl/osImpl/platform 进行确定性测试。
+ * @param {string|object} [pathOrOptions]
+ * @param {object} [maybeDeps]
+ */
+export function listMobileFsDirectories(pathOrOptions = {}, maybeDeps = {}) {
+  const opts = typeof pathOrOptions === 'string' || pathOrOptions == null
+    ? { ...(maybeDeps || {}), path: pathOrOptions == null ? '' : pathOrOptions }
+    : { ...(maybeDeps || {}), ...(pathOrOptions || {}) };
+  const rawPath = typeof opts.path === 'string' ? opts.path : '';
+  const fsImpl = opts.fsImpl || opts.fs || fs;
+  const osImpl = opts.osImpl || opts.os || os;
+  const platform = opts.platform || process.platform;
+  const maxEntries = Number.isFinite(opts.maxEntries) && opts.maxEntries > 0 ? Math.floor(opts.maxEntries) : 200;
+  const pathApi = platform === 'win32' ? path.win32 : path.posix;
+
+  if (!rawPath.trim()) {
+    const entries = [];
+    const seen = new Set();
+    const addRootEntry = (target, kind, explicitName = '') => {
+      if (typeof target !== 'string' || !target.trim()) return;
+      let resolvedTarget = '';
+      try {
+        resolvedTarget = pathApi.resolve(target.trim());
+      } catch {
+        return;
+      }
+      const key = platform === 'win32' ? resolvedTarget.toLowerCase() : resolvedTarget;
+      if (seen.has(key)) return;
+      if (isSensitiveReadablePath(resolvedTarget)) return;
+      try {
+        const st = fsImpl.statSync(resolvedTarget);
+        if (!st || !st.isDirectory()) return;
+      } catch {
+        return;
+      }
+      seen.add(key);
+      entries.push({
+        name: explicitName || pathApi.basename(resolvedTarget) || resolvedTarget,
+        path: resolvedTarget,
+        kind,
+      });
+    };
+
+    if (platform === 'win32') {
+      for (let code = 67; code <= 90; code += 1) {
+        const letter = String.fromCharCode(code);
+        const driveRoot = `${letter}:\\`;
+        addRootEntry(driveRoot, 'drive', driveRoot);
+      }
+      const home = typeof osImpl.homedir === 'function' ? osImpl.homedir() : '';
+      addRootEntry(home, 'directory');
+      addRootEntry('D:\\dev', 'directory');
+      addRootEntry('C:\\dev', 'directory');
+    } else {
+      const home = typeof osImpl.homedir === 'function' ? osImpl.homedir() : '';
+      addRootEntry('/', 'drive', '/');
+      addRootEntry(home, 'directory');
+    }
+
+    return {
+      ok: true,
+      path: '',
+      parentPath: null,
+      truncated: false,
+      entries,
+    };
+  }
+
+  const fsStat = (...args) => fsImpl.statSync(...args);
+  const check = validateAndResolveWorkspacePath(rawPath, { platform, fsStat });
+  if (!check.ok) {
+    return {
+      ok: false,
+      status: check.reason === 'not-found' ? 404 : 400,
+      error: check.error,
+    };
+  }
+
+  const resolved = check.resolved;
+  if (isSensitiveReadablePath(resolved)) {
+    return {
+      ok: false,
+      status: 403,
+      error: '禁止访问敏感目录',
+    };
+  }
+
+  const parentCandidate = pathApi.dirname(resolved);
+  const parentPath = parentCandidate === resolved ? null : parentCandidate;
+
+  let dirents;
+  try {
+    dirents = fsImpl.readdirSync(resolved, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'EACCES' || err.code === 'EPERM')) {
+      return {
+        ok: false,
+        status: 403,
+        error: '无权读取该目录',
+      };
+    }
+    if (err && err.code === 'ENOENT') {
+      return {
+        ok: false,
+        status: 404,
+        error: '目录不存在或不是有效文件夹',
+      };
+    }
+    throw err;
+  }
+
+  const dirs = [];
+  for (const d of dirents) {
+    const name = d && typeof d.name === 'string' ? d.name : '';
+    if (!name) continue;
+    if (name.toLowerCase() === '.git') continue;
+    if (d.isFile && d.isFile()) continue;
+    const isDirDirent = Boolean(d.isDirectory && d.isDirectory());
+    const isSymlinkDirent = Boolean(d.isSymbolicLink && d.isSymbolicLink());
+    if (!isDirDirent && !isSymlinkDirent) continue;
+
+    const childPath = pathApi.join(resolved, name);
+    if (isSensitiveReadablePath(childPath)) continue;
+
+    try {
+      const st = fsImpl.statSync(childPath);
+      if (!st || !st.isDirectory()) continue;
+    } catch {
+      continue;
+    }
+
+    dirs.push({
+      name,
+      path: childPath,
+      kind: 'directory',
+    });
+  }
+
+  dirs.sort((a, b) => {
+    const al = a.name.toLowerCase();
+    const bl = b.name.toLowerCase();
+    if (al < bl) return -1;
+    if (al > bl) return 1;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+
+  const truncated = dirs.length > maxEntries;
+  const entries = truncated ? dirs.slice(0, maxEntries) : dirs;
+
+  return {
+    ok: true,
+    path: resolved,
+    parentPath,
+    truncated,
+    entries,
+  };
 }
 
 export function guessReadableMime(ext, isBinary) {
@@ -3708,6 +3868,21 @@ export function createMobileBridge(deps = {}) {
         displayName: clean.safeName,
         sizeBytes: payloadBuf.length,
       });
+      return true;
+    }
+
+    // 16b2. GET /api/mobile/fs/list?path=<optional>（只读浏览本机可用盘符/根目录及子目录列表）
+    if (req.method === 'GET' && pathname === '/api/mobile/fs/list') {
+      const targetPath = urlObj.searchParams.get('path') || '';
+      const result = listMobileFsDirectories({ path: targetPath });
+      if (!result.ok) {
+        sendJson(res, Number(result.status) || 400, {
+          ok: false,
+          error: result.error,
+        });
+        return true;
+      }
+      sendJson(res, 200, result);
       return true;
     }
 
