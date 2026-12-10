@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.10] - 2026-12-10
 
 ### Added
 - **`mobile_rpc` 与 CLI 新增中继推包安装 (`push_apk` / `mobile-push-apk`) 及群聊猫娘子代理引导**：
