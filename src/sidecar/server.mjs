@@ -28,6 +28,7 @@ import { BRAND_META } from '../meta/brand.mjs';
 import {
   applyNativePatch,
   getNativePatchStatus,
+  healEmptySwarmBuiltinChecksum,
   resolveSwarmPaths,
   restoreNativePatch,
   syncNativePatchIntent,
@@ -618,6 +619,16 @@ export async function createHiveSidecarServer(options = {}) {
   let nativePatchAutoHealed = false;
   const runNativePatchAutoHeal = () => {
     try {
+      const preHealSt = getNativePatchStatus(nativePatchOpts);
+      if (!preHealSt.swarmExists) {
+        const checksumHeal = healEmptySwarmBuiltinChecksum(nativePatchOpts);
+        if (checksumHeal?.healed) {
+          console.warn(`[gemineko-hive] 自愈提示：检测到空 swarm_board，已清理 ${checksumHeal.checksumPath}，重启 Antigravity 后将自动重解包恢复原生 Swarm 面板。`);
+        }
+        return;
+      }
+    } catch {}
+    try {
       const nativeSt = getNativePatchStatus(nativePatchOpts);
       if (nativeSt.shouldAutoHeal) {
         applyNativePatch(nativePatchOpts);
@@ -958,6 +969,32 @@ export async function createHiveSidecarServer(options = {}) {
       ...(options.quotaInitialDelayMs !== undefined ? { initialDelayMs: options.quotaInitialDelayMs } : {}),
     });
   }
+  const runtimeEndpointPath = options.runtimeEndpointPath
+    ? path.resolve(options.runtimeEndpointPath)
+    : getDefaultRuntimeEndpointPath();
+
+  function resolveActiveRuntimeHost() {
+    try {
+      if (!runtimeEndpointPath || !fs.existsSync(runtimeEndpointPath)) return null;
+      const raw = JSON.parse(fs.readFileSync(runtimeEndpointPath, 'utf8'));
+      const epPid = Number(raw?.pid);
+      const epOrigin = typeof raw?.origin === 'string' ? raw.origin.trim().replace(/\/+$/, '') : '';
+      const epToken = typeof raw?.token === 'string' ? raw.token.trim() : '';
+      if (!epOrigin || !epToken) return null;
+      if (Number.isInteger(epPid) && epPid === process.pid) return null;
+      if (Number.isInteger(epPid) && epPid > 0) {
+        try {
+          process.kill(epPid, 0);
+        } catch {
+          return null;
+        }
+      }
+      return { origin: epOrigin, token: epToken, pid: epPid };
+    } catch {
+      return null;
+    }
+  }
+
   mobileBridge = createMobileBridge({
     themeStore,
     packManager,
@@ -977,6 +1014,7 @@ export async function createHiveSidecarServer(options = {}) {
     desktopLiveOptions: {
       broadcastHostEvent: (eventName, payload) => broadcastSse(eventName, payload),
       getHostClientCount: () => sseClients.size,
+      resolveActiveRuntimeHost,
       ...(options.desktopLiveOptions && typeof options.desktopLiveOptions === 'object'
         ? options.desktopLiveOptions
         : {}),
@@ -999,6 +1037,8 @@ export async function createHiveSidecarServer(options = {}) {
     mobileBridge,
     getFallbackPort: () => actualPort,
     isFallbackLanBound: () => lanBound,
+    getHostClientCount: () => sseClients.size,
+    runtimeEndpointPath,
     getServerVersion: () => options.currentVersion || BRAND_META.version,
     fetchFn: options.fetchImpl,
     ...(options.mobileConnectOptions && typeof options.mobileConnectOptions === 'object'
@@ -2090,6 +2130,33 @@ export async function createHiveSidecarServer(options = {}) {
       const body = await readJsonBody(req);
       const ackRes = mobileBridge?.desktopLive?.resolveAskQuestionAck?.(body) || { ok: false, error: 'desktop_live_unavailable' };
       sendJson(res, 200, ackRes);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/desktop/ask-question/delegate') {
+      if (!verifyAuth(req)) {
+        sendJson(res, 403, { ok: false, error: 'Missing or invalid X-Sidecar-Token' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const convId = typeof body?.conversationId === 'string' ? body.conversationId.trim() : '';
+      const requestId = typeof body?.requestId === 'string' ? body.requestId.trim() : '';
+      const action = body?.action === 'skip' ? 'skip' : 'submit';
+      const answers = Array.isArray(body?.answers) ? body.answers : [];
+      if (!convId || !requestId) {
+        sendJson(res, 400, { ok: false, error: 'invalid_delegate_payload' });
+        return;
+      }
+      if (typeof mobileBridge?.desktopLive?.dispatchAskQuestionViaDom !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'desktop_live_unavailable' });
+        return;
+      }
+      const outcome = await mobileBridge.desktopLive.dispatchAskQuestionViaDom(convId, {
+        requestId,
+        action,
+        answers,
+      });
+      sendJson(res, outcome.statusCode, outcome.body);
       return;
     }
 
@@ -3633,9 +3700,6 @@ export async function createHiveSidecarServer(options = {}) {
   const addr = server.address();
   actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
   const origin = `http://127.0.0.1:${actualPort}`;
-  const runtimeEndpointPath = options.runtimeEndpointPath
-    ? path.resolve(options.runtimeEndpointPath)
-    : getDefaultRuntimeEndpointPath();
 
   const writeRuntimeEndpoint = () => {
     try {

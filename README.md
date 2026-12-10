@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="116" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v1.2.9</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.2.10</h1>
 
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -104,7 +104,7 @@
    - 支持 `GHIVE1:...` / `GWIDGET1:...` 口令码与本地 JSON 拖入安装，详见 [主题创作与上架指南](docs/THEME_AUTHORING.md)。
 
 2. **对话式定制：Theme Studio MCP（11 工具）**
-   - 内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
+   - 内置零依赖 Stdio MCP Server（配置键 `studio`，宿主工具全名 `mcp_gemineko-hive_studio_<工具名>`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
    - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 17 个交互槽位，并自动生成分享口令或投稿内容。
 
 3. **5 角色动态立绘、摸头语音、12 彩蛋与隐私脱敏**
@@ -128,7 +128,7 @@
 ## 📦 安装方式
 
 ### 方式一：Windows 一键可视化安装器（零命令行，新手推荐）
-前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.9-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
+前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.10-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
 
 ### 方式二：通过 AGY Market（零命令行）
 打开 **AGY Market** 侧边栏 → 点击右上角 **「链接添加」** → 粘贴仓库地址安装：

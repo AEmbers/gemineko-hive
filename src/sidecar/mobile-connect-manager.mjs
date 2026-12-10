@@ -8,6 +8,7 @@
  */
 
 import { execFile as execFileCb, spawn as spawnChild } from 'node:child_process';
+import { timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import os from 'node:os';
@@ -184,6 +185,65 @@ export function shouldDeferRelayToExternalDaemon(ctx = {}) {
 }
 
 /**
+ * 判定当前占用移动桥固定端口（默认 28016）的 `/healthz` 响应归属，区分真正的外部常驻守护与重启残留的旧孤儿伴生桥：
+ * - `'none'`：端口无响应或非 gemineko-hive 服务
+ * - `'self'`：由本进程自身持有
+ * - `'external-daemon'`：外部开机常驻守护（`externalDaemon: true` 或未声明 `companionBridge: true`）
+ * - `'stale-companion'`：另一旧 Sidecar 伴生桥，且无主窗口连接或 `runtime-endpoint.json` 已指向本进程
+ * - `'active-companion'`：另一仍连着桌面主窗口的活跃伴生桥
+ * @param {object | null} probe
+ * @param {{ currentPid?: number, runtimeEndpointPid?: number | null }} [ctx]
+ * @returns {'none' | 'self' | 'external-daemon' | 'stale-companion' | 'active-companion'}
+ */
+export function classifyMobileBridgePortHolder(probe, ctx = {}) {
+  if (!probe || typeof probe !== 'object' || probe.plugin !== 'gemineko-hive') {
+    return 'none';
+  }
+  const currentPid = Number(ctx.currentPid ?? process.pid);
+  const holderPid = Number(probe.pid);
+  if (Number.isInteger(holderPid) && holderPid > 0 && holderPid === currentPid) {
+    return 'self';
+  }
+  if (probe.externalDaemon === true || probe.companionBridge !== true) {
+    return 'external-daemon';
+  }
+  const runtimeEndpointPid = Number(ctx.runtimeEndpointPid);
+  const hostConnected = Boolean(probe.hostConnected) || Number(probe.hostClientCount) > 0;
+  if (!hostConnected || (Number.isInteger(runtimeEndpointPid) && runtimeEndpointPid > 0 && runtimeEndpointPid === currentPid)) {
+    return 'stale-companion';
+  }
+  return 'active-companion';
+}
+
+function constantTimeEquals(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  try {
+    return timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+function isLoopbackRemoteAddress(rawAddr) {
+  const addr = String(rawAddr || '').trim().toLowerCase();
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function isPidAliveSafe(pid) {
+  const num = Number(pid);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  try {
+    process.kill(num, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 创建桌面直连桥接与远程中继管理器。
  * @param {object} [options]
  */
@@ -210,6 +270,13 @@ export function createMobileConnectManager(options = {}) {
   const mobileBridge = options.mobileBridge || null;
   const getFallbackPort = typeof options.getFallbackPort === 'function' ? options.getFallbackPort : () => 0;
   const isFallbackLanBound = typeof options.isFallbackLanBound === 'function' ? options.isFallbackLanBound : () => false;
+  const getHostClientCount = typeof options.getHostClientCount === 'function' ? options.getHostClientCount : () => 0;
+  const currentPid = Number.isInteger(Number(options.currentPid)) && Number(options.currentPid) > 0
+    ? Number(options.currentPid)
+    : process.pid;
+  const runtimeEndpointPath = options.runtimeEndpointPath
+    ? path.resolve(options.runtimeEndpointPath)
+    : path.join(sidecarDataDir, 'runtime-endpoint.json');
   const externalRelayManaged = options.externalRelayManaged !== undefined
     ? Boolean(options.externalRelayManaged)
     : String(process.env.GEMINEKO_EXTERNAL_RELAY_MANAGED || '').trim() === '1';
@@ -322,6 +389,8 @@ export function createMobileConnectManager(options = {}) {
   let companionBoundHost = '';
   let bridgeMode = 'disabled'; // 'disabled' | 'companion' | 'external-daemon' | 'port-conflict' | 'stopped'
   let bridgeError = '';
+  let staleCompanionDetected = false;
+  let staleHolderPid = null;
   let closed = false;
 
   // SSH 隧道运行时状态
@@ -372,6 +441,45 @@ export function createMobileConnectManager(options = {}) {
     }
   }
 
+  function readRuntimeEndpointSafe() {
+    try {
+      if (!runtimeEndpointPath || !fs.existsSync(runtimeEndpointPath)) return null;
+      const raw = JSON.parse(fs.readFileSync(runtimeEndpointPath, 'utf8'));
+      if (!raw || typeof raw !== 'object') return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  async function requestCompanionYield(port) {
+    if (!fetchFn || !port) return false;
+    const ep = readRuntimeEndpointSafe();
+    const handoffToken = typeof ep?.token === 'string' ? ep.token.trim() : '';
+    if (!handoffToken) return false;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 800);
+    timer.unref?.();
+    try {
+      const res = await fetchFn(`http://127.0.0.1:${port}/_internal/companion/yield`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Companion-Handoff-Token': handoffToken,
+        },
+        body: JSON.stringify({ claimerPid: currentPid }),
+        signal: ac.signal,
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      return Boolean(data?.ok && data?.yielded);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function probeLocalHealthz(port) {
     if (!fetchFn || !port) return null;
     const ac = new AbortController();
@@ -414,6 +522,8 @@ export function createMobileConnectManager(options = {}) {
   async function ensureCompanionBridge() {
     await stopCompanionServer();
     bridgeError = '';
+    staleCompanionDetected = false;
+    staleHolderPid = null;
 
     if (!bridgeConfig.bridgeEnabled) {
       bridgeMode = 'disabled';
@@ -434,75 +544,177 @@ export function createMobileConnectManager(options = {}) {
       return getBridgeSnapshot();
     }
 
-    // 在尝试绑定前先探测回环端口是否已有外部守护进程监听，防止 Windows 下 0.0.0.0 与 127.0.0.1 重叠绑定
+    // 在尝试绑定前先探测回环端口占用方：
+    // 1. 真正的外部常驻守护（external-daemon）直接礼让；
+    // 2. 重启残留的旧孤儿伴生桥（stale-companion）先发起认证和平让渡，释放端口后再接管，
+    //    杜绝旧无主窗口 Sidecar 长期霸占 28016 导致手机直连落入空壳实例。
     const preProbe = await probeLocalHealthz(targetPort);
     if (preProbe) {
-      bridgeMode = 'external-daemon';
-      bridgeError = '';
-      return getBridgeSnapshot();
+      const ep = readRuntimeEndpointSafe();
+      const holderKind = classifyMobileBridgePortHolder(preProbe, {
+        currentPid,
+        runtimeEndpointPid: ep?.pid ?? null,
+      });
+      if (holderKind === 'stale-companion' && !externalRelayManaged) {
+        const yielded = await requestCompanionYield(targetPort);
+        if (!yielded) {
+          staleCompanionDetected = true;
+          staleHolderPid = Number(preProbe.pid) || null;
+          bridgeMode = 'external-daemon';
+          bridgeError = '';
+          return getBridgeSnapshot();
+        }
+        // 等待旧伴生桥完成句柄释放
+        await new Promise((r) => setTimeout(r, 80));
+      } else {
+        bridgeMode = 'external-daemon';
+        bridgeError = '';
+        return getBridgeSnapshot();
+      }
     }
 
     const bindHost = bridgeConfig.lanEnabled ? '0.0.0.0' : '127.0.0.1';
 
-    const srv = createHttpServer(async (req, res) => {
-      try {
-        const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
-        if (req.method === 'GET' && urlObj.pathname === '/healthz') {
-          const body = JSON.stringify({
-            ok: true,
-            plugin: 'gemineko-hive',
-            version: getServerVersion(),
-            sidecar: 'hive_board',
-            companionBridge: true,
-            acpTunnelSupported: true,
-          });
-          res.writeHead(200, {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'no-store',
-          });
-          res.end(body);
-          return;
+    const createCompanionHttpServer = () => {
+      const srv = createHttpServer(async (req, res) => {
+        try {
+          const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+          if (req.method === 'GET' && urlObj.pathname === '/healthz') {
+            const hostCount = Math.max(0, Math.trunc(Number(getHostClientCount() || 0)));
+            const body = JSON.stringify({
+              ok: true,
+              plugin: 'gemineko-hive',
+              version: getServerVersion(),
+              sidecar: 'hive_board',
+              companionBridge: !externalRelayManaged,
+              externalDaemon: externalRelayManaged,
+              pid: currentPid,
+              hostClientCount: hostCount,
+              hostConnected: hostCount > 0,
+              acpTunnelSupported: true,
+            });
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+            });
+            res.end(body);
+            return;
+          }
+          // 仅限本机回环 + 共享 runtime-endpoint.json 令牌鉴权的伴生桥和平让渡通道
+          if (req.method === 'POST' && urlObj.pathname === '/_internal/companion/yield') {
+            if (externalRelayManaged || !isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'yield_forbidden' }));
+              return;
+            }
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of req) {
+              size += chunk.length;
+              if (size > 4096) break;
+              chunks.push(chunk);
+            }
+            let bodyObj = {};
+            try {
+              const rawText = Buffer.concat(chunks).toString('utf8').trim();
+              bodyObj = rawText ? JSON.parse(rawText) : {};
+            } catch {
+              bodyObj = {};
+            }
+            const claimerPid = Number(bodyObj?.claimerPid);
+            const providedToken = String(req.headers['x-companion-handoff-token'] || '').trim();
+            const ep = readRuntimeEndpointSafe();
+            const expectedToken = typeof ep?.token === 'string' ? ep.token.trim() : '';
+            const epPid = Number(ep?.pid);
+            const hostCount = Math.max(0, Math.trunc(Number(getHostClientCount() || 0)));
+            const isAuthorizedClaimer =
+              constantTimeEquals(providedToken, expectedToken) &&
+              Number.isInteger(claimerPid) &&
+              claimerPid > 0 &&
+              claimerPid !== currentPid &&
+              claimerPid === epPid &&
+              isPidAliveSafe(claimerPid);
+            if (!isAuthorizedClaimer) {
+              res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'invalid_handoff_token' }));
+              return;
+            }
+            if (hostCount > 0 && epPid !== claimerPid) {
+              res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+              res.end(JSON.stringify({ ok: false, error: 'companion_still_active' }));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, yielded: true, previousPid: currentPid }));
+            setTimeout(() => {
+              stopRelayProcessOnly();
+              void stopCompanionServer().then(() => {
+                bridgeMode = 'external-daemon';
+                bridgeError = '';
+              });
+            }, 15).unref?.();
+            return;
+          }
+          if (urlObj.pathname.startsWith('/api/mobile/')) {
+            const handled = await mobileBridge.handleRequest(req, res, urlObj);
+            if (handled) return;
+          }
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Not found on mobile bridge listener' }));
+        } catch (err) {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+          }
         }
-        if (urlObj.pathname.startsWith('/api/mobile/')) {
-          const handled = await mobileBridge.handleRequest(req, res, urlObj);
-          if (handled) return;
-        }
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Not found on mobile bridge listener' }));
-      } catch (err) {
-        if (!res.headersSent) {
-          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
-        }
-      }
-    });
-
-    srv.on('upgrade', (req, socket, head) => {
-      try {
-        socket.on('error', () => {});
-        const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
-        if (urlObj.pathname !== '/api/mobile/acp/tunnel') {
-          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nForbidden', () => {
-            try { socket.destroy(); } catch {}
-          });
-          return;
-        }
-        mobileBridge.handleUpgrade(req, socket, head, urlObj);
-      } catch {
-        try { socket.destroy(); } catch {}
-      }
-    });
-
-    const listenOutcome = await new Promise((resolve) => {
-      const onErr = (err) => resolve({ ok: false, err });
-      srv.once('error', onErr);
-      srv.listen(targetPort, bindHost, () => {
-        srv.off('error', onErr);
-        resolve({ ok: true });
       });
-    });
 
-    if (listenOutcome.ok) {
+      srv.on('upgrade', (req, socket, head) => {
+        try {
+          socket.on('error', () => {});
+          const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
+          if (urlObj.pathname !== '/api/mobile/acp/tunnel') {
+            socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nForbidden', () => {
+              try { socket.destroy(); } catch {}
+            });
+            return;
+          }
+          mobileBridge.handleUpgrade(req, socket, head, urlObj);
+        } catch {
+          try { socket.destroy(); } catch {}
+        }
+      });
+      return srv;
+    };
+
+    const tryBindOnce = async () => {
+      const srv = createCompanionHttpServer();
+      const listenOutcome = await new Promise((resolve) => {
+        const onErr = (err) => resolve({ ok: false, err });
+        srv.once('error', onErr);
+        srv.listen(targetPort, bindHost, () => {
+          srv.off('error', onErr);
+          resolve({ ok: true });
+        });
+      });
+      if (listenOutcome.ok) {
+        return { ok: true, srv };
+      }
+      try { srv.close(); } catch {}
+      return { ok: false, err: listenOutcome.err };
+    };
+
+    let bindResult = await tryBindOnce();
+    if (!bindResult.ok && bindResult.err?.code === 'EADDRINUSE') {
+      // 若刚刚发起和平让渡，短暂重试最多 3 次等待操作系统回收监听套接字
+      for (let retry = 0; retry < 3 && !bindResult.ok && bindResult.err?.code === 'EADDRINUSE'; retry += 1) {
+        await new Promise((r) => setTimeout(r, 80));
+        bindResult = await tryBindOnce();
+      }
+    }
+
+    if (bindResult.ok) {
+      const srv = bindResult.srv;
       const addr = srv.address();
       companionServer = srv;
       companionBoundPort = typeof addr === 'object' && addr ? addr.port : targetPort;
@@ -511,11 +723,19 @@ export function createMobileConnectManager(options = {}) {
       return getBridgeSnapshot();
     }
 
-    try { srv.close(); } catch {}
-    const err = listenOutcome.err;
+    const err = bindResult.err;
     if (err?.code === 'EADDRINUSE') {
       const probe = await probeLocalHealthz(targetPort);
       if (probe) {
+        const ep = readRuntimeEndpointSafe();
+        const holderKind = classifyMobileBridgePortHolder(probe, {
+          currentPid,
+          runtimeEndpointPid: ep?.pid ?? null,
+        });
+        if (holderKind === 'stale-companion') {
+          staleCompanionDetected = true;
+          staleHolderPid = Number(probe.pid) || null;
+        }
         bridgeMode = 'external-daemon';
         bridgeError = '';
         return getBridgeSnapshot();
@@ -751,6 +971,8 @@ export function createMobileConnectManager(options = {}) {
       mode: bridgeMode,
       active: bridgeMode === 'companion' || bridgeMode === 'external-daemon',
       error: bridgeError,
+      staleCompanionDetected,
+      ...(staleHolderPid ? { holderPid: staleHolderPid } : {}),
       lanIps,
       lanUrls,
     };

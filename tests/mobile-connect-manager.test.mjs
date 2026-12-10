@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   buildServerDeployCommand,
+  classifyMobileBridgePortHolder,
   createMobileConnectManager,
   decodeWindowsCliOutput,
   isValidHostFingerprint,
@@ -500,4 +501,126 @@ test('Issue #53 属性测试：外部守护运行时 Sidecar 绝不双开 SSH �
       assert.notEqual(status.relay.state, 'external', `seed=${seed} step=${step} daemon stopped must not stay external`);
     }
   }
+});
+
+test('[PBT] classifyMobileBridgePortHolder 区分外部常驻守护与旧孤儿伴生桥不变量 (120 组确定性种子)', () => {
+  // 根因：重启后旧孤儿 Sidecar 伴生桥（hostConnected=false）继续占着 28016 端口时，
+  // 新 Sidecar 曾误将其归类为 external-daemon 而礼让，导致手机流量长期落入无主窗口连接的旧进程。
+  const seed = 280162026;
+  const rng = makeMulberry32(seed);
+  for (let i = 0; i < 120; i++) {
+    const currentPid = 1000 + Math.floor(rng() * 40000);
+    const holderPid = rng() > 0.15 ? currentPid + 1 + Math.floor(rng() * 5000) : currentPid;
+    const isCompanion = rng() > 0.35;
+    const isExternalDaemon = rng() > 0.7;
+    const hostConnected = rng() > 0.5;
+    const runtimePointsToSelf = rng() > 0.5;
+    const probe = {
+      ok: true,
+      plugin: 'gemineko-hive',
+      pid: holderPid,
+      companionBridge: isCompanion,
+      externalDaemon: isExternalDaemon,
+      hostConnected,
+      hostClientCount: hostConnected ? 1 : 0,
+    };
+    const kind = classifyMobileBridgePortHolder(probe, {
+      currentPid,
+      runtimeEndpointPid: runtimePointsToSelf ? currentPid : holderPid,
+    });
+    if (holderPid === currentPid) {
+      assert.equal(kind, 'self', `seed=${seed} i=${i}`);
+    } else if (isExternalDaemon || !isCompanion) {
+      assert.equal(kind, 'external-daemon', `seed=${seed} i=${i} 外部常驻守护严禁误判为伴生桥`);
+    } else if (!hostConnected || runtimePointsToSelf) {
+      assert.equal(kind, 'stale-companion', `seed=${seed} i=${i} 无主窗口或已被取代的旧伴生桥必须判为 stale-companion`);
+    } else {
+      assert.equal(kind, 'active-companion', `seed=${seed} i=${i}`);
+    }
+  }
+});
+
+test('mobile-connect-manager：新 Sidecar 自动鉴权让渡并接管无主窗口旧孤儿伴生桥占用的端口（拒绝伪造令牌）', async (t) => {
+  const sb = makeTempSandbox();
+  t.after(() => fs.rmSync(sb.root, { recursive: true, force: true }));
+
+  // 先分配一个空闲临时端口模拟 28016
+  const probeSrv = http.createServer();
+  await new Promise((r) => probeSrv.listen(0, '127.0.0.1', r));
+  const sharedPort = probeSrv.address().port;
+  await new Promise((r) => probeSrv.close(r));
+
+  fs.writeFileSync(
+    path.join(sb.sidecarDataDir, 'mobile-connect-config.json'),
+    JSON.stringify({ bridgeEnabled: true, bridgePort: sharedPort, lanEnabled: false, autoStartRelay: false }),
+    'utf8',
+  );
+  const runtimeEndpointPath = path.join(sb.sidecarDataDir, 'runtime-endpoint.json');
+
+  // 1. 旧孤儿伴生桥（hostClientCount = 0，PID = process.pid + 999）先占用端口
+  const orphanPid = process.pid + 999;
+  const orphanMgr = createMobileConnectManager({
+    sidecarDataDir: sb.sidecarDataDir,
+    runtimeEndpointPath,
+    repoRoot: sb.root,
+    mobileBridge: { handleRequest: async () => false, handleUpgrade: () => {} },
+    getHostClientCount: () => 0,
+    currentPid: orphanPid,
+    enableCompanionBridge: true,
+    enableRelayTunnel: false,
+    platform: 'linux',
+  });
+  t.after(() => orphanMgr.close());
+
+  const orphanSt = await orphanMgr.start();
+  assert.equal(orphanSt.bridge.mode, 'companion');
+  assert.equal(orphanSt.bridge.effectivePort, sharedPort);
+
+  // 2. 伪造令牌请求 /_internal/companion/yield 必须被 403 拒绝，端口仍由旧伴生桥持有
+  const badYield = await fetch(`http://127.0.0.1:${sharedPort}/_internal/companion/yield`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Companion-Handoff-Token': 'wrong-token',
+    },
+    body: JSON.stringify({ claimerPid: process.pid }),
+  });
+  assert.equal(badYield.status, 403);
+
+  // 3. 新 Sidecar（当前进程 PID）写入 runtime-endpoint.json 后启动 -> 自动鉴权和平让渡并成功接管端口
+  fs.writeFileSync(
+    runtimeEndpointPath,
+    JSON.stringify({
+      origin: 'http://127.0.0.1:20683',
+      port: 20683,
+      token: 'valid-handoff-secret-token',
+      pid: process.pid,
+      version: '1.2.10',
+      updatedAt: Date.now(),
+    }),
+    'utf8',
+  );
+
+  const activeMgr = createMobileConnectManager({
+    sidecarDataDir: sb.sidecarDataDir,
+    runtimeEndpointPath,
+    repoRoot: sb.root,
+    mobileBridge: { handleRequest: async () => false, handleUpgrade: () => {} },
+    getHostClientCount: () => 1,
+    currentPid: process.pid,
+    enableCompanionBridge: true,
+    enableRelayTunnel: false,
+    platform: 'linux',
+  });
+  t.after(() => activeMgr.close());
+
+  const activeSt = await activeMgr.start();
+  assert.equal(activeSt.bridge.mode, 'companion', '新 Sidecar 必须从无主窗口旧孤儿伴生桥手中成功接管端口');
+  assert.equal(activeSt.bridge.effectivePort, sharedPort);
+  assert.equal(activeSt.bridge.staleCompanionDetected, false);
+
+  const healthRes = await fetch(`http://127.0.0.1:${sharedPort}/healthz`).then((r) => r.json());
+  assert.equal(healthRes.pid, process.pid);
+  assert.equal(healthRes.hostConnected, true);
+  assert.equal(healthRes.hostClientCount, 1);
 });

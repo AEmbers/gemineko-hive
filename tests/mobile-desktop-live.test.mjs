@@ -20,6 +20,7 @@ import {
   fileUriToReadablePath,
   findPendingAskQuestionStep,
   inferEffectiveSessionRunState,
+  inspectLatestAskQuestionState,
   isActiveDesktopRunState,
   isModelResolutionRpcError,
   isValidProjectId,
@@ -31,6 +32,7 @@ import {
   pickPreferredTranscriptPath,
   pickSideQuestionModelId,
   readablePathToFileUri,
+  reconcileTranscriptAskQuestionStatuses,
   resolveAgentApiCommand,
   resolveConversationModelId,
   resolveLsServiceEndpoints,
@@ -2009,6 +2011,12 @@ test('[Issue #41] 仅含思考与工具调用且无 content 的 PLANNER_RESPONSE
   );
 
   const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:43210',
+        ANTIGRAVITY_CSRF_TOKEN: 'csrf-issue41-test',
+      },
+    },
     fetchImpl: async (url, init) => {
       if (String(url).endsWith('/ListConversations')) {
         return { ok: true, status: 200, json: async () => ({ conversations: [] }) };
@@ -5033,6 +5041,416 @@ test('端到端集成：会话列表 includeArchived、重命名、归档/取消
   } finally {
     await srv.close();
     await new Promise((resolve) => mockLs.close(resolve));
+    sb.cleanup();
+  }
+});
+
+test('[PBT] reconcileTranscriptAskQuestionStatuses 与 decideAskQuestionDispatch 防误报 503 与幽灵卡片不变量 (160 组确定性种子)', () => {
+  // 根因：重启导致 ask_question 变为 CORTEX_STEP_STATUS_CANCELED 或后续已有新助手正文回复时，
+  // 服务端必须核销旧卡片状态，且无等待步骤/LS RPC 失败在无主窗口时绝不得吞掉真实原因误报 503 desktop_host_not_connected。
+  let seed = 0x20261209 >>> 0;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // 真实故障样本回放：「科研」会话 2306/2307 CANCELED -> 2309/2310 CANCELED -> 2312 纯文本回复
+  const realSampleEntries = [
+    {
+      stepIndex: 2306,
+      role: 'assistant',
+      kind: 'text',
+      text: '第 4 步已完成',
+      askQuestions: [{ question: '是否续训？', options: ['续训', '暂停'], multiSelect: false }],
+    },
+    {
+      stepIndex: 2309,
+      role: 'assistant',
+      kind: 'text',
+      text: '刚才系统重启打断了选项确认弹窗',
+      askQuestions: [{ question: '是否续训？', options: ['续训', '暂停'], multiSelect: false }],
+    },
+    {
+      stepIndex: 2312,
+      role: 'assistant',
+      kind: 'text',
+      text: '刚才服务重启再次中断了选项弹窗，请直接回复你的选择。',
+    },
+  ];
+  const realSampleTraj = {
+    trajectory: {
+      trajectoryId: '2513582c-b76a-4bfd-be68-fbd7072e161d',
+      steps: [
+        {
+          type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+          status: 'CORTEX_STEP_STATUS_CANCELED',
+          metadata: { sourceTrajectoryStepInfo: { trajectoryId: 't1', stepIndex: 2307 } },
+          requestedInteraction: { askQuestion: { questions: [{ question: 'Q', options: [{ id: '1', text: 'A' }] }] } },
+        },
+        {
+          type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+          status: 'CORTEX_STEP_STATUS_CANCELED',
+          metadata: { sourceTrajectoryStepInfo: { trajectoryId: 't1', stepIndex: 2310 } },
+          requestedInteraction: { askQuestion: { questions: [{ question: 'Q', options: [{ id: '1', text: 'A' }] }] } },
+        },
+      ],
+    },
+  };
+  assert.equal(inspectLatestAskQuestionState(realSampleTraj), 'canceled');
+  const reconciledWithTraj = reconcileTranscriptAskQuestionStatuses(realSampleEntries, realSampleTraj);
+  assert.equal(reconciledWithTraj[0].status, 'canceled');
+  assert.equal(reconciledWithTraj[1].status, 'canceled');
+  // 即使无轨迹数据，纯转录序兜底也必须核销被 Step 2312 越过的旧提问
+  const reconciledWithoutTraj = reconcileTranscriptAskQuestionStatuses(realSampleEntries, null);
+  assert.equal(reconciledWithoutTraj[0].status, 'canceled');
+  assert.equal(reconciledWithoutTraj[1].status, 'canceled');
+
+  const states = ['CORTEX_STEP_STATUS_WAITING', 'CORTEX_STEP_STATUS_CANCELED', 'CORTEX_STEP_STATUS_DONE', 'CORTEX_STEP_STATUS_ERROR'];
+  for (let trial = 0; trial < 160; trial += 1) {
+    const baseStep = 10 + Math.floor(rand() * 300);
+    const chosenStatus = states[Math.floor(rand() * states.length)];
+    const hasTrailingAssistantText = rand() > 0.5;
+    const entries = [
+      {
+        stepIndex: baseStep,
+        role: 'assistant',
+        kind: 'text',
+        text: `问询 #${trial}`,
+        askQuestions: [{ question: `问题 ${trial}`, options: ['选项 1', '选项 2'], multiSelect: false }],
+      },
+    ];
+    if (hasTrailingAssistantText && chosenStatus !== 'CORTEX_STEP_STATUS_WAITING') {
+      entries.push({
+        stepIndex: baseStep + 3,
+        role: 'assistant',
+        kind: 'text',
+        text: `后续新回复 ${trial}`,
+      });
+    }
+    const traj = {
+      trajectory: {
+        trajectoryId: `traj-pbt-${trial}`,
+        steps: [
+          {
+            type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+            status: chosenStatus,
+            metadata: { sourceTrajectoryStepInfo: { trajectoryId: `traj-pbt-${trial}`, stepIndex: baseStep + 1 } },
+            requestedInteraction: { askQuestion: { questions: [{ question: `问题 ${trial}`, options: [{ id: '1', text: '选项 1' }] }] } },
+          },
+        ],
+      },
+    };
+
+    const out = reconcileTranscriptAskQuestionStatuses(entries, traj);
+    if (chosenStatus === 'CORTEX_STEP_STATUS_WAITING') {
+      assert.equal(out[0].status, undefined, `trial=${trial} WAITING 态提问不得被误标记为已结束`);
+    } else if (chosenStatus === 'CORTEX_STEP_STATUS_DONE') {
+      assert.equal(out[0].status, 'answered', `trial=${trial} DONE 态提问应标记 answered`);
+    } else {
+      assert.equal(out[0].status, 'canceled', `trial=${trial} ${chosenStatus} 态提问应标记 canceled`);
+    }
+
+    // decideAskQuestionDispatch 在 hostCount === 0 时的核心不变量
+    const latestAskState = inspectLatestAskQuestionState(traj);
+    const noWaitRes = decideAskQuestionDispatch({
+      conversationId: `conv-pbt-${trial}`,
+      requestId: `req-nowait-${trial}`,
+      action: rand() > 0.5 ? 'submit' : 'skip',
+      rpcResult: {
+        handled: false,
+        rpcFailed: false,
+        noWaitingStep: true,
+        latestAskState,
+        fallbackReason: 'no_waiting_ask_question_step',
+      },
+      hostCount: 0,
+    });
+    assert.equal(noWaitRes.useDomFallback, false);
+    assert.equal(noWaitRes.statusCode, 409, `trial=${trial} 无等待提问步骤时必须返回 409 而非 503`);
+    assert.equal(noWaitRes.body.error, 'ask_panel_not_found');
+
+    const rpcTimeoutRes = decideAskQuestionDispatch({
+      conversationId: `conv-pbt-${trial}`,
+      requestId: `req-timeout-${trial}`,
+      action: 'submit',
+      rpcResult: {
+        handled: false,
+        rpcFailed: true,
+        fallbackReason: `conversation_service_timeout_${6000 + trial}ms`,
+      },
+      hostCount: 0,
+    });
+    assert.equal(rpcTimeoutRes.statusCode, 503);
+    assert.equal(rpcTimeoutRes.body.error, 'ask_rpc_failed', `trial=${trial} LS 超时必须返回 ask_rpc_failed 而非 desktop_host_not_connected`);
+    assert.match(rpcTimeoutRes.body.reason, /timeout/);
+
+    const trajNotFoundRes = decideAskQuestionDispatch({
+      conversationId: `conv-pbt-${trial}`,
+      requestId: `req-404-${trial}`,
+      action: 'submit',
+      rpcResult: {
+        handled: false,
+        rpcFailed: false,
+        fallbackReason: 'trajectory_not_found',
+      },
+      hostCount: 0,
+    });
+    assert.equal(trajNotFoundRes.statusCode, 409);
+    assert.equal(trajNotFoundRes.body.error, 'ask_panel_not_found');
+  }
+});
+
+test('端到端回归：已取消 ask_question 返回 409 且核销卡片、失效 env 端点自动回退 daemon、以及跨 Sidecar 活跃宿主 DOM 委派', async () => {
+  const sb = makeTempSandbox();
+  const convCanceled = '82032a77-3bab-490b-9946-474378264921';
+  const convFallback = '92032a77-3bab-490b-9946-474378264922';
+
+  const logsDir = path.join(sb.appDataDir, 'brain', convCanceled, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(logsDir, 'transcript_full.jsonl'),
+    [
+      JSON.stringify({
+        step_index: 2309,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        content: '请选择下一步',
+        tool_calls: [{ name: 'ask_question', args: { questions: [{ question: '是否续训？', options: ['续训', '暂停'] }] } }],
+      }),
+      JSON.stringify({
+        step_index: 2312,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        content: '刚才服务重启再次中断了选项弹窗，请直接回复你的选择。',
+        tool_calls: [],
+      }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+
+  // 1. 模拟旧进程残留的失效 env LS 端点（返回 403 CSRF 失配）
+  const staleEnvLs = http.createServer((req, res) => {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ code: 'permission_denied' }));
+  });
+  await new Promise((r) => staleEnvLs.listen(0, '127.0.0.1', r));
+  const stalePort = staleEnvLs.address().port;
+
+  // 2. 模拟真实活体 daemon LS 端点（convCanceled 返回 CANCELED 步，convFallback 返回 WAITING 步）
+  const liveDaemonLs = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const urlPath = (req.url || '').split('?')[0];
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      if (urlPath.endsWith('/GetConversation')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ state: { runState: 'RUN_STATE_IDLE' } }));
+        return;
+      }
+      if (urlPath.endsWith('/GetCascadeTrajectory')) {
+        if (body.cascadeId === convCanceled) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            trajectory: {
+              trajectoryId: 'traj-canceled-1',
+              steps: [
+                {
+                  type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+                  status: 'CORTEX_STEP_STATUS_CANCELED',
+                  metadata: { sourceTrajectoryStepInfo: { trajectoryId: 'traj-canceled-1', stepIndex: 2310 } },
+                  requestedInteraction: { askQuestion: { questions: [{ question: '是否续训？', options: [{ id: '1', text: '续训' }] }] } },
+                },
+              ],
+            },
+          }));
+          return;
+        }
+        if (body.cascadeId === convFallback) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            trajectory: {
+              trajectoryId: 'traj-live-2',
+              steps: [
+                {
+                  type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+                  status: 'CORTEX_STEP_STATUS_WAITING',
+                  metadata: { sourceTrajectoryStepInfo: { trajectoryId: 'traj-live-2', stepIndex: 12 } },
+                  requestedInteraction: { askQuestion: { questions: [{ question: '确认继续？', options: [{ id: '1', text: '继续' }] }] } },
+                },
+              ],
+            },
+          }));
+          return;
+        }
+      }
+      if (urlPath.endsWith('/HandleCascadeUserInteraction')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({}));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'not_found' }));
+    });
+  });
+  await new Promise((r) => liveDaemonLs.listen(0, '127.0.0.1', r));
+  const livePort = liveDaemonLs.address().port;
+
+  const daemonDir = path.join(sb.appDataDir, 'daemon');
+  fs.mkdirSync(daemonDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(daemonDir, `hub_${process.pid}.json`),
+    JSON.stringify({ pid: process.pid, httpPort: livePort, csrfToken: 'live-daemon-csrf' }),
+    'utf8',
+  );
+
+  const srv = await startIsolatedServer(sb, {
+    desktopLiveOptions: {
+      env: {
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${stalePort}`,
+        ANTIGRAVITY_CSRF_TOKEN: 'stale-env-csrf',
+      },
+      daemonDir,
+    },
+  });
+
+  // 3. 模拟跨 Sidecar 宿主委派：无 LS 的外部守护 Sidecar 把 DOM 委派给持有主窗口 SSE 的活跃 Sidecar
+  const sbActiveHost = makeTempSandbox();
+  const activeHostSrv = await startIsolatedServer(sbActiveHost, {
+    desktopLiveOptions: { env: {}, daemonDir: path.join(sbActiveHost.appDataDir, 'empty-daemon') },
+  });
+  const delegatedReqEvents = [];
+  const sseReq = await new Promise((resolve, reject) => {
+    const req = http.get(
+      `${activeHostSrv.origin}/api/host-events?token=${encodeURIComponent(activeHostSrv.sideToken)}&role=host`,
+      { agent: false },
+      (res) => {
+        res.setEncoding('utf8');
+        let buf = '';
+        res.on('data', (chunk) => {
+          buf += chunk;
+          const blocks = buf.split('\n\n');
+          buf = blocks.pop() || '';
+          for (const blk of blocks) {
+            const evMatch = blk.match(/^event:\s*(.+)$/m);
+            const dataMatch = blk.match(/^data:\s*(.+)$/m);
+            if (evMatch?.[1]?.trim() === 'desktop-ask-answer' && dataMatch?.[1]) {
+              const payload = JSON.parse(dataMatch[1]);
+              delegatedReqEvents.push(payload);
+              void activeHostSrv.inject({
+                method: 'POST',
+                url: '/api/desktop/ask-question/ack',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Sidecar-Token': activeHostSrv.sideToken,
+                },
+                body: JSON.stringify({
+                  requestId: payload.requestId,
+                  conversationId: payload.conversationId,
+                  hostWindowId: 'hw-delegated-1',
+                  ok: true,
+                  action: payload.action,
+                  submitted: true,
+                  matchedQuestions: 1,
+                }),
+              });
+            }
+          }
+        });
+        resolve({ req, res });
+      },
+    );
+    req.on('error', reject);
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  const sbHeadless = makeTempSandbox();
+  const headlessSrv = await startIsolatedServer(sbHeadless, {
+    desktopLiveOptions: {
+      env: {},
+      daemonDir: path.join(sbHeadless.appDataDir, 'empty-daemon'),
+      allowNetworkWhenDisabled: true,
+      resolveActiveRuntimeHost: () => ({
+        origin: activeHostSrv.origin,
+        token: activeHostSrv.sideToken,
+        pid: process.pid + 1,
+      }),
+    },
+  });
+
+  try {
+    const paired = await pairMobileClient(srv);
+
+    // A. /transcript 自动核销已被取消且被 2312 越过的 2309 ask_question
+    const tr = await srv.inject({
+      method: 'GET',
+      url: `/api/mobile/desktop/sessions/${convCanceled}/transcript`,
+      headers: paired.authHeader,
+    });
+    assert.equal(tr.statusCode, 200);
+    const askEntry = tr.json().entries.find((e) => e.stepIndex === 2309);
+    assert.ok(askEntry);
+    assert.equal(askEntry.status, 'canceled', '已取消的旧 ask_question 必须在 /transcript 中标注 canceled');
+
+    // B. 向已取消提问提交回答（即使无桌面主窗口连接）-> 返回 409 ask_panel_not_found（绝不误报 503 desktop_host_not_connected）
+    const canceledSubmit = await fetch(`${srv.origin}/api/mobile/desktop/sessions/${convCanceled}/ask-question-answer`, {
+      method: 'POST',
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-canceled-real-sample',
+        action: 'submit',
+        answers: [{ questionIndex: 0, customText: '先收尾出详细报告' }],
+      }),
+    });
+    const canceledJson = await canceledSubmit.json();
+    assert.equal(canceledSubmit.status, 409);
+    assert.equal(canceledJson.error, 'ask_panel_not_found');
+    assert.equal(canceledJson.reason, 'ask_question_canceled');
+
+    // C. 失效 env LS（403）自动回退活体 daemon LS，无桌面窗口直接 200 OK
+    const fallbackSubmit = await fetch(`${srv.origin}/api/mobile/desktop/sessions/${convFallback}/ask-question-answer`, {
+      method: 'POST',
+      headers: { ...paired.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-stale-env-fallback',
+        action: 'submit',
+        answers: [{ questionIndex: 0, customText: '自定义回答' }],
+      }),
+    });
+    const fallbackJson = await fallbackSubmit.json();
+    assert.equal(fallbackSubmit.status, 200);
+    assert.equal(fallbackJson.ok, true);
+    assert.equal(fallbackJson.transport, 'ls_rpc');
+
+    // D. 无主窗口连接的外部守护/旧桥 Sidecar 自动委派给活跃宿主 Sidecar 完成 DOM 投递
+    const pairedHeadless = await pairMobileClient(headlessSrv);
+    const delSubmit = await fetch(`${headlessSrv.origin}/api/mobile/desktop/sessions/${convFallback}/ask-question-answer`, {
+      method: 'POST',
+      headers: { ...pairedHeadless.authHeader, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-delegated-host-1',
+        action: 'submit',
+        answers: [{ questionIndex: 0, customText: '经活跃宿主委派提交' }],
+      }),
+    });
+    const delJson = await delSubmit.json();
+    assert.equal(delSubmit.status, 200);
+    assert.equal(delJson.ok, true);
+    assert.equal(delJson.submitted, true);
+    assert.equal(delegatedReqEvents.length, 1);
+    assert.equal(delegatedReqEvents[0].requestId, 'req-delegated-host-1');
+  } finally {
+    try { sseReq.res.destroy(); } catch {}
+    try { sseReq.req.destroy(); } catch {}
+    await headlessSrv.close();
+    await activeHostSrv.close();
+    await srv.close();
+    await new Promise((r) => staleEnvLs.close(r));
+    await new Promise((r) => liveDaemonLs.close(r));
+    sbHeadless.cleanup();
+    sbActiveHost.cleanup();
     sb.cleanup();
   }
 });

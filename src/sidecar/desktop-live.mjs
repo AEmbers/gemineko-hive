@@ -42,6 +42,7 @@ export const DEFAULT_AGENTAPI_TIMEOUT_MS = 15_000;
 export const DEFAULT_TRANSCRIPT_POLL_MS = 200;
 export const DEFAULT_STATUS_CACHE_TTL_MS = 5_000;
 export const DEFAULT_ASK_ANSWER_TIMEOUT_MS = 4_000;
+export const DEFAULT_ASK_TRAJECTORY_TIMEOUT_MS = 15_000;
 export const DEFAULT_SIDE_QUESTION_TIMEOUT_MS = 90_000;
 export const DEFAULT_SIDE_QUESTION_POLL_MS = 350;
 export const DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS = 12_000;
@@ -790,6 +791,122 @@ export function findPendingAskQuestionStep(trajectoryData) {
   }
 
   return null;
+}
+
+/**
+ * 检查 `GetCascadeTrajectory` 中最近一条 `CORTEX_STEP_TYPE_ASK_QUESTION` 步骤的终态语义。
+ * @param {any} trajectoryData
+ * @returns {'waiting' | 'canceled' | 'answered' | 'none'}
+ */
+export function inspectLatestAskQuestionState(trajectoryData) {
+  if (!trajectoryData || typeof trajectoryData !== 'object') return 'none';
+  const trajectory = trajectoryData.trajectory && typeof trajectoryData.trajectory === 'object'
+    ? trajectoryData.trajectory
+    : null;
+  const steps = Array.isArray(trajectory?.steps)
+    ? trajectory.steps
+    : (Array.isArray(trajectoryData.steps) ? trajectoryData.steps : []);
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (!step || typeof step !== 'object') continue;
+    const stepType = String(step.type || '').trim().toUpperCase();
+    if (stepType !== 'CORTEX_STEP_TYPE_ASK_QUESTION') continue;
+    const stepStatus = String(step.status || '').trim().toUpperCase();
+    if (stepStatus === 'CORTEX_STEP_STATUS_WAITING') return 'waiting';
+    if (
+      stepStatus === 'CORTEX_STEP_STATUS_CANCELED' ||
+      stepStatus === 'CORTEX_STEP_STATUS_CANCELLED' ||
+      stepStatus === 'CORTEX_STEP_STATUS_ERROR' ||
+      stepStatus === 'CORTEX_STEP_STATUS_FAILED'
+    ) {
+      return 'canceled';
+    }
+    if (stepStatus === 'CORTEX_STEP_STATUS_DONE') return 'answered';
+    return 'canceled';
+  }
+  return 'none';
+}
+
+/**
+ * 结合 LS `GetCascadeTrajectory` 状态与转录时间序，为已失效（取消/已答/被后续新助手正文回复越过）
+ * 的历史 `askQuestions` 条目补齐 `status` 标记，彻底避免手机端复现过期幽灵提问卡片。
+ * @param {Array<object>} entries
+ * @param {any} [trajectoryData]
+ * @returns {Array<object>}
+ */
+export function reconcileTranscriptAskQuestionStatuses(entries, trajectoryData = null) {
+  if (!Array.isArray(entries) || entries.length === 0) return Array.isArray(entries) ? entries : [];
+
+  const steps = Array.isArray(trajectoryData?.trajectory?.steps)
+    ? trajectoryData.trajectory.steps
+    : (Array.isArray(trajectoryData?.steps) ? trajectoryData.steps : null);
+
+  const hasTrajectorySteps = Array.isArray(steps) && steps.length > 0;
+  const pendingStep = hasTrajectorySteps ? findPendingAskQuestionStep(trajectoryData) : null;
+  const latestAskState = hasTrajectorySteps ? inspectLatestAskQuestionState(trajectoryData) : 'none';
+
+  /** @type {Map<number, string>} */
+  const askStepStatusByIndex = new Map();
+  if (hasTrajectorySteps) {
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
+      if (!step || typeof step !== 'object') continue;
+      if (String(step.type || '').trim().toUpperCase() !== 'CORTEX_STEP_TYPE_ASK_QUESTION') continue;
+      const rawIdx = step.metadata?.sourceTrajectoryStepInfo?.stepIndex;
+      const stepIdx = Number.isInteger(rawIdx) && rawIdx >= 0 ? rawIdx : i;
+      const status = String(step.status || '').trim().toUpperCase();
+      askStepStatusByIndex.set(stepIdx, status);
+    }
+  }
+
+  return entries.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    if (!Array.isArray(entry.askQuestions) || entry.askQuestions.length === 0) return entry;
+    if (typeof entry.status === 'string' && entry.status.trim()) return entry;
+
+    // 1. 优先依据 LS 轨迹中的真实 ask_question 步骤状态核销
+    if (hasTrajectorySteps) {
+      const nextStepIdx = Number.isInteger(entry.stepIndex) ? entry.stepIndex + 1 : -1;
+      const exactStatus = nextStepIdx >= 0 ? askStepStatusByIndex.get(nextStepIdx) : undefined;
+      if (exactStatus === 'CORTEX_STEP_STATUS_WAITING') {
+        return entry;
+      }
+      if (exactStatus === 'CORTEX_STEP_STATUS_DONE') {
+        return { ...entry, status: 'answered' };
+      }
+      if (exactStatus && exactStatus !== 'CORTEX_STEP_STATUS_WAITING') {
+        return { ...entry, status: 'canceled' };
+      }
+      if (!pendingStep) {
+        return {
+          ...entry,
+          status: latestAskState === 'answered' ? 'answered' : 'canceled',
+        };
+      }
+      if (Number.isInteger(entry.stepIndex) && entry.stepIndex + 1 < pendingStep.stepIndex) {
+        return { ...entry, status: 'canceled' };
+      }
+    }
+
+    // 2. 纯转录序兜底：若该提问条目之后已出现更新的用户消息或新的非空助手正文回复，
+    // 说明先前的 ask_question 已被打断或越过，不应再作为待作答卡片渲染。
+    for (let j = idx + 1; j < entries.length; j += 1) {
+      const later = entries[j];
+      if (!later || typeof later !== 'object') continue;
+      if (later.role === 'user') {
+        return { ...entry, status: 'answered' };
+      }
+      if (
+        later.role === 'assistant' &&
+        later.kind === 'text' &&
+        (typeof later.text === 'string' && later.text.trim().length > 0)
+      ) {
+        return { ...entry, status: 'canceled' };
+      }
+    }
+
+    return entry;
+  });
 }
 
 /**
@@ -1795,6 +1912,46 @@ export function decideAskQuestionDispatch({
   if (hasHost) {
     return { useDomFallback: true };
   }
+  if (
+    rpcResult?.noWaitingStep ||
+    rpcResult?.fallbackReason === 'no_waiting_ask_question_step'
+  ) {
+    const reason = rpcResult?.latestAskState === 'canceled'
+      ? 'ask_question_canceled'
+      : (rpcResult?.latestAskState === 'answered'
+        ? 'ask_question_already_answered'
+        : 'no_waiting_ask_question_step');
+    return {
+      useDomFallback: false,
+      statusCode: 409,
+      body: {
+        ok: false,
+        error: 'ask_panel_not_found',
+        reason,
+        conversationId,
+        requestId,
+        action,
+        submitted: false,
+        matchedQuestions: 0,
+      },
+    };
+  }
+  if (rpcResult?.fallbackReason === 'trajectory_not_found') {
+    return {
+      useDomFallback: false,
+      statusCode: 409,
+      body: {
+        ok: false,
+        error: 'ask_panel_not_found',
+        reason: 'trajectory_not_found',
+        conversationId,
+        requestId,
+        action,
+        submitted: false,
+        matchedQuestions: 0,
+      },
+    };
+  }
   if (rpcResult?.rpcFailed) {
     return {
       useDomFallback: false,
@@ -1817,6 +1974,7 @@ export function decideAskQuestionDispatch({
     body: {
       ok: false,
       error: 'desktop_host_not_connected',
+      ...(rpcResult?.fallbackReason ? { reason: rpcResult.fallbackReason } : {}),
       conversationId,
       requestId,
     },
@@ -2720,7 +2878,7 @@ export function buildAgentApiNewConversationEnv(baseEnv, targetProjectId) {
   return childEnv;
 }
 
-function validateAndResolveWorkspacePath(rawFolderPath, { platform = process.platform, fsStat = fs.statSync } = {}) {
+export function validateAndResolveWorkspacePath(rawFolderPath, { platform = process.platform, fsStat = fs.statSync } = {}) {
   if (typeof rawFolderPath !== 'string') {
     return { ok: false, status: 400, error: '目录路径不能为空' };
   }
@@ -2751,10 +2909,19 @@ function validateAndResolveWorkspacePath(rawFolderPath, { platform = process.pla
   let st;
   try {
     st = fsStat(resolved);
-  } catch {
-    return { ok: false, status: 400, error: '目录不存在或不是有效文件夹' };
+  } catch (err) {
+    const isNotFound = !err || !err.code || err.code === 'ENOENT';
+    return {
+      ok: false,
+      status: 400,
+      ...(isNotFound ? { reason: 'not-found' } : {}),
+      error: '目录不存在或不是有效文件夹',
+    };
   }
-  if (!st || !st.isDirectory()) {
+  if (!st) {
+    return { ok: false, status: 400, reason: 'not-found', error: '目录不存在或不是有效文件夹' };
+  }
+  if (!st.isDirectory()) {
     return { ok: false, status: 400, error: '目录不存在或不是有效文件夹' };
   }
 
@@ -2951,11 +3118,13 @@ export function createDesktopLiveService(deps = {}) {
     heartbeatMs = 20_000,
     statusCacheTtlMs = DEFAULT_STATUS_CACHE_TTL_MS,
     askAnswerTimeoutMs = DEFAULT_ASK_ANSWER_TIMEOUT_MS,
+    askTrajectoryTimeoutMs = DEFAULT_ASK_TRAJECTORY_TIMEOUT_MS,
     sideQuestionTimeoutMs = DEFAULT_SIDE_QUESTION_TIMEOUT_MS,
     sideQuestionPollIntervalMs = DEFAULT_SIDE_QUESTION_POLL_MS,
     sideQuestionMaxPromptChars = DEFAULT_SIDE_QUESTION_MAX_PROMPT_CHARS,
     broadcastHostEvent = null,
     getHostClientCount = () => 0,
+    resolveActiveRuntimeHost = null,
     nowFn = () => Date.now(),
   } = deps;
 
@@ -2998,6 +3167,249 @@ export function createDesktopLiveService(deps = {}) {
     }
     pending.resolve(result);
     return true;
+  }
+
+  /**
+   * 经本进程连接的桌面主窗口 SSE 广播 `desktop-ask-answer` 并等待多窗口聚合 Ack。
+   * 供本地回退路径与跨 Sidecar 内部委派路由共同调用（天然防环路）。
+   * @param {string} convId
+   * @param {{ requestId: string, action: 'submit'|'skip', answers: Array<object> }} validated
+   * @returns {Promise<{ statusCode: number, body: object }>}
+   */
+  async function dispatchAskQuestionViaDom(convId, validated) {
+    const hostCount = Number(getHostClientCount?.() || 0);
+    if (typeof broadcastHostEvent !== 'function' || !Number.isFinite(hostCount) || hostCount <= 0) {
+      return {
+        statusCode: 503,
+        body: {
+          ok: false,
+          error: 'desktop_host_not_connected',
+          conversationId: convId,
+          requestId: validated.requestId,
+        },
+      };
+    }
+
+    // 回退桌面 DOM 广播通道（保留 #49 多窗口防抢杀聚合机制）
+    let pending = pendingAskQuestionAcks.get(validated.requestId);
+    if (!pending) {
+      let resolveAck;
+      const promise = new Promise((resolve) => {
+        resolveAck = resolve;
+      });
+      const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
+      pending = {
+        promise,
+        resolve: resolveAck,
+        timer: null,
+        conversationId: convId,
+        action: validated.action,
+        expectedResponders: Math.max(1, Math.trunc(hostCount)),
+        broadcastCompleted: false,
+        settled: false,
+        mismatchResponders: new Set(),
+        anonymousMismatchCount: 0,
+        lastMismatchAck: null,
+      };
+      pending.timer = setTimeout(() => {
+        if (pending.settled) return;
+        if (pending.lastMismatchAck) {
+          const fallbackReason = pending.lastMismatchAck.reason
+            ? `${pending.lastMismatchAck.reason} (remaining host window ack timed out after ${timeoutMs}ms)`
+            : `remaining host window ack timed out after ${timeoutMs}ms`;
+          finalizePendingAskAck(validated.requestId, pending, {
+            ...pending.lastMismatchAck,
+            reason: redactSensitiveText(fallbackReason.slice(0, 300), getEnv()),
+          });
+          return;
+        }
+        finalizePendingAskAck(validated.requestId, pending, {
+          ok: false,
+          error: 'ask_answer_ack_timeout',
+          reason: `desktop host did not ack within ${timeoutMs}ms`,
+          conversationId: convId,
+          requestId: validated.requestId,
+          action: validated.action,
+          submitted: false,
+          matchedQuestions: 0,
+        });
+      }, timeoutMs);
+      pending.timer.unref?.();
+      pendingAskQuestionAcks.set(validated.requestId, pending);
+
+      let deliveredCount;
+      try {
+        deliveredCount = broadcastHostEvent('desktop-ask-answer', {
+          requestId: validated.requestId,
+          conversationId: convId,
+          action: validated.action,
+          answers: validated.answers,
+        });
+      } catch (err) {
+        const errReason = redactSensitiveText(err?.message || 'broadcast_failed', getEnv());
+        finalizePendingAskAck(validated.requestId, pending, {
+          ok: false,
+          error: 'desktop_host_broadcast_failed',
+          reason: errReason,
+          conversationId: convId,
+          requestId: validated.requestId,
+          action: validated.action,
+          submitted: false,
+          matchedQuestions: 0,
+        });
+        return {
+          statusCode: 503,
+          body: {
+            ok: false,
+            error: 'desktop_host_broadcast_failed',
+            reason: errReason,
+            conversationId: convId,
+            requestId: validated.requestId,
+          },
+        };
+      }
+
+      if (!pending.settled) {
+        const hasFiniteDelivered = typeof deliveredCount === 'number' && Number.isFinite(deliveredCount);
+        if (hasFiniteDelivered && deliveredCount <= 0) {
+          finalizePendingAskAck(validated.requestId, pending, {
+            ok: false,
+            error: 'desktop_host_not_connected',
+            conversationId: convId,
+            requestId: validated.requestId,
+            action: validated.action,
+            submitted: false,
+            matchedQuestions: 0,
+          });
+          return {
+            statusCode: 503,
+            body: {
+              ok: false,
+              error: 'desktop_host_not_connected',
+              conversationId: convId,
+              requestId: validated.requestId,
+            },
+          };
+        }
+        if (hasFiniteDelivered) {
+          pending.expectedResponders = Math.max(1, Math.trunc(deliveredCount));
+        }
+        pending.broadcastCompleted = true;
+        if (pending.lastMismatchAck && getAskMismatchCount(pending) >= pending.expectedResponders) {
+          finalizePendingAskAck(validated.requestId, pending, pending.lastMismatchAck);
+        }
+      }
+    }
+
+    const ack = await pending.promise;
+    if (ack.ok) {
+      return {
+        statusCode: 200,
+        body: {
+          ok: true,
+          conversationId: convId,
+          requestId: validated.requestId,
+          action: ack.action || validated.action,
+          submitted: Boolean(ack.submitted),
+          matchedQuestions: Number(ack.matchedQuestions || 0),
+          transport: 'desktop_dom',
+        },
+      };
+    }
+
+    const errCode = String(ack.error || 'ask_answer_failed');
+    const statusCode =
+      errCode === 'conversation_mismatch' ||
+      errCode === 'ask_panel_not_found' ||
+      errCode === 'option_not_matched'
+        ? 409
+        : (errCode === 'ask_answer_ack_timeout' ? 504 : 503);
+    return {
+      statusCode,
+      body: {
+        ok: false,
+        error: errCode,
+        ...(ack.reason ? { reason: ack.reason } : {}),
+        conversationId: convId,
+        requestId: validated.requestId,
+        action: ack.action || validated.action,
+        submitted: false,
+        matchedQuestions: Number(ack.matchedQuestions || 0),
+      },
+    };
+  }
+
+  /**
+   * 当本进程未直连桌面主窗口（如外部守护进程或旧伴生桥）时，尝试经回环委派给
+   * `runtime-endpoint.json` 中记录的活跃宿主 Sidecar 执行 DOM 广播。
+   * @param {string} convId
+   * @param {{ requestId: string, action: 'submit'|'skip', answers: Array<object> }} validated
+   * @returns {Promise<{ statusCode: number, body: object } | null>}
+   */
+  async function delegateAskQuestionToActiveHost(convId, validated) {
+    if (typeof resolveActiveRuntimeHost !== 'function') return null;
+    if (disableNetwork && !allowNetworkWhenDisabled) return null;
+    const fetchFn = getFetch();
+    if (typeof fetchFn !== 'function') return null;
+    let target = null;
+    try {
+      target = resolveActiveRuntimeHost();
+    } catch {
+      target = null;
+    }
+    if (!target || typeof target.origin !== 'string' || typeof target.token !== 'string') return null;
+    const cleanOrigin = target.origin.trim().replace(/\/+$/, '');
+    const cleanToken = target.token.trim();
+    if (!cleanOrigin || !cleanToken) return null;
+    try {
+      const parsedOrigin = new URL(cleanOrigin);
+      const host = parsedOrigin.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+      if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return null;
+    } catch {
+      return null;
+    }
+
+    const timeoutMs = Math.max(1500, (Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS) + 2000);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    timer.unref?.();
+    try {
+      const resp = await fetchFn(`${cleanOrigin}/api/desktop/ask-question/delegate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sidecar-Token': cleanToken,
+        },
+        body: JSON.stringify({
+          conversationId: convId,
+          requestId: validated.requestId,
+          action: validated.action,
+          answers: validated.answers,
+        }),
+        signal: ac.signal,
+      });
+      if (!resp || resp.status === 404 || resp.status === 403 || resp.status === 401) {
+        return null;
+      }
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch {
+        data = null;
+      }
+      if (!data || typeof data !== 'object') return null;
+      return {
+        statusCode: resp.status,
+        body: {
+          ...data,
+          ...(resp.ok ? { transport: data.transport || 'delegated_desktop_dom' } : {}),
+        },
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -3406,12 +3818,25 @@ export function createDesktopLiveService(deps = {}) {
           const reasonBase = errText
             ? `conversation_service_http_${statusCode}: ${errText}`
             : `conversation_service_http_${statusCode}`;
-          return {
+          const httpFail = {
             ok: false,
             status: statusCode,
             errorBody: redactSensitiveText(errText, env),
             reason: redactSensitiveText(reasonBase, env),
           };
+          // 多端点场景下，若前置端点（如旧进程残留的 env LS 地址）返回 401/403/5xx 或非 JSON 404，
+          // 继续回退尝试后续活体 daemon 端点，防止失效端口复用毒化 RPC。
+          const hasNextEndpoint = epIdx < endpoints.length - 1;
+          const isStaleEndpointHttpError =
+            statusCode === 401 ||
+            statusCode === 403 ||
+            statusCode >= 500 ||
+            (statusCode === 404 && endpoints[epIdx]?.source === 'env' && !errText.trim().startsWith('{'));
+          if (hasNextEndpoint && isStaleEndpointHttpError) {
+            lastTransportError = httpFail;
+            continue;
+          }
+          return httpFail;
         }
         let data = {};
         if (typeof resp.text === 'function') {
@@ -4729,6 +5154,11 @@ export function createDesktopLiveService(deps = {}) {
           });
         }
 
+        entriesOut = reconcileTranscriptAskQuestionStatuses(
+          entriesOut,
+          trajRes?.ok ? trajRes.data : null,
+        );
+
         sendJson(res, 200, {
           ok: true,
           conversationId: convId,
@@ -5160,24 +5590,37 @@ export function createDesktopLiveService(deps = {}) {
 
         const trySubmitViaLsRpc = async () => {
           if (resolveActiveLsEndpoints().length === 0) {
-            return { handled: false, fallbackReason: 'ls_unconfigured' };
+            return { handled: false, rpcFailed: false, fallbackReason: 'ls_unconfigured' };
           }
           if (disableNetwork && !allowNetworkWhenDisabled) {
-            return { handled: false, fallbackReason: 'ls_network_disabled' };
+            return { handled: false, rpcFailed: false, fallbackReason: 'ls_network_disabled' };
           }
 
           const trajRes = await callLanguageServerService(
             'GetCascadeTrajectory',
             { cascadeId: convId },
-            6_000,
+            Math.max(500, Number(askTrajectoryTimeoutMs) || DEFAULT_ASK_TRAJECTORY_TIMEOUT_MS),
           );
           if (!trajRes.ok) {
-            return { handled: false, fallbackReason: trajRes.reason || 'trajectory_fetch_failed' };
+            if (trajRes.status === 404) {
+              return { handled: false, rpcFailed: false, fallbackReason: 'trajectory_not_found' };
+            }
+            return {
+              handled: false,
+              rpcFailed: true,
+              fallbackReason: trajRes.reason || 'trajectory_fetch_failed',
+            };
           }
 
           const pendingStep = findPendingAskQuestionStep(trajRes.data);
           if (!pendingStep) {
-            return { handled: false, fallbackReason: 'no_waiting_ask_question_step' };
+            return {
+              handled: false,
+              rpcFailed: false,
+              noWaitingStep: true,
+              latestAskState: inspectLatestAskQuestionState(trajRes.data),
+              fallbackReason: 'no_waiting_ask_question_step',
+            };
           }
 
           const built = buildAskQuestionInteractionPayload({
@@ -5241,156 +5684,19 @@ export function createDesktopLiveService(deps = {}) {
             hostCount: typeof broadcastHostEvent === 'function' ? hostCount : 0,
           });
           if (!dispatch.useDomFallback) {
+            // 当本进程无桌面主窗口连接（如外部常驻守护或旧伴生桥实例）且打算返回 desktop_host_not_connected 时，
+            // 优先经 loopback + X-Sidecar-Token 委派给 runtime-endpoint.json 记录的活跃宿主 Sidecar 执行 DOM 广播。
+            if (
+              dispatch.statusCode === 503 &&
+              dispatch.body?.error === 'desktop_host_not_connected'
+            ) {
+              const delegated = await delegateAskQuestionToActiveHost(convId, validated);
+              if (delegated) return delegated;
+            }
             return { statusCode: dispatch.statusCode, body: dispatch.body };
           }
 
-          // 回退桌面 DOM 广播通道（保留 #49 多窗口防抢杀聚合机制）
-          let pending = pendingAskQuestionAcks.get(validated.requestId);
-          if (!pending) {
-            let resolveAck;
-            const promise = new Promise((resolve) => {
-              resolveAck = resolve;
-            });
-            const timeoutMs = Math.max(100, Number(askAnswerTimeoutMs) || DEFAULT_ASK_ANSWER_TIMEOUT_MS);
-            pending = {
-              promise,
-              resolve: resolveAck,
-              timer: null,
-              conversationId: convId,
-              action: validated.action,
-              expectedResponders: Math.max(1, Math.trunc(hostCount)),
-              broadcastCompleted: false,
-              settled: false,
-              mismatchResponders: new Set(),
-              anonymousMismatchCount: 0,
-              lastMismatchAck: null,
-            };
-            pending.timer = setTimeout(() => {
-              if (pending.settled) return;
-              if (pending.lastMismatchAck) {
-                const fallbackReason = pending.lastMismatchAck.reason
-                  ? `${pending.lastMismatchAck.reason} (remaining host window ack timed out after ${timeoutMs}ms)`
-                  : `remaining host window ack timed out after ${timeoutMs}ms`;
-                finalizePendingAskAck(validated.requestId, pending, {
-                  ...pending.lastMismatchAck,
-                  reason: redactSensitiveText(fallbackReason.slice(0, 300), getEnv()),
-                });
-                return;
-              }
-              finalizePendingAskAck(validated.requestId, pending, {
-                ok: false,
-                error: 'ask_answer_ack_timeout',
-                reason: `desktop host did not ack within ${timeoutMs}ms`,
-                conversationId: convId,
-                requestId: validated.requestId,
-                action: validated.action,
-                submitted: false,
-                matchedQuestions: 0,
-              });
-            }, timeoutMs);
-            pending.timer.unref?.();
-            pendingAskQuestionAcks.set(validated.requestId, pending);
-
-            let deliveredCount;
-            try {
-              deliveredCount = broadcastHostEvent('desktop-ask-answer', {
-                requestId: validated.requestId,
-                conversationId: convId,
-                action: validated.action,
-                answers: validated.answers,
-              });
-            } catch (err) {
-              const errReason = redactSensitiveText(err?.message || 'broadcast_failed', getEnv());
-              finalizePendingAskAck(validated.requestId, pending, {
-                ok: false,
-                error: 'desktop_host_broadcast_failed',
-                reason: errReason,
-                conversationId: convId,
-                requestId: validated.requestId,
-                action: validated.action,
-                submitted: false,
-                matchedQuestions: 0,
-              });
-              return {
-                statusCode: 503,
-                body: {
-                  ok: false,
-                  error: 'desktop_host_broadcast_failed',
-                  reason: errReason,
-                  conversationId: convId,
-                  requestId: validated.requestId,
-                },
-              };
-            }
-
-            if (!pending.settled) {
-              const hasFiniteDelivered = typeof deliveredCount === 'number' && Number.isFinite(deliveredCount);
-              if (hasFiniteDelivered && deliveredCount <= 0) {
-                finalizePendingAskAck(validated.requestId, pending, {
-                  ok: false,
-                  error: 'desktop_host_not_connected',
-                  conversationId: convId,
-                  requestId: validated.requestId,
-                  action: validated.action,
-                  submitted: false,
-                  matchedQuestions: 0,
-                });
-                return {
-                  statusCode: 503,
-                  body: {
-                    ok: false,
-                    error: 'desktop_host_not_connected',
-                    conversationId: convId,
-                    requestId: validated.requestId,
-                  },
-                };
-              }
-              if (hasFiniteDelivered) {
-                pending.expectedResponders = Math.max(1, Math.trunc(deliveredCount));
-              }
-              pending.broadcastCompleted = true;
-              if (pending.lastMismatchAck && getAskMismatchCount(pending) >= pending.expectedResponders) {
-                finalizePendingAskAck(validated.requestId, pending, pending.lastMismatchAck);
-              }
-            }
-          }
-
-          const ack = await pending.promise;
-          if (ack.ok) {
-            return {
-              statusCode: 200,
-              body: {
-                ok: true,
-                conversationId: convId,
-                requestId: validated.requestId,
-                action: ack.action || validated.action,
-                submitted: Boolean(ack.submitted),
-                matchedQuestions: Number(ack.matchedQuestions || 0),
-                transport: 'desktop_dom',
-              },
-            };
-          }
-
-          const errCode = String(ack.error || 'ask_answer_failed');
-          const statusCode =
-            errCode === 'conversation_mismatch' ||
-            errCode === 'ask_panel_not_found' ||
-            errCode === 'option_not_matched'
-              ? 409
-              : (errCode === 'ask_answer_ack_timeout' ? 504 : 503);
-          return {
-            statusCode,
-            body: {
-              ok: false,
-              error: errCode,
-              ...(ack.reason ? { reason: ack.reason } : {}),
-              conversationId: convId,
-              requestId: validated.requestId,
-              action: ack.action || validated.action,
-              submitted: false,
-              matchedQuestions: Number(ack.matchedQuestions || 0),
-            },
-          };
+          return dispatchAskQuestionViaDom(convId, validated);
         };
 
         const flightPromise = runAskQuestionFlow();
@@ -5721,6 +6027,7 @@ export function createDesktopLiveService(deps = {}) {
     publishLivePreview,
     syncSideQuestionFromHost,
     resolveAskQuestionAck,
+    dispatchAskQuestionViaDom,
     getPendingAskAckCount: () => pendingAskQuestionAcks.size,
     getActiveStreamCount: () => activeStreamCleanups.size,
     close,

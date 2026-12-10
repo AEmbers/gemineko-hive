@@ -5,7 +5,7 @@ description: 使用 Gemineko Theme Studio MCP（`gemineko-theme-studio` v1.1）�
 
 # Gemineko Theme Studio MCP v1.1 — 全控件皮肤与控件商店创作指南
 
-当用户希望定制 Google Antigravity 外观与交互形态（哪怕完全不懂 CSS、JSON 或 GitHub）时，请主动调用 `gemineko-theme-studio` MCP 工具集，让用户在几轮对话内实时看见主窗口变化，并一键导出 `GHIVE1:` / `GWIDGET1:` 分享口令或准备社区墙投稿。
+当用户希望定制 Google Antigravity 外观与交互形态（哪怕完全不懂 CSS、JSON 或 GitHub）时，请主动调用 `studio` MCP 工具集（宿主全名 `mcp_gemineko-hive_studio_<工具名>`），让用户在几轮对话内实时看见主窗口变化，并一键导出 `GHIVE1:` / `GWIDGET1:` 分享口令或准备社区墙投稿。
 
 ## 1. 核心架构：14 大视觉控件 × 14 大控件商店槽位
 

@@ -399,6 +399,194 @@ export function applyNativePatch(opts = {}) {
  * 将原生 Swarm 面板及 swarm/assets/logo.svg 字节级无损还原回官方原版。
  * @param {object} [opts]
  */
+export function healEmptySwarmBuiltinChecksum(opts = {}) {
+  const safeOpts = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
+  const logger = safeOpts.logger || console;
+
+  for (const key of ['swarmDir', 'swarmBoardDir', 'builtinDir', 'appDataDir']) {
+    if (safeOpts[key] !== undefined && safeOpts[key] !== null) {
+      if (typeof safeOpts[key] !== 'string' || safeOpts[key].trim() === '' || safeOpts[key].includes('\0')) {
+        return { ok: true, healed: false, reason: 'invalid-input' };
+      }
+    }
+  }
+
+  const isSamePath = (a, b) =>
+    process.platform === 'win32'
+      ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+      : path.resolve(a) === path.resolve(b);
+
+  const hasExplicitSwarmDir = Boolean(safeOpts.swarmDir || safeOpts.swarmBoardDir);
+  const hasExplicitBuiltinDir = Boolean(safeOpts.builtinDir);
+  const hasExplicitAppDataDir = Boolean(safeOpts.appDataDir);
+
+  let swarmBoardDir;
+  let builtinDir;
+  let appDataDir;
+
+  if (hasExplicitBuiltinDir) {
+    builtinDir = path.resolve(safeOpts.builtinDir);
+    if (path.basename(builtinDir) !== 'builtin') {
+      return { ok: true, healed: false, reason: 'invalid-builtin-dir', builtinDir };
+    }
+    appDataDir = path.dirname(builtinDir);
+    if (hasExplicitAppDataDir && !isSamePath(appDataDir, path.resolve(safeOpts.appDataDir))) {
+      return { ok: true, healed: false, reason: 'path-mismatch', builtinDir, appDataDir };
+    }
+    const expectedSwarmBoardDir = path.join(builtinDir, 'plugins', 'swarm', 'sidecars', 'swarm_board');
+    if (hasExplicitSwarmDir) {
+      swarmBoardDir = path.resolve(safeOpts.swarmDir || safeOpts.swarmBoardDir);
+      if (!isSamePath(swarmBoardDir, expectedSwarmBoardDir)) {
+        return { ok: true, healed: false, reason: 'invalid-structure', swarmBoardDir, builtinDir, appDataDir };
+      }
+    } else {
+      swarmBoardDir = expectedSwarmBoardDir;
+    }
+  } else if (hasExplicitAppDataDir) {
+    appDataDir = path.resolve(safeOpts.appDataDir);
+    builtinDir = path.join(appDataDir, 'builtin');
+    const expectedSwarmBoardDir = path.join(builtinDir, 'plugins', 'swarm', 'sidecars', 'swarm_board');
+    if (hasExplicitSwarmDir) {
+      swarmBoardDir = path.resolve(safeOpts.swarmDir || safeOpts.swarmBoardDir);
+      if (!isSamePath(swarmBoardDir, expectedSwarmBoardDir)) {
+        return { ok: true, healed: false, reason: 'invalid-structure', swarmBoardDir, builtinDir, appDataDir };
+      }
+    } else {
+      swarmBoardDir = expectedSwarmBoardDir;
+    }
+  } else {
+    const swarmPaths = resolveSwarmPaths({
+      ...safeOpts,
+      ...(safeOpts.swarmBoardDir && !safeOpts.swarmDir ? { swarmDir: safeOpts.swarmBoardDir } : {}),
+    });
+    swarmBoardDir = path.resolve(swarmPaths.swarmBoardDir);
+    const segments = swarmBoardDir.replace(/\\/g, '/').split('/').filter(Boolean);
+    const EXPECTED_SUFFIX = ['builtin', 'plugins', 'swarm', 'sidecars', 'swarm_board'];
+    if (
+      segments.length < EXPECTED_SUFFIX.length ||
+      !EXPECTED_SUFFIX.every((seg, idx) => segments[segments.length - EXPECTED_SUFFIX.length + idx] === seg)
+    ) {
+      return { ok: true, healed: false, reason: 'invalid-structure', swarmBoardDir };
+    }
+    builtinDir = path.resolve(swarmBoardDir, '..', '..', '..', '..');
+    if (path.basename(builtinDir) !== 'builtin') {
+      return { ok: true, healed: false, reason: 'invalid-builtin-dir', swarmBoardDir, builtinDir };
+    }
+    appDataDir = path.dirname(builtinDir);
+  }
+
+  let builtinStat;
+  try {
+    builtinStat = fs.lstatSync(builtinDir);
+  } catch {
+    return { ok: true, healed: false, reason: 'builtin-not-found', swarmBoardDir, builtinDir, appDataDir };
+  }
+  if (builtinStat.isSymbolicLink() || !builtinStat.isDirectory()) {
+    return { ok: true, healed: false, reason: 'invalid-builtin-dir', swarmBoardDir, builtinDir, appDataDir };
+  }
+
+  let realBuiltinDir;
+  try {
+    realBuiltinDir = fs.realpathSync(builtinDir);
+  } catch {
+    return { ok: true, healed: false, reason: 'invalid-builtin-dir', swarmBoardDir, builtinDir, appDataDir };
+  }
+  if (path.basename(realBuiltinDir) !== 'builtin') {
+    return { ok: true, healed: false, reason: 'symlink-escape', swarmBoardDir, builtinDir, appDataDir };
+  }
+
+  const intermediateDirs = [
+    path.join(builtinDir, 'plugins'),
+    path.join(builtinDir, 'plugins', 'swarm'),
+    path.join(builtinDir, 'plugins', 'swarm', 'sidecars'),
+  ];
+  for (const dirPath of intermediateDirs) {
+    try {
+      const st = fs.lstatSync(dirPath);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        return { ok: true, healed: false, reason: 'invalid-intermediate-dir', swarmBoardDir, builtinDir, appDataDir };
+      }
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        return { ok: true, healed: false, reason: 'stat-error', swarmBoardDir, builtinDir, appDataDir };
+      }
+    }
+  }
+
+  let boardStat = null;
+  try {
+    boardStat = fs.lstatSync(swarmBoardDir);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      return { ok: true, healed: false, reason: 'stat-error', swarmBoardDir, builtinDir, appDataDir };
+    }
+  }
+  if (boardStat) {
+    if (boardStat.isSymbolicLink() || !boardStat.isDirectory()) {
+      return { ok: true, healed: false, reason: 'invalid-swarm-board-dir', swarmBoardDir, builtinDir, appDataDir };
+    }
+    let realBoardDir;
+    try {
+      realBoardDir = fs.realpathSync(swarmBoardDir);
+    } catch {
+      return { ok: true, healed: false, reason: 'invalid-swarm-board-dir', swarmBoardDir, builtinDir, appDataDir };
+    }
+    const expectedRealBoard = path.join(realBuiltinDir, 'plugins', 'swarm', 'sidecars', 'swarm_board');
+    if (!isSamePath(realBoardDir, expectedRealBoard)) {
+      return { ok: true, healed: false, reason: 'symlink-escape', swarmBoardDir, builtinDir, appDataDir };
+    }
+    const entries = fs.readdirSync(realBoardDir);
+    if (entries.length > 0) {
+      return { ok: true, healed: false, reason: 'swarm-board-not-empty', swarmBoardDir, builtinDir, appDataDir };
+    }
+  }
+
+  const checksumPath = path.join(builtinDir, '.checksum');
+  if (path.basename(checksumPath) !== '.checksum' || path.basename(path.dirname(checksumPath)) !== 'builtin') {
+    return { ok: true, healed: false, reason: 'invalid-checksum-path', swarmBoardDir, builtinDir, appDataDir };
+  }
+
+  let checksumStat;
+  try {
+    checksumStat = fs.lstatSync(checksumPath);
+  } catch {
+    return { ok: true, healed: false, reason: 'checksum-not-found', swarmBoardDir, builtinDir, appDataDir };
+  }
+  if (checksumStat.isSymbolicLink() || !checksumStat.isFile()) {
+    return { ok: true, healed: false, reason: 'checksum-not-regular-file', swarmBoardDir, builtinDir, appDataDir };
+  }
+
+  let realChecksumPath;
+  try {
+    realChecksumPath = fs.realpathSync(checksumPath);
+  } catch {
+    return { ok: true, healed: false, reason: 'checksum-not-found', swarmBoardDir, builtinDir, appDataDir };
+  }
+  if (
+    path.basename(realChecksumPath) !== '.checksum' ||
+    path.basename(path.dirname(realChecksumPath)) !== 'builtin' ||
+    !isSamePath(path.dirname(realChecksumPath), realBuiltinDir)
+  ) {
+    return { ok: true, healed: false, reason: 'symlink-escape', swarmBoardDir, builtinDir, appDataDir };
+  }
+
+  fs.unlinkSync(realChecksumPath);
+  const message = `[gemineko-hive] 检测到空 swarm_board 目录但 builtin/.checksum 仍存在，已自动清理 ${checksumPath}，重启 Antigravity 后将自动重解包恢复。`;
+  if (!safeOpts.silent) {
+    logger?.warn?.(message);
+  }
+
+  return {
+    ok: true,
+    healed: true,
+    checksumPath,
+    swarmBoardDir,
+    builtinDir,
+    appDataDir,
+    message,
+  };
+}
+
 export function restoreNativePatch(opts = {}) {
   const paths = resolveSwarmPaths(opts);
   const { swarmBoardDir, swarmLogoSvgPath, swarmLogoBakPath, stateFilePath } = paths;
