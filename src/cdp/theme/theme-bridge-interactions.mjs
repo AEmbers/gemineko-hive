@@ -738,14 +738,50 @@ export function getThemeBridgeInteractionsSnippet() {
       if (g) g.remove();
     }
 
+    function buildSidecarFallbackUrl(tab = 'store') {
+      if (!ctx.server) return '';
+      const raw = String(ctx.server).trim();
+      if (!raw) return '';
+      try {
+        const u = new URL(raw);
+        u.pathname = '/';
+        u.search = '?embed=workshop&tab=' + encodeURIComponent(String(tab || 'store'));
+        if (ctx.token) {
+          u.searchParams.set('token', String(ctx.token));
+        }
+        return u.toString();
+      } catch {
+        return raw;
+      }
+    }
+
     function showSidecarGuide(tab = 'store') {
+      const fallbackUrl = buildSidecarFallbackUrl(tab);
       dismissSidecarGuide();
       const tabLabel = tab === 'widgets' ? '控件商店 / 换装' : (tab === 'workshop' ? '精细工坊' : '主题商店 / 设置');
       const guide = document.createElement('div');
       guide.id = SIDECAR_GUIDE_ID;
-      guide.innerHTML = '<div>🏪 点右上角面板图标打开 <strong>「Gemineko Hive · 基米窝」</strong> 侧边栏，即可使用<strong>' + tabLabel + '</strong>（已同步就绪 ✨）</div><div class="gk-guide-actions"><button type="button" class="gk-guide-btn" data-guide-dismiss="1">知道了</button></div>';
+      const openBtnHtml = fallbackUrl
+        ? '<button type="button" class="gk-guide-btn gk-guide-open-btn" data-guide-open-panel="1">在浏览器打开</button>'
+        : '';
+      guide.innerHTML =
+        '<div>🏪 未能在当前视图自动打开原生 <strong>「Swarm / 基米窝」</strong> 面板（可点击右上角 <code>⋯</code> → <strong>猫窝插件 / Plugins</strong> → <strong>哈基米蜂巢</strong>，或重启 Antigravity 自动重解包恢复）。' +
+        (fallbackUrl
+          ? '若仍需独立窗口查看 <strong>' + tabLabel + '</strong>，可手动点击下方按钮：'
+          : '请切换回对话/主页视图后再试，或从右上角插件菜单打开 <strong>「Gemineko Hive · 基米窝」</strong>（' + tabLabel + '）。') +
+        '</div><div class="gk-guide-actions">' +
+        openBtnHtml +
+        '<button type="button" class="gk-guide-btn" data-guide-dismiss="1">知道了</button></div>';
       guide.addEventListener('click', (ev) => {
-        if (ev.target.closest('[data-guide-dismiss]')) {
+        if (ev.target?.closest?.('[data-guide-open-panel]')) {
+          if (fallbackUrl) {
+            try {
+              window.open?.(fallbackUrl, '_blank', 'noopener');
+            } catch {}
+          }
+          return;
+        }
+        if (ev.target?.closest?.('[data-guide-dismiss]')) {
           dismissSidecarGuide();
         }
       });
@@ -789,11 +825,25 @@ export function getThemeBridgeInteractionsSnippet() {
       }
       // 二合一模式：优先识别当前已激活的合体 Swarm / 基米窝标签页对应的原生 sidecar-iframe
       if (visibleFrames.length > 0) {
+        const bySidecar = visibleFrames.find((fr) => {
+          const slotId = String(fr.closest?.('[data-sidecar-id]')?.getAttribute?.('data-sidecar-id') || '');
+          const src = String(fr.getAttribute('src') || fr.src || '');
+          return slotId === 'swarm/swarm_board' || /swarm--swarm_board/i.test(src);
+        });
+        if (bySidecar) return bySidecar;
         const tabBtn = findNativeGeminekoTabButton();
         if (tabBtn && (isNativeTabSelected(tabBtn) || visibleFrames.length === 1)) {
           return visibleFrames[0];
         }
-        const titled = visibleFrames.find((fr) => /swarm|gemineko|基米窝/i.test(String(fr.getAttribute('title') || fr.getAttribute('name') || fr.getAttribute('src') || '')));
+        const titled = visibleFrames.find((fr) => {
+          const hay = [
+            fr.getAttribute('title'),
+            fr.getAttribute('name'),
+            fr.getAttribute('src') || fr.src,
+            fr.closest?.('[data-sidecar-id]')?.getAttribute?.('data-sidecar-id'),
+          ].filter(Boolean).join(' ');
+          return /swarm|gemineko|基米窝|哈基米蜂巢/i.test(hay);
+        });
         if (titled) return titled;
       }
       return null;
@@ -858,6 +908,13 @@ export function getThemeBridgeInteractionsSnippet() {
     }
 
     function findPluginsMenuTrigger() {
+      const submenuTrigger = [...document.querySelectorAll('[data-testid="plugins-submenu-trigger"]')].find((el) => {
+        if (isExcludedHostRegion(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 32 && r.height >= 16;
+      });
+      if (submenuTrigger) return submenuTrigger;
+
       const matchTrigger = (el, requireRightSide = true) => {
         if (isExcludedHostRegion(el)) return false;
         if (el.children.length > 5) return false;
@@ -911,33 +968,77 @@ export function getThemeBridgeInteractionsSnippet() {
       return btns[0] || null;
     }
 
+    function findTitlebarMoreActionsButton() {
+      const candidates = [
+        ...document.querySelectorAll('button[data-testid="titlebar-more-actions"], [data-testid="pane-titlebar-toolbar"] button[aria-haspopup="menu"]'),
+      ];
+      return candidates.find((el) => {
+        if (isExcludedHostRegion(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 14 && r.height >= 14 && r.top < 120 && r.left > window.innerWidth * 0.4;
+      }) || null;
+    }
+
+    function openSubmenuTriggerElement(el) {
+      if (!el) return;
+      for (const evtName of ['pointerover', 'pointerenter', 'pointermove']) {
+        try {
+          if (typeof PointerEvent === 'function') {
+            el.dispatchEvent(new PointerEvent(evtName, { bubbles: evtName !== 'pointerenter', cancelable: true, view: window, pointerType: 'mouse' }));
+          }
+        } catch {}
+      }
+      for (const evtName of ['mouseover', 'mouseenter']) {
+        try {
+          el.dispatchEvent(new MouseEvent(evtName, { bubbles: evtName !== 'mouseenter', cancelable: true, view: window }));
+        } catch {}
+      }
+      try { el.focus?.(); } catch {}
+      try {
+        if (typeof KeyboardEvent === 'function') {
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+        }
+      } catch {}
+      triggerMenuElement(el);
+    }
+
+    function pulseSidecarResizeIfHidden() {
+      const slot = document.querySelector('[data-testid="sidecar-iframe-slot"][data-sidecar-id="swarm/swarm_board"]');
+      const spBody = document.querySelector('[data-side-panel-body]');
+      if (slot && spBody && slot.getAttribute('data-visible') !== 'true') {
+        try {
+          window.dispatchEvent(new Event('resize'));
+        } catch {}
+      }
+    }
+
     function findGeminekoMenuEntry() {
-      const sels = '[role="menuitem"], [role="option"], [data-radix-collection-item], .agy-overlay button, .agy-overlay [role="button"], button, a, li, div, span';
+      const sels = '[data-sidecar-id="swarm/swarm_board"], [data-testid="plugins-submenu-item"], [role="menuitem"], [role="option"], [data-radix-collection-item], .agy-overlay button, .agy-overlay [role="button"], button, a, li, div, span';
       const nodes = [...document.querySelectorAll(sels)];
       const matches = [];
       for (const el of nodes) {
         if (isExcludedHostRegion(el)) continue;
         if (el.children.length > 5) continue;
+        const sidecarId = String(el.getAttribute('data-sidecar-id') || '').trim();
         const inFloatingMenu = Boolean(el.closest('[role="menu"], [role="listbox"], .agy-overlay, [data-radix-popper-content-wrapper]'));
         if (el.offsetParent === null && !inFloatingMenu) continue;
         const r = el.getBoundingClientRect();
         if (r.width < 40 || r.height < 12 || r.height > 76) continue;
         const txt = stripUiPrefixSymbol(el.textContent || el.getAttribute('aria-label') || '');
-        if (!txt || txt.length > 48) continue;
-        if (UNIFIED_SWARM_TAB_RE.test(txt)) {
-          const target = el.closest('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li') || el;
-          if (
-            target.getAttribute('data-gk-unified-entry') === '1'
-            || target.getAttribute('data-gk-sidebar-hive-entry') === '1'
-            || target.closest?.('[data-gk-sidebar-hive-wrap="1"]')
-          ) continue;
-          const isInteractive = Boolean(target.matches?.('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li'));
-          const isNativeSwarm = /^Swarm$/i.test(txt);
-          matches.push({ target, inFloatingMenu, isInteractive, isNativeSwarm, childCount: el.children.length });
-        }
+        const matchedBySidecarId = sidecarId === 'swarm/swarm_board';
+        if (!matchedBySidecarId && (!txt || txt.length > 48 || !UNIFIED_SWARM_TAB_RE.test(txt))) continue;
+        const target = el.closest('[data-sidecar-id="swarm/swarm_board"], [role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li') || el;
+        if (
+          target.getAttribute('data-gk-unified-entry') === '1'
+          || target.getAttribute('data-gk-sidebar-hive-entry') === '1'
+          || target.closest?.('[data-gk-sidebar-hive-wrap="1"]')
+        ) continue;
+        const isInteractive = Boolean(target.matches?.('[role="menuitem"], [role="option"], [data-radix-collection-item], button, a, li'));
+        const isNativeSwarm = matchedBySidecarId || /^(?:Swarm|哈基米蜂巢)$/i.test(txt);
+        matches.push({ target, matchedBySidecarId, inFloatingMenu, isInteractive, isNativeSwarm, childCount: el.children.length });
       }
       if (!matches.length) return null;
-      matches.sort((a, b) => Number(b.inFloatingMenu) - Number(a.inFloatingMenu) || Number(b.isNativeSwarm) - Number(a.isNativeSwarm) || Number(b.isInteractive) - Number(a.isInteractive) || a.childCount - b.childCount);
+      matches.sort((a, b) => Number(b.matchedBySidecarId) - Number(a.matchedBySidecarId) || Number(b.inFloatingMenu) - Number(a.inFloatingMenu) || Number(b.isNativeSwarm) - Number(a.isNativeSwarm) || Number(b.isInteractive) - Number(a.isInteractive) || a.childCount - b.childCount);
       return matches[0].target;
     }
 
@@ -1305,6 +1406,15 @@ export function getThemeBridgeInteractionsSnippet() {
         return true;
       };
 
+      const waitAndActivateSidecarFrame = async (timeoutMs = 2400) => {
+        const loadedFrame = await waitUntil(() => {
+          pulseSidecarResizeIfHidden();
+          return findGeminekoSidecarIframe();
+        }, timeoutMs, 60);
+        if (activateFrame(loadedFrame)) return true;
+        return false;
+      };
+
       const activeFrame = findGeminekoSidecarIframe();
       if (activeFrame) {
         activateFrame(activeFrame);
@@ -1315,8 +1425,7 @@ export function getThemeBridgeInteractionsSnippet() {
       if (tabBtn) {
         dismissSidecarGuide();
         tabBtn.click();
-        const nextFrame = await waitUntil(findGeminekoSidecarIframe, 900, 60);
-        if (activateFrame(nextFrame)) return;
+        await waitAndActivateSidecarFrame(900);
         return;
       }
 
@@ -1325,61 +1434,81 @@ export function getThemeBridgeInteractionsSnippet() {
         try { directEntryBtn.scrollIntoView?.({ block: 'nearest' }); } catch {}
         triggerMenuElement(directEntryBtn);
         dismissSidecarGuide();
-        const loadedFrame = await waitUntil(findGeminekoSidecarIframe, 2400, 70);
-        if (activateFrame(loadedFrame)) return;
+        if (await waitAndActivateSidecarFrame(2400)) return;
       }
 
       if (openingSidecarBusy) return;
       openingSidecarBusy = true;
       try {
+        const openPluginEntryAndWait = async (entryEl) => {
+          if (!entryEl) return false;
+          try { entryEl.scrollIntoView?.({ block: 'nearest' }); } catch {}
+          triggerMenuElement(entryEl);
+          dismissSidecarGuide();
+          if (await waitAndActivateSidecarFrame(2600)) return true;
+          setTimeout(() => {
+            pulseSidecarResizeIfHidden();
+            const lateFrame = findGeminekoSidecarIframe();
+            if (lateFrame) activateFrame(lateFrame);
+          }, 500);
+          return true;
+        };
+
         let pluginTrigger = findPluginsMenuTrigger();
-        if (!pluginTrigger) {
-          const panelToggle = findNativeSidePanelToggle();
-          if (panelToggle) {
-            panelToggle.click();
-            await waitUntil(() => findGeminekoSidecarIframe() || findNativeGeminekoTabButton() || findGeminekoMenuEntry() || findPluginsMenuTrigger(), 600, 60);
+        if (pluginTrigger) {
+          openSubmenuTriggerElement(pluginTrigger);
+          const entryBtn = await waitUntil(findGeminekoMenuEntry, 1200, 60);
+          if (await openPluginEntryAndWait(entryBtn)) return;
+        }
+
+        // Antigravity 2.39.0: 「猫窝插件 / Plugins」收拢至右上角 [data-testid="titlebar-more-actions"] -> [data-testid="plugins-submenu-trigger"]
+        let moreBtn = findTitlebarMoreActionsButton();
+        if (!moreBtn && /\\/customizations(?:\\/|$)/i.test(String(window.location?.pathname || ''))) {
+          const returnWorkspaceBtn = document.querySelector('[data-testid="new-conversation-button"]');
+          if (returnWorkspaceBtn) {
+            returnWorkspaceBtn.click?.();
+            moreBtn = await waitUntil(findTitlebarMoreActionsButton, 1000, 50);
           }
+        }
+        if (moreBtn) {
+          triggerMenuElement(moreBtn);
+          await waitUntil(() => findGeminekoMenuEntry() || document.querySelector('[data-testid="plugins-submenu-trigger"]') || findPluginsMenuTrigger(), 900, 50);
+          const directFromMore = findGeminekoMenuEntry();
+          if (await openPluginEntryAndWait(directFromMore)) return;
+          const subTrigger = document.querySelector('[data-testid="plugins-submenu-trigger"]') || findPluginsMenuTrigger();
+          if (subTrigger) {
+            openSubmenuTriggerElement(subTrigger);
+            const subEntry = await waitUntil(findGeminekoMenuEntry, 1200, 50);
+            if (await openPluginEntryAndWait(subEntry)) return;
+          }
+        }
+
+        const panelToggle = findNativeSidePanelToggle();
+        if (panelToggle) {
+          panelToggle.click();
+          await waitUntil(() => findGeminekoSidecarIframe() || findNativeGeminekoTabButton() || findGeminekoMenuEntry() || findPluginsMenuTrigger(), 600, 60);
           const afterFrame = findGeminekoSidecarIframe();
           if (activateFrame(afterFrame)) return;
           const afterTab = findNativeGeminekoTabButton();
           if (afterTab) {
             afterTab.click();
-            const f2 = await waitUntil(findGeminekoSidecarIframe, 900, 60);
-            if (activateFrame(f2)) return;
+            await waitAndActivateSidecarFrame(900);
             return;
           }
           const afterDirectEntry = findGeminekoMenuEntry();
-          if (afterDirectEntry) {
-            try { afterDirectEntry.scrollIntoView?.({ block: 'nearest' }); } catch {}
-            triggerMenuElement(afterDirectEntry);
-            dismissSidecarGuide();
-            const f3 = await waitUntil(findGeminekoSidecarIframe, 2400, 70);
-            if (activateFrame(f3)) return;
-          }
+          if (await openPluginEntryAndWait(afterDirectEntry)) return;
           pluginTrigger = findPluginsMenuTrigger();
-        }
-
-        if (pluginTrigger) {
-          triggerMenuElement(pluginTrigger);
-          const entryBtn = await waitUntil(findGeminekoMenuEntry, 1200, 60);
-          if (entryBtn) {
-            try { entryBtn.scrollIntoView?.({ block: 'nearest' }); } catch {}
-            triggerMenuElement(entryBtn);
-            dismissSidecarGuide();
-            const loadedFrame = await waitUntil(findGeminekoSidecarIframe, 2600, 70);
-            if (activateFrame(loadedFrame)) return;
-            setTimeout(() => {
-              const lateFrame = findGeminekoSidecarIframe();
-              if (lateFrame) activateFrame(lateFrame);
-            }, 600);
-            return;
+          if (pluginTrigger) {
+            openSubmenuTriggerElement(pluginTrigger);
+            const entryBtn = await waitUntil(findGeminekoMenuEntry, 1200, 60);
+            if (await openPluginEntryAndWait(entryBtn)) return;
           }
         }
       } finally {
         openingSidecarBusy = false;
       }
 
-      // 绝不再回退开启废弃的白色浮层抽屉，仅提示打开原生《基米窝 · Swarm》面板
+      // 彻底禁止自动弹出外部浏览器：仅在 Antigravity 应用内部显示引导提示
       showSidecarGuide(cleanTab);
     }
 `;
