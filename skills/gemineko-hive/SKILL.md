@@ -25,7 +25,7 @@ description: >-
 ## 控件商店（Widget Store）与 Theme Studio MCP 协作
 
 - **独立控件商店入口**：在侧边栏「**🧩 控件商店**」支持搜索/切换 14 大交互槽位（`model-selector`、`reasoning-control`、`telemetry-deck`、`turn-navigator`、`thinking-card`、`home-emblem`、`chrome-controls`、`composer-dock`、`inline-cat`、`home-stage`、`corner-watermark`、`ask-stage`、`startup-stage`、`voice-pack`），并支持通过 **基米窝 → 🧩 控件商店 → 导入控件** 粘贴 `GWIDGET1:...` 口令、GitHub Raw URL 或导入 `.gemineko-widget.json`。
-- **MCP 对话式调节**：当用户要求定制皮肤、切换模型选择器/推理控件/全息数据观测台、导出或校验 `GHIVE1:` / `GWIDGET1:` 口令时，配合 `gemineko-theme-studio` MCP 工具（`theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`、`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share` 等）执行。
+- **MCP 对话式调节**：当用户要求定制皮肤、切换模型选择器/推理控件/全息数据观测台、导出或校验 `GHIVE1:` / `GWIDGET1:` 口令时，配合 `studio` MCP 工具（宿主全名 `mcp_gemineko-hive_studio_<工具名>`，如 `theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`、`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share` 等）执行。
 
 ## 常用命令行操作（位于插件根目录）
 

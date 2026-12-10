@@ -104,7 +104,7 @@
    - 支持 `GHIVE1:...` / `GWIDGET1:...` 口令码与本地 JSON 拖入安装，详见 [主题创作与上架指南](docs/THEME_AUTHORING.md)。
 
 2. **对话式定制：Theme Studio MCP（11 工具）**
-   - 内置零依赖 Stdio MCP Server（`gemineko-theme-studio`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
+   - 内置零依赖 Stdio MCP Server（配置键 `studio`，宿主工具全名 `mcp_gemineko-hive_studio_<工具名>`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
    - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 17 个交互槽位，并自动生成分享口令或投稿内容。
 
 3. **5 角色动态立绘、摸头语音、12 彩蛋与隐私脱敏**

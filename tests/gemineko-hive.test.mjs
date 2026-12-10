@@ -3068,7 +3068,9 @@ test('主窗口一键唤起原生侧栏、首页右侧留白直开与冷启首�
 test('v0.9.4 Gemineko Theme Studio MCP：全控件槽位编译、Stdio 协议、0ms 实时热预览、口令往返与官方墙投稿准备', async () => {
   // 1. 静态文件与部署配置检查
   const mcpCfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
-  assert.ok(mcpCfg?.mcpServers?.['gemineko-theme-studio']);
+  // server key 必须是短名 "studio"：宿主全名前缀 mcp_<plugin>_<serverKey>_ 才能为 14 个工具留出长度空间
+  assert.ok(mcpCfg?.mcpServers?.studio);
+  assert.equal(mcpCfg?.mcpServers?.['gemineko-theme-studio'], undefined);
   const skillMd = fs.readFileSync(path.join(REPO_ROOT, 'skills/gemineko-theme-studio/SKILL.md'), 'utf8');
   assert.match(skillMd, /theme_studio_get_spec/);
   assert.match(skillMd, /theme_studio_patch_theme/);

@@ -62,7 +62,7 @@
 - **跨档位配额与上下文监控（`src/theme/quota-context-monitor.mjs`）**：纯函数归一化 `Free / Plus / Pro / Ultra 5x / Ultra 20x / Business` 配额池（`orchestrator` / `claude_gpt` / `gemini`）与实际上下文压缩基线（如 `500k` / `272k` / `256k` / `200k` / `1M`），并优先评估 `resetAtMs` 边界防止过点重置被旧快照遮蔽。
 
 ### 5.3 Theme Studio MCP（`src/mcp/theme-studio-server.mjs`）
-- 零外部依赖 Stdio JSON-RPC MCP Server（`gemineko-theme-studio`）提供 **11 个标准化工具**：
+- 零外部依赖 Stdio JSON-RPC MCP Server（配置键 `studio`，宿主工具全名 `mcp_gemineko-hive_studio_<工具名>`）提供 **11 个标准化工具**：
   - 主题创作与投稿（7 个）：`theme_studio_get_spec`、`theme_studio_inspect_current`、`theme_studio_patch_theme`（支持同步修改 `widgetSlots`）、`theme_studio_validate_pack`、`theme_studio_export_share`、`theme_studio_submit_to_wall`、`theme_studio_reset_or_switch`；
   - 控件商店专属工具（4 个）：`theme_studio_list_widgets`、`theme_studio_set_widget_slot`、`theme_studio_validate_widget_pack`、`theme_studio_export_widget_share`。
 - Sidecar 在线时直连 `runtime-endpoint.json` 通过 SSE 实时热预览；离线时安全回退落盘本地配置与包目录。
