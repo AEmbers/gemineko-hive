@@ -2,15 +2,21 @@
  * @file Gemineko Hive 语音包与开放角色立绘皮肤下载管理及零 404 兜底路由。
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { inflateRawSync } from 'node:zlib';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
+import { BRAND_META } from '../meta/brand.mjs';
 import { CHARACTER_SKINS } from '../theme/achievement-catalog.mjs';
 import { EXISTING_NEON_AUDIO_MAP } from '../theme/voice-catalog.mjs';
+import { buildGithubMirrorCandidates, proxyFetch, redactProxyError } from './proxy-fetch.mjs';
 
 const DEFAULT_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/download/v0.9.0';
+const DEFAULT_VOICE_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/download/v1.2.10';
+const VOICE_PACK_V12_ASSET = 'gemineko-voice-pack-v1.2.10.tar.gz';
+const VOICE_PACK_V09_ASSET = 'gemineko-voice-pack-v0.9.zip';
 const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
 const SPRITE_FILE_RE = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
 
@@ -132,6 +138,104 @@ export function extractZipBufferWithNode(buf, destDir) {
     mkdirSync(path.dirname(targetPath), { recursive: true });
     writeFileSync(targetPath, outBuf);
     extractedCount += 1;
+  }
+
+  return extractedCount;
+}
+
+/**
+ * 解析 `.sha256` 校验文本（支持 `<hex>  <filename>` 或纯 64 位 hex）。
+ * @param {string} rawText
+ * @returns {string}
+ */
+export function parseSha256Text(rawText) {
+  const m = /^\s*([a-f0-9]{64})(?:\s|$)/i.exec(String(rawText || ''));
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * 恒定时间校验 Buffer 的 SHA-256 摘要是否与预期一致。
+ * @param {Buffer} buf
+ * @param {string} expectedHex
+ * @returns {boolean}
+ */
+export function verifySha256Digest(buf, expectedHex) {
+  const expected = parseSha256Text(expectedHex);
+  if (!expected || !Buffer.isBuffer(buf)) return false;
+  const actual = createHash('sha256').update(buf).digest('hex');
+  return timingSafeEqual(Buffer.from(actual, 'utf8'), Buffer.from(expected, 'utf8'));
+}
+
+/**
+ * 零外部依赖内置 `.tar.gz` 解压（基于 `node:zlib` gunzip + POSIX ustar 解析）。
+ * 严格拦截符号链接/硬链接与目录穿越，安全释放全部常规文件至 `destDir`。
+ * @param {Buffer} gzBuf
+ * @param {string} destDir
+ * @returns {number}
+ */
+export function extractTarGzBufferWithNode(gzBuf, destDir) {
+  if (!Buffer.isBuffer(gzBuf) || gzBuf.length < 20) {
+    throw new Error('无效的 tar.gz 压缩包：文件长度过短');
+  }
+  const tarBuf = gunzipSync(gzBuf);
+  const absDest = path.resolve(destDir);
+  mkdirSync(absDest, { recursive: true });
+
+  let offset = 0;
+  let extractedCount = 0;
+  while (offset + 512 <= tarBuf.length) {
+    const hdr = tarBuf.subarray(offset, offset + 512);
+    offset += 512;
+
+    if (hdr.every((b) => b === 0)) {
+      break;
+    }
+
+    const namePart = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const prefixPart = hdr.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+    const rawName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
+    const sizeRaw = hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
+    const size = sizeRaw ? Number.parseInt(sizeRaw, 8) : 0;
+    if (!Number.isFinite(size) || size < 0 || offset + size > tarBuf.length) {
+      throw new Error(`tar 条目长度异常：${rawName}`);
+    }
+
+    const typeByte = hdr[156];
+    const typeFlag = typeByte === 0 ? '0' : String.fromCharCode(typeByte);
+    const dataSlice = tarBuf.subarray(offset, offset + size);
+    offset += Math.ceil(size / 512) * 512;
+
+    // 跳过 PAX 扩展头元数据块，拒绝软硬链接逃逸
+    if (typeFlag === 'x' || typeFlag === 'g') {
+      continue;
+    }
+    if (typeFlag === '1' || typeFlag === '2') {
+      throw new Error(`安全拦截：tar.gz 包含不受支持的链接条目 (${rawName})`);
+    }
+
+    const checked = sanitizeZipEntryPath(rawName);
+    if (checked.skip) {
+      if (checked.unsafe) {
+        throw new Error(`tar.gz 条目路径越界：${rawName}`);
+      }
+      continue;
+    }
+
+    const targetPath = path.resolve(absDest, checked.normRel);
+    if (targetPath !== absDest && !targetPath.startsWith(absDest + path.sep)) {
+      throw new Error(`tar.gz 条目路径越界：${rawName}`);
+    }
+
+    if (typeFlag === '5' || checked.isDir) {
+      mkdirSync(targetPath, { recursive: true });
+      continue;
+    }
+
+    if (typeFlag === '0') {
+      mkdirSync(path.dirname(targetPath), { recursive: true });
+      writeFileSync(targetPath, dataSlice);
+      extractedCount += 1;
+    }
   }
 
   return extractedCount;
@@ -305,15 +409,19 @@ function defaultHomeDataDir() {
  */
 export function createAssetPackManager(options = {}) {
   const baseDataDir = defaultHomeDataDir();
-  const voicePackDir = options.voicePackDir
+  const hasCustomVoiceDir = Boolean(options.voicePackDir);
+  const voicePackDir = hasCustomVoiceDir
     ? path.resolve(options.voicePackDir)
     : path.join(baseDataDir, 'voice-packs', 'v0.9');
   const skinsDir = options.skinsDir
     ? path.resolve(options.skinsDir)
     : path.join(baseDataDir, 'skins');
+  const hasCustomReleaseBase = Boolean(options.releaseBaseUrl);
   const releaseBaseUrl = String(options.releaseBaseUrl || DEFAULT_RELEASE_BASE).replace(/\/+$/, '');
-  const fetchFn = options.fetchImpl || globalThis.fetch;
+  const voiceReleaseBaseUrl = hasCustomReleaseBase ? releaseBaseUrl : DEFAULT_VOICE_RELEASE_BASE;
+  const fetchFn = options.fetchImpl || proxyFetch;
   const extractZip = options.extractZipFn || defaultExtractZip;
+  const extractTarGz = options.extractTarGzFn || ((buf, dest) => extractTarGzBufferWithNode(buf, dest));
 
   let voiceState = {
     state: 'idle',
@@ -336,7 +444,8 @@ export function createAssetPackManager(options = {}) {
   function isVoicePackInstalled() {
     if (existsSync(path.join(voicePackDir, 'manifest.json'))) return true;
     const probe = ['hydrogen', 'carbon', 'claude', 'gpt'].every((r) =>
-      existsSync(path.join(voicePackDir, r, 'switch-in-1.mp3')),
+      existsSync(path.join(voicePackDir, r, 'switch-in-1.mp3')) ||
+      existsSync(path.join(voicePackDir, 'voices', r, 'switch-in-1.mp3')),
     );
     return probe;
   }
@@ -381,43 +490,87 @@ export function createAssetPackManager(options = {}) {
     return out;
   }
 
-  async function downloadAndExtractArchive(assetName, targetDir, onProgress) {
-    if (typeof fetchFn !== 'function') {
-      throw new Error('当前运行环境不支持 fetch 下载资源包');
-    }
-    const url = `${releaseBaseUrl}/${encodeURIComponent(assetName)}`;
+  async function fetchBufferWithTimeout(url, timeoutMs = 180_000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 180_000);
-    let res;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      res = await fetchFn(url, { signal: controller.signal, redirect: 'follow' });
+      const res = await fetchFn(url, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: { 'User-Agent': `gemineko-hive/${BRAND_META.version}` },
+      });
+      if (!res || !res.ok) {
+        throw new Error(`HTTP ${res?.status || 0}`);
+      }
+      const ab = await res.arrayBuffer();
+      return Buffer.from(ab);
     } finally {
       clearTimeout(timer);
     }
-    if (!res || !res.ok) {
-      throw new Error(`下载失败 HTTP ${res?.status || 0}: ${assetName}`);
-    }
-    const ab = await res.arrayBuffer();
-    const buf = Buffer.from(ab);
-    if (buf.length < 64) {
-      throw new Error(`资源包体积异常: ${assetName}`);
-    }
-    if (typeof onProgress === 'function') {
-      onProgress(buf.length, buf.length);
-    }
-    mkdirSync(targetDir, { recursive: true });
-    const tmpZip = path.join(targetDir, `.tmp-${Date.now()}-${process.pid}.zip`);
+  }
+
+  async function fetchOptionalSha256(archiveUrl) {
     try {
-      writeFileSync(tmpZip, buf);
-      await extractZip(tmpZip, targetDir);
-      // 校验解压结果不含目录穿越或空目录
-      const items = readdirSync(targetDir).filter((n) => !n.startsWith('.tmp-'));
-      if (items.length === 0) {
-        throw new Error(`资源包解压后为空: ${assetName}`);
-      }
-    } finally {
-      try { rmSync(tmpZip, { force: true }); } catch {}
+      const shaBuf = await fetchBufferWithTimeout(`${archiveUrl}.sha256`, 15_000);
+      return parseSha256Text(shaBuf.toString('utf8'));
+    } catch {
+      return '';
     }
+  }
+
+  async function downloadAndExtractArchive(candidates, targetDir, onProgress, opts = {}) {
+    if (typeof fetchFn !== 'function') {
+      throw new Error('当前运行环境不支持网络下载资源包');
+    }
+    const itemsList = Array.isArray(candidates) ? candidates : [candidates];
+    const errors = [];
+
+    for (const item of itemsList) {
+      const assetName = typeof item === 'string' ? item : item.assetName;
+      const base = typeof item === 'string' ? releaseBaseUrl : String(item.baseUrl || releaseBaseUrl).replace(/\/+$/, '');
+      const primaryUrl = `${base}/${encodeURIComponent(assetName)}`;
+      const urlCandidates = buildGithubMirrorCandidates(primaryUrl);
+      const isTarGz = /\.tar\.gz$/i.test(assetName);
+
+      for (const url of urlCandidates) {
+        try {
+          const buf = await fetchBufferWithTimeout(url, opts.timeoutMs || 180_000);
+          if (buf.length < 64) {
+            throw new Error(`资源包体积异常 (${buf.length}B)`);
+          }
+          if (isTarGz && item?.verifySha256 !== false) {
+            const expectedHex = await fetchOptionalSha256(url);
+            if (expectedHex && !verifySha256Digest(buf, expectedHex)) {
+              throw new Error('SHA-256 完整性校验失败');
+            }
+          }
+          if (typeof onProgress === 'function') {
+            onProgress(buf.length, buf.length);
+          }
+          mkdirSync(targetDir, { recursive: true });
+          if (isTarGz) {
+            await extractTarGz(buf, targetDir);
+          } else {
+            const tmpZip = path.join(targetDir, `.tmp-${Date.now()}-${process.pid}.zip`);
+            try {
+              writeFileSync(tmpZip, buf);
+              await extractZip(tmpZip, targetDir);
+            } finally {
+              try { rmSync(tmpZip, { force: true }); } catch {}
+            }
+          }
+          const items = readdirSync(targetDir).filter((n) => !n.startsWith('.tmp-'));
+          if (items.length === 0) {
+            throw new Error(`资源包解压后为空: ${assetName}`);
+          }
+          return { assetName, url, bytes: buf.length };
+        } catch (err) {
+          errors.push(`${assetName}: ${redactProxyError(err)}`);
+        }
+      }
+    }
+
+    throw new Error(`下载失败: ${errors[0] || '未知错误'}`);
   }
 
   async function ensureVoicePackDownloaded(force = false) {
@@ -438,7 +591,13 @@ export function createAssetPackManager(options = {}) {
     };
     voicePromise = (async () => {
       try {
-        await downloadAndExtractArchive('gemineko-voice-pack-v0.9.zip', voicePackDir, (dl, tot) => {
+        const candidates = hasCustomReleaseBase && /\/v0\.9\.0$/i.test(releaseBaseUrl)
+          ? [{ baseUrl: releaseBaseUrl, assetName: VOICE_PACK_V09_ASSET }]
+          : [
+              { baseUrl: voiceReleaseBaseUrl, assetName: VOICE_PACK_V12_ASSET, verifySha256: true },
+              { baseUrl: releaseBaseUrl, assetName: VOICE_PACK_V09_ASSET, verifySha256: false },
+            ];
+        await downloadAndExtractArchive(candidates, voicePackDir, (dl, tot) => {
           voiceState = {
             ...voiceState,
             downloadedBytes: dl,
@@ -463,7 +622,7 @@ export function createAssetPackManager(options = {}) {
           progress: 0,
           downloadedBytes: 0,
           totalBytes: 0,
-          error: err?.message || '语音包下载失败',
+          error: redactProxyError(err) || '语音包下载失败',
           updatedAt: Date.now(),
         };
       } finally {
@@ -496,7 +655,7 @@ export function createAssetPackManager(options = {}) {
         skinStates[skinId] = {
           state: 'error',
           installed: isSkinInstalled(skinId),
-          error: err?.message || '皮肤包下载失败',
+          error: redactProxyError(err) || '皮肤包下载失败',
           updatedAt: Date.now(),
         };
       } finally {
@@ -511,6 +670,7 @@ export function createAssetPackManager(options = {}) {
 
   /**
    * 解析指定角色 + 语音 ID 的真实本地音频文件；
+   * 兼容 v0.9 (`<role>/<id>.mp3`) 与 v1.2.10 (`voices/<role>/<id>.mp3`) 包内布局，
    * 当非 Neon 角色语音包未安装或缺失单条音频时，无缝回退 Neon 对应音轨并返回 fallbackRole='neon'。
    * @param {string} rawRole
    * @param {string} rawVoiceId
@@ -529,9 +689,12 @@ export function createAssetPackManager(options = {}) {
       ? path.join(repoAudioDir, legacyNeonFile)
       : path.join(repoAudioDir, 'voices', 'neon', `${voiceId}.mp3`);
     const neonAlt = path.join(repoAudioDir, 'voices', 'neon', `${voiceId}.mp3`);
+    const neonPackFile = path.join(voicePackDir, 'voices', 'neon', `${voiceId}.mp3`);
     const resolvedNeon = existsSync(neonPrimary) && statSync(neonPrimary).isFile()
       ? neonPrimary
-      : (existsSync(neonAlt) && statSync(neonAlt).isFile() ? neonAlt : '');
+      : (existsSync(neonAlt) && statSync(neonAlt).isFile()
+          ? neonAlt
+          : (existsSync(neonPackFile) && statSync(neonPackFile).isFile() ? neonPackFile : ''));
 
     if (role === 'neon') {
       return resolvedNeon
@@ -540,9 +703,13 @@ export function createAssetPackManager(options = {}) {
     }
 
     if (EXTRA_VOICE_ROLES.has(role)) {
-      const roleFile = path.join(voicePackDir, role, `${voiceId}.mp3`);
-      if (existsSync(roleFile) && statSync(roleFile).isFile()) {
-        return { ok: true, absPath: roleFile, fallbackRole: '' };
+      const roleFileV09 = path.join(voicePackDir, role, `${voiceId}.mp3`);
+      if (existsSync(roleFileV09) && statSync(roleFileV09).isFile()) {
+        return { ok: true, absPath: roleFileV09, fallbackRole: '' };
+      }
+      const roleFileV12 = path.join(voicePackDir, 'voices', role, `${voiceId}.mp3`);
+      if (existsSync(roleFileV12) && statSync(roleFileV12).isFile()) {
+        return { ok: true, absPath: roleFileV12, fallbackRole: '' };
       }
       // 合唱分句（例如 ach-all-chorus-2）也可能存在本地 neon 测试或直接回退 neon 合唱/同 ID
       if (resolvedNeon) {

@@ -12,6 +12,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BRAND_META } from '../meta/brand.mjs';
+import { buildGithubMirrorCandidates, proxyFetch, redactProxyError } from '../sidecar/proxy-fetch.mjs';
 import { isSafeTokenOrCssValue, normalizeRemoteThemeUrl, sanitizeCustomCss } from './theme-store.mjs';
 
 const STORE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -669,7 +670,7 @@ export function createWidgetPackManager(options = {}) {
   const widgetsDir = resolveWidgetPacksDir(options.widgetsDir);
   const registryPath = options.registryPath ? path.resolve(options.registryPath) : DEFAULT_BUNDLED_WIDGET_REGISTRY_PATH;
   const remoteRegistryUrl = options.remoteRegistryUrl || BRAND_META.widgetRegistryRawUrl || '';
-  const fetchFn = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  const fetchFn = options.fetchImpl || proxyFetch;
   const disableNetwork = Boolean(options.disableNetwork);
 
   let remoteCache = {
@@ -726,34 +727,41 @@ export function createWidgetPackManager(options = {}) {
         source = 'github-cache';
       } else {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3800);
+        const timer = setTimeout(() => ctrl.abort(), 8000);
         try {
-          const resp = await fetchFn(remoteRegistryUrl, {
-            signal: ctrl.signal,
-            headers: {
-              Accept: 'application/json',
-              'User-Agent': `gemineko-hive/${BRAND_META.version}`,
-            },
-          });
-          if (resp.ok) {
-            const text = await resp.text();
-            if (Buffer.byteLength(text, 'utf8') <= MAX_REMOTE_JSON_BYTES * 2) {
-              const parsed = JSON.parse(text);
-              const rawList = Array.isArray(parsed?.widgets) ? parsed.widgets : [];
-              const validated = [];
-              for (const item of rawList) {
-                const res = sanitizeWidgetPack(item, { allowOfficial: true });
-                if (res.ok) validated.push(res.pack);
+          for (const candidateUrl of buildGithubMirrorCandidates(remoteRegistryUrl)) {
+            if (ctrl.signal.aborted) break;
+            try {
+              const resp = await fetchFn(candidateUrl, {
+                signal: ctrl.signal,
+                headers: {
+                  Accept: 'application/json',
+                  'User-Agent': `gemineko-hive/${BRAND_META.version}`,
+                },
+              });
+              if (resp && resp.ok) {
+                const text = await resp.text();
+                if (Buffer.byteLength(text, 'utf8') <= MAX_REMOTE_JSON_BYTES * 2) {
+                  const parsed = JSON.parse(text);
+                  const rawList = Array.isArray(parsed?.widgets) ? parsed.widgets : [];
+                  const validated = [];
+                  for (const item of rawList) {
+                    const res = sanitizeWidgetPack(item, { allowOfficial: true });
+                    if (res.ok) validated.push(res.pack);
+                  }
+                  if (validated.length > 0) {
+                    remoteWidgets = validated;
+                    source = 'github-live';
+                    remoteCache = { fetchedAt: now, widgets: validated, source };
+                    break;
+                  }
+                }
               }
-              if (validated.length > 0) {
-                remoteWidgets = validated;
-                source = 'github-live';
-                remoteCache = { fetchedAt: now, widgets: validated, source };
-              }
+            } catch {
+              /* 继续尝试下一条镜像 */
             }
           }
-        } catch {
-          if (remoteCache.widgets) {
+          if (!remoteWidgets && remoteCache.widgets) {
             remoteWidgets = remoteCache.widgets;
             source = 'github-stale-cache';
           }
@@ -847,30 +855,37 @@ export function createWidgetPackManager(options = {}) {
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
+    let lastError = '';
     try {
-      const resp = await fetchFn(norm.url, {
-        signal: ctrl.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': `gemineko-hive/${BRAND_META.version}`,
-        },
-      });
-      if (!resp.ok) {
-        return { ok: false, error: `拉取远端控件包失败（HTTP ${resp.status}）` };
+      for (const candidateUrl of buildGithubMirrorCandidates(norm.url)) {
+        try {
+          const resp = await fetchFn(candidateUrl, {
+            signal: ctrl.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': `gemineko-hive/${BRAND_META.version}`,
+            },
+          });
+          if (!resp || !resp.ok) {
+            lastError = `拉取远端控件包失败（HTTP ${resp?.status || 0}）`;
+            continue;
+          }
+          const text = await resp.text();
+          if (Buffer.byteLength(text, 'utf8') > MAX_REMOTE_JSON_BYTES) {
+            return { ok: false, error: `控件包体积超过 ${Math.round(MAX_REMOTE_JSON_BYTES / 1024)}KB 安全上限` };
+          }
+          let parsed;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            return { ok: false, error: '远端返回内容不是合法 JSON' };
+          }
+          return installPack(parsed);
+        } catch (err) {
+          lastError = `拉取远端控件包异常：${redactProxyError(err)}`;
+        }
       }
-      const text = await resp.text();
-      if (Buffer.byteLength(text, 'utf8') > MAX_REMOTE_JSON_BYTES) {
-        return { ok: false, error: `控件包体积超过 ${Math.round(MAX_REMOTE_JSON_BYTES / 1024)}KB 安全上限` };
-      }
-      let parsed;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return { ok: false, error: '远端返回内容不是合法 JSON' };
-      }
-      return installPack(parsed);
-    } catch (err) {
-      return { ok: false, error: `拉取远端控件包异常：${err?.message || String(err)}` };
+      return { ok: false, error: lastError || '拉取远端控件包失败' };
     } finally {
       clearTimeout(timer);
     }

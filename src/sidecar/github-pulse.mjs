@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import os from 'node:os';
 import path from 'node:path';
 import { BRAND_META } from '../meta/brand.mjs';
+import { buildGithubMirrorCandidates, proxyFetch } from './proxy-fetch.mjs';
 
 const DEFAULT_TTL_MS = 6 * 3600 * 1000;
 
@@ -54,7 +55,7 @@ export function resolveGithubCachePath(customPath) {
 export function createGithubPulseService(options = {}) {
   const cachePath = resolveGithubCachePath(options.cachePath);
   const currentVersion = String(options.currentVersion || BRAND_META.version).replace(/^v/i, '');
-  const fetchFn = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  const fetchFn = options.fetchImpl || proxyFetch;
   const disableNetwork = Boolean(options.disableNetwork);
   const ttlMs = Number(options.ttlMs) > 0 ? Number(options.ttlMs) : DEFAULT_TTL_MS;
 
@@ -185,19 +186,22 @@ export function createGithubPulseService(options = {}) {
     }
 
     if (!gotLatest) {
-      try {
-        const pkgRes = await fetchWithTimeout(pkgRawUrl);
-        if (pkgRes.ok) {
-          const pkgJson = await pkgRes.json();
-          const pkgVer = String(pkgJson?.version || '').trim().replace(/^v/i, '');
-          if (pkgVer) {
-            latestVersion = pkgVer;
-            releaseUrl = BRAND_META.repoUrl;
-            liveSuccess = true;
+      for (const candidateUrl of buildGithubMirrorCandidates(pkgRawUrl)) {
+        try {
+          const pkgRes = await fetchWithTimeout(candidateUrl);
+          if (pkgRes && pkgRes.ok) {
+            const pkgJson = await pkgRes.json();
+            const pkgVer = String(pkgJson?.version || '').trim().replace(/^v/i, '');
+            if (pkgVer) {
+              latestVersion = pkgVer;
+              releaseUrl = BRAND_META.repoUrl;
+              liveSuccess = true;
+              break;
+            }
           }
+        } catch {
+          /* 继续尝试镜像候选 */
         }
-      } catch {
-        /* ignore */
       }
     }
 

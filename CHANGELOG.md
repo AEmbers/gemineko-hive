@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.11] - 2026-12-12
+
+### Fixed
+- **消除 Sidecar 对 TUN 模式的依赖，全面适配 Windows / macOS 系统代理与国内镜像回退（[proxy-fetch.mjs](src/sidecar/proxy-fetch.mjs)、[asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)、[self-updater.mjs](src/sidecar/self-updater.mjs)、[github-pulse.mjs](src/sidecar/github-pulse.mjs)、[theme-store.mjs](src/theme/theme-store.mjs)、[widget-store.mjs](src/theme/widget-store.mjs)、[plugin-marketplace.mjs](src/sidecar/plugin-marketplace.mjs)、[desktop-control.mjs](src/sidecar/desktop-control.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)）**：
+  - 新增零外部依赖的 `src/sidecar/proxy-fetch.mjs`，按环境变量 → Windows 注册表 `Internet Settings`（`ProxyEnable`/`ProxyServer`/`ProxyOverride`）→ macOS `scutil --proxy` 优先级探测代理（带 5s TTL 缓存与依赖注入），强制保证 `127.0.0.1` / `localhost` / `::1` 等回环地址永远绕过代理；
+  - 支持 `https://` 经 HTTP `CONNECT` + `tls.connect` 隧道、最小 RFC 1928 SOCKS5 握手、跨主机 `301/302/303/307/308` 重定向按新主机重算代理并剥离 `Authorization`/`Cookie`/`Proxy-Authorization` 等敏感头、死代理自动直连回退，以及全链路 `user:pass@` 代理凭据脱敏；
+  - 统一将语音/皮肤包下载、自更新、GitHub 版本与 Star 检测、社区主题/控件商店、插件广场（含 `git clone` 代理环境变量注入）与 Antigravity 桌面更新器切入代理感知与 GitHub 镜像回退（`ghfast.top` / `gh-proxy.com`）；
+  - `asset-pack-manager.mjs` 新增对 Release `v1.2.10` `gemineko-voice-pack-v1.2.10.tar.gz` + `.sha256` 的纯 Node 解压与校验支持，并兼容保留现有 `~/.gemineko-hive/voice-packs/v0.9` 目录免重下识别；
+  - 改造 `host-voice-runtime.mjs` 语音下载失败提示条，安全脱敏并透传简短错误摘要与完整 `title` 提示，不再黑盒吞掉 `st.error`；
+  - 新增确定性种子 PRNG 属性测试（[proxy-fetch-properties.test.mjs](tests/proxy-fetch-properties.test.mjs)）与真实本地回环代理集成测试（[proxy-fetch-loopback.test.mjs](tests/proxy-fetch-loopback.test.mjs)）。
+
 ## [1.2.10] - 2026-12-10
 
 ### Added

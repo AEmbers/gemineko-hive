@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { BRAND_META } from '../meta/brand.mjs';
+import { proxyFetch, redactProxyError, resolveProxyConfigForUrl } from './proxy-fetch.mjs';
 
 const execFileAsync = promisify(execFileCb);
 
@@ -572,7 +573,7 @@ export async function loadCuratedCatalog(opts = {}) {
     };
   }
 
-  const effectiveFetch = typeof fetchImpl === 'function' ? fetchImpl : (disableNetwork ? null : globalThis.fetch);
+  const effectiveFetch = typeof fetchImpl === 'function' ? fetchImpl : (disableNetwork ? null : proxyFetch);
   if (typeof effectiveFetch !== 'function') {
     return {
       catalog: baseCatalog,
@@ -631,7 +632,7 @@ export async function loadCuratedCatalog(opts = {}) {
     return {
       catalog: baseCatalog,
       customRegistryLoaded: false,
-      customRegistryError: err instanceof Error ? err.message : String(err || 'Failed to load custom registry'),
+      customRegistryError: redactProxyError(err) || 'Failed to load custom registry',
     };
   } finally {
     clearTimeout(timer);
@@ -639,10 +640,27 @@ export async function loadCuratedCatalog(opts = {}) {
 }
 
 async function defaultGitRunner(args) {
+  let env = process.env;
+  const cloneTarget = Array.isArray(args) ? args.find((a) => typeof a === 'string' && a.startsWith('https://')) : '';
+  if (cloneTarget) {
+    try {
+      const resolved = await resolveProxyConfigForUrl(cloneTarget);
+      if (resolved?.mode === 'proxy' && resolved.proxyUrl) {
+        env = {
+          ...process.env,
+          ...(process.env.HTTPS_PROXY || process.env.https_proxy ? {} : { HTTPS_PROXY: resolved.proxyUrl }),
+          ...(process.env.HTTP_PROXY || process.env.http_proxy ? {} : { HTTP_PROXY: resolved.proxyUrl }),
+        };
+      }
+    } catch {
+      /* 探测异常不影响 git 自身执行 */
+    }
+  }
   return execFileAsync('git', args, {
     timeout: 60_000,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
+    env,
   });
 }
 

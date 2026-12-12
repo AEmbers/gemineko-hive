@@ -11,6 +11,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { BRAND_META } from '../meta/brand.mjs';
+import { buildGithubMirrorCandidates, proxyFetch, redactProxyError } from '../sidecar/proxy-fetch.mjs';
 import { ALLOWED_PRESETS, ALLOWED_THEME_INTENSITIES, ROLE_PALETTES, THEME_PRESETS } from './host-theme-config.mjs';
 import { sanitizeThemeControls } from './theme-controls.mjs';
 
@@ -381,7 +382,7 @@ export function resolveThemePacksDir(customDir) {
 export function createThemePackManager(options = {}) {
   const packsDir = resolveThemePacksDir(options.packsDir);
   const registryPath = options.registryPath ? path.resolve(options.registryPath) : DEFAULT_BUNDLED_REGISTRY_PATH;
-  const fetchFn = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  const fetchFn = options.fetchImpl || proxyFetch;
   const disableNetwork = Boolean(options.disableNetwork);
 
   let remoteRegistryCache = {
@@ -440,34 +441,41 @@ export function createThemePackManager(options = {}) {
         source = 'github-cache';
       } else {
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 4000);
+        const timer = setTimeout(() => ctrl.abort(), 8000);
         try {
-          const resp = await fetchFn(BRAND_META.registryRawUrl, {
-            signal: ctrl.signal,
-            headers: {
-              Accept: 'application/json',
-              'User-Agent': `gemineko-hive/${BRAND_META.version}`,
-            },
-          });
-          if (resp.ok) {
-            const text = await resp.text();
-            if (Buffer.byteLength(text, 'utf8') <= MAX_REMOTE_JSON_BYTES * 2) {
-              const parsed = JSON.parse(text);
-              const rawList = Array.isArray(parsed?.themes) ? parsed.themes : [];
-              const validated = [];
-              for (const item of rawList) {
-                const res = sanitizeThemePack(item, { allowOfficial: true });
-                if (res.ok) validated.push(res.pack);
+          for (const candidateUrl of buildGithubMirrorCandidates(BRAND_META.registryRawUrl)) {
+            if (ctrl.signal.aborted) break;
+            try {
+              const resp = await fetchFn(candidateUrl, {
+                signal: ctrl.signal,
+                headers: {
+                  Accept: 'application/json',
+                  'User-Agent': `gemineko-hive/${BRAND_META.version}`,
+                },
+              });
+              if (resp && resp.ok) {
+                const text = await resp.text();
+                if (Buffer.byteLength(text, 'utf8') <= MAX_REMOTE_JSON_BYTES * 2) {
+                  const parsed = JSON.parse(text);
+                  const rawList = Array.isArray(parsed?.themes) ? parsed.themes : [];
+                  const validated = [];
+                  for (const item of rawList) {
+                    const res = sanitizeThemePack(item, { allowOfficial: true });
+                    if (res.ok) validated.push(res.pack);
+                  }
+                  if (validated.length > 0) {
+                    remoteThemes = validated;
+                    source = 'github-live';
+                    remoteRegistryCache = { fetchedAt: now, themes: validated, source };
+                    break;
+                  }
+                }
               }
-              if (validated.length > 0) {
-                remoteThemes = validated;
-                source = 'github-live';
-                remoteRegistryCache = { fetchedAt: now, themes: validated, source };
-              }
+            } catch {
+              /* 继续尝试下一条镜像 */
             }
           }
-        } catch {
-          if (remoteRegistryCache.themes) {
+          if (!remoteThemes && remoteRegistryCache.themes) {
             remoteThemes = remoteRegistryCache.themes;
             source = 'github-stale-cache';
           }
@@ -559,33 +567,40 @@ export function createThemePackManager(options = {}) {
       return { ok: false, error: '当前处于离线模式或 fetch 不可用，无法拉取远程主题包' };
     }
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    let lastError = '';
     try {
-      const resp = await fetchFn(norm.url, {
-        signal: ctrl.signal,
-        headers: {
-          Accept: 'application/json, text/plain',
-          'User-Agent': `gemineko-hive/${BRAND_META.version}`,
-        },
-      });
-      if (!resp.ok) {
-        return { ok: false, error: `拉取主题失败（HTTP ${resp.status}）` };
+      for (const candidateUrl of buildGithubMirrorCandidates(norm.url)) {
+        try {
+          const resp = await fetchFn(candidateUrl, {
+            signal: ctrl.signal,
+            headers: {
+              Accept: 'application/json, text/plain',
+              'User-Agent': `gemineko-hive/${BRAND_META.version}`,
+            },
+          });
+          if (!resp || !resp.ok) {
+            lastError = `拉取主题失败（HTTP ${resp?.status || 0}）`;
+            continue;
+          }
+          const text = await resp.text();
+          if (Buffer.byteLength(text, 'utf8') > MAX_REMOTE_JSON_BYTES) {
+            return { ok: false, error: '安全限制：远程主题 JSON 体积超过 256 KB 上限' };
+          }
+          let parsed;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            return { ok: false, error: '远程文件内容不是合法 JSON' };
+          }
+          const installed = installPack(parsed);
+          if (!installed.ok) return installed;
+          return { ...installed, fetchedUrl: norm.url };
+        } catch (err) {
+          lastError = `拉取远程主题异常: ${redactProxyError(err)}`;
+        }
       }
-      const text = await resp.text();
-      if (Buffer.byteLength(text, 'utf8') > MAX_REMOTE_JSON_BYTES) {
-        return { ok: false, error: '安全限制：远程主题 JSON 体积超过 256 KB 上限' };
-      }
-      let parsed;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        return { ok: false, error: '远程文件内容不是合法 JSON' };
-      }
-      const installed = installPack(parsed);
-      if (!installed.ok) return installed;
-      return { ...installed, fetchedUrl: norm.url };
-    } catch (err) {
-      return { ok: false, error: `拉取远程主题异常: ${err?.message || err}` };
+      return { ok: false, error: lastError || '拉取远程主题失败' };
     } finally {
       clearTimeout(timer);
     }

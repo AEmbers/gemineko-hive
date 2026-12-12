@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { proxyFetch, redactProxyError } from './proxy-fetch.mjs';
 
 const execFileAsync = promisify(execFileCb);
 
@@ -352,7 +353,7 @@ export function createDesktopControl(deps = {}) {
 
   const nowFn = deps.nowFn || (() => Date.now());
   const spawnFn = deps.spawnFn || spawnChild;
-  const fetchFn = deps.fetchFn || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+  const fetchFn = deps.fetchFn || proxyFetch;
   const disableNetwork = Boolean(deps.disableNetwork);
   const launchPollTimeoutMs = Math.max(200, Number(deps.launchPollTimeoutMs) || 5000);
   const launchPollIntervalMs = Math.max(20, Number(deps.launchPollIntervalMs) || 250);
@@ -659,7 +660,7 @@ export function createDesktopControl(deps = {}) {
             throw makeHttpError(502, `Updater manifest request failed: ${curlErr?.message || err?.message}`);
           }
         }
-        throw makeHttpError(502, `Updater manifest request failed: ${err?.cause?.message || err?.message || 'fetch failed'}`);
+        throw makeHttpError(502, `Updater manifest request failed: ${redactProxyError(err?.cause?.message || err?.message || 'fetch failed')}`);
       }
     }
     throw makeHttpError(503, 'Network fetch unavailable');

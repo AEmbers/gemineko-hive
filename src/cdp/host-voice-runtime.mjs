@@ -292,6 +292,20 @@ export function resolveHeadpatPlayback(cfg = {}, opts = {}) {
   return { allow: true, shouldPlayAudio, volume, role: safeRole, variant, subtitle, audioPath, reason };
 }
 
+export function formatVoiceDownloadErrorSummary(rawError) {
+  const cleaned = String(rawError || '')
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@:]+):([^\s/@]*)@/g, '$1***:***@')
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@]+)@/g, '$1***@')
+    .replace(/[\r\n\t\s]+/g, ' ')
+    .trim();
+  if (!cleaned) {
+    return { shortText: '', tooltipText: '' };
+  }
+  const tooltipText = cleaned.length > 160 ? cleaned.slice(0, 157) + '...' : cleaned;
+  const shortText = cleaned.length > 44 ? cleaned.slice(0, 41) + '...' : cleaned;
+  return { shortText, tooltipText };
+}
+
 /**
  * 构造注入 Antigravity 主窗口 Renderer 的语音与成就监听引擎片段。
  * @returns {string}
@@ -319,6 +333,7 @@ ${audioHelpersSnippet}
     const HEADPAT_LINES = ${JSON.stringify(HEADPAT_LINES)};
     const pickHeadpatVariant = ${pickHeadpatVariant.toString()};
     const resolveHeadpatPlayback = ${resolveHeadpatPlayback.toString()};
+    const formatVoiceDownloadErrorSummary = ${formatVoiceDownloadErrorSummary.toString()};
     const lastHeadpatVariantByRole = {};
 
     let cfg = ctx.initialConfig && typeof ctx.initialConfig === 'object' ? ctx.initialConfig : {};
@@ -935,6 +950,22 @@ ${audioHelpersSnippet}
       }
     }
 
+    function applyDownloadBannerError(barEl, rawErr) {
+      const labelEl = barEl && barEl.querySelector ? barEl.querySelector('[data-role="err-label"]') : null;
+      if (!labelEl) return;
+      const summary = formatVoiceDownloadErrorSummary(rawErr);
+      labelEl.textContent = summary.shortText
+        ? '🎙️ 角色语音包下载失败（' + summary.shortText + '），暂用 Neon 音色兜底'
+        : '🎙️ 角色语音包下载失败，暂用 Neon 音色兜底';
+      if (summary.tooltipText) {
+        labelEl.title = summary.tooltipText;
+        barEl.title = summary.tooltipText;
+      } else {
+        labelEl.removeAttribute('title');
+        barEl.removeAttribute('title');
+      }
+    }
+
     function renderDownloadRetryBanner(st) {
       const existing = document.getElementById(DOWNLOAD_BAR_ID);
       const vpMode = resolveVoicePackMode(cfg).renderer;
@@ -942,11 +973,15 @@ ${audioHelpersSnippet}
         if (existing) existing.remove();
         return;
       }
-      if (existing) return;
+      if (existing) {
+        applyDownloadBannerError(existing, st.error);
+        return;
+      }
       const bar = document.createElement('div');
       bar.id = DOWNLOAD_BAR_ID;
-      bar.style.cssText = 'position:fixed;bottom:14px;right:18px;z-index:2147483640;display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(16,18,34,0.92);color:#f8fafc;border:1px solid rgba(244,63,94,0.65);font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.35);backdrop-filter:blur(12px);';
-      bar.innerHTML = '<span>🎙️ 角色语音包下载失败，暂用 Neon 音色兜底</span><button type="button" data-act="retry" style="border:none;border-radius:999px;padding:3px 10px;background:#8b5cf6;color:#fff;cursor:pointer;font-size:11px;">重试下载</button><button type="button" data-act="close" style="border:none;background:transparent;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>';
+      bar.style.cssText = 'position:fixed;bottom:14px;right:18px;z-index:var(--gk-z-toast,2147483640);display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(16,18,34,0.92);color:#f8fafc;border:1px solid rgba(244,63,94,0.65);font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.35);backdrop-filter:blur(12px);';
+      bar.innerHTML = '<span data-role="err-label"></span><button type="button" data-act="retry" style="border:none;border-radius:999px;padding:3px 10px;background:#8b5cf6;color:#fff;cursor:pointer;font-size:11px;">重试下载</button><button type="button" data-act="close" style="border:none;background:transparent;color:#94a3b8;cursor:pointer;font-size:13px;">✕</button>';
+      applyDownloadBannerError(bar, st.error);
       bar.querySelector('[data-act="retry"]').onclick = () => {
         bar.querySelector('[data-act="retry"]').textContent = '下载中...';
         const headers = { 'Content-Type': 'application/json' };
@@ -954,8 +989,11 @@ ${audioHelpersSnippet}
         fetch(ctx.server + '/api/voice/download', { method: 'POST', headers, body: JSON.stringify({ force: true }) })
           .then((r) => r.json())
           .then((d) => {
-            if (d?.ok) bar.remove();
-            else bar.querySelector('[data-act="retry"]').textContent = '重试下载';
+            if (d && d.ok) bar.remove();
+            else {
+              bar.querySelector('[data-act="retry"]').textContent = '重试下载';
+              if (d && d.status && d.status.error) applyDownloadBannerError(bar, d.status.error);
+            }
           })
           .catch(() => {
             const btn = bar.querySelector('[data-act="retry"]');

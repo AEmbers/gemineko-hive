@@ -595,7 +595,7 @@ test('mobile-connect-manager：新 Sidecar 自动鉴权让渡并接管无主窗�
       port: 20683,
       token: 'valid-handoff-secret-token',
       pid: process.pid,
-      version: '1.2.10',
+      version: '1.2.11',
       updatedAt: Date.now(),
     }),
     'utf8',

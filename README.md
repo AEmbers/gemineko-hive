@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="116" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v1.2.10</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.2.11</h1>
 
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -116,7 +116,8 @@
    - **双通道注入**：默认支持本地 CDP 免改包运行；也提供可选极薄 `app.asar` 主进程引导钩子（仅在 `dist/main.js` 追加独立标记块，不覆写 `.bak`，可与汉化/表情包等补丁共存，摆脱 `19222` 端口依赖并消除冷启闪白）；
    - **可选界面汉化与原生 Swarm 美化**：支持哈基米中文 / 标准中文 / 英文切换，以及原生 `swarm_board` 面板与入口图标无损替换；
    - **桌面直连与手机互联（「📱 手机互联」可视化总控 + `/api/mobile/*`）**：直接在基米窝侧边栏一键开启固定端口（默认 `28016`）桌面直连桥接、复制局域网直连地址、生成 6 位一次性配对码交换 256-bit Bearer Token，一键安装 Windows 开机常驻守护（`GeminekoHiveDesktopBridge`），并内置可视化配置远程服务器零暴露 SSH 反向中继（自动生成专用 Ed25519 密钥与最小权限部署命令、探测主机指纹、管理设备角色与吊销），配合独立移动 SSE、ACP 隧道、断点续传高清资产及受鉴权只读远程文件/图片查看（强制路径穿越与敏感凭据拦截）；
-   - **插件内一键自动更新（Self-Updater）**：检测 GitHub 新版本后支持一键原子升级（支持多源回退、完整性与符号链接校验、失败自动回滚，完整保留用户配置/壁纸/已装皮肤），亦可在「精细工坊 → 9. 自动更新」按需开启后台静默自动更新。
+   - **插件内一键自动更新（Self-Updater）**：检测 GitHub 新版本后支持一键原子升级（支持多源回退、完整性与符号链接校验、失败自动回滚，完整保留用户配置/壁纸/已装皮肤），亦可在「精细工坊 → 9. 自动更新」按需开启后台静默自动更新；
+   - **免 TUN 系统代理自适应与国内镜像回退**：Sidecar 外网请求统一通过 [proxy-fetch.mjs](src/sidecar/proxy-fetch.mjs) 自动识别环境变量（`HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`）、Windows 注册表系统代理（`ProxyEnable` / `ProxyServer` / `ProxyOverride`）与 macOS `scutil --proxy`，支持 HTTP `CONNECT` / SOCKS5 隧道、死代理直连降级与 GitHub 镜像回退（`ghfast.top` / `gh-proxy.com`），只开普通系统代理（非 TUN 模式）也可正常下载语音包、皮肤包、社区主题/控件商店、插件目录与自更新，同时本机回环地址（`127.0.0.1` / `localhost` / `::1`）始终绕过代理。
 
 5. **安全边界与工程规范**
    - 第三方主题/控件强制执行 CSS 消毒（拦截 `@import`、`javascript:`、`expression(`、`</style` 与非 HTTPS 外链）、Token 白名单、体积上限与域名白名单（仅放行 GitHub / Gist Raw）；
@@ -128,7 +129,7 @@
 ## 📦 安装方式
 
 ### 方式一：Windows 一键可视化安装器（零命令行，新手推荐）
-前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.10-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
+前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.11-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
 
 ### 方式二：通过 AGY Market（零命令行）
 打开 **AGY Market** 侧边栏 → 点击右上角 **「链接添加」** → 粘贴仓库地址安装：

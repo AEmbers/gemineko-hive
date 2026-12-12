@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { BRAND_META } from '../meta/brand.mjs';
 import { compareSemver } from './github-pulse.mjs';
+import { buildGithubMirrorCandidates, proxyFetch, redactProxyError } from './proxy-fetch.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -67,9 +68,7 @@ export function buildReleaseArchiveCandidates(repoSlug, version) {
   const ghArchive = `https://github.com/${slug}/archive/refs/tags/${tag}.tar.gz`;
   return [
     `https://codeload.github.com/${slug}/tar.gz/refs/tags/${tag}`,
-    ghArchive,
-    `https://ghfast.top/${ghArchive}`,
-    `https://gh-proxy.com/${ghArchive}`,
+    ...buildGithubMirrorCandidates(ghArchive),
   ];
 }
 
@@ -291,7 +290,7 @@ export function syncPluginFilesWithRollback(sourceRoot, targetRoot, backupDir) {
 export function createSelfUpdaterService(options) {
   const repoRoot = path.resolve(options.repoRoot);
   const currentVersion = normalizeReleaseVersion(options.currentVersion) || String(options.currentVersion || '1.0.0');
-  const fetchFn = options.fetchFn || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+  const fetchFn = options.fetchFn || proxyFetch;
   const isGitRepo = fs.existsSync(path.join(repoRoot, '.git'));
 
   let inFlightPromise = null;
@@ -360,12 +359,12 @@ export function createSelfUpdaterService(options) {
         fs.writeFileSync(destPath, buf);
         return { url, bytes: buf.length };
       } catch (err) {
-        errors.push(`${url} -> ${err?.name === 'AbortError' ? '下载超时' : (err?.message || String(err))}`);
+        errors.push(`${url} -> ${err?.name === 'AbortError' ? '下载超时' : redactProxyError(err)}`);
       } finally {
         clearTimeout(timer);
       }
     }
-    throw new Error(`全部下载线路均失败，请检查网络或代理设置（${errors[0] || '网络不可达'}）`);
+    throw new Error(`全部下载线路均失败，请检查网络或代理设置（${redactProxyError(errors[0] || '网络不可达')}）`);
   }
 
   async function defaultExtractTarGz(archivePath, extractDir) {
