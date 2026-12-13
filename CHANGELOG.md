@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.12] - 2026-12-13
 
 ### Fixed
 - **适配 Google Antigravity 2.40.0 Mode Presets 与三级上下文菜单，修复思考模式无法切换与误锁问题（[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[host-theme-config.mjs](src/theme/host-theme-config.mjs)、[theme-widget-slots.mjs](src/cdp/theme/theme-widget-slots.mjs)、[antigravity-240-thinking-mode.test.mjs](tests/antigravity-240-thinking-mode.test.mjs)）**：
