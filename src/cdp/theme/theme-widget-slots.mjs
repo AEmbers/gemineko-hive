@@ -71,6 +71,11 @@ export function getThemeWidgetSlotsSnippet() {
       if (rawId === 'native') return 'native';
       // 官方内置包 ID 优先映射，防止旧版 Sidecar 清洗降级覆盖前端样式
       if (slotKey === 'model-selector') {
+        if (rawId === 'official-ms-constellation-tree') return 'constellation-tree';
+        if (rawId === 'official-ms-celestial-arc') return 'celestial-arc';
+        if (rawId === 'official-ms-floating-silk') return 'floating-silk';
+        if (rawId === 'official-ms-orbital-halo') return 'orbital-halo';
+        if (rawId === 'official-ms-aurora-stream') return 'aurora-stream';
         if (rawId === 'official-ms-element-matrix') return 'element-matrix';
         if (rawId === 'official-ms-galaxy-map') return 'galaxy-map';
         if (rawId === 'official-ms-prism-fan') return 'prism-fan';
@@ -166,7 +171,7 @@ export function getThemeWidgetSlotsSnippet() {
       ];
       const cssChunks = [];
 
-      const msRenderer = resolveWidgetSlotRenderer('model-selector', 'character-roster');
+      const msRenderer = resolveWidgetSlotRenderer('model-selector', 'constellation-tree');
       const tcRenderer = resolveWidgetSlotRenderer('thinking-card', 'astral-ribbon');
       const heRenderer = resolveWidgetSlotRenderer('home-emblem', 'cat-crystal');
       const ccRenderer = resolveWidgetSlotRenderer('chrome-controls', 'native');

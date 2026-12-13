@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **适配 Google Antigravity 2.40.0 Mode Presets 与三级上下文菜单，修复思考模式无法切换与误锁问题（[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[host-theme-config.mjs](src/theme/host-theme-config.mjs)、[theme-widget-slots.mjs](src/cdp/theme/theme-widget-slots.mjs)、[antigravity-240-thinking-mode.test.mjs](tests/antigravity-240-thinking-mode.test.mjs)）**：
+  - `findOpenMenus()` 与 `findOpenModelMenus()` 新增识别 `[data-testid="model-selector-panel"]`、`[data-testid="model-selector-mode-row"]`、`[data-testid="model-selector-mode-pill"]`、`[data-testid="model-selector-picker-row"]`、`[data-testid="model-selector-picker-effort-box"]`、`[data-testid="model-selector-picker-effort-pill"]`，并在静默切换隐藏规则中同步覆盖 `[data-testid="model-selector-panel"]`；
+  - 抽离 Mode Presets 与经典多级菜单共享 helper（`ensureModePresetsPickerView` / `applyEffortInModePresetsPanel` / `confirmEffortRowWithOptionalContextWindow`），使 `applyEffortViaNativeMenu()`、`applyModelAndEffortViaNativeMenu()` 与 `harvestNativeModelCatalog()` 支持 Mode Presets 模式胶囊切入 picker 视图、展开内联档位胶囊并点击 `[data-effort="..."]`，同时兼容经典菜单中带 `aria-haspopup="menu"` 的 `contextWindowOptions` 三级子菜单二段确认及旧版 `ArrowRight` 二级菜单；
+  - `parseModelTriggerInfo()` 先剥离 `Mode: ` / `Fast · ` / `Planning · ` 前缀与末尾 `· 1M` / `· 200k` / `· 128k` 上下文窗口后缀再提取 `modelBaseName` 与 `effort`，并标记 `effortInferred` 避免缺省档位名时跳过切换到 `medium`；仅对 Orchestrator 与明确固定档位模型（`gpt-oss` / `o1-mini` / `o3-mini` / 括号固定档位）设 `locked = true`，不再因未展示档位词（如 `hideThinkingEffort` 实验或 `Mode: Fast`）误锁；
+  - `resolveStyle()` 兼容读取 `activeWidgetPacks['reasoning-control']` / `widgetSlots['reasoning-control']` 为 `native` 时返回 `'native'`；当 `reasoning-control` 为 `native`、遇到未知面板结构或静默切换超时/失败时，立即清理 `data-gk-mr-silent-switch` 与 `data-gk-ms-open` 隐藏属性并放行原生 `[data-testid="model-selector-trigger"]` 点击交互；
+  - 对齐 `DEFAULT_HOST_THEME_CONFIG.widgetSlots['model-selector']` 为 `'official-ms-constellation-tree'`，补全 `theme-widget-slots.mjs` 中全部 9 个 `official-ms-*` 官方包 ID 映射并将默认回退对齐为 `'constellation-tree'`，同步运行 `npm run build` 校验 `dist/gemineko-hive.js` 构建产物；
+  - 新增确定性种子 PRNG 属性测试 `tests/antigravity-240-thinking-mode.test.mjs` 覆盖上述解析、菜单状态机、原生兜底与槽位映射一致性不变量。
+
 ## [1.2.11] - 2026-12-12
 
 ### Fixed

@@ -222,15 +222,25 @@ export function formatEffortLabel(level, isZh = true) {
  */
 export function parseModelTriggerInfo(rawText) {
   const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
-  const family = classifyModelFamily(clean);
-  let effort = classifyEffortLevel(clean, false);
+  // 先剥离开头 Mode: / Fast · / Planning · 前缀与末尾上下文窗口后缀（如 · 1M / · 200k / · 128k）
+  const preStripped = clean
+    .replace(/^mode\s*:\s*/i, '')
+    .replace(/^(?:fast|planning|快速|规划)\s*[·•|/-]\s*(?=\S)/i, '')
+    .trim();
+  const stripContextSuffix = (s) => String(s || '')
+    .replace(/\s*(?:[·•|/]\s*\d+(?:\.\d+)?\s*[kmgb](?:\s*context)?|\(\s*\d+(?:\.\d+)?\s*[kmgb]\s*\))\s*$/i, '')
+    .trim();
+  const coreText = stripContextSuffix(preStripped);
+  const family = classifyModelFamily(coreText || clean);
+  let effort = classifyEffortLevel(coreText, false);
   const isOrchestrator = family === 'orchestrator';
-  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(clean) || /\((?:minimal|low|medium|high|max)\)/i.test(clean);
+  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(coreText) || /\((?:minimal|low|medium|high|max)\)/i.test(coreText);
 
-  // 兼容原生行内 <span> 无空格拼接（如 "Gemini 4 Neon高上新" -> 先剥离尾部状态词再识别紧贴档位）
-  let stripped = clean;
-  for (let i = 0; i < 3; i++) {
+  // 兼容原生行内 <span> 无空格拼接（如 "Gemini 4 Neon高上新" -> 先剥离尾部状态词与上下文窗口再识别紧贴档位）
+  let stripped = coreText;
+  for (let i = 0; i < 4; i++) {
     const before = stripped;
+    stripped = stripContextSuffix(stripped);
     stripped = stripped
       .replace(/\s*(?:leaving\s+soon|即将下线|即将退场|即将停用|上新|新品|notice|提示|\bnew\b)\s*$/i, '')
       .trim();
@@ -247,20 +257,19 @@ export function parseModelTriggerInfo(rawText) {
     if (stripped === before) break;
   }
 
-  const locked = isOrchestrator || isFixedParenModel || !effort;
+  const locked = isOrchestrator || isFixedParenModel;
   let lockReason = '';
   if (isOrchestrator) {
     lockReason = '编排模式自动调度推理，请点左侧切规划模型';
   } else if (isFixedParenModel) {
     lockReason = '该模型为固定推理档位';
-  } else if (!effort) {
-    lockReason = '当前模型暂不支持切换推理档位';
   }
-  const modelBaseName = stripped || clean;
+  const modelBaseName = stripped || coreText || clean;
   return {
     modelBaseName,
     family,
     effort: effort || 'medium',
+    effortInferred: !effort,
     locked,
     isOrchestrator,
     lockReason,
@@ -966,6 +975,7 @@ function initHostModelReasoningEngine(options) {
   let modelHoverCloseTimer = null;
   let modelCloseAfterPickUntil = 0;
   let bypassNativeTriggerClick = false;
+  let nativeFallbackBypass = false;
   let harvestingModels = false;
   let hoveredModelKey = '';
   let resonanceModelInfo = null;
@@ -1061,6 +1071,12 @@ function initHostModelReasoningEngine(options) {
 
   function resolveStyle() {
     if (cfg && cfg.enabled === false) return 'native';
+    const rcPack = cfg?.activeWidgetPacks?.['reasoning-control'];
+    if (rcPack && typeof rcPack === 'object' && (rcPack.id === 'native' || rcPack.renderer === 'native')) {
+      return 'native';
+    }
+    const rcSlot = String(cfg?.widgetSlots?.['reasoning-control'] || '').trim().toLowerCase();
+    if (rcSlot === 'native') return 'native';
     const local = readLocalStylePref();
     const rawCfg = String(cfg?.modelReasoningStyle || '');
     // 若服务端传入明确的新时代枚举值则遵循配置；若旧 Sidecar 传空值或历史别名，优先保留用户通过快切保存的 localStorage 样式防止弹回老默认
@@ -1072,6 +1088,34 @@ function initHostModelReasoningEngine(options) {
     }
     if (local) return local;
     return normalizeModelReasoningStyle(rawCfg || 'constellation');
+  }
+
+  function clearNativeMenuHideAttrs() {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    if (root) {
+      root.removeAttribute('data-gk-mr-silent-switch');
+      root.removeAttribute('data-gk-ms-open');
+    }
+  }
+
+  function triggerNativeFallbackBypass() {
+    nativeFallbackBypass = true;
+    clearNativeMenuHideAttrs();
+    if (modelPopOpen) {
+      try { closeModelSelectorPopover({ cooldown: false }); } catch {}
+      clearNativeMenuHideAttrs();
+    }
+    if (sliderPopOpen && !resolveAlwaysOn()) {
+      try { closeSliderPopover(); } catch {}
+    }
+  }
+
+  function shouldBypassToNativeTrigger() {
+    if (nativeFallbackBypass) return true;
+    const renderer = resolveModelSelectorRenderer();
+    if (renderer === 'native' || renderer === 'custom-css') return true;
+    if (resolveStyle() === 'native') return true;
+    return false;
   }
 
   function isZhUi() {
@@ -1253,8 +1297,8 @@ function initHostModelReasoningEngine(options) {
 }
 
 /* 静默驱动原生二级菜单期间 & 模型选择器控件包打开期间 0 闪烁隐藏原版菜单（保留可聚焦态防止 Base UI 丢弃 focus/ArrowRight，严防叠层重影，零 :has()） */
-html[data-gk-mr-silent-switch="1"] :is([role="menu"], [role="listbox"], .agy-overlay, [data-gk-mr-menu], [data-radix-popper-content-wrapper], [data-floating-ui-portal]):not(#\${MODEL_POP_ID}):not(#\${SLIDER_POP_ID}),
-html[data-gk-ms-open="1"] :is([data-gk-mr-menu], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-floating-ui-portal]):not(#\${MODEL_POP_ID}):not(#\${SLIDER_POP_ID}) {
+html[data-gk-mr-silent-switch="1"] :is([role="menu"], [role="listbox"], .agy-overlay, [data-gk-mr-menu], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-testid="model-selector-panel"]):not(#\${MODEL_POP_ID}):not(#\${SLIDER_POP_ID}),
+html[data-gk-ms-open="1"] :is([data-gk-mr-menu], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-testid="model-selector-panel"]):not(#\${MODEL_POP_ID}):not(#\${SLIDER_POP_ID}) {
   opacity: 0 !important;
   pointer-events: none !important;
   transition: none !important;
@@ -4662,7 +4706,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const pill = document.getElementById(PILL_TRIGGER_ID);
     if (pill) emitMagneticWave(pill, 50, 50);
     if (sourceEl && sourceEl.id === SLIDER_POP_ID) emitMagneticWave(sourceEl, 50, 56);
-    if (targetEffort !== lastTriggerInfo.effort) {
+    if (lastTriggerInfo.effortInferred || targetEffort !== lastTriggerInfo.effort) {
       void applyEffortViaNativeMenu(targetEffort);
     }
   }
@@ -4729,7 +4773,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         if (ctrlEl) candidates.push(ctrlEl);
       }
     } catch {}
-    const nodes = document.querySelectorAll('[role="menu"], [role="listbox"], .agy-overlay, [data-radix-popper-content-wrapper] > *, [data-floating-ui-portal] > *, [data-base-ui-portal] [role="menu"]');
+    const nodes = document.querySelectorAll('[role="menu"], [role="listbox"], .agy-overlay, [data-testid="model-selector-panel"], [data-radix-popper-content-wrapper] > *, [data-floating-ui-portal] > *, [data-base-ui-portal] [role="menu"]');
     for (const el of nodes) candidates.push(el);
     for (const el of candidates) {
       if (!el || el.nodeType !== 1 || seen.has(el)) continue;
@@ -4737,8 +4781,15 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       if (el.id === SLIDER_POP_ID || el.id === MODEL_POP_ID || el.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #' + SLIDER_POP_ID + ', #' + MODEL_POP_ID)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 90 || r.height < 36) continue;
-      if (el.querySelector('[role="menu"], [role="listbox"]') && el.getAttribute('role') !== 'menu' && el.getAttribute('role') !== 'listbox') continue;
-      const rows = [...el.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], button')];
+      const selfRole = el.getAttribute('role');
+      const selfTid = el.getAttribute('data-testid');
+      if (
+        el.querySelector('[role="menu"], [role="listbox"], [data-testid="model-selector-panel"]') &&
+        selfRole !== 'menu' &&
+        selfRole !== 'listbox' &&
+        selfTid !== 'model-selector-panel'
+      ) continue;
+      const rows = [...el.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], [data-testid="model-selector-mode-row"], [data-testid="model-selector-mode-pill"], [data-testid="model-selector-picker-row"], [data-testid="model-selector-picker-effort-box"], [data-testid="model-selector-picker-effort-pill"], button')];
       if (rows.length >= 1) out.push({ el, rows, rect: r });
     }
     return out;
@@ -4747,13 +4798,25 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   function findOpenModelMenus() {
     const all = findOpenMenus();
     if (all.length <= 1) return all;
-    const isModelMenu = (m) => m.rows.some((r) => Boolean(
-      r.hasAttribute?.('data-model-label') ||
-      r.querySelector?.('[data-model-label], [data-model-base]') ||
-      r.getAttribute?.('data-testid') === 'model-selector-item' ||
-      r.getAttribute?.('data-testid') === 'model-selector-orchestrator' ||
-      classifyModelFamily(extractSpacedText(r))
-    ));
+    const isModelMenu = (m) => (
+      m.el?.getAttribute?.('data-testid') === 'model-selector-panel' ||
+      Boolean(m.el?.querySelector?.('[data-testid="model-selector-panel"]')) ||
+      m.rows.some((r) => {
+        const tid = r.getAttribute?.('data-testid');
+        return Boolean(
+          r.hasAttribute?.('data-model-label') ||
+          r.querySelector?.('[data-model-label], [data-model-base]') ||
+          tid === 'model-selector-item' ||
+          tid === 'model-selector-orchestrator' ||
+          tid === 'model-selector-mode-row' ||
+          tid === 'model-selector-mode-pill' ||
+          tid === 'model-selector-picker-row' ||
+          tid === 'model-selector-picker-effort-box' ||
+          tid === 'model-selector-picker-effort-pill' ||
+          classifyModelFamily(extractSpacedText(r))
+        );
+      })
+    );
     const matched = all.filter(isModelMenu);
     return matched.length > 0 ? matched : all;
   }
@@ -4880,6 +4943,178 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     return subMenu;
   }
 
+  function isModePresetsPanel(panelEl) {
+    if (!panelEl) return false;
+    return Boolean(
+      panelEl.querySelector?.('[data-testid="model-selector-mode-row"], [data-testid="model-selector-mode-pill"], [data-testid="model-selector-mode-back"], [data-testid="model-selector-picker-row"], [data-testid="model-selector-picker-effort-box"], [data-testid="model-selector-picker-effort-pill"]')
+    );
+  }
+
+  function collectModePresetsPickerRows(panelEl) {
+    if (!panelEl) return [];
+    const pickerRows = [...(panelEl.querySelectorAll?.('[data-testid="model-selector-picker-row"]') || [])];
+    if (pickerRows.length > 0) return pickerRows;
+    return [...(panelEl.querySelectorAll?.('[data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-plan-locked-item"]') || [])];
+  }
+
+  async function ensureModePresetsPickerView(menu, isAborted = null) {
+    if (!menu || !menu.el || (isAborted && isAborted())) return null;
+    const panelEl = menu.el;
+    const existingRows = collectModePresetsPickerRows(panelEl);
+    if (existingRows.length > 0) {
+      return { el: panelEl, rows: existingRows };
+    }
+    const modePill = panelEl.querySelector?.('[data-testid="model-selector-mode-pill"]') ||
+      menu.rows?.find((r) => r.getAttribute?.('data-testid') === 'model-selector-mode-pill');
+    if (!modePill) return null;
+    activateNativeMenuRow(modePill);
+    return waitForMatch(() => {
+      if (isAborted && isAborted()) return null;
+      const curMenus = findOpenModelMenus();
+      const curPanel = curMenus.find((m) => isModePresetsPanel(m.el))?.el || panelEl;
+      const rows = collectModePresetsPickerRows(curPanel);
+      return rows.length > 0 ? { el: curPanel, rows } : null;
+    }, 420, 20, isAborted);
+  }
+
+  function findPickerEffortBoxForRow(row, panelEl) {
+    if (!row) return null;
+    const inside = row.querySelector?.('[data-testid="model-selector-picker-effort-box"]');
+    if (inside) return inside;
+    const next = row.nextElementSibling;
+    if (next) {
+      if (next.getAttribute?.('data-testid') === 'model-selector-picker-effort-box') return next;
+      const inNext = next.querySelector?.('[data-testid="model-selector-picker-effort-box"]');
+      if (inNext) return inNext;
+    }
+    const parent = row.parentElement;
+    if (parent && parent !== panelEl) {
+      const inParent = parent.querySelector?.('[data-testid="model-selector-picker-effort-box"]');
+      if (inParent) return inParent;
+    }
+    return null;
+  }
+
+  async function applyEffortInModePresetsPanel(menu, targetItem, targetEffort, isAborted = null) {
+    const modePillEl = menu?.el?.querySelector?.('[data-testid="model-selector-mode-pill"]') ||
+      menu?.rows?.find((r) => r.getAttribute?.('data-testid') === 'model-selector-mode-pill');
+    const modePillText = modePillEl ? extractSpacedText(modePillEl) : '';
+    const modePillInfo = modePillText && !/choose\s*model/i.test(modePillText) ? parseModelTriggerInfo(modePillText) : null;
+    const pickerView = await ensureModePresetsPickerView(menu, isAborted);
+    if ((isAborted && isAborted()) || !pickerView || !pickerView.rows.length) {
+      return { ok: false, reason: 'no-picker-view' };
+    }
+    const panelEl = pickerView.el;
+    const rowEntries = pickerView.rows.map((row) => ({
+      el: row,
+      dataModelBase: extractNativeRowBaseName(row),
+      text: extractSpacedText(row),
+    }));
+    let targetRow = matchNativeModelRow(rowEntries, targetItem);
+    if (!targetRow && modePillInfo && modePillInfo.family) {
+      targetRow = matchNativeModelRow(rowEntries, {
+        baseName: modePillInfo.modelBaseName,
+        family: modePillInfo.family,
+        isOrchestrator: modePillInfo.isOrchestrator,
+      });
+    }
+    if (!targetRow && (!targetItem?.family || targetItem?.effortInferred)) {
+      targetRow = pickerView.rows.find((row) =>
+        row.getAttribute?.('aria-checked') === 'true' ||
+        row.getAttribute?.('aria-selected') === 'true' ||
+        row.getAttribute?.('data-selected') === 'true' ||
+        row.getAttribute?.('data-state') === 'checked' ||
+        row.hasAttribute?.('data-checked') ||
+        Boolean(findPickerEffortBoxForRow(row, panelEl))
+      ) || null;
+    }
+    if (!targetRow) {
+      return { ok: false, reason: 'no-target-row' };
+    }
+    if (!targetEffort) {
+      activateNativeMenuRow(targetRow);
+      await sleepMs(40);
+      if (isAborted && isAborted()) return { ok: false, reason: 'aborted' };
+      if (findOpenMenus().length === 0) return { ok: true };
+      const boxAfter = findPickerEffortBoxForRow(targetRow, panelEl) || panelEl.querySelector?.('[data-testid="model-selector-picker-effort-box"]');
+      if (boxAfter) {
+        const pills = [...(boxAfter.querySelectorAll?.('[data-testid="model-selector-picker-effort-pill"]') || [])];
+        const wantEff = targetItem?.effort || 'medium';
+        const hit = pills.find((p) => (extractNativeRowEffort(p, true) || extractNativeRowEffort(p, false)) === wantEff) ||
+          pills.find((p) => p.getAttribute?.('aria-pressed') === 'true' || p.getAttribute?.('aria-checked') === 'true' || p.getAttribute?.('data-selected') === 'true') ||
+          pills[0];
+        if (hit) activateNativeMenuRow(hit);
+      }
+      return { ok: true };
+    }
+
+    let effortBox = findPickerEffortBoxForRow(targetRow, panelEl);
+    let pills = effortBox ? [...(effortBox.querySelectorAll?.('[data-testid="model-selector-picker-effort-pill"]') || [])] : [];
+    if (pills.length === 0) {
+      activateNativeMenuRow(targetRow);
+      const expanded = await waitForMatch(() => {
+        if (isAborted && isAborted()) return null;
+        const box = findPickerEffortBoxForRow(targetRow, panelEl) || panelEl.querySelector?.('[data-testid="model-selector-picker-effort-box"]');
+        if (!box) return null;
+        const list = [...(box.querySelectorAll?.('[data-testid="model-selector-picker-effort-pill"]') || [])];
+        return list.length > 0 ? { box, pills: list } : null;
+      }, 360, 20, isAborted);
+      if (isAborted && isAborted()) return { ok: false, reason: 'aborted' };
+      if (expanded) {
+        effortBox = expanded.box;
+        pills = expanded.pills;
+      }
+    }
+    if (pills.length === 0) {
+      return { ok: false, reason: 'no-effort-pills' };
+    }
+    const detected = [];
+    let hitPill = null;
+    for (const p of pills) {
+      const lv = extractNativeRowEffort(p, true) || extractNativeRowEffort(p, false);
+      if (lv) {
+        if (!detected.includes(lv)) detected.push(lv);
+        if (lv === targetEffort) hitPill = p;
+      }
+    }
+    const baseLower = String(targetItem?.baseName || '').toLowerCase();
+    if (detected.length >= 2 && baseLower) {
+      detected.sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
+      modelEffortCache.set(baseLower, detected);
+    }
+    if (hitPill) {
+      activateNativeMenuRow(hitPill);
+      return { ok: true, detected };
+    }
+    return { ok: false, reason: 'effort-not-supported', detected };
+  }
+
+  async function confirmEffortRowWithOptionalContextWindow(mainMenu, effortMenu, hitRow, isAborted = null) {
+    if (!hitRow || (isAborted && isAborted())) return false;
+    if (hitRow.getAttribute?.('aria-haspopup') === 'menu') {
+      const ctxSubMenu = await openNativeSubMenuForRow(
+        effortMenu,
+        hitRow,
+        (m) => m.el !== mainMenu?.el && m.el !== effortMenu?.el && m.rows.length > 0,
+        isAborted,
+      );
+      if (isAborted && isAborted()) return false;
+      if (ctxSubMenu && ctxSubMenu.rows.length > 0) {
+        const ctxHit = ctxSubMenu.rows.find((r) =>
+          r.getAttribute?.('aria-checked') === 'true' ||
+          r.getAttribute?.('aria-selected') === 'true' ||
+          r.getAttribute?.('data-state') === 'checked' ||
+          r.hasAttribute?.('data-checked') ||
+          Boolean(r.querySelector?.('svg[class*="check" i], path[d*="20 6 9 17 4 12"], path[d*="M5 13l4 4L19 7"]'))
+        ) || ctxSubMenu.rows[0];
+        if (ctxHit) {
+          return activateNativeMenuRow(ctxHit);
+        }
+      }
+    }
+    return activateNativeMenuRow(hitRow);
+  }
+
   /** 按叶子文本节点用空格拼接行文本，避免 <span>Gemini 4 Neon</span><span>高</span> 粘连导致档位误判 */
   function extractSpacedText(el) {
     if (!el) return '';
@@ -4920,7 +5155,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const timeoutPromise = new Promise((_, reject) => {
           fuseTimer = setTimeout(() => {
             aborted = true;
-            if (root) root.removeAttribute('data-gk-mr-silent-switch');
+            if (kind === 'effort' || kind === 'model-effort') {
+              triggerNativeFallbackBypass();
+            } else {
+              clearNativeMenuHideAttrs();
+            }
             switchingEffort = false;
             harvestingModels = false;
             if (findOpenMenus().length > 0) {
@@ -4960,7 +5199,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     return enqueueNativeMenuOp('effort', async (isAborted) => {
       if (isAborted()) return;
       const info = lastTriggerInfo;
-      if (info.locked || targetEffort === info.effort) return;
+      if (info.locked || (!info.effortInferred && targetEffort === info.effort)) return;
       const trigger = document.querySelector('[data-testid="model-selector-trigger"]');
       if (!trigger) return;
 
@@ -4983,15 +5222,49 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             return m.length > 0 ? m : null;
           }, 420, 20, isAborted);
         }
-        if (isAborted() || !menus || menus.length === 0) return;
+        if (isAborted()) return;
+        if (!menus || menus.length === 0) {
+          triggerNativeFallbackBypass();
+          return;
+        }
 
         const mainMenu = menus[0];
         const baseLower = String(info.modelBaseName || '').toLowerCase();
+        if (isModePresetsPanel(mainMenu.el)) {
+          const res = await applyEffortInModePresetsPanel(
+            mainMenu,
+            {
+              baseName: info.modelBaseName,
+              family: info.family,
+              isOrchestrator: info.isOrchestrator,
+              effort: info.effort,
+              effortInferred: info.effortInferred,
+            },
+            targetEffort,
+            isAborted,
+          );
+          if (isAborted()) return;
+          if (res.ok) {
+            nativeFallbackBypass = false;
+          } else if (res.reason === 'effort-not-supported' && Array.isArray(res.detected) && res.detected.length > 0) {
+            const zh = isZhUi();
+            if (typeof ctx.showSpeechBubble === 'function') {
+              ctx.showSpeechBubble(\`该模型仅支持：\${res.detected.map((d) => formatEffortLabel(d, zh)).join(' / ')}\`, 2400);
+            }
+          } else {
+            triggerNativeFallbackBypass();
+          }
+          return;
+        }
+
         const targetRow = matchNativeModelRow(
           mainMenu.rows.map((row) => ({ el: row, dataModelBase: extractNativeRowBaseName(row), text: extractSpacedText(row) })),
           { baseName: info.modelBaseName, family: info.family, isOrchestrator: info.isOrchestrator },
         );
-        if (!targetRow) return;
+        if (!targetRow) {
+          triggerNativeFallbackBypass();
+          return;
+        }
 
         const subMenu = await openNativeSubMenuForRow(
           mainMenu,
@@ -4999,7 +5272,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           (m) => m.rows.some((r) => Boolean(extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false))),
           isAborted,
         );
-        if (isAborted() || !subMenu) return;
+        if (isAborted()) return;
+        if (!subMenu) {
+          triggerNativeFallbackBypass();
+          return;
+        }
 
         const detected = [];
         let hitRow = null;
@@ -5017,12 +5294,15 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
         if (isAborted()) return;
         if (hitRow) {
-          activateNativeMenuRow(hitRow);
+          await confirmEffortRowWithOptionalContextWindow(mainMenu, subMenu, hitRow, isAborted);
+          nativeFallbackBypass = false;
         } else if (detected.length > 0) {
           const zh = isZhUi();
           if (typeof ctx.showSpeechBubble === 'function') {
             ctx.showSpeechBubble(\`该模型仅支持：\${detected.map((d) => formatEffortLabel(d, zh)).join(' / ')}\`, 2400);
           }
+        } else {
+          triggerNativeFallbackBypass();
         }
       } catch {} finally {
         if (isAborted()) return;
@@ -6280,8 +6560,18 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         }
         if (isAborted()) return;
         if (menus && menus.length > 0) {
-          const mainMenu = menus[0];
-          const menuText = extractSpacedText(mainMenu.el || mainMenu.rows?.[0]?.parentElement);
+          let mainMenu = menus[0];
+          let harvestRows = mainMenu.rows;
+          const isModePresets = isModePresetsPanel(mainMenu.el);
+          if (isModePresets) {
+            const pickerView = await ensureModePresetsPickerView(mainMenu, isAborted);
+            if (isAborted()) return;
+            if (pickerView && pickerView.rows.length > 0) {
+              mainMenu = { ...mainMenu, el: pickerView.el, rows: pickerView.rows };
+              harvestRows = pickerView.rows;
+            }
+          }
+          const menuText = extractSpacedText(mainMenu.el || harvestRows?.[0]?.parentElement);
           cachedApiKeyMode = Boolean(
             mainMenu.el?.querySelector?.('[data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]') ||
             /using your gemini api key|manage api key/i.test(menuText)
@@ -6289,7 +6579,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           lastHarvestAt = Date.now();
           const list = [];
           let orchRow = null;
-          for (const row of mainMenu.rows) {
+          for (const row of harvestRows) {
             const tid = String(row.getAttribute?.('data-testid') || '');
             if (
               tid === 'model-selector-api-key-note' ||
@@ -6297,7 +6587,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               tid === 'model-selector-upgrade-for-access' ||
               tid === 'model-selector-plan-footer' ||
               tid === 'model-selector-view-usage' ||
-              tid === 'model-quota-panel'
+              tid === 'model-quota-panel' ||
+              tid === 'model-selector-mode-back' ||
+              tid === 'model-selector-mode-pill' ||
+              tid === 'model-selector-mode-row' ||
+              tid === 'model-selector-picker-effort-box' ||
+              tid === 'model-selector-picker-effort-pill'
             ) continue;
             const txt = extractSpacedText(row);
             const dataModelBase = extractNativeRowBaseName(row);
@@ -6325,16 +6620,35 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               row.querySelector('svg[class*="check" i], path[d*="20 6 9 17 4 12"], path[d*="M5 13l4 4L19 7"]')
             );
             const isFixedModel = /\\b(?:gpt-oss|o1-mini|o3-mini)\\b/i.test(txt) || /\\((?:minimal|low|medium|high|max)\\)/i.test(txt);
-            const hasSubIndicator = Boolean(row.getAttribute('aria-haspopup') === 'menu' || row.querySelector('svg[class*="chevron" i], path[d*="m9 18 6-6-6-6"], path[d*="M9 6l6 6-6 6"]'));
+            let pickerEffort = '';
+            if (isModePresets) {
+              const effortBox = findPickerEffortBoxForRow(row, mainMenu.el);
+              if (effortBox) {
+                const pills = [...(effortBox.querySelectorAll?.('[data-testid="model-selector-picker-effort-pill"]') || [])];
+                const detectedEfforts = [];
+                for (const p of pills) {
+                  const lv = extractNativeRowEffort(p, true) || extractNativeRowEffort(p, false);
+                  if (lv && !detectedEfforts.includes(lv)) detectedEfforts.push(lv);
+                  if (lv && (p.getAttribute?.('aria-pressed') === 'true' || p.getAttribute?.('aria-checked') === 'true' || p.getAttribute?.('data-selected') === 'true' || p.getAttribute?.('data-state') === 'checked')) {
+                    pickerEffort = lv;
+                  }
+                }
+                const baseKey = String(dataModelBase || parsed.modelBaseName || '').toLowerCase();
+                if (detectedEfforts.length >= 2 && baseKey) {
+                  detectedEfforts.sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
+                  modelEffortCache.set(baseKey, detectedEfforts);
+                }
+              }
+            }
             list.push({
               baseName: isOrchRow ? (isNekoZh() ? '总管编排喵' : 'Orchestrator') : (dataModelBase || parsed.modelBaseName || txt),
               rawName: dataModelBase || txt,
               family: fam,
-              effort: parsed.effort || 'medium',
+              effort: pickerEffort || parsed.effort || 'medium',
               tag,
               planLocked,
               orchPlannerText,
-              locked: planLocked || isFixedModel || (!isOrchRow && parsed.locked && !hasSubIndicator),
+              locked: planLocked || isFixedModel || (!isOrchRow && parsed.locked),
               selected,
             });
           }
@@ -6375,6 +6689,8 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               renderModelSelectorContent();
               positionModelSelectorPopover();
             }
+          } else if (!cachedApiKeyMode) {
+            triggerNativeFallbackBypass();
           }
         }
       } catch {} finally {
@@ -6432,13 +6748,30 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             return m.length > 0 ? m : null;
           }, 420, 20, isAborted);
         }
-        if (isAborted() || !menus || menus.length === 0) return;
+        if (isAborted()) return;
+        if (!menus || menus.length === 0) {
+          triggerNativeFallbackBypass();
+          return;
+        }
         const mainMenu = menus[0];
+        if (isModePresetsPanel(mainMenu.el) && !item.isOrchestrator) {
+          const res = await applyEffortInModePresetsPanel(mainMenu, item, targetEffort, isAborted);
+          if (isAborted()) return;
+          if (res.ok) {
+            nativeFallbackBypass = false;
+          } else if (res.reason !== 'effort-not-supported') {
+            triggerNativeFallbackBypass();
+          }
+          return;
+        }
         const targetRow = matchNativeModelRow(
           mainMenu.rows.map((row) => ({ el: row, dataModelBase: extractNativeRowBaseName(row), text: extractSpacedText(row) })),
           item,
         );
-        if (!targetRow) return;
+        if (!targetRow) {
+          triggerNativeFallbackBypass();
+          return;
+        }
 
         if (item.isOrchestrator) {
           // 未指定特定规划模型时先直点编排行（Base UI 可 1 步直切）；若未关闭再进二级子菜单勾选
@@ -6500,8 +6833,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             const hitRow = autoSub.rows.find((r) => {
               return (extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false)) === wantEff;
             }) || autoSub.rows.find((r) => r.getAttribute('aria-checked') === 'true' || r.hasAttribute?.('data-checked')) || autoSub.rows[0];
-            if (hitRow) activateNativeMenuRow(hitRow);
+            if (hitRow) await confirmEffortRowWithOptionalContextWindow(mainMenu, autoSub, hitRow, isAborted);
           }
+          nativeFallbackBypass = false;
           return;
         }
 
@@ -6517,10 +6851,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           const hitRow = subMenu.rows.find((r) => {
             return (extractNativeRowEffort(r, true) || extractNativeRowEffort(r, false)) === desiredEffort;
           }) || subMenu.rows[0];
-          if (hitRow) activateNativeMenuRow(hitRow);
+          if (hitRow) await confirmEffortRowWithOptionalContextWindow(mainMenu, subMenu, hitRow, isAborted);
         } else {
           activateNativeMenuRow(targetRow);
         }
+        nativeFallbackBypass = false;
       } catch {} finally {
         if (isAborted()) return;
         await sleepMs(40);
@@ -6970,8 +7305,10 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const curTrig = ev?.currentTarget;
     if (bypassNativeTriggerClick || switchingEffort || harvestingModels || curTrig?.getAttribute?.('data-gk-mr-bypass') === '1') return;
     if (ev && typeof ev.button === 'number' && ev.button !== 0) return;
-    const renderer = resolveModelSelectorRenderer();
-    if (renderer === 'native' || renderer === 'custom-css') return;
+    if (shouldBypassToNativeTrigger()) {
+      clearNativeMenuHideAttrs();
+      return;
+    }
     ev.preventDefault();
     ev.stopPropagation();
     if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
@@ -6979,8 +7316,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function onModelTriggerMouseEnter() {
     if (stopped || switchingEffort || harvestingModels) return;
-    const renderer = resolveModelSelectorRenderer();
-    if (renderer === 'native' || renderer === 'custom-css') return;
+    if (shouldBypassToNativeTrigger()) return;
     if (Date.now() < modelCloseAfterPickUntil) return;
     cancelModelHoverClose();
     if (!modelPopOpen) {
@@ -6997,8 +7333,10 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     if (stopped) return;
     const curTrig = ev?.currentTarget;
     if (bypassNativeTriggerClick || switchingEffort || harvestingModels || curTrig?.getAttribute?.('data-gk-mr-bypass') === '1') return;
-    const renderer = resolveModelSelectorRenderer();
-    if (renderer === 'native' || renderer === 'custom-css') return;
+    if (shouldBypassToNativeTrigger()) {
+      clearNativeMenuHideAttrs();
+      return;
+    }
     ev.preventDefault();
     ev.stopPropagation();
     if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
@@ -7623,6 +7961,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function applyConfig(nextCfg) {
     const prevAlwaysOn = resolveAlwaysOn();
+    nativeFallbackBypass = false;
     if (nextCfg && typeof nextCfg === 'object') {
       const incoming = nextCfg.modelReasoningStyle;
       // 仅当服务端显式携带新时代合法样式时写入本地同步，防止旧 Sidecar 空值或旧别名覆盖用户刚刚在快切选的新形态
@@ -7860,6 +8199,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     syncScheme: () => syncColorScheme(true),
     isAlwaysOn: resolveAlwaysOn,
     setAlwaysOn: persistAlwaysOn,
+    findOpenMenus,
+    findOpenModelMenus,
+    applyEffortViaNativeMenu,
+    applyModelAndEffortViaNativeMenu,
+    harvestNativeModelCatalog,
     unmount,
   };
 }

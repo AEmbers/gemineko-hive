@@ -688,7 +688,7 @@ export const DEFAULT_HOST_THEME_CONFIG = {
   modelReasoningStyle: 'constellation',
   modelReasoningAlwaysOn: false,
   widgetSlots: {
-    'model-selector': 'official-ms-character-roster',
+    'model-selector': 'official-ms-constellation-tree',
     'reasoning-control': 'official-rc-constellation',
     'turn-navigator': 'official-nav-prism-capsule',
     'thinking-card': 'official-tc-astral-ribbon',
