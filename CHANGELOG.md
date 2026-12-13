@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.13] - 2026-12-13
 
 ### Added
 - **输入栏伴生小猫挂件右键菜单新增「暂时隐藏 30 秒」（#57，[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-effects-bubbles.mjs](src/cdp/theme/theme-effects-bubbles.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[dock-snooze-30s.test.mjs](tests/dock-snooze-30s.test.mjs)）**：
