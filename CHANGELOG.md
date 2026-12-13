@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **输入栏伴生小猫挂件右键菜单新增「暂时隐藏 30 秒」（#57，[host-injector.mjs](src/cdp/host-injector.mjs)、[theme-effects-bubbles.mjs](src/cdp/theme/theme-effects-bubbles.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[dock-snooze-30s.test.mjs](tests/dock-snooze-30s.test.mjs)）**：
+  - 在 `#gemineko-dock-context-menu` 现有「锁定当前位置 / 解锁自由拖动」「归位到默认停靠」下方新增第 3 项「⏳ 暂时隐藏 30 秒」，点击后立即关闭菜单并隐藏挂件主体与状态胶囊，设置 `pointer-events: none` 让出底层文本与按钮交互；
+  - 新增 `dismissSpeechBubble()` 并在触发暂避时同步收起头顶气泡与收工贴纸，同时通知推理星穹重定位；
+  - 采用纯内存态 `dockSnoozeUntilMs` 与单一定时器（连续重复触发幂等重置并销毁旧定时器），不写入任何持久化 `dock.position` 或本地配置；暂避窗口期内免疫 `syncDockPosition()`、状态心跳刷新、模型切换、主题重刷与窗口 `resize`；
+  - 30 秒后在原停靠/自定义锚定位置淡入恢复并再次对齐推理星穹；若暂避期间已切为 `native` 禁用或已卸载，则定时器到期绝不复活挂件，且 `__GEMINEKO_CDP_UNMOUNT__` 会显式 `clearTimeout` 清理定时器并复位内存状态；
+  - 补充基于确定性 PRNG 的属性测试覆盖防抢显、零持久化改动、幂等重置、原位恢复对齐、`native` 防复活与卸载清理不变量。
+
 ## [1.2.12] - 2026-12-13
 
 ### Fixed

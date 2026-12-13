@@ -580,6 +580,14 @@ ${askQuestionDriverSnippet}
       #\${DOCK_ID}.is-hidden * {
         pointer-events: none !important;
       }
+      #\${DOCK_ID}.is-snoozed {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+      #\${DOCK_ID}.is-snoozed * {
+        pointer-events: none !important;
+      }
       #\${DOCK_ID} .gk-dock-cat {
         position: relative;
         width: var(--gk-dock-cat-size, 100px);
@@ -1099,6 +1107,7 @@ ${askQuestionDriverSnippet}
         opacity: 0.72;
       }
       @media (prefers-reduced-motion: reduce) {
+        #\${DOCK_ID},
         #\${SNAP_OVERLAY_ID},
         #\${SNAP_OVERLAY_ID} *,
         #\${DOCK_CTX_MENU_ID},
@@ -1320,10 +1329,82 @@ ${askQuestionDriverSnippet}
     return nextDock;
   }
 
+  const DOCK_SNOOZE_DURATION_MS = 30000;
   let dragState = null;
   let dragMoveRaf = 0;
   let suppressNextClickUntil = 0;
   let dockCtxMenuOpen = false;
+  let dockSnoozeUntilMs = 0;
+  let dockSnoozeTimer = null;
+
+  function isDockSnoozed(nowMs = Date.now()) {
+    return dockSnoozeUntilMs > 0 && nowMs < dockSnoozeUntilMs;
+  }
+
+  function clearDockSnoozeState(resetStyles = false) {
+    if (dockSnoozeTimer) {
+      clearTimeout(dockSnoozeTimer);
+      dockSnoozeTimer = null;
+    }
+    dockSnoozeUntilMs = 0;
+    if (resetStyles) {
+      const dock = document.getElementById(DOCK_ID);
+      if (dock) {
+        dock.classList.remove('is-snoozed');
+        dock.style.removeProperty('pointer-events');
+      }
+    }
+  }
+
+  /**
+   * 纯内存态暂避挂件（默认 30 秒），不修改任何持久化配置：
+   * 立即隐藏挂件与状态胶囊并让出指针交互，收起关联气泡/贴纸并通知推理星穹重定位。
+   */
+  function snoozeDock(durationMs = DOCK_SNOOZE_DURATION_MS) {
+    if (stopped) return false;
+    const ms = Number.isFinite(Number(durationMs)) && Number(durationMs) > 0
+      ? Math.round(Number(durationMs))
+      : DOCK_SNOOZE_DURATION_MS;
+    cancelActiveDrag(true);
+    closeDockContextMenu();
+    if (dockSnoozeTimer) {
+      clearTimeout(dockSnoozeTimer);
+      dockSnoozeTimer = null;
+    }
+    dockSnoozeUntilMs = Date.now() + ms;
+
+    const dock = document.getElementById(DOCK_ID);
+    if (dock) {
+      dock.classList.add('is-hidden', 'is-snoozed');
+      dock.style.pointerEvents = 'none';
+    }
+    themeSuite?.dismissSpeechBubble?.();
+    try {
+      document.querySelectorAll('.gk-speech-bubble').forEach((n) => n.remove());
+    } catch {}
+    memeEngine?.dismissFinishSticker?.(true);
+    modelReasoningEngine?.reposition?.();
+
+    dockSnoozeTimer = setTimeout(() => {
+      dockSnoozeTimer = null;
+      dockSnoozeUntilMs = 0;
+      if (stopped) return;
+      // 境界守护：若暂避期间已切换为 native/禁用或挂件已被销毁，到期绝不得强行复活
+      if (resolveHostSlotRenderer('composer-dock', 'classic-dock') === 'native') {
+        syncDockPosition();
+        return;
+      }
+      const curDock = document.getElementById(DOCK_ID);
+      if (!curDock || !curDock.isConnected) {
+        return;
+      }
+      curDock.classList.remove('is-snoozed');
+      curDock.style.removeProperty('pointer-events');
+      syncDockPosition();
+      modelReasoningEngine?.reposition?.();
+    }, ms);
+    return true;
+  }
 
   function applyDockSideVisual(dock, isRight, isLocked) {
     if (!dock) return;
@@ -1573,6 +1654,8 @@ ${askQuestionDriverSnippet}
           persistHostDockPatch({ position: null });
           syncDockPosition();
           themeSuite?.showSpeechBubble?.('↺ 已归位到输入栏默认停靠位置喵~', 2000);
+        } else if (act === 'snooze-30s') {
+          snoozeDock(DOCK_SNOOZE_DURATION_MS);
         }
       });
       document.body?.appendChild(menu);
@@ -1588,13 +1671,16 @@ ${askQuestionDriverSnippet}
       '</button>' +
       '<button type="button" data-dock-act="reset-pos"' + (isDefault ? ' data-is-default="1"' : '') + '>' +
         '↺ 归位到默认停靠' +
+      '</button>' +
+      '<button type="button" data-dock-act="snooze-30s">' +
+        '⏳ 暂时隐藏 30 秒' +
       '</button>';
 
     menu.classList.add('is-open');
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const mw = Math.ceil(menu.offsetWidth || 200);
-    const mh = Math.ceil(menu.offsetHeight || 82);
+    const mh = Math.ceil(menu.offsetHeight || 116);
     const left = Math.max(8, Math.min(Math.max(8, vw - mw - 8), Math.round(clientX)));
     const top = Math.max(8, Math.min(Math.max(8, vh - mh - 8), Math.round(clientY)));
     menu.style.left = left + 'px';
@@ -1893,6 +1979,8 @@ ${askQuestionDriverSnippet}
       return nextLocked;
     },
     isLocked: () => Boolean(getHostDockConfig().locked),
+    snooze: (ms) => snoozeDock(ms),
+    isSnoozed: () => isDockSnoozed(),
   };
 
   const NATIVE_OVERLAY_SEL = '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-state="open"][role]';
@@ -1967,6 +2055,17 @@ ${askQuestionDriverSnippet}
       }
       lastDockW = 0;
       lastDockH = 0;
+      modelReasoningEngine?.reposition?.();
+      return;
+    }
+    if (isDockSnoozed()) {
+      if (dragState) cancelActiveDrag(true);
+      closeDockContextMenu();
+      const snoozedDock = document.getElementById(DOCK_ID);
+      if (snoozedDock) {
+        snoozedDock.classList.add('is-hidden', 'is-snoozed');
+        snoozedDock.style.pointerEvents = 'none';
+      }
       modelReasoningEngine?.reposition?.();
       return;
     }
@@ -2289,6 +2388,10 @@ ${askQuestionDriverSnippet}
     if (resolveHostSlotRenderer('composer-dock', 'classic-dock') === 'native') return;
     const dock = document.getElementById(DOCK_ID);
     if (!dock) return;
+    if (isDockSnoozed()) {
+      dock.classList.add('is-hidden', 'is-snoozed');
+      dock.style.pointerEvents = 'none';
+    }
     const img = dock.querySelector('img.gk-dock-sprite');
     const phaseEl = dock.querySelector('.gk-phase');
     const actionEl = dock.querySelector('.gk-action');
@@ -3654,6 +3757,7 @@ ${askQuestionDriverSnippet}
     window.removeEventListener('gemineko:dock-config-updated', onDockConfigUpdated);
     cancelActiveDrag(false);
     closeDockContextMenu();
+    clearDockSnoozeState(true);
     document.removeEventListener('click', onOverlayTrigger, true);
     document.removeEventListener('keydown', onOverlayTrigger, true);
     document.removeEventListener('transitionrun', onLayoutTransition, true);

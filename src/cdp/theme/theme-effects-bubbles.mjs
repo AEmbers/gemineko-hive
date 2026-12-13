@@ -523,12 +523,19 @@ export function getThemeEffectsBubblesSnippet() {
       };
     }
 
-    function showSpeechBubble(text, duration = 2600, anchor = null) {
+    /** 立即收起当前头顶气泡并清理关联计时器与重定位监听器 */
+    function dismissSpeechBubble() {
       if (typeof activeBubbleCleanup === 'function') {
         try { activeBubbleCleanup(); } catch {}
         activeBubbleCleanup = null;
       }
-      document.querySelectorAll('.gk-speech-bubble').forEach((n) => n.remove());
+      try {
+        document.querySelectorAll('.gk-speech-bubble').forEach((n) => n.remove());
+      } catch {}
+    }
+
+    function showSpeechBubble(text, duration = 2600, anchor = null) {
+      dismissSpeechBubble();
       const roleKey = anchor && typeof anchor === 'object' && anchor.role ? String(anchor.role) : '';
 
       const b = document.createElement('div');

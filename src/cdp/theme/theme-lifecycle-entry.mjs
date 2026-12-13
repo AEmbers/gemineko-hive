@@ -498,6 +498,7 @@ export function getThemeLifecycleSnippet() {
       getSpriteQuality,
       getDockConfig,
       showSpeechBubble,
+      dismissSpeechBubble,
       spawnStardust,
       triggerHiveParadeBurst,
       unmount,
