@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.14] - 2026-12-15
+
+### Fixed
+- **修复多栏分栏缩窄时输入栏伴生小猫挂件越界漂浮问题（#58，[dock-drag-geometry.mjs](src/cdp/dock-drag-geometry.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[dock-composer-bounds.test.mjs](tests/dock-composer-bounds.test.mjs)）**：
+  - `encodeDockPosition()` 在挂件邻近或对齐输入框右半侧时记录 `edgeX: 'right'`（右沿相对偏移 `(boundedL + dw) - cRight`），使右停靠或自定义右置挂件在分栏缩窄/拉宽时紧贴输入框右沿而非左沿固定偏移漂出；
+  - 新增 `clampDockXToComposer()` 并在 `decodeDockPosition()` 的默认停靠与 `composer` 锚点分支中强制将水平坐标夹紧在输入框 `[cLeft, cRight - dockWidth]` 区间（输入框窄于挂件时居中紧贴），同时在输入框位于视口内时去除多余的水平 `padding` 挤压；
+  - 为 `#gemineko-chat-dock[data-gk-composer-constrained="1"]` 补充窄距自适应 CSS 变量 `--gk-dock-fit-cat` 与 `max-width: var(--gk-composer-w, 640px)`，同步覆盖标准模式与 `mini-cat` 模式，防止状态胶囊与角色立绘撑出输入框宽度；
+  - 扩展 `host-injector.mjs` 中的 `layoutResizeObserver` 监听至输入框向上 12 层祖先容器及其同级分栏兄弟节点（带重入保护 `reenteringResizeSync`），分栏拖拽缩窄时立即重锚并平顺跟随，同时确保锁定态（`locked = true`）下与未锁定态一致遵循 `composer` 边界重锚而不越界漂移；
+  - 新增 `tests/dock-composer-bounds.test.mjs`（确定性 PRNG 属性测试与回归测试），覆盖右沿锚点编解码、输入栏水平夹紧、三栏分栏缩窄重锚与锁定态边界不变量。
+
 ## [1.2.13] - 2026-12-13
 
 ### Added
