@@ -111,6 +111,31 @@ export function clampDockToViewport(left, top, dockSize, viewport, padding = 8) 
 }
 
 /**
+ * 将挂件左上角水平坐标严格约束在输入框 [cLeft, cRight - dockWidth] 区间内，
+ * 避免缩窄分栏时越过输入框右边界漂浮进入右侧编辑区；当输入框本身窄于挂件时居中紧贴输入框。
+ * @param {number} left
+ * @param {number} dockWidth
+ * @param {{ left: number, right?: number, width: number } | null} composerRect
+ * @returns {number}
+ */
+export function clampDockXToComposer(left, dockWidth, composerRect) {
+  const rawL = Math.round(Number(left) || 0);
+  if (!composerRect || typeof composerRect !== 'object') return rawL;
+  const cLeft = Number(composerRect.left) || 0;
+  const cWidth = Number(composerRect.width) || 0;
+  if (cWidth < 120) return rawL;
+  const cRight = Number.isFinite(Number(composerRect.right)) ? Number(composerRect.right) : (cLeft + cWidth);
+  const dw = Math.max(0, Number(dockWidth) || 0);
+  const minCompL = Math.round(cLeft);
+  const maxCompL = Math.round(cRight - dw);
+  if (minCompL <= maxCompL) {
+    return Math.min(maxCompL, Math.max(minCompL, rawL));
+  }
+  const centered = Math.round(cLeft + (cWidth - dw) / 2);
+  return Math.min(minCompL, Math.max(maxCompL, centered));
+}
+
+/**
  * 生成第一优先级关键结构对齐参考线（输入框结构线 + 视口中线与安全边距）。
  * @param {object} params
  * @param {{ left: number, top: number, right?: number, bottom?: number, width: number, height: number } | null} [params.composerRect]
@@ -425,26 +450,43 @@ export function encodeDockPosition({
     const cLeft = Number(composerRect.left) || 0;
     const cTop = Number(composerRect.top) || 0;
     const cWidth = Number(composerRect.width) || 0;
+    const cHeight = Number(composerRect.height) || 0;
     const cRight = Number.isFinite(Number(composerRect.right)) ? Number(composerRect.right) : (cLeft + cWidth);
+    const cBottom = Number.isFinite(Number(composerRect.bottom)) ? Number(composerRect.bottom) : (cTop + cHeight);
     const defaultDockTop = cTop - dh - DOCK_DRAG_DEFAULTS.composerTopGap;
     const dyFromDockLine = Math.abs(t - defaultDockTop);
     const horizontallyNearComposer = (
       l + dw >= cLeft - DOCK_DRAG_DEFAULTS.composerAttachMarginX &&
       l <= cRight + DOCK_DRAG_DEFAULTS.composerAttachMarginX
     );
+    const verticallyNearComposer = (
+      t >= defaultDockTop - DOCK_DRAG_DEFAULTS.composerAttachGuideMarginY &&
+      t <= cBottom - Math.min(dh, 24) + 16
+    );
     const snappedToComposer = snappedX?.scope === 'composer' || snappedY?.scope === 'composer';
 
     if (
       (snappedToComposer && dyFromDockLine <= DOCK_DRAG_DEFAULTS.composerAttachGuideMarginY) ||
-      (horizontallyNearComposer && dyFromDockLine <= DOCK_DRAG_DEFAULTS.composerAttachMarginY)
+      (horizontallyNearComposer && (dyFromDockLine <= DOCK_DRAG_DEFAULTS.composerAttachMarginY || verticallyNearComposer))
     ) {
-      const ox = Math.round(l - cLeft);
+      let edgeX = 'left';
+      if (snappedX?.scope === 'composer' && snappedX?.align === 'end') {
+        edgeX = 'right';
+      } else if (snappedX?.scope === 'composer' && snappedX?.align === 'start') {
+        edgeX = 'left';
+      } else if (l + dw / 2 > cLeft + cWidth / 2) {
+        edgeX = 'right';
+      }
+      const boundedL = cWidth >= dw ? clampDockXToComposer(l, dw, composerRect) : l;
+      const ox = edgeX === 'right'
+        ? Math.round((boundedL + dw) - cRight)
+        : Math.round(boundedL - cLeft);
       const oy = Math.round(t - cTop);
       return {
         anchor: 'composer',
         offsetX: ox === 0 ? 0 : ox,
         offsetY: oy === 0 ? 0 : oy,
-        edgeX: 'left',
+        edgeX,
         edgeY: 'bottom',
         marginX: 0,
         marginY: 0,
@@ -505,8 +547,16 @@ export function decodeDockPosition({
     const rawLeft = side === 'right'
       ? Math.round(cRight - dw - DOCK_DRAG_DEFAULTS.composerInsetX)
       : Math.round(cLeft + DOCK_DRAG_DEFAULTS.composerInsetX);
+    const boundedLeft = clampDockXToComposer(rawLeft, dw, composerRect);
     const rawTop = Math.max(DOCK_DRAG_DEFAULTS.defaultTopMinPx, Math.round(cTop - dh - DOCK_DRAG_DEFAULTS.composerTopGap));
-    const clamped = clampDockToViewport(rawLeft, rawTop, { width: dw, height: dh }, { width: vw, height: vh }, padding);
+    const effectivePadX = (cLeft >= padding && cRight <= vw - padding) ? padding : 0;
+    const clamped = clampDockToViewport(
+      boundedLeft,
+      rawTop,
+      { width: dw, height: dh },
+      { width: vw, height: vh },
+      { x: effectivePadX, top: padding, bottom: padding },
+    );
     return {
       left: clamped.left,
       top: clamped.top,
@@ -519,12 +569,19 @@ export function decodeDockPosition({
     if (!hasComposer) return null;
     const cLeft = Number(composerRect.left) || 0;
     const cTop = Number(composerRect.top) || 0;
+    const cWidth = Number(composerRect.width) || 0;
+    const cRight = Number.isFinite(Number(composerRect.right)) ? Number(composerRect.right) : (cLeft + cWidth);
+    const rawLeft = pos.edgeX === 'right'
+      ? (cRight + pos.offsetX - dw)
+      : (cLeft + pos.offsetX);
+    const boundedLeft = clampDockXToComposer(rawLeft, dw, composerRect);
+    const effectivePadX = (cLeft >= padding && cRight <= vw - padding) ? padding : 0;
     const clamped = clampDockToViewport(
-      cLeft + pos.offsetX,
+      boundedLeft,
       cTop + pos.offsetY,
       { width: dw, height: dh },
       { width: vw, height: vh },
-      padding,
+      { x: effectivePadX, top: padding, bottom: padding },
     );
     return {
       left: clamped.left,
@@ -555,6 +612,7 @@ export function buildHostDockGeometrySnippet() {
     const hasExceededDragThreshold = ${hasExceededDragThreshold.toString()};
     const normalizeDockPosition = ${normalizeDockPosition.toString()};
     const clampDockToViewport = ${clampDockToViewport.toString()};
+    const clampDockXToComposer = ${clampDockXToComposer.toString()};
     const buildSnapGuides = ${buildSnapGuides.toString()};
     const computeSnappedDockPosition = ${computeSnappedDockPosition.toString()};
     const shouldDockFlipRight = ${shouldDockFlipRight.toString()};
@@ -566,6 +624,7 @@ export function buildHostDockGeometrySnippet() {
       hasExceededDragThreshold,
       normalizeDockPosition,
       clampDockToViewport,
+      clampDockXToComposer,
       buildSnapGuides,
       computeSnappedDockPosition,
       shouldDockFlipRight,

@@ -484,6 +484,7 @@ ${askQuestionDriverSnippet}
   let anchorResizeObserver = null;
   let layoutResizeObserver = null;
   let dockResizeObserver = null;
+  let reenteringResizeSync = false;
   let currentAnchor = null;
   let smoothFollowRaf = 0;
   let smoothFollowDeadline = 0;
@@ -559,12 +560,18 @@ ${askQuestionDriverSnippet}
         display: flex;
         align-items: flex-end;
         gap: calc(7px * var(--gk-dock-badge-scale, 1.15));
+        box-sizing: border-box;
+        --gk-dock-fit-cat: var(--gk-dock-cat-size, 100px);
         pointer-events: none;
         user-select: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif !important;
         font-size: calc(12px * var(--gk-host-font-scale, 1)) !important;
         line-height: 1.25 !important;
         transition: opacity 0.16s ease;
+      }
+      #\${DOCK_ID}[data-gk-composer-constrained="1"] {
+        max-width: var(--gk-composer-w, 640px);
+        --gk-dock-fit-cat: min(var(--gk-dock-cat-size, 100px), max(40px, calc(var(--gk-composer-w, 640px) - 72px)));
       }
       #\${DOCK_ID}.is-right {
         flex-direction: row-reverse;
@@ -590,8 +597,8 @@ ${askQuestionDriverSnippet}
       }
       #\${DOCK_ID} .gk-dock-cat {
         position: relative;
-        width: var(--gk-dock-cat-size, 100px);
-        height: var(--gk-dock-cat-size, 100px);
+        width: var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px));
+        height: var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px));
         flex-shrink: 0;
         pointer-events: auto;
         cursor: pointer;
@@ -605,8 +612,10 @@ ${askQuestionDriverSnippet}
         transform: translateZ(0);
       }
       #\${DOCK_ID} img.gk-dock-sprite {
-        width: var(--gk-dock-cat-size, 100px);
-        height: var(--gk-dock-cat-size, 100px);
+        width: var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px));
+        height: var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px));
+        max-width: 100%;
+        max-height: 100%;
         object-fit: contain;
         image-rendering: auto;
         background: transparent !important;
@@ -642,6 +651,8 @@ ${askQuestionDriverSnippet}
         }
       }
       #\${DOCK_ID} .gk-dock-badge {
+        box-sizing: border-box;
+        min-width: 0;
         pointer-events: auto;
         display: flex;
         align-items: center;
@@ -655,7 +666,7 @@ ${askQuestionDriverSnippet}
         color: #261d3d;
         -webkit-font-smoothing: auto;
         text-rendering: geometricPrecision;
-        max-width: min(calc(340px * var(--gk-dock-badge-scale, 1.15)), calc(var(--gk-composer-w, 640px) - var(--gk-dock-cat-size, 88px) - 24px), calc(100vw - 96px));
+        max-width: min(calc(340px * var(--gk-dock-badge-scale, 1.15)), max(0px, calc(var(--gk-composer-w, 640px) - var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 88px)) - 18px)), calc(100vw - 96px));
         overflow: hidden;
       }
       #\${DOCK_ID}.is-dark .gk-dock-badge {
@@ -836,9 +847,13 @@ ${askQuestionDriverSnippet}
       #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] .gk-dock-badge {
         display: none !important;
       }
-      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] .gk-dock-cat {
-        width: calc(var(--gk-dock-cat-size, 100px) * 0.78);
-        height: calc(var(--gk-dock-cat-size, 100px) * 0.78);
+      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"][data-gk-composer-constrained="1"] {
+        --gk-dock-fit-cat: min(var(--gk-dock-cat-size, 100px), max(40px, calc(var(--gk-composer-w, 640px) - 16px)));
+      }
+      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] .gk-dock-cat,
+      #\${DOCK_ID}[data-gk-dock-mode="mini-cat"] img.gk-dock-sprite {
+        width: calc(var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px)) * 0.78);
+        height: calc(var(--gk-dock-fit-cat, var(--gk-dock-cat-size, 100px)) * 0.78);
       }
       .\${INLINE_CLASS}[data-gk-inline-mode="minimal-avatar"] {
         width: calc(20px * var(--gk-host-font-scale, 1));
@@ -2085,21 +2100,48 @@ ${askQuestionDriverSnippet}
     dock.classList.toggle('is-locked', Boolean(dockCfg.locked));
 
     const anchor = (fastFollow && isElementVisible(currentAnchor)) ? currentAnchor : findComposerAnchor();
-    if (anchor !== currentAnchor) {
+    if (anchor && anchor !== currentAnchor) {
       if (anchorResizeObserver) anchorResizeObserver.disconnect();
       if (layoutResizeObserver) layoutResizeObserver.disconnect();
       currentAnchor = anchor;
-      if (anchor && typeof ResizeObserver === 'function') {
-        anchorResizeObserver = new ResizeObserver(() => startSmoothDockFollow(360));
+      if (typeof ResizeObserver === 'function') {
+        const onPaneOrAnchorResized = (durationMs) => {
+          if (stopped || document.hidden || reenteringResizeSync) return;
+          reenteringResizeSync = true;
+          try {
+            syncDockPosition({ skipHeavyOverlayCheck: true });
+          } finally {
+            reenteringResizeSync = false;
+          }
+          startSmoothDockFollow(durationMs);
+        };
+        anchorResizeObserver = new ResizeObserver(() => onPaneOrAnchorResized(360));
         anchorResizeObserver.observe(anchor);
-        layoutResizeObserver = new ResizeObserver(() => startSmoothDockFollow(520));
+        layoutResizeObserver = new ResizeObserver(() => onPaneOrAnchorResized(520));
+        const observed = new Set([anchor]);
+        const observeSafe = (node) => {
+          if (!node || node.nodeType !== 1 || node === document.body || node === document.documentElement || observed.has(node)) return;
+          observed.add(node);
+          layoutResizeObserver.observe(node);
+        };
         const mainView = anchor.closest ? anchor.closest('[data-testid="conversation-view"], .agy-home, main') : null;
-        let curLayout = mainView || anchor.parentElement;
-        for (let lvl = 0; lvl < 3 && curLayout && curLayout !== document.body && curLayout !== document.documentElement; lvl += 1) {
-          layoutResizeObserver.observe(curLayout);
-          curLayout = curLayout.parentElement;
+        if (mainView) observeSafe(mainView);
+        let curLayout = anchor.parentElement;
+        for (let lvl = 0; lvl < 12 && curLayout && curLayout !== document.body && curLayout !== document.documentElement; lvl += 1) {
+          observeSafe(curLayout);
+          const sibParent = curLayout.parentElement;
+          if (sibParent && sibParent !== document.body && sibParent.children && sibParent.children.length > 1 && sibParent.children.length <= 8) {
+            for (let si = 0; si < sibParent.children.length; si += 1) {
+              observeSafe(sibParent.children[si]);
+            }
+          }
+          curLayout = sibParent;
         }
       }
+    } else if (!anchor && currentAnchor && !currentAnchor.isConnected) {
+      if (anchorResizeObserver) anchorResizeObserver.disconnect();
+      if (layoutResizeObserver) layoutResizeObserver.disconnect();
+      currentAnchor = null;
     }
 
     if (!anchor) {
@@ -2147,6 +2189,8 @@ ${askQuestionDriverSnippet}
       return;
     }
 
+    const isViewportAnchored = Boolean(dockCfg.position && dockCfg.position.anchor === 'viewport');
+    dock.setAttribute('data-gk-composer-constrained', isViewportAnchored ? '0' : '1');
     dock.style.setProperty('--gk-composer-w', Math.round(r.width) + 'px');
     const dr = dock.getBoundingClientRect();
     const measuredW = Math.ceil(dr.width || dock.offsetWidth || 0);
