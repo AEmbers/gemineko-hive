@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.15] - 2026-12-19
+
+### Added
+- **适配 Google Antigravity 2.41.3 与 `agy` 1.6.1，新增第 6 位独立角色「氦基米 (Helium)」（[activity-tracker.mjs](src/activity-tracker.mjs)、[host-theme-config.mjs](src/theme/host-theme-config.mjs)、[pixel-sprites.js](src/theme/pixel-sprites.js)、[nicknames.js](src/theme/nicknames.js)、[voice-catalog.mjs](src/theme/voice-catalog.mjs)、[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[antigravity-241-helium.test.mjs](tests/antigravity-241-helium.test.mjs)）**：
+  - 新增 `helium` 角色全部 9 张透明 RGBA PNG 立绘资产（`thinking`/`reading`/`editing`/`running`/`asking`/`idle`/`ponder` 动作精灵、全息 `holo/helium.png` 与 `heroic/helium-heroic.png`），同步补齐像素精灵配色、高浓度花名词条、语音台词条目、`1M` 上下文窗口容量映射与角色色彩主题；
+  - 统一无 `4` 版本号写法（`Gemini Neon` / `Gemini Hydrogen` / `Gemini Helium`）至 4 档思考强度（`low` / `medium` / `high` / `xhigh` / `Extra`），并在 [host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs) 中支持双 `Orchestrator (Neon)` / `Orchestrator (Carbon)` 独立行精准匹配；
+  - 在 [model-pricing.mjs](src/telemetry/model-pricing.mjs) 独立拆分 `Gemini Helium`、`Claude Opus 5.5` 与 `Claude Sonnet 5.5` 的模型定价与显示名称；
+  - 在 [server.mjs](src/sidecar/server.mjs) 补齐 `/gemineko-sprites/heroic/<role>-...png` 直出路由与回退逻辑，并将 `helium` 纳入全息、英雄包、皮肤解析、语音与开屏重播白名单。
+
 ## [1.2.14] - 2026-12-15
 
 ### Fixed
