@@ -166,6 +166,7 @@ export function formatDockModelDisplay(modelStr, role = 'neon', isEnglish = fals
   const roleMap = {
     neon: ['Neon', '氖基米'],
     hydrogen: ['Hydrogen', '氢基米'],
+    helium: ['Helium', '氦基米'],
     carbon: ['Carbon', '碳基米'],
     claude: ['Claude', '克劳德'],
     gpt: ['GPT', 'GPT小龙'],
@@ -207,7 +208,7 @@ export function formatDockToolDisplay(rawTool) {
 /**
  * 解析宿主底栏模型选择器文本，提取角色与归一化模型名（自包含纯函数，可供浏览器内联注入）。
  * @param {string} rawText
- * @returns {{ role: 'neon'|'hydrogen'|'carbon'|'claude'|'gpt', model: string, isOrchestrator: boolean }|null}
+ * @returns {{ role: 'neon'|'hydrogen'|'helium'|'carbon'|'claude'|'gpt', model: string, isOrchestrator: boolean }|null}
  */
 export function parseHostSelectedModel(rawText) {
   const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
@@ -222,6 +223,7 @@ export function parseHostSelectedModel(rawText) {
   if (/claude|sonnet|opus|haiku|克劳德/.test(lower)) role = 'claude';
   else if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(lower)) role = 'gpt';
   else if (/carbon|ultra|argon|碳基米|氩基米/.test(lower)) role = 'carbon';
+  else if (/helium|氦基米/.test(lower)) role = 'helium';
   else if (/hydrogen|flash|lite|氢基米|闪基米/.test(lower)) role = 'hydrogen';
   else if (/neon|\bpro\b|gemini|氖基米/.test(lower)) role = 'neon';
   if (!role) return null;
@@ -2280,13 +2282,13 @@ ${askQuestionDriverSnippet}
   }
 
   function sanitizeSpriteFile(rawFile, role, action) {
-    const safeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
+    const safeRole = /^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
     const rawAct = String(action || '').toLowerCase();
     const safeAct = /^(thinking|reading|editing|running|asking|idle)$/.test(rawAct)
       ? rawAct
       : (latestState.active ? 'thinking' : 'idle');
     const clean = String(rawFile || '').trim();
-    if (/^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(clean)) {
+    if (/^(neon|hydrogen|helium|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(clean)) {
       return clean.toLowerCase();
     }
     return \`\${safeRole}-\${safeAct}.png\`;
@@ -2312,14 +2314,14 @@ ${askQuestionDriverSnippet}
 
   function bindImgFallback(imgEl, role) {
     if (!imgEl) return;
-    const safeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
+    const safeRole = /^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(String(role || '')) ? String(role) : 'neon';
     imgEl.dataset.gkRole = safeRole;
     if (imgEl.dataset.gkErrBound === '1') return;
     imgEl.dataset.gkErrBound = '1';
     imgEl.addEventListener('error', () => {
       if (imgEl.dataset.gkFallback === '1') return;
       imgEl.dataset.gkFallback = '1';
-      const curRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(imgEl.dataset.gkRole || latestState.role || ''))
+      const curRole = /^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(String(imgEl.dataset.gkRole || latestState.role || ''))
         ? String(imgEl.dataset.gkRole || latestState.role)
         : 'neon';
       imgEl.src = \`\${SERVER}/gemineko-sprites/\${curRole}-thinking.png?q=\${getHostSpriteQuality()}\${getHostSkinParam()}&v=0.9.0\`;

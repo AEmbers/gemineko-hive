@@ -35,7 +35,7 @@ ${canvasPerfSnippet}
     const RELAY_VOICES = ${relayVoicesJson};
     const SISTER_GEM_ANCHOR = ${gemAnchorJson};
     const CONSTELLATION_MAP = ${constellationMapJson};
-    const VALID_ROLES = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+    const VALID_ROLES = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
     const VALID_STYLES = ['starlight-sketch', 'custom-video'];
 
     let cfg = ctx?.initialConfig || {};

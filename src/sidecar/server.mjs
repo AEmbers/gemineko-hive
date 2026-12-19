@@ -1610,7 +1610,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       if (rel.startsWith('startup-relay/')) {
-        const sm = /^startup-relay\/(neon|hydrogen|carbon|claude|gpt)\.mp3$/i.exec(rel);
+        const sm = /^startup-relay\/(neon|hydrogen|helium|carbon|claude|gpt)\.mp3$/i.exec(rel);
         if (!sm || rel.includes('..')) {
           res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Invalid startup relay audio path');
@@ -1644,7 +1644,7 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       if (rel.startsWith('headpat/')) {
-        const hm = /^headpat\/(neon|hydrogen|carbon|claude|gpt)-([1-3])\.mp3$/i.exec(rel);
+        const hm = /^headpat\/(neon|hydrogen|helium|carbon|claude|gpt)-([1-3])\.mp3$/i.exec(rel);
         if (!hm || rel.includes('..')) {
           res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Invalid headpat audio path');
@@ -1712,7 +1712,7 @@ export async function createHiveSidecarServer(options = {}) {
     // 精灵 PNG 图片路由（支持成就皮肤热切换 ?skin=...，禁止路径穿越；缺失动作精灵自动回退默认精灵）
     if (req.method === 'GET' && pathname.startsWith('/gemineko-sprites/')) {
       const fileName = pathname.slice('/gemineko-sprites/'.length);
-      const holoDirectMatch = /^holo\/(neon|hydrogen|carbon|claude|gpt)\.png$/i.exec(fileName);
+      const holoDirectMatch = /^holo\/(neon|hydrogen|helium|carbon|claude|gpt)\.png$/i.exec(fileName);
       if (holoDirectMatch) {
         const reqRole = holoDirectMatch[1].toLowerCase();
         const holoDir = path.join(swarmPaths.spritesSourceDir, 'holo');
@@ -1733,6 +1733,38 @@ export async function createHiveSidecarServer(options = {}) {
           'X-Gemineko-Sprite-Quality': resolved.quality,
           'X-Gemineko-Sprite-Cache': resolved.cache,
           'X-Gemineko-Sprite-Pack': 'holo',
+          ...(!hitDirect ? { 'X-Gemineko-Fallback': '1' } : {}),
+        });
+        res.end(resolved.buf);
+        return;
+      }
+      const heroicDirectMatch = /^heroic\/(neon|hydrogen|helium|carbon|claude|gpt)-(heroic|[a-z0-9_-]+)\.png$/i.exec(fileName);
+      if (heroicDirectMatch) {
+        const reqRole = heroicDirectMatch[1].toLowerCase();
+        const reqAct = heroicDirectMatch[2].toLowerCase();
+        const heroicDir = path.join(swarmPaths.spritesSourceDir, 'heroic');
+        const directFile = path.join(heroicDir, `${reqRole}-${reqAct}.png`);
+        const roleHeroicFile = path.join(heroicDir, `${reqRole}-heroic.png`);
+        const fallbackFile = path.join(heroicDir, 'neon-thinking.png');
+        const hitDirect = fs.existsSync(directFile);
+        const absHeroic = hitDirect
+          ? directFile
+          : (fs.existsSync(roleHeroicFile) ? roleHeroicFile : (fs.existsSync(fallbackFile) ? fallbackFile : ''));
+        if (!absHeroic) {
+          res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Heroic sprite not found');
+          return;
+        }
+        const rawQ = String(urlObj.searchParams.get('q') || themeStore.get()?.spriteQuality || '1024');
+        const requestedQ = ALLOWED_SPRITE_QUALITIES.has(rawQ) ? rawQ : '1024';
+        const resolved = await resolveTieredSpriteBuffer(absHeroic, path.basename(absHeroic), requestedQ, 'pack:heroic');
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'Content-Type': 'image/png',
+          'Cache-Control': hitDirect ? 'public, max-age=300' : 'no-cache',
+          'X-Gemineko-Sprite-Quality': resolved.quality,
+          'X-Gemineko-Sprite-Cache': resolved.cache,
+          'X-Gemineko-Sprite-Pack': 'heroic',
           ...(!hitDirect ? { 'X-Gemineko-Fallback': '1' } : {}),
         });
         res.end(resolved.buf);
@@ -1780,7 +1812,7 @@ export async function createHiveSidecarServer(options = {}) {
       if (requestedPack && !isEggAsset) {
         if (requestedPack === 'holo') {
           const holoDir = path.join(swarmPaths.spritesSourceDir, 'holo');
-          const roleMatch = /^(neon|hydrogen|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(fileName);
+          const roleMatch = /^(neon|hydrogen|helium|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(fileName);
           const reqRole = roleMatch ? roleMatch[1].toLowerCase() : 'neon';
           const directRoleFile = path.join(holoDir, `${reqRole}.png`);
           const fallbackNeonFile = path.join(holoDir, 'neon.png');
@@ -1794,7 +1826,7 @@ export async function createHiveSidecarServer(options = {}) {
           }
         } else {
           const packDir = path.join(swarmPaths.spritesSourceDir, requestedPack);
-          const roleActMatch = /^(neon|hydrogen|carbon|claude|gpt)-([a-z0-9_-]+)\.png$/i.exec(fileName);
+          const roleActMatch = /^(neon|hydrogen|helium|carbon|claude|gpt)-([a-z0-9_-]+)\.png$/i.exec(fileName);
           const reqRole = roleActMatch ? roleActMatch[1].toLowerCase() : '';
           const reqAct = roleActMatch ? roleActMatch[2].toLowerCase() : '';
           const directPackFile = path.join(packDir, fileName);
@@ -1831,7 +1863,7 @@ export async function createHiveSidecarServer(options = {}) {
           if (dirCheck.ok) {
             const baseDir = dirCheck.path;
             const stem = path.parse(fileName).name;
-            const roleMatch = /^(neon|hydrogen|carbon|claude|gpt)-/i.exec(fileName);
+            const roleMatch = /^(neon|hydrogen|helium|carbon|claude|gpt)-/i.exec(fileName);
             const reqRole = roleMatch ? roleMatch[1].toLowerCase() : '';
             const candidates = [];
             for (const ext of SKIN_EXTS) {
@@ -1892,7 +1924,7 @@ export async function createHiveSidecarServer(options = {}) {
         skinHit = assetPackManager.resolveSkinSpriteFile(requestedSkin, fileName);
         absFile = skinHit ? skinHit.absPath : path.join(swarmPaths.spritesSourceDir, fileName);
         if (!fs.existsSync(absFile)) {
-          const m = /^(neon|hydrogen|carbon|claude|gpt)-[a-z0-9_-]+\.png$/i.exec(fileName);
+          const m = /^(neon|hydrogen|helium|carbon|claude|gpt)-[a-z0-9_-]+\.png$/i.exec(fileName);
           const roleFallback = m ? path.join(swarmPaths.spritesSourceDir, `${m[1].toLowerCase()}-thinking.png`) : '';
           const defaultFallback = path.join(swarmPaths.spritesSourceDir, 'neon-thinking.png');
           if (roleFallback && fs.existsSync(roleFallback)) {
@@ -3404,7 +3436,7 @@ export async function createHiveSidecarServer(options = {}) {
       const style = ['twin-goddess', 'role-awakening', 'rhine-terminal'].includes(rawStyle)
         ? 'starlight-sketch'
         : (['starlight-sketch', 'custom-video'].includes(rawStyle) ? rawStyle : undefined);
-      const role = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
+      const role = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(body?.role) ? body.role : undefined;
       const replayPayload = { manual: true, ...(style ? { style } : {}), ...(role ? { role } : {}), ts: Date.now() };
       if (sseClients.size > 0) {
         broadcastSse('startup-replay', replayPayload);

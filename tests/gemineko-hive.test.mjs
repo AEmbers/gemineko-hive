@@ -313,9 +313,10 @@ test('buildGeminekoBundle 生成轻量化自包含脚本并包含透明猫窝/�
   assert.match(content, /隐藏摸鱼猫/);
 });
 
-test('activity-tracker 正确识别 5 大模型、工具动作与编排/执行阶段', () => {
+test('activity-tracker 正确识别 6 大模型、工具动作与编排/执行阶段', () => {
   assert.equal(classifyModelRole('gemini-4-neon-high'), 'neon');
   assert.equal(classifyModelRole('gemini-4-hydrogen-high'), 'hydrogen');
+  assert.equal(classifyModelRole('gemini-helium-high'), 'helium');
   assert.equal(classifyModelRole('gemini-4-carbon-high'), 'carbon');
   assert.equal(classifyModelRole('claude-sonnet-5-5-high'), 'claude');
   assert.equal(classifyModelRole('gpt-6-2-sol'), 'gpt');
@@ -625,7 +626,7 @@ test('host-theme-config 预设、角色调色板、壁纸路径安全门禁与�
     'red-alert',
     'cyber-cyan',
   ]);
-  assert.deepEqual(Object.keys(ROLE_PALETTES), ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
+  assert.deepEqual(Object.keys(ROLE_PALETTES), ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
 
   // 验证 4 套主题均具备完整 5 级光学表面 Token，且浅色不撞脸纯白
   for (const preset of Object.values(THEME_PRESETS)) {
@@ -2144,7 +2145,7 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
   assert.match(themeSnippet, /\[data-gk-motion="off"\][\s\S]*?\.gk-he-constellation/);
   // 防回归：常驻光晕呼吸动画必须保留 translate(-50%, -50%)，严禁覆盖居中锚点导致光晕偏到右下方
   assert.match(themeSnippet, /@keyframes\s+gkConstellationBreath\s*\{[\s\S]*?translate\(-50%,\s*-50%\)\s+scale\(1\)[\s\S]*?translate\(-50%,\s*-50%\)\s+scale\(1\.018\)/);
-  assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 5);
+  assert.equal(Object.keys(STARTUP_RELAY_VOICES).length, 6);
   assert.equal(getVoiceLineEntry('gpt', 'startup-relay')?.existingFile, 'startup-relay/gpt.mp3');
 
   const cdpFull = buildCdpOverlayScript('http://127.0.0.1:19876', '', { sideToken: 'tk' });
@@ -2235,7 +2236,7 @@ test('剧场级反重力启动动画：配置清洗、运行时代码安全、�
       assert.equal(welcomeRes.headers['content-type'], 'audio/mpeg');
       assert.ok(Number(welcomeRes.headers['content-length']) > 5000);
 
-      for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+      for (const role of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
         const relayRes = await srv.inject({ url: `/gemineko-audio/startup-relay/${role}.mp3` });
         assert.equal(relayRes.statusCode, 200, `${role} 开机语音路由应返回 200`);
         assert.equal(relayRes.headers['content-type'], 'audio/mpeg');
@@ -4008,11 +4009,15 @@ test('模型与推理区域 4 套反胶囊化全息新范式（含织星猫座�
   assert.equal(resolveConstellationEffortFromPoint(['low', 'medium', 'high', 'xhigh'], 162, 48), 'high');
   assert.equal(resolveConstellationEffortFromPoint(['low', 'medium', 'high', 'xhigh'], 208, 32), 'xhigh');
 
-  // 严格按模型真实档位区分：仅 Gemini 4 Neon 默认 4 档，其余可调模型全部严格 3 档
+  // 严格按模型真实档位区分：Neon / Hydrogen / Helium 支持 4 档（含 xhigh/Extra），其余可调模型严格 3 档
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 4 Neon 高')), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini Neon Extra')), ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 4 Carbon 中')), ['low', 'medium', 'high']);
+  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini Carbon 中')), ['low', 'medium', 'high']);
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 4 Argon 中')), ['low', 'medium', 'high']);
-  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 4 Hydrogen 高')), ['low', 'medium', 'high']);
+  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 4 Hydrogen 高')), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini Hydrogen Extra')), ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini Helium (Extra)')), ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Gemini 3.8 Flash 中')), ['low', 'medium', 'high']);
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Claude Opus 5.5 中')), ['low', 'medium', 'high']);
   assert.deepEqual(resolveDefaultModelLevels(parseModelTriggerInfo('Claude Sonnet 5.5 中')), ['low', 'medium', 'high']);
@@ -5847,9 +5852,9 @@ test('选完模型后模型选择器自动收起、档位器留存等待并在�
   assert.equal(msPop.classList.contains('is-open'), true);
   assert.equal(sliderPop.classList.contains('is-open'), true);
 
-  // 模拟点击模型卡片（data-ms-key="gemini-4-carbon"）
+  // 模拟点击模型卡片（data-ms-key="gemini-carbon"）
   const fakeModelRow = {
-    getAttribute: (k) => (k === 'data-ms-key' ? 'gemini-4-carbon' : null),
+    getAttribute: (k) => (k === 'data-ms-key' ? 'gemini-carbon' : null),
     closest: (sel) => (sel === '[data-ms-key]' ? fakeModelRow : null),
   };
   msPop.dispatchEvent({ type: 'click', target: fakeModelRow, preventDefault() {}, stopPropagation() {} });

@@ -24,6 +24,7 @@ export const TELEMETRY_DECK_PACK_META = Object.freeze([
 export const TELEMETRY_ROLE_META = Object.freeze({
   neon: { id: 'neon', name: '氖基米', en: 'Neon', symbol: 'Ne', c1: '#8B5CF6', c2: '#38BDF8', sprite: 'neon-idle.png' },
   hydrogen: { id: 'hydrogen', name: '氢基米', en: 'Hydrogen', symbol: 'H', c1: '#0EA5E9', c2: '#67E8F9', sprite: 'hydrogen-idle.png' },
+  helium: { id: 'helium', name: '氦基米', en: 'Helium', symbol: 'He', c1: '#22D3EE', c2: '#A78BFA', sprite: 'helium-idle.png' },
   carbon: { id: 'carbon', name: '碳基米', en: 'Carbon', symbol: 'C', c1: '#3B82F6', c2: '#818CF8', sprite: 'carbon-idle.png' },
   claude: { id: 'claude', name: '克劳德', en: 'Claude', symbol: 'Cl', c1: '#F97316', c2: '#FBBF24', sprite: 'claude-idle.png' },
   gpt: { id: 'gpt', name: 'GPT小龙', en: 'GPT', symbol: 'G', c1: '#10B981', c2: '#34D399', sprite: 'gpt-idle.png' },
@@ -188,7 +189,7 @@ export function formatDurationShort(ms) {
  * @returns {string}
  */
 export function pickNekoCommentary(model, roleId = 'neon', isZh = true) {
-  const role = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(roleId || '')) ? String(roleId) : 'neon';
+  const role = /^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(String(roleId || '')) ? String(roleId) : 'neon';
   const ctxPct = Number(model?.current?.contextPct) || 0;
   const cachePct = Number(model?.today?.cacheHitPct || model?.current?.cacheHitPct) || 0;
   const quota = model?.quota || {};
@@ -221,6 +222,14 @@ export function pickNekoCommentary(model, roleId = 'neon', isZh = true) {
       cacheHigh: '缓存命中 ' + cachePct + '%！上下文复用轻快又省流量喵～',
       heavy: '今天一起处理了 ' + formatCompactTokens(todayTokens) + ' tokens，节奏很稳喵！',
       normal: '光束稳定、响应轻盈，随时准备下一轮推进喵⚡',
+    },
+    helium: {
+      ctxHigh: '上下文气泡已经膨胀到 ' + ctxPct + '% 啦，再不收尾就要自动压缩漂走咯～',
+      quotaLow: '配额余量见底提醒，先切轻量档稳稳省下能量吧🫧',
+      unsynced: '本地星云轨线已就绪，点一下「同步」就能校准 5h / 周双池状态啦✦',
+      cacheHigh: '缓存命中率达到 ' + cachePct + '%，青紫光束折射超顺滑！',
+      heavy: '今日已轻盈吞吐 ' + formatCompactTokens(todayTokens) + ' tokens，注意让猫耳歇口气哦～',
+      normal: '零重力全息轨线平稳巡航中，氦基米随时待命🫧',
     },
     carbon: {
       ctxHigh: '上下文占用已达 ' + ctxPct + '%，接近自动压缩阈值，建议适时整理阶段结论。',
@@ -375,7 +384,7 @@ ${canvasPerfSnippet}
   const PACK_META = ${packMetaJson};
   const ROLE_META = ${roleMetaJson};
   const TELEMETRY_LEGACY_ALIASES = ${legacyAliasesJson};
-  const ROLE_ORDER = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+  const ROLE_ORDER = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
   const HOLO_OPTICS_CSS = ${holoOpticsCssJson};
 
   ${normalizeRendererCode}
@@ -666,7 +675,7 @@ ${canvasPerfSnippet}
       curCacheHitRatio = curCacheRead / (curCacheRead + curInput);
     }
 
-    const activeRole = /^(neon|hydrogen|carbon|claude|gpt)$/.test(String(act.role || rawCur.role || ''))
+    const activeRole = /^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(String(act.role || rawCur.role || ''))
       ? String(act.role || rawCur.role)
       : 'neon';
 

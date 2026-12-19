@@ -237,8 +237,8 @@ const MOBILE_CORS_HEADERS = Object.freeze({
   'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, ETag, Content-Length, X-Image-Source, X-Image-Width, X-Image-Height, X-File-Name, X-Apk-Sha256',
 });
 
-const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
-const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|carbon|claude|gpt)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i;
+const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
+const VOICE_PACK_FILE_RE = /^audio\/voices\/(hydrogen|helium|carbon|claude|gpt)\/([a-z0-9][a-z0-9_-]{0,60})\.mp3$/i;
 const DEVICE_ID_RE = /^[a-zA-Z0-9._:-]{2,80}$/;
 export const LEGACY_SHARED_DEVICE_IDS = new Set([
   'gemineko-android',

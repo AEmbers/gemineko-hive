@@ -86,6 +86,14 @@ const ROLE_NAME_POOLS = {
     '热修急先锋',
     '代码缝合喵',
   ],
+  helium: [
+    '漂浮氦气球喵',
+    '星云轻羽猫',
+    '惰性冰晶喵',
+    '零重力飘带猫',
+    '青紫极光喵',
+    '升华气泡猫',
+  ],
   neon: [
     '星辰编排猫娘',
     '异瞳大管家',
@@ -129,6 +137,7 @@ function detectNicknameBucket(member = {}) {
   if (/scout|explore|search|spy/.test(id)) return 'scout';
   if (/wiki|doc|note/.test(id)) return 'wiki';
   if (/carbon|ultra|argon/.test(model) || /carbon/.test(roleStr)) return 'carbon';
+  if (/helium/.test(model) || /helium/.test(roleStr)) return 'helium';
   if (/neon|\bpro\b/.test(model) || /neon/.test(roleStr)) return 'neon';
   if (/hydrogen|flash|lite/.test(model) || /hydrogen/.test(roleStr)) return 'hydrogen';
   return 'hydrogen';
@@ -252,6 +261,27 @@ function resolvePixelPalette(kind, memberName, roleMode) {
       eyeRight: '#F59E0B',
       collar: '#0E7490',
       accent: '#FDE047',
+      isDragon: false,
+      isQueen: false,
+      hasStarPin: true,
+      hasSunflower: false,
+      hasCrownTiara: false,
+    };
+  }
+
+  if (k === 'helium') {
+    return {
+      outline: '#155E75',
+      hair: '#22D3EE',
+      hairDark: '#0891B2',
+      hairTip: '#A78BFA',
+      earInner: '#EDE9FE',
+      skin: '#FFF2EE',
+      blush: '#FDA4AF',
+      eyeLeft: '#22D3EE',
+      eyeRight: '#A78BFA',
+      collar: '#0E7490',
+      accent: '#C4B5FD',
       isDragon: false,
       isQueen: false,
       hasStarPin: true,
@@ -1137,11 +1167,12 @@ const TELEMETRY_CACHE_KEY = 'gemineko_telemetry_cache_v1';
 const TELEMETRY_ROLE_META = {
   neon: { id: 'neon', name: 'Neon', title: '霓虹喵', color: '#38BDF8', icon: '✦' },
   hydrogen: { id: 'hydrogen', name: 'Hydrogen', title: '氢氢喵', color: '#A78BFA', icon: '⚛' },
+  helium: { id: 'helium', name: 'Helium', title: '氦气喵', color: '#22D3EE', icon: '🫧' },
   carbon: { id: 'carbon', name: 'Carbon', title: '碳碳喵', color: '#F59E0B', icon: '◈' },
   claude: { id: 'claude', name: 'Claude', title: '克劳德喵', color: '#F472B6', icon: '✿' },
   gpt: { id: 'gpt', name: 'GPT', title: '索尔喵', color: '#10B981', icon: '◎' },
 };
-const TELEMETRY_ROLE_ORDER = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+const TELEMETRY_ROLE_ORDER = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
 
 function formatCompactTokens(val) {
   const n = Number(val);
@@ -3350,7 +3381,7 @@ function createThemeWorkshopController(deps) {
     }
     const presetChoices = ['nebula-day', 'cream-paper', 'starry-nest', 'carbon-obsidian'];
     const intChoices = ['optical-neko', 'vivid'];
-    const roleChoices = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+    const roleChoices = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
     const pick = (arr, curVal) => {
       const alt = arr.filter((x) => x !== curVal);
       return (alt.length ? alt : arr)[Math.floor(Math.random() * (alt.length ? alt.length : arr.length))];
@@ -4595,6 +4626,7 @@ function createThemeWorkshopController(deps) {
               <option value="follow-role" ${(c.watermark?.role || 'follow-role') === 'follow-role' ? 'selected' : ''}>跟随当前模型角色</option>
               <option value="neon" ${c.watermark?.role === 'neon' ? 'selected' : ''}>Neon · 炫彩哈基米</option>
               <option value="hydrogen" ${c.watermark?.role === 'hydrogen' ? 'selected' : ''}>Hydrogen · 本体</option>
+              <option value="helium" ${c.watermark?.role === 'helium' ? 'selected' : ''}>Helium · 轻盈仙子</option>
               <option value="carbon" ${c.watermark?.role === 'carbon' ? 'selected' : ''}>Carbon · 五彩黑</option>
               <option value="claude" ${c.watermark?.role === 'claude' ? 'selected' : ''}>Claude · 大小姐</option>
               <option value="gpt" ${c.watermark?.role === 'gpt' ? 'selected' : ''}>GPT · 白紫小龙娘</option>
@@ -7705,7 +7737,7 @@ function bootGeminekoHive() {
     }
     const lines = sidecarVoiceCatalog?.lines || {};
     const entry = lines[voiceId];
-    const safeRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+    const safeRole = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
     const lineObj = entry?.roles?.[safeRole] || entry?.roles?.neon;
     if (!lineObj && !opts.fallbackAudio) return false;
     if (mode === 'drop-if-busy' && sidecarIsSpeaking) return false;
@@ -7883,6 +7915,7 @@ function bootGeminekoHive() {
     if (/claude|sonnet|opus|haiku/.test(s)) return 'claude';
     if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(s)) return 'gpt';
     if (/carbon|ultra|argon/.test(s)) return 'carbon';
+    if (/helium/.test(s)) return 'helium';
     if (/hydrogen|flash|lite/.test(s)) return 'hydrogen';
     return 'neon';
   }
@@ -7951,7 +7984,7 @@ function bootGeminekoHive() {
 
     let spriteRole = info?.geminekoRole || classifyModelKind(info?.model || '', name);
     if (prefs.roleMode === 'all-hachimi') {
-      const hachimiCats = ['neon', 'hydrogen', 'carbon'];
+      const hachimiCats = ['neon', 'hydrogen', 'helium', 'carbon'];
       spriteRole = isCoordinator ? 'neon' : hachimiCats[hashMember(name) % hachimiCats.length];
     }
 
@@ -7987,16 +8020,16 @@ function bootGeminekoHive() {
   }
 
   function getChibiSpriteUrl(role, action) {
-    const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+    const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
     const a = ['thinking', 'reading', 'editing', 'running', 'asking', 'idle'].includes(action) ? action : 'thinking';
     return `${getSpriteBaseUrl()}/${r}-${a}.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
   }
 
   function resolveLiveSpriteUrl(act) {
-    const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(act?.role) ? act.role : 'neon';
+    const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(act?.role) ? act.role : 'neon';
     const a = ['thinking', 'reading', 'editing', 'running', 'asking', 'idle'].includes(act?.action) ? act.action : 'thinking';
     const rawFile = String(act?.spriteFile || '').trim();
-    const validFile = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(rawFile)
+    const validFile = /^(neon|hydrogen|helium|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(rawFile)
       ? rawFile.toLowerCase()
       : `${r}-${a}.png`;
     return `${getSpriteBaseUrl()}/${validFile}?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
@@ -8008,7 +8041,7 @@ function bootGeminekoHive() {
     imgEl.addEventListener('error', () => {
       if (imgEl.dataset.gnFallback === '1') return;
       imgEl.dataset.gnFallback = '1';
-      const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+      const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
       imgEl.src = `${getSpriteBaseUrl()}/${r}-thinking.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
     });
   }
@@ -8035,7 +8068,7 @@ function bootGeminekoHive() {
     return img;
   }
 
-  for (const r of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+  for (const r of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
     warmChibiImg(getChibiSpriteUrl(r, r === 'gpt' ? 'idle' : 'thinking'));
   }
 

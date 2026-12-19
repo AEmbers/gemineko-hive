@@ -71,8 +71,9 @@ test('empty or missing brain directory returns clean zero-activity overview and 
     assert.equal(ov.today.turns, 0);
     assert.equal(ov.today.totalTokens, 0);
     assert.equal(ov.roles.mvpRole, null);
-    assert.equal(ov.roles.items.length, 5);
+    assert.equal(ov.roles.items.length, 6);
     assert.equal(ov.roles.neon.turns, 0);
+    assert.equal(ov.roles.helium.turns, 0);
     assert.equal(ov.heatmap18w.weekCount, 18);
     assert.equal(ov.heatmap18w.dayCount, 126);
     assert.equal(ov.heatmap18w.weeks.length, 18);

@@ -1606,8 +1606,8 @@ test('velocity sparkline chart, 5h/weekly forecast pills and hover-to-switch wee
 });
 
 test('5-role wireframe holographic figures: assets exist, /holo/<role>.png URL per role, hide/restore pure optics and prism sync', () => {
-  // Verify all 5 shipped wireframe RGBA assets exist on disk
-  for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+  // Verify all 6 shipped wireframe RGBA assets exist on disk
+  for (const role of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
     const abs = path.join(REPO_ROOT, 'assets', 'sprites', 'holo', `${role}.png`);
     assert.equal(fs.existsSync(abs), true, `missing holo wireframe asset: ${role}.png`);
     assert.ok(fs.statSync(abs).size > 1024, `asset too small: ${role}.png`);
@@ -1628,7 +1628,7 @@ test('5-role wireframe holographic figures: assets exist, /holo/<role>.png URL p
     const bodySlot = panel.querySelector(':scope > .gk-holo-body-slot');
     const getImgSrc = () => bodySlot.querySelector('.gk-holo-3d-img')?.getAttribute('src') || '';
 
-    for (const role of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+    for (const role of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
       harness.setActivity({ active: false, contextTokens: 130_000, contextLimit: 500_000, tokenRatio: 0.26, role });
       assert.match(getImgSrc(), new RegExp(`gemineko-sprites/holo/${role}\\.png`));
     }

@@ -76,6 +76,14 @@ const ROLE_NAME_POOLS = {
     '热修急先锋',
     '代码缝合喵',
   ],
+  helium: [
+    '漂浮氦气球喵',
+    '星云轻羽猫',
+    '惰性冰晶喵',
+    '零重力飘带猫',
+    '青紫极光喵',
+    '升华气泡猫',
+  ],
   neon: [
     '星辰编排猫娘',
     '异瞳大管家',
@@ -119,6 +127,7 @@ function detectNicknameBucket(member = {}) {
   if (/scout|explore|search|spy/.test(id)) return 'scout';
   if (/wiki|doc|note/.test(id)) return 'wiki';
   if (/carbon|ultra|argon/.test(model) || /carbon/.test(roleStr)) return 'carbon';
+  if (/helium/.test(model) || /helium/.test(roleStr)) return 'helium';
   if (/neon|\bpro\b/.test(model) || /neon/.test(roleStr)) return 'neon';
   if (/hydrogen|flash|lite/.test(model) || /hydrogen/.test(roleStr)) return 'hydrogen';
   return 'hydrogen';

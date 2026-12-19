@@ -758,7 +758,7 @@ export function getThemeEffectsBubblesSnippet() {
       overlay.className = 'gk-parade-overlay';
       const track = document.createElement('div');
       track.className = 'gk-parade-track';
-      for (const r of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+      for (const r of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
         const img = document.createElement('img');
         img.src = \`\${ctx.server}/gemineko-sprites/\${r}-running.png?q=\${getSpriteQuality()}&v=0.7.10\`;
         img.alt = r;

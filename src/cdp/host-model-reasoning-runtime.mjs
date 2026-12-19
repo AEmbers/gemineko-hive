@@ -139,7 +139,7 @@ export function normalizeModelReasoningStyle(raw) {
 /**
  * 识别模型菜单条目或按钮所属的模型家族（自包含纯函数，同时供浏览器内联与单测复用）。
  * @param {string} rawText
- * @returns {'orchestrator'|'neon'|'carbon'|'argon'|'hydrogen'|'flash'|'claude'|'gpt'|''}
+ * @returns {'orchestrator'|'neon'|'carbon'|'argon'|'helium'|'hydrogen'|'flash'|'claude'|'gpt'|''}
  */
 export function classifyModelFamily(rawText) {
   const s = String(rawText || '').trim();
@@ -152,6 +152,7 @@ export function classifyModelFamily(rawText) {
   if (/\bneon\b|氖基米/i.test(low)) return 'neon';
   if (/\bcarbon\b|碳基米/i.test(low)) return 'carbon';
   if (/\bargon\b|氩基米/i.test(low)) return 'argon';
+  if (/\bhelium\b|氦基米/i.test(low)) return 'helium';
   if (/\bhydrogen\b|氢基米/i.test(low)) return 'hydrogen';
   if (/\bflash\b|闪基米/i.test(low)) return 'flash';
   if (/\bclaude\b|\bopus\b|\bsonnet\b|\bhaiku\b|克劳德/i.test(low)) return 'claude';
@@ -161,7 +162,7 @@ export function classifyModelFamily(rawText) {
 }
 
 /**
- * 识别单个徽章或菜单项文本中的推理强度档位（优先识别 Extra High / xhigh，避免被 high 误截获）。
+ * 识别单个徽章或菜单项文本中的推理强度档位（优先识别 Extra High / Extra / xhigh，避免被 high 误截获）。
  * @param {string} rawText
  * @param {boolean} [exactOnly=false]
  * @returns {'max'|'xhigh'|'high'|'medium'|'low'|'minimal'|''}
@@ -170,7 +171,7 @@ export function classifyEffortLevel(rawText, exactOnly = false) {
   const s = String(rawText || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
   if (exactOnly) {
-    if (/^(?:extra\s*high|xhigh|x-high|极高|超高)$/i.test(s)) return 'xhigh';
+    if (/^(?:extra\s*high|extra|xhigh|x-high|极高|超高)$/i.test(s)) return 'xhigh';
     if (/^(?:max|maximum|最高|满血)$/i.test(s)) return 'max';
     if (/^(?:high|高|深度)$/i.test(s)) return 'high';
     if (/^(?:medium|med|中|标准|均衡)$/i.test(s)) return 'medium';
@@ -178,7 +179,7 @@ export function classifyEffortLevel(rawText, exactOnly = false) {
     if (/^(?:minimal|min|极低|关闭|无)$/i.test(s)) return 'minimal';
     return '';
   }
-  if (/(?:extra\s*high|\bxhigh\b|\bx-high\b|(?:\s|^)极高(?:\s|$))/i.test(s)) return 'xhigh';
+  if (/(?:extra\s*high|\bextra\b|\bxhigh\b|\bx-high\b|(?:\s|^)极高(?:\s|$))/i.test(s)) return 'xhigh';
   if (/(?:\bmax\b|\bmaximum\b|(?:\s|^)最高(?:\s|$))/i.test(s)) return 'max';
   if (/(?:\bhigh\b|\(high\)|(?:\s|^)高(?:\s|$))/i.test(s)) return 'high';
   if (/(?:\bmedium\b|\(medium\)|(?:\s|^)中(?:\s|$))/i.test(s)) return 'medium';
@@ -234,7 +235,7 @@ export function parseModelTriggerInfo(rawText) {
   const family = classifyModelFamily(coreText || clean);
   let effort = classifyEffortLevel(coreText, false);
   const isOrchestrator = family === 'orchestrator';
-  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(coreText) || /\((?:minimal|low|medium|high|max)\)/i.test(coreText);
+  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(coreText) || /\((?:minimal|low|medium|high|xhigh|extra(?:\s*high)?|max)\)/i.test(coreText);
 
   // 兼容原生行内 <span> 无空格拼接（如 "Gemini 4 Neon高上新" -> 先剥离尾部状态词与上下文窗口再识别紧贴档位）
   let stripped = coreText;
@@ -245,14 +246,14 @@ export function parseModelTriggerInfo(rawText) {
       .replace(/\s*(?:leaving\s+soon|即将下线|即将退场|即将停用|上新|新品|notice|提示|\bnew\b)\s*$/i, '')
       .trim();
     if (!effort) {
-      const mTail = stripped.match(/(?:extra\s*high|xhigh|x-high|minimal|low|medium|high|max|极高|超高|极低|最高|高|中|低)$/i);
+      const mTail = stripped.match(/(?:extra(?:\s*high)?|xhigh|x-high|minimal|low|medium|high|max|极高|超高|极低|最高|高|中|低)$/i);
       if (mTail) {
         const hit = classifyEffortLevel(mTail[0], true);
         if (hit) effort = hit;
       }
     }
     stripped = stripped
-      .replace(/\s*(?:\((?:minimal|low|medium|high|extra\s*high|xhigh|max)\)|(?:extra\s*high|xhigh|minimal|low|medium|high|max)|(?:极低|低|中|极高|高|最高))\s*$/i, '')
+      .replace(/\s*(?:\((?:minimal|low|medium|high|extra(?:\s*high)?|xhigh|max)\)|(?:extra(?:\s*high)?|xhigh|minimal|low|medium|high|max)|(?:极低|低|中|极高|高|最高))\s*$/i, '')
       .trim();
     if (stripped === before) break;
   }
@@ -278,13 +279,13 @@ export function parseModelTriggerInfo(rawText) {
 
 /**
  * 根据模型信息返回其真实支持的默认推理档位列表：
- * 仅 Gemini 4 Neon（非编排）原生支持 4 档（低/中/高/极高），其余可调模型均为 3 档（低/中/高）。
- * @param {{ modelBaseName?: string, effort?: string, isOrchestrator?: boolean }} info
+ * Gemini Neon（含 Gemini 4 Neon）、Gemini Hydrogen 与 Gemini Helium（非编排）原生支持 4 档（低/中/高/极高），其余可调模型为 3 档（低/中/高）。
+ * @param {{ modelBaseName?: string, family?: string, effort?: string, isOrchestrator?: boolean }} info
  * @returns {string[]}
  */
 export function resolveDefaultModelLevels(info) {
   const key = String(info?.modelBaseName || '').toLowerCase();
-  const isFourLevelModel = !info?.isOrchestrator && /gemini\s*4\s*neon/i.test(key);
+  const isFourLevelModel = !info?.isOrchestrator && /\b(?:neon|hydrogen|helium)\b|氖基米|氢基米|氦基米/i.test(key);
   const base = isFourLevelModel ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'];
   if (info?.effort && !base.includes(info.effort) && EFFORT_ORDER.includes(info.effort)) {
     return [...base, info.effort].sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
@@ -810,8 +811,29 @@ export function matchNativeModelRow(rows, targetItem) {
   });
 
   if (isOrch) {
-    const hit = entries.find((e) => e.fam === 'orchestrator' || /(?:orchestrator|总管编排|编排模式)/i.test(e.txtLow));
-    return hit ? hit.raw : null;
+    const orchRows = entries.filter((e) => e.fam === 'orchestrator' || /(?:orchestrator|总管编排|编排模式)/i.test(e.txtLow));
+    if (orchRows.length === 0) return null;
+    if (orchRows.length > 1) {
+      if (wantBase || wantRaw) {
+        const exactOrch = orchRows.find((e) => e.baseLow && (e.baseLow === wantBase || (wantRaw && e.baseLow === wantRaw)));
+        if (exactOrch) return exactOrch.raw;
+      }
+      if (wantBase) {
+        const incOrch = orchRows.find((e) => (e.baseLow && (e.baseLow.includes(wantBase) || wantBase.includes(e.baseLow))) || e.txtLow.includes(wantBase));
+        if (incOrch) return incOrch.raw;
+      }
+      if (wantRaw && wantRaw !== wantBase) {
+        const incRawOrch = orchRows.find((e) => (e.baseLow && (e.baseLow.includes(wantRaw) || wantRaw.includes(e.baseLow))) || e.txtLow.includes(wantRaw));
+        if (incRawOrch) return incRawOrch.raw;
+      }
+      const variantMatch = `${wantBase} ${wantRaw} ${wantShort}`.match(/\b(neon|carbon|helium|hydrogen)\b/i);
+      if (variantMatch) {
+        const vLow = variantMatch[1].toLowerCase();
+        const varHit = orchRows.find((e) => e.baseLow.includes(vLow) || e.txtLow.includes(vLow));
+        if (varHit) return varHit.raw;
+      }
+    }
+    return orchRows[0].raw;
   }
 
   const nonOrch = entries.filter((e) => e.fam !== 'orchestrator');
@@ -1309,6 +1331,7 @@ html[data-gk-ms-open="1"] :is([data-gk-mr-menu], [role="menu"], [role="listbox"]
 [data-gk-mr-family="neon"] { --gk-mr-fc: #8B5CF6; --gk-mr-fc2: #38BDF8; --gk-mr-fglow: rgba(139, 92, 246, 0.44); }
 [data-gk-mr-family="carbon"] { --gk-mr-fc: #3B82F6; --gk-mr-fc2: #06B6D4; --gk-mr-fglow: rgba(59, 130, 246, 0.40); }
 [data-gk-mr-family="argon"] { --gk-mr-fc: #14B8A6; --gk-mr-fc2: #34D399; --gk-mr-fglow: rgba(20, 184, 166, 0.38); }
+[data-gk-mr-family="helium"] { --gk-mr-fc: #22D3EE; --gk-mr-fc2: #A78BFA; --gk-mr-fglow: rgba(34, 211, 238, 0.42); }
 [data-gk-mr-family="hydrogen"] { --gk-mr-fc: #0EA5E9; --gk-mr-fc2: #60A5FA; --gk-mr-fglow: rgba(14, 165, 233, 0.40); }
 [data-gk-mr-family="flash"] { --gk-mr-fc: #F59E0B; --gk-mr-fc2: #FDE047; --gk-mr-fglow: rgba(245, 158, 11, 0.40); }
 [data-gk-mr-family="orchestrator"] { --gk-mr-fc: #EC4899; --gk-mr-fc2: #38BDF8; --gk-mr-fglow: rgba(236, 72, 153, 0.46); }
@@ -5395,10 +5418,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   const DEFAULT_MODEL_CATALOG = [
-    { baseName: '总管编排喵 Gemini 4 Neon High', rawName: 'Orchestrator Gemini 4 Neon High', family: 'orchestrator', effort: 'high', tag: 'new', locked: true },
-    { baseName: 'Gemini 4 Neon', rawName: 'Gemini 4 Neon', family: 'neon', effort: 'high', tag: 'new', locked: false },
-    { baseName: 'Gemini 4 Carbon', rawName: 'Gemini 4 Carbon', family: 'carbon', effort: 'medium', tag: 'new', locked: false },
-    { baseName: 'Gemini 4 Hydrogen', rawName: 'Gemini 4 Hydrogen', family: 'hydrogen', effort: 'medium', tag: 'new', locked: false },
+    { baseName: '总管编排喵 (Neon)', rawName: 'Orchestrator (Neon)', family: 'orchestrator', effort: 'high', tag: 'new', locked: true },
+    { baseName: '总管编排喵 (Carbon)', rawName: 'Orchestrator (Carbon)', family: 'orchestrator', effort: 'medium', tag: 'new', locked: true },
+    { baseName: 'Gemini Neon', rawName: 'Gemini Neon', family: 'neon', effort: 'high', tag: 'new', locked: false },
+    { baseName: 'Gemini Helium', rawName: 'Gemini Helium', family: 'helium', effort: 'high', tag: 'new', locked: false },
+    { baseName: 'Gemini Carbon', rawName: 'Gemini Carbon', family: 'carbon', effort: 'medium', tag: 'new', locked: false },
+    { baseName: 'Gemini Hydrogen', rawName: 'Gemini Hydrogen', family: 'hydrogen', effort: 'medium', tag: 'new', locked: false },
     { baseName: 'Claude Opus 5.5', rawName: 'Claude Opus 5.5', family: 'claude', effort: 'medium', tag: 'new', locked: false },
     { baseName: 'Claude Sonnet 5.5', rawName: 'Claude Sonnet 5.5', family: 'claude', effort: 'medium', tag: 'new', locked: false },
     { baseName: 'GPT-OSS 120B (Medium)', rawName: 'GPT-OSS 120B (Medium)', family: 'gpt', effort: 'medium', tag: 'notice', locked: true },
@@ -5409,42 +5434,62 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   function enrichModelCatalogItem(raw, idx) {
     const baseName = String(raw?.baseName || raw?.rawName || 'Gemini 4 Neon').trim();
     const low = baseName.toLowerCase();
+    const rawLow = String(raw?.rawName || baseName).toLowerCase();
     const family = raw?.family || classifyModelFamily(baseName) || 'neon';
     const isOrchestrator = family === 'orchestrator';
+    const orchVariantMatch = (low + ' ' + rawLow).match(/\b(neon|carbon|helium|hydrogen)\b/i);
+    const orchVariant = isOrchestrator && orchVariantMatch ? orchVariantMatch[1].toLowerCase() : '';
     const isOpus = /opus/i.test(low);
     const isSonnet = /sonnet/i.test(low);
     const isNeon = !isOrchestrator && /neon/i.test(low);
-    const isCarbon = /carbon/i.test(low);
-    const isHydrogen = /hydrogen/i.test(low);
+    const isCarbon = !isOrchestrator && /carbon/i.test(low);
+    const isHelium = !isOrchestrator && /helium/i.test(low);
+    const isHydrogen = !isOrchestrator && /hydrogen/i.test(low);
     const isArgon = /argon/i.test(low);
     const isFlash = /flash/i.test(low);
     const isGemini31Pro = /gemini\\s*3\\.1\\s*pro/i.test(low);
     const isGpt = family === 'gpt';
     const planLocked = Boolean(raw?.planLocked);
     const leaving = raw?.tag === 'leaving' || isArgon || isFlash || isGemini31Pro;
-    const locked = Boolean(planLocked || raw?.locked || isOrchestrator || /\\((?:minimal|low|medium|high|max)\\)/i.test(baseName) || /gpt-oss/i.test(low));
+    const locked = Boolean(planLocked || raw?.locked || isOrchestrator || /\\((?:minimal|low|medium|high|xhigh|extra\\s*high|max)\\)/i.test(baseName) || /gpt-oss/i.test(low));
     const levels = locked
       ? [raw?.effort || (isOrchestrator ? 'high' : 'medium')]
-      : getAvailableLevelsForModel({ modelBaseName: baseName, effort: raw?.effort || 'medium', isOrchestrator });
+      : getAvailableLevelsForModel({ modelBaseName: baseName, family, effort: raw?.effort || 'medium', isOrchestrator });
 
     let meta = {
-      symbol: 'Ne', atomic: '10', short: baseName.replace(/^Gemini\\s*4\\s*/i, ''),
+      symbol: 'Ne', atomic: '10', short: baseName.replace(/^Gemini\\s*(?:4\\s*)?/i, ''),
       sub: '全能深度旗舰', group: 'Gemini 元素系',
       c1: '#8B5CF6', c2: '#38BDF8', c3: '#E879F9',
-      tagline: '唯一支持 4 档天枢升华 · 复杂工程主力',
+      tagline: '支持 4 档天枢升华 · 复杂工程主力',
       sprite: 'neon-idle.png', stats: { speed: 76, brain: 99, code: 98 },
       pos: { x: 78, y: 20, r: 14 },
     };
     if (isOrchestrator) {
+      const isOrchCarbon = orchVariant === 'carbon';
       meta = {
-        symbol: '👑', atomic: 'AUTO', short: '编排总管',
-        sub: '星桥自动调度', group: '编排总管',
-        c1: '#EC4899', c2: '#8B5CF6', c3: '#38BDF8',
+        symbol: '👑',
+        atomic: isOrchCarbon ? 'C·AUTO' : 'AUTO',
+        short: orchVariant ? ('编排 ' + orchVariant.slice(0, 1).toUpperCase() + orchVariant.slice(1)) : '编排总管',
+        sub: isOrchCarbon ? 'Carbon 沉稳编排' : 'Neon 旗舰编排',
+        group: '编排总管',
+        c1: isOrchCarbon ? '#3B82F6' : '#EC4899',
+        c2: isOrchCarbon ? '#06B6D4' : '#8B5CF6',
+        c3: isOrchCarbon ? '#818CF8' : '#38BDF8',
         tagline: raw?.orchPlannerText
           ? ('当前规划：' + String(raw.orchPlannerText))
-          : '双子舰桥总控 · 自动拆解并分派最适模型',
-        sprite: 'neko-queen.png', stats: { speed: 78, brain: 96, code: 94 },
-        pos: { x: 50, y: 46, r: 16 },
+          : (isOrchCarbon ? 'Carbon 规划内核 · 冷静严谨多步拆解' : '双子舰桥总控 · 自动拆解并分派最适模型'),
+        sprite: isOrchCarbon ? 'carbon-idle.png' : 'neko-queen.png',
+        stats: isOrchCarbon ? { speed: 76, brain: 94, code: 93 } : { speed: 78, brain: 96, code: 94 },
+        pos: isOrchCarbon ? { x: 58, y: 50, r: 13.5 } : { x: 44, y: 42, r: 15.5 },
+      };
+    } else if (isHelium) {
+      meta = {
+        symbol: 'He', atomic: '02', short: 'Helium',
+        sub: '轻盈极光推理', group: 'Gemini 元素系',
+        c1: '#22D3EE', c2: '#A78BFA', c3: '#67E8F9',
+        tagline: '支持 4 档极高推理 · 青紫双色轻盈主力',
+        sprite: 'helium-idle.png', stats: { speed: 90, brain: 93, code: 93 },
+        pos: { x: 42, y: 24, r: 12 },
       };
     } else if (isCarbon) {
       meta = {
@@ -5453,16 +5498,16 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         c1: '#3B82F6', c2: '#06B6D4', c3: '#818CF8',
         tagline: '高稳定性结构化推理 · 冷静严谨少幻觉',
         sprite: 'carbon-idle.png', stats: { speed: 80, brain: 90, code: 91 },
-        pos: { x: 58, y: 31, r: 11 },
+        pos: { x: 64, y: 28, r: 11 },
       };
     } else if (isHydrogen) {
       meta = {
         symbol: 'H', atomic: '01', short: 'Hydrogen',
         sub: '疾风轻盈主力', group: 'Gemini 元素系',
         c1: '#0EA5E9', c2: '#38BDF8', c3: '#67E8F9',
-        tagline: '低延迟高性价比 · 日常切片编码如风跟手',
-        sprite: 'hydrogen-idle.png', stats: { speed: 95, brain: 82, code: 87 },
-        pos: { x: 25, y: 36, r: 11 },
+        tagline: '低延迟高性价比 · 支持 4 档跟手编码',
+        sprite: 'hydrogen-idle.png', stats: { speed: 95, brain: 84, code: 88 },
+        pos: { x: 24, y: 36, r: 11 },
       };
     } else if (isArgon) {
       meta = {
@@ -5532,14 +5577,22 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     }
 
     const activeBaseLower = String(lastTriggerInfo?.modelBaseName || '').toLowerCase();
+    const orchSelected = isOrchestrator && lastTriggerInfo?.isOrchestrator && (
+      !orchVariant ||
+      activeBaseLower.includes(orchVariant) ||
+      (!/(?:neon|carbon|helium|hydrogen)/i.test(activeBaseLower) && orchVariant === 'neon')
+    );
     const isSelected = Boolean(
       raw?.selected ||
-      (isOrchestrator && lastTriggerInfo?.isOrchestrator) ||
+      orchSelected ||
       (!isOrchestrator && !lastTriggerInfo?.isOrchestrator && activeBaseLower && (low.includes(activeBaseLower) || activeBaseLower.includes(low)))
     );
 
+    const rawItemKey = isOrchestrator
+      ? (orchVariant ? ('orchestrator-' + orchVariant) : ('orchestrator-' + idx))
+      : low;
     return {
-      key: (isOrchestrator ? 'orchestrator' : low).replace(/[^a-z0-9\\u4e00-\\u9fff-]+/g, '-'),
+      key: rawItemKey.replace(/[^a-z0-9\\u4e00-\\u9fff-]+/g, '-'),
       baseName,
       rawName: raw?.rawName || baseName,
       family,
@@ -5560,10 +5613,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   const DEFAULT_ORCHESTRATOR_PLANNERS = [
-    { rawText: 'Gemini 4 Neon High', selected: true },
-    { rawText: 'Gemini 4 Neon Extra High', selected: false },
+    { rawText: 'Gemini Neon High', selected: true },
+    { rawText: 'Gemini Neon Extra High', selected: false },
+    { rawText: 'Gemini Helium High', selected: false },
+    { rawText: 'Gemini Carbon High', selected: false },
     { rawText: 'Claude Opus 5.5 High', selected: false },
-    { rawText: 'Gemini 4 Carbon High', selected: false },
   ];
 
   function formatPlannerChipLabel(rawText, zh = true) {
@@ -5858,11 +5912,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   function buildMsElementMatrixHtml(catalog, activeItem, zh, isDark) {
-    const orch = catalog.find((m) => m.isOrchestrator);
+    const orchs = catalog.filter((m) => m.isOrchestrator);
     const core = catalog.filter((m) => !m.isOrchestrator && !m.leaving);
     const leaving = catalog.filter((m) => m.leaving);
 
-    const orchHtml = orch ? \`
+    const orchHtml = orchs.map((orch) => \`
       <div class="gk-ms-elem-tile\${orch.selected ? ' is-selected' : ''}" data-ms-key="\${escapeMsHtml(orch.key)}" style="--c1:\${orch.c1};margin-bottom:8px;">
         <span class="gk-ms-elem-wm" style="font-size:22px;top:7px;">AUTO</span>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;position:relative;z-index:2;margin-bottom:6px;">
@@ -5879,7 +5933,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           \${buildModelControlsHtml(orch, zh, false)}
         </div>
       </div>
-    \` : '';
+    \`).join('');
 
     const tilesHtml = core.map((m) => \`
       <div class="gk-ms-elem-tile\${m.selected ? ' is-selected' : ''}" data-ms-key="\${escapeMsHtml(m.key)}" style="--c1:\${m.c1};">
@@ -5934,8 +5988,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   function buildMsGalaxyMapHtml(catalog, activeItem, zh, isDark) {
     const byKey = new Map(catalog.map((m) => [m.short.toLowerCase(), m]));
     const pairs = [
-      ['neon', 'carbon'], ['carbon', 'hydrogen'], ['hydrogen', 'argon'],
-      ['argon', '3.8 flash'], ['opus 5.5', 'sonnet 5.5'], ['编排总管', 'neon'], ['编排总管', 'opus 5.5'],
+      ['neon', 'helium'], ['helium', 'carbon'], ['carbon', 'hydrogen'], ['hydrogen', 'argon'],
+      ['argon', '3.8 flash'], ['opus 5.5', 'sonnet 5.5'],
+      ['编排 neon', 'neon'], ['编排 neon', 'opus 5.5'], ['编排 carbon', 'carbon'], ['编排总管', 'neon'],
     ];
     const linksSvg = pairs.map(([a, b]) => {
       const m1 = byKey.get(a);
@@ -6203,15 +6258,26 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const rightGroup = list.filter((m) => m !== orch && m.group !== 'Gemini 元素系' && m.group !== '即将退场');
 
     const positioned = [];
-    if (orch) positioned.push({ item: orch, x: 50, y: 12 });
-    leftGroup.forEach((m, i) => {
-      const y = 34 + i * (leftGroup.length > 3 ? 17 : 23);
-      const x = Math.max(17, 29 - i * 4);
+    const orchs = list.filter((m) => m.isOrchestrator);
+    if (orchs.length > 1) {
+      orchs.forEach((o, i) => {
+        const x = Math.max(28, Math.min(72, 38 + i * 24));
+        positioned.push({ item: o, x, y: 12 });
+      });
+    } else if (orch) {
+      positioned.push({ item: orch, x: 50, y: 12 });
+    }
+    const orchSet = new Set(orchs.length > 0 ? orchs : (orch ? [orch] : []));
+    const leftBranch = list.filter((m) => !orchSet.has(m) && (m.group === 'Gemini 元素系' || m.group === '即将退场'));
+    const rightBranch = list.filter((m) => !orchSet.has(m) && m.group !== 'Gemini 元素系' && m.group !== '即将退场');
+    leftBranch.forEach((m, i) => {
+      const y = 34 + i * (leftBranch.length > 3 ? 16 : 22);
+      const x = Math.max(16, 29 - i * 4);
       positioned.push({ item: m, x, y });
     });
-    rightGroup.forEach((m, i) => {
-      const y = 36 + i * (rightGroup.length > 2 ? 20 : 27);
-      const x = Math.min(83, 71 + i * 4);
+    rightBranch.forEach((m, i) => {
+      const y = 36 + i * (rightBranch.length > 2 ? 20 : 27);
+      const x = Math.min(84, 71 + i * 4);
       positioned.push({ item: m, x, y });
     });
 
@@ -6454,7 +6520,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     setAttrIfChanged(pop, 'data-gk-mr-scheme', scheme);
 
     const catalog = getModelCatalog();
-    const selectedItem = catalog.find((m) => m.selected) || catalog[1] || catalog[0];
+    const selectedItem = catalog.find((m) => m.selected) || catalog.find((m) => !m.isOrchestrator) || catalog[0];
     const hoveredItem = hoveredModelKey ? catalog.find((m) => m.key === hoveredModelKey) : null;
     const activeItem = hoveredItem || selectedItem;
 
@@ -6640,8 +6706,14 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
                 }
               }
             }
+            const orchVariantMatch = isOrchRow ? (dataModelBase || txt).match(/\(([^)]+)\)/) : null;
+            const orchBaseName = isOrchRow
+              ? (orchVariantMatch
+                  ? (isNekoZh() ? ('总管编排喵 (' + orchVariantMatch[1].trim() + ')') : ('Orchestrator (' + orchVariantMatch[1].trim() + ')'))
+                  : (isNekoZh() ? '总管编排喵' : 'Orchestrator'))
+              : (dataModelBase || parsed.modelBaseName || txt);
             list.push({
-              baseName: isOrchRow ? (isNekoZh() ? '总管编排喵' : 'Orchestrator') : (dataModelBase || parsed.modelBaseName || txt),
+              baseName: orchBaseName,
               rawName: dataModelBase || txt,
               family: fam,
               effort: pickerEffort || parsed.effort || 'medium',
@@ -7039,7 +7111,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const renderer = resolveModelSelectorRenderer();
         if (modelPopOpen && renderer === 'character-roster') {
           const catalog = getModelCatalog();
-          const selectedItem = catalog.find((m) => m.selected) || catalog[1] || catalog[0];
+          const selectedItem = catalog.find((m) => m.selected) || catalog.find((m) => !m.isOrchestrator) || catalog[0];
           if (!patchMsCharacterRosterPreview(pop, selectedItem)) {
             renderModelSelectorContent();
           }

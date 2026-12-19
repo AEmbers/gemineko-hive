@@ -17,8 +17,8 @@ const DEFAULT_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/
 const DEFAULT_VOICE_RELEASE_BASE = 'https://github.com/AEmbers/gemineko-hive/releases/download/v1.2.10';
 const VOICE_PACK_V12_ASSET = 'gemineko-voice-pack-v1.2.10.tar.gz';
 const VOICE_PACK_V09_ASSET = 'gemineko-voice-pack-v0.9.zip';
-const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'carbon', 'claude', 'gpt']);
-const SPRITE_FILE_RE = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
+const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
+const SPRITE_FILE_RE = /^(neon|hydrogen|helium|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
 
 export const POSIX_ZIP_EXTRACTOR_ORDER = Object.freeze(['unzip', 'bsdtar', 'python3', 'busybox']);
 
@@ -680,7 +680,7 @@ export function createAssetPackManager(options = {}) {
   function resolveVoiceAudioFile(rawRole, rawVoiceId, repoAudioDir) {
     const role = String(rawRole || '').trim().toLowerCase();
     const voiceId = String(rawVoiceId || '').trim().replace(/\.mp3$/i, '');
-    if (!/^(neon|hydrogen|carbon|claude|gpt)$/.test(role) || !/^[a-z0-9][a-z0-9_-]{0,60}$/i.test(voiceId)) {
+    if (!/^(neon|hydrogen|helium|carbon|claude|gpt)$/.test(role) || !/^[a-z0-9][a-z0-9_-]{0,60}$/i.test(voiceId)) {
       return { ok: false, absPath: '', fallbackRole: '' };
     }
 

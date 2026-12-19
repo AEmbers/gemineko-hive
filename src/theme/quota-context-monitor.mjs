@@ -66,7 +66,7 @@ export function resolveModelContextWindow(modelName = '') {
     win = 400_000;
   } else if (/\b200k\b|200_000/.test(s)) {
     win = 200_000;
-  } else if (/gemini[-_.\s]?4|neon|hydrogen|carbon/.test(s)) {
+  } else if (/gemini[-_.\s]?4|neon|hydrogen|carbon|helium|argon/.test(s)) {
     win = 1_000_000;
   } else if (/claude|sonnet|opus|haiku/.test(s)) {
     win = /(?:sonnet|opus)[-_.\s]?5/.test(s) ? 512_000 : 200_000;

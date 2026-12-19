@@ -17,11 +17,12 @@ const TELEMETRY_CACHE_KEY = 'gemineko_telemetry_cache_v1';
 const TELEMETRY_ROLE_META = {
   neon: { id: 'neon', name: 'Neon', title: '霓虹喵', color: '#38BDF8', icon: '✦' },
   hydrogen: { id: 'hydrogen', name: 'Hydrogen', title: '氢氢喵', color: '#A78BFA', icon: '⚛' },
+  helium: { id: 'helium', name: 'Helium', title: '氦气喵', color: '#22D3EE', icon: '🫧' },
   carbon: { id: 'carbon', name: 'Carbon', title: '碳碳喵', color: '#F59E0B', icon: '◈' },
   claude: { id: 'claude', name: 'Claude', title: '克劳德喵', color: '#F472B6', icon: '✿' },
   gpt: { id: 'gpt', name: 'GPT', title: '索尔喵', color: '#10B981', icon: '◎' },
 };
-const TELEMETRY_ROLE_ORDER = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+const TELEMETRY_ROLE_ORDER = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
 
 function formatCompactTokens(val) {
   const n = Number(val);
@@ -2231,7 +2232,7 @@ export function createThemeWorkshopController(deps) {
     }
     const presetChoices = ['nebula-day', 'cream-paper', 'starry-nest', 'carbon-obsidian'];
     const intChoices = ['optical-neko', 'vivid'];
-    const roleChoices = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'];
+    const roleChoices = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'];
     const pick = (arr, curVal) => {
       const alt = arr.filter((x) => x !== curVal);
       return (alt.length ? alt : arr)[Math.floor(Math.random() * (alt.length ? alt.length : arr.length))];
@@ -3476,6 +3477,7 @@ export function createThemeWorkshopController(deps) {
               <option value="follow-role" ${(c.watermark?.role || 'follow-role') === 'follow-role' ? 'selected' : ''}>跟随当前模型角色</option>
               <option value="neon" ${c.watermark?.role === 'neon' ? 'selected' : ''}>Neon · 炫彩哈基米</option>
               <option value="hydrogen" ${c.watermark?.role === 'hydrogen' ? 'selected' : ''}>Hydrogen · 本体</option>
+              <option value="helium" ${c.watermark?.role === 'helium' ? 'selected' : ''}>Helium · 轻盈仙子</option>
               <option value="carbon" ${c.watermark?.role === 'carbon' ? 'selected' : ''}>Carbon · 五彩黑</option>
               <option value="claude" ${c.watermark?.role === 'claude' ? 'selected' : ''}>Claude · 大小姐</option>
               <option value="gpt" ${c.watermark?.role === 'gpt' ? 'selected' : ''}>GPT · 白紫小龙娘</option>

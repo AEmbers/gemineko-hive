@@ -519,6 +519,7 @@ export function pickSideQuestionModelId(modelConfigData, opts = {}) {
   const fastMatchers = [
     /carbon.*\(low\)/i,
     /neon.*\(low\)/i,
+    /helium.*\(low\)/i,
     /hydrogen.*\(low\)/i,
     /flash/i,
     /\(low\)/i,
@@ -2657,7 +2658,17 @@ export function normalizeWorkspacePathKey(rawPath, platform = process.platform) 
   return norm;
 }
 
-const TIER_MODEL_ALIASES = new Set(['pro', 'flash', 'flash_lite', 'flash-lite', 'auto', 'default', 'orchestrator']);
+const TIER_MODEL_ALIASES = new Set([
+  'pro',
+  'flash',
+  'flash_lite',
+  'flash-lite',
+  'auto',
+  'default',
+  'orchestrator',
+  'gemini-pro-orchestrator',
+  'gemini-pro-orchestrator-neon',
+]);
 const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|extra-high|max)$/i;
 const FIXED_EFFORT_MODEL_RE = /^(?:gpt-6-2-(?:sol|astra)|gpt-oss(?:-.+)?|o1-mini|o3-mini)$/i;
 

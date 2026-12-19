@@ -76,10 +76,11 @@ export function isReasonableSpeedSample(durationMs, outputTokens, tokPerSec) {
   return true;
 }
 const QUOTA_GROUPS = Object.freeze(['gemini', 'claude_gpt', 'orchestrator']);
-const ROLE_ORDER = Object.freeze(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
+const ROLE_ORDER = Object.freeze(['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
 const ROLE_LABELS = Object.freeze({
   neon: 'Neon',
   hydrogen: 'Hydrogen',
+  helium: 'Helium',
   carbon: 'Carbon',
   claude: 'Claude',
   gpt: 'GPT',
@@ -1086,7 +1087,7 @@ export function parseTranscriptFile(logPath, conversationId, mtimeMs, fileSize) 
         cacheWriteTokens: 0,
         estimatedUsd: 0,
         toolCalls: 0,
-        roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
+        roles: { neon: 0, hydrogen: 0, helium: 0, carbon: 0, claude: 0, gpt: 0 },
       };
     }
     return dailyMap[dateKey];
@@ -2607,7 +2608,7 @@ export function createTelemetryAggregator(options = {}) {
           cacheWriteTokens: 0,
           estimatedUsd: 0,
           toolCalls: 0,
-          roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
+          roles: { neon: 0, hydrogen: 0, helium: 0, carbon: 0, claude: 0, gpt: 0 },
         };
       }
       return dailyTotals[dateKey];
@@ -2780,7 +2781,7 @@ export function createTelemetryAggregator(options = {}) {
         cacheWriteTokens: 0,
         estimatedUsd: 0,
         toolCalls: 0,
-        roles: { neon: 0, hydrogen: 0, carbon: 0, claude: 0, gpt: 0 },
+        roles: { neon: 0, hydrogen: 0, helium: 0, carbon: 0, claude: 0, gpt: 0 },
       };
       const totalInput = d.inputTokens + d.cacheReadTokens + (d.cacheWriteTokens || 0);
       const totalTokens = totalInput + d.outputTokens;

@@ -76,6 +76,27 @@ export function resolvePixelPalette(kind, memberName, roleMode) {
     };
   }
 
+  if (k === 'helium') {
+    return {
+      outline: '#155E75',
+      hair: '#22D3EE',
+      hairDark: '#0891B2',
+      hairTip: '#A78BFA',
+      earInner: '#EDE9FE',
+      skin: '#FFF2EE',
+      blush: '#FDA4AF',
+      eyeLeft: '#22D3EE',
+      eyeRight: '#A78BFA',
+      collar: '#0E7490',
+      accent: '#C4B5FD',
+      isDragon: false,
+      isQueen: false,
+      hasStarPin: true,
+      hasSunflower: false,
+      hasCrownTiara: false,
+    };
+  }
+
   if (k === 'carbon') {
     return {
       outline: '#18102B',

@@ -400,7 +400,7 @@ export function buildMainHostLoaderBlock() {
                 const spriteSub = sub.slice('/gemineko-sprites/'.length);
                 const reqPack = queryParams ? String(queryParams.get('pack') || '').trim().toLowerCase() : '';
                 if (reqPack === 'holo') {
-                  const mRole = /^(neon|hydrogen|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(spriteSub);
+                  const mRole = /^(neon|hydrogen|helium|carbon|claude|gpt)(?:-[a-z0-9_-]+)?\.png$/i.exec(spriteSub);
                   const roleKey = mRole ? mRole[1].toLowerCase() : 'neon';
                   const cands = [
                     safeResolveUnder(spritesRoot, 'holo/' + roleKey + '.png'),

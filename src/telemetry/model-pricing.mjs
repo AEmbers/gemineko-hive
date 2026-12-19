@@ -51,6 +51,17 @@ export const MODEL_PRICING_CATALOG = Object.freeze([
     prefixes: ['gemini-4-carbon', 'gemini-4-ultra', 'gemini-4-argon', 'carbon', 'argon'],
     patterns: [/\bgemini[-_.\s]?4[-_.\s]?carbon\b/i, /\bgemini[-_.\s]?4[-_.\s]?ultra\b/i, /\bcarbon\b/i, /\bargon\b/i],
   },
+  // Gemini Helium 暂沿用 Gemini 4 Neon 同档参考基准费率（无本地官方独立价目时保守对齐主流旗舰档）
+  {
+    key: 'gemini-4-helium',
+    displayName: 'Gemini Helium',
+    input: 2.0,
+    cacheRead: 0.2,
+    cacheWrite: 2.5,
+    output: 12.0,
+    prefixes: ['gemini-helium', 'gemini-4-helium', 'helium'],
+    patterns: [/\bgemini[-_.\s]?(?:4[-_.\s]?)?helium\b/i, /\bhelium\b/i],
+  },
 
   // Gemini 2.5 / 2.0 系列
   {
@@ -84,7 +95,17 @@ export const MODEL_PRICING_CATALOG = Object.freeze([
     patterns: [/\bgemini[-_.\s]?2\.?5[-_.\s]?flash\b/i],
   },
 
-  // Claude 系列
+  // Claude 系列（5.5 暂沿用 4.5 官方定价基线，独立拆分条目以便区分展示与后续调价）
+  {
+    key: 'claude-opus-5-5',
+    displayName: 'Claude Opus 5.5',
+    input: 5.0,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+    output: 25.0,
+    prefixes: ['claude-opus-5-5', 'claude-opus-5.5', 'claude-opus-5', 'claude-5-5-opus', 'claude-5-opus'],
+    patterns: [/\bclaude[-_.\s]?(?:opus[-_.\s]?5(?:[._-]5)?|5(?:[._-]5)?[-_.\s]?opus)\b/i],
+  },
   {
     key: 'claude-opus-4-5',
     displayName: 'Claude Opus 4.5',
@@ -92,8 +113,8 @@ export const MODEL_PRICING_CATALOG = Object.freeze([
     cacheRead: 0.5,
     cacheWrite: 6.25,
     output: 25.0,
-    prefixes: ['claude-opus-4-5', 'claude-opus-4.5', 'claude-opus-4-6', 'claude-opus-4.6', 'claude-opus-5', 'claude-4-5-opus', 'claude-5-opus'],
-    patterns: [/\bclaude[-_.\s]?(?:opus[-_.\s]?(?:4[._-]5|4[._-]6|5)|(?:4[._-]5|4[._-]6|5)[-_.\s]?opus)\b/i],
+    prefixes: ['claude-opus-4-5', 'claude-opus-4.5', 'claude-opus-4-6', 'claude-opus-4.6', 'claude-4-5-opus'],
+    patterns: [/\bclaude[-_.\s]?(?:opus[-_.\s]?(?:4[._-]5|4[._-]6)|(?:4[._-]5|4[._-]6)[-_.\s]?opus)\b/i],
   },
   {
     key: 'claude-opus-4',
@@ -104,6 +125,16 @@ export const MODEL_PRICING_CATALOG = Object.freeze([
     output: 75.0,
     prefixes: ['claude-opus-4', 'claude-4-opus', 'claude-3-opus'],
     patterns: [/\bclaude[-_.\s]?(?:opus[-_.\s]?[34]|(?:3|4)[-_.\s]?opus)\b/i, /\bopus\b/i],
+  },
+  {
+    key: 'claude-sonnet-5-5',
+    displayName: 'Claude Sonnet 5.5',
+    input: 3.0,
+    cacheRead: 0.3,
+    cacheWrite: 3.75,
+    output: 15.0,
+    prefixes: ['claude-sonnet-5-5', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-5-5-sonnet', 'claude-5-sonnet'],
+    patterns: [/\bclaude[-_.\s]?(?:sonnet[-_.\s]?5(?:[._-]5)?|5(?:[._-]5)?[-_.\s]?sonnet)\b/i],
   },
   {
     key: 'claude-sonnet-4-5',

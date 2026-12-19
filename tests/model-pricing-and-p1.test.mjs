@@ -61,6 +61,11 @@ test('resolveModelPricing matches Gemini 4 / 2.5, Claude, GPT / o3 and preserves
   assert.equal(carbon.modelKey, 'gemini-4-carbon');
   assert.equal(carbon.output, 18.0);
 
+  const helium = resolveModelPricing('gemini-helium-xhigh');
+  assert.equal(helium.modelKey, 'gemini-4-helium');
+  assert.equal(helium.displayName, 'Gemini Helium');
+  assert.equal(splitModelAndThinkingLevel('gemini-helium-xhigh').thinkingLevel, 'xhigh');
+
   const g25Pro = resolveModelPricing('models/gemini-2.5-pro-preview-06-05');
   assert.equal(g25Pro.modelKey, 'gemini-2.5-pro');
   assert.equal(g25Pro.input, 1.25);
@@ -73,9 +78,17 @@ test('resolveModelPricing matches Gemini 4 / 2.5, Claude, GPT / o3 and preserves
   assert.equal(opus.modelKey, 'claude-opus-4-5');
   assert.equal(opus.cacheWrite, 6.25);
 
+  const opus55 = resolveModelPricing('claude-opus-5-5-high');
+  assert.equal(opus55.modelKey, 'claude-opus-5-5');
+  assert.equal(opus55.displayName, 'Claude Opus 5.5');
+
   const sonnet = resolveModelPricing('claude-sonnet-4-5-thinking');
   assert.equal(sonnet.modelKey, 'claude-sonnet-4-5');
   assert.equal(sonnet.input, 3.0);
+
+  const sonnet55 = resolveModelPricing('claude-sonnet-5-5-medium');
+  assert.equal(sonnet55.modelKey, 'claude-sonnet-5-5');
+  assert.equal(sonnet55.displayName, 'Claude Sonnet 5.5');
 
   const gpt62 = resolveModelPricing('gpt-6.2-sol-xhigh');
   assert.equal(gpt62.modelKey, 'gpt-6.2-sol');

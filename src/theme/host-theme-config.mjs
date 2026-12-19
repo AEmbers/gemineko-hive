@@ -281,7 +281,7 @@ export const ALLOWED_WALLPAPER_MODES = new Set([
   'custom',
 ]);
 export const ALLOWED_VOICE_SKINS = new Set([...Object.keys(ACHIEVEMENT_SKINS), 'custom']);
-export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
+export const ALLOWED_VOICE_ROLES = new Set(['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
 export const ALLOWED_STARTUP_STYLES = new Set(['starlight-sketch', 'custom-video']);
 
 export const WALLPAPER_MIME_MAP = {
@@ -343,6 +343,26 @@ export const ROLE_PALETTES = {
     sparkColor: '#A78BFA',
     glow: 'rgba(139,92,246,0.36)',
     gradient: 'linear-gradient(120deg,#60a5fa,#a78bfa,#f472b6,#fbbf24)',
+  },
+  helium: {
+    id: 'helium',
+    label: 'Helium · 轻盈氦基米',
+    motif: 'helium-orbital',
+    crestTitle: 'HELIUM · NOBLE NEKO',
+    primary: '#22D3EE',
+    accent2: '#A78BFA',
+    accent3: '#67E8F9',
+    aurora1: 'rgba(34, 211, 238, 0.28)',
+    aurora2: 'rgba(167, 139, 250, 0.22)',
+    aurora3: 'rgba(103, 232, 249, 0.16)',
+    tintLight: 'rgba(34, 211, 238, 0.085)',
+    tintDark: 'rgba(34, 211, 238, 0.155)',
+    patternInkLight: 'rgba(8, 145, 178, 0.145)',
+    patternInkDark: 'rgba(103, 232, 249, 0.185)',
+    earGlow: 'rgba(167, 139, 250, 0.42)',
+    sparkColor: '#22D3EE',
+    glow: 'rgba(34,211,238,0.36)',
+    gradient: 'linear-gradient(120deg,#22d3ee,#67e8f9,#a78bfa,#c4b5fd)',
   },
   carbon: {
     id: 'carbon',

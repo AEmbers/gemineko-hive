@@ -21,8 +21,8 @@ export function star4Path(cx, cy, outerR, innerR = outerR * 0.22) {
 }
 
 /**
- * 为 5 位社区角色构建独有的二次元几何+猫窝平铺 SVG 底纹。
- * @param {'neon'|'hydrogen'|'carbon'|'claude'|'gpt'} roleId
+ * 为 6 位社区角色构建独有的二次元几何+猫窝平铺 SVG 底纹。
+ * @param {'neon'|'hydrogen'|'helium'|'carbon'|'claude'|'gpt'} roleId
  * @param {string} ink
  * @param {string} accent
  * @param {string} accent2
@@ -43,6 +43,13 @@ export function buildRoleMotifPattern(roleId, ink, accent, accent2) {
     shapes.push(`<g fill="${ink}">${pawGroupSvg(40, 44, -12, 0.92)}${pawGroupSvg(120, 118, 15, 0.85)}</g>`);
     shapes.push(`<path d="${star4Path(116, 40, 14, 3)}" fill="${accent}"/>`);
     shapes.push(`<path d="${star4Path(34, 122, 11, 2.4)}" fill="${accent2}"/>`);
+  } else if (roleId === 'helium') {
+    // 氦原子椭圆轨道 + 冰青紫晶浮游气泡 + 轻盈肉垫
+    shapes.push(`<ellipse cx="80" cy="80" rx="52" ry="22" transform="rotate(-24 80 80)" stroke="${ink}" stroke-width="1.4" fill="none"/>`);
+    shapes.push(`<ellipse cx="80" cy="80" rx="52" ry="22" transform="rotate(24 80 80)" stroke="${accent2}" stroke-width="1.2" stroke-dasharray="4 6" fill="none"/>`);
+    shapes.push(`<circle cx="28" cy="30" r="5" stroke="${accent}" stroke-width="1.3" fill="none"/><circle cx="128" cy="126" r="3.5" fill="${accent2}"/>`);
+    shapes.push(`<g fill="${ink}">${pawGroupSvg(40, 44, -12, 0.90)}${pawGroupSvg(120, 118, 14, 0.84)}</g>`);
+    shapes.push(`<path d="${star4Path(116, 36, 13, 2.8)}" fill="${accent}"/>`);
   } else if (roleId === 'carbon') {
     // 石墨烯正六边形晶格 + 五彩黑棱形晶钻 + 四角星
     shapes.push(`<polygon points="80,18 118,40 118,84 80,106 42,84 42,40" stroke="${ink}" stroke-width="1.8" fill="none"/>`);
@@ -135,6 +142,13 @@ export function buildRoleSpinnerSvgMap() {
         `<circle cx="10" cy="10" r="7.8" stroke="${pal.primary}" stroke-width="1.35" stroke-dasharray="10 4" opacity="0.85"/>`,
         `<path d="${star4Path(10, 10, 6.8, 1.9)}" fill="${pal.primary}" stroke="#ffffff" stroke-width="0.6"/>`,
         `<path d="${star4Path(15.5, 4.5, 2.8, 0.8)}" fill="${pal.accent3}"/>`,
+      ].join('');
+    } else if (id === 'helium') {
+      body = [
+        `<ellipse cx="10" cy="10" rx="8.2" ry="3.8" transform="rotate(-28 10 10)" stroke="${pal.primary}" stroke-width="1.25" opacity="0.85"/>`,
+        `<ellipse cx="10" cy="10" rx="8.2" ry="3.8" transform="rotate(28 10 10)" stroke="${pal.accent2}" stroke-width="1.15" opacity="0.8"/>`,
+        `<path d="${star4Path(10, 10, 5.8, 1.7)}" fill="${pal.primary}" stroke="#ffffff" stroke-width="0.55"/>`,
+        `<circle cx="15.8" cy="5.2" r="1.5" fill="${pal.accent2}"/>`,
       ].join('');
     } else if (id === 'carbon') {
       body = [

@@ -15,7 +15,7 @@ import {
 const __trackerDir = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SPRITES_DIR = resolve(__trackerDir, '..', 'assets', 'sprites');
 
-export const ALLOWED_SPRITE_ROLES = new Set(['neon', 'hydrogen', 'carbon', 'claude', 'gpt']);
+export const ALLOWED_SPRITE_ROLES = new Set(['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']);
 export const ALLOWED_SPRITE_ACTIONS = new Set(['thinking', 'reading', 'editing', 'running', 'asking', 'ponder', 'idle']);
 
 /**
@@ -127,15 +127,16 @@ const ASK_TOOLS = new Set([
 ]);
 
 /**
- * 规范化模型名称，映射到 5 大核心角色之一。
+ * 规范化模型名称，映射到 6 大核心角色之一。
  * @param {string} modelName
- * @returns {'carbon'|'hydrogen'|'neon'|'claude'|'gpt'}
+ * @returns {'carbon'|'hydrogen'|'helium'|'neon'|'claude'|'gpt'}
  */
 export function classifyModelRole(modelName = '') {
   const s = String(modelName || '').toLowerCase();
   if (/claude|sonnet|opus|haiku/.test(s)) return 'claude';
   if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(s)) return 'gpt';
   if (/carbon|ultra|argon/.test(s)) return 'carbon';
+  if (/helium/.test(s)) return 'helium';
   if (/hydrogen|flash|lite/.test(s)) return 'hydrogen';
   if (/neon|\bpro\b|gemini/.test(s)) return 'neon';
   return 'neon';

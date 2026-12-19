@@ -725,7 +725,7 @@ export function bootGeminekoHive() {
     }
     const lines = sidecarVoiceCatalog?.lines || {};
     const entry = lines[voiceId];
-    const safeRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+    const safeRole = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
     const lineObj = entry?.roles?.[safeRole] || entry?.roles?.neon;
     if (!lineObj && !opts.fallbackAudio) return false;
     if (mode === 'drop-if-busy' && sidecarIsSpeaking) return false;
@@ -903,6 +903,7 @@ export function bootGeminekoHive() {
     if (/claude|sonnet|opus|haiku/.test(s)) return 'claude';
     if (/gpt|codex|\bsol\b|\bastra\b|\bo1\b|\bo3\b|\bo4\b/.test(s)) return 'gpt';
     if (/carbon|ultra|argon/.test(s)) return 'carbon';
+    if (/helium/.test(s)) return 'helium';
     if (/hydrogen|flash|lite/.test(s)) return 'hydrogen';
     return 'neon';
   }
@@ -971,7 +972,7 @@ export function bootGeminekoHive() {
 
     let spriteRole = info?.geminekoRole || classifyModelKind(info?.model || '', name);
     if (prefs.roleMode === 'all-hachimi') {
-      const hachimiCats = ['neon', 'hydrogen', 'carbon'];
+      const hachimiCats = ['neon', 'hydrogen', 'helium', 'carbon'];
       spriteRole = isCoordinator ? 'neon' : hachimiCats[hashMember(name) % hachimiCats.length];
     }
 
@@ -1007,16 +1008,16 @@ export function bootGeminekoHive() {
   }
 
   function getChibiSpriteUrl(role, action) {
-    const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+    const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
     const a = ['thinking', 'reading', 'editing', 'running', 'asking', 'idle'].includes(action) ? action : 'thinking';
     return `${getSpriteBaseUrl()}/${r}-${a}.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
   }
 
   function resolveLiveSpriteUrl(act) {
-    const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(act?.role) ? act.role : 'neon';
+    const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(act?.role) ? act.role : 'neon';
     const a = ['thinking', 'reading', 'editing', 'running', 'asking', 'idle'].includes(act?.action) ? act.action : 'thinking';
     const rawFile = String(act?.spriteFile || '').trim();
-    const validFile = /^(neon|hydrogen|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(rawFile)
+    const validFile = /^(neon|hydrogen|helium|carbon|claude|gpt)-(thinking|reading|editing|running|asking|idle)\.png$/i.test(rawFile)
       ? rawFile.toLowerCase()
       : `${r}-${a}.png`;
     return `${getSpriteBaseUrl()}/${validFile}?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
@@ -1028,7 +1029,7 @@ export function bootGeminekoHive() {
     imgEl.addEventListener('error', () => {
       if (imgEl.dataset.gnFallback === '1') return;
       imgEl.dataset.gnFallback = '1';
-      const r = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
+      const r = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(role) ? role : 'neon';
       imgEl.src = `${getSpriteBaseUrl()}/${r}-thinking.png?q=${getActiveSpriteQuality()}${getSidecarSkinSuffix()}&v=0.9.0`;
     });
   }
@@ -1055,7 +1056,7 @@ export function bootGeminekoHive() {
     return img;
   }
 
-  for (const r of ['neon', 'hydrogen', 'carbon', 'claude', 'gpt']) {
+  for (const r of ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt']) {
     warmChibiImg(getChibiSpriteUrl(r, r === 'gpt' ? 'idle' : 'thinking'));
   }
 

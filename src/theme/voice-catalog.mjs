@@ -18,6 +18,13 @@ export const VOICE_ROLES = {
     "seed": 1102,
     "instruct": "录音棚近距离干净原声，无混响无杂音，二次元动漫角色配音质感；16岁二次元猫娘少女，元气满满的快嘴声线，音色清脆明亮，语速很快、情绪高涨爱夸人，像停不下来的小话痨，带一点冒失感。"
   },
+  "helium": {
+    "id": "helium",
+    "name": "Helium",
+    "cnName": "氦基米",
+    "seed": 1202,
+    "instruct": "录音棚近距离干净原声，无混响无杂音，二次元动漫角色配音质感；16岁空灵轻盈的冰青紫瞳猫娘少女，声线清澈通透、带着漂浮感与温柔俏皮的尾音，偶尔略带好奇挑眉的灵动感。"
+  },
   "carbon": {
     "id": "carbon",
     "name": "Carbon",
@@ -2281,6 +2288,11 @@ export const STARTUP_RELAY_VOICES = Object.freeze({
     zh: ASTRAL_GODDESS_LINE.zh,
     en: ASTRAL_GODDESS_LINE.en,
     file: 'startup-relay/hydrogen.mp3',
+  },
+  helium: {
+    zh: ASTRAL_GODDESS_LINE.zh,
+    en: ASTRAL_GODDESS_LINE.en,
+    file: 'startup-relay/neon.mp3',
   },
   carbon: {
     zh: ASTRAL_GODDESS_LINE.zh,

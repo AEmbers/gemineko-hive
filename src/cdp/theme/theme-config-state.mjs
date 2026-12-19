@@ -87,6 +87,13 @@ export function getThemeConfigStateSnippet({
         '摸摸头奖励你一个 0 报错的构建结果~',
         '正在高速穿梭工作区文件树喵📁',
       ],
+      helium: [
+        '氦基米零重力漂浮就位，灵感轻盈得快要飞起来啦🫧',
+        '冰青与紫晶异瞳正在扫描全仓架构，稳得很~',
+        '戳一下星轨发卡，思维档位直冲极高 XHigh ✨',
+        '轻飘飘地把复杂问题拆解成优雅代码喵~',
+        '青紫极光护航中，今天也要 0 报错优雅收工！',
+      ],
       carbon: [
         '五彩斑斓的黑，可不是随便说说而已💎',
         '石墨烯护盾已就位，深度推理模式全开',
@@ -113,6 +120,7 @@ export function getThemeConfigStateSnippet({
     const HOME_ROLES = [
       { id: 'neon', name: 'Neon', sprite: 'neon-thinking.png', tip: '炫彩哈基米：Orchestrator 全速待命🌈' },
       { id: 'hydrogen', name: 'Hydrogen', sprite: 'hydrogen-idle.png', tip: 'H 本体：轻量闪电执行喵⚡' },
+      { id: 'helium', name: 'Helium', sprite: 'helium-thinking.png', tip: 'He 轻盈仙子：青紫极光灵动推理🫧' },
       { id: 'carbon', name: 'Carbon', sprite: 'carbon-thinking.png', tip: '五彩斑斓的黑：深潜架构洞察💎' },
       { id: 'claude', name: 'Claude', sprite: 'claude-asking.png', tip: '橘发大小姐：严格把关每一行代码☕' },
       { id: 'gpt', name: 'GPT', sprite: 'gpt-idle.png', tip: '白紫小龙娘：呆萌在线护航🐉' },

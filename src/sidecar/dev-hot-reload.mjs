@@ -139,7 +139,7 @@ export function buildStartupPreviewHtml({
   const safeStyle = ['starlight-sketch', 'rhine-terminal', 'custom-video'].includes(initialStyle)
     ? initialStyle
     : 'starlight-sketch';
-  const safeRole = ['neon', 'hydrogen', 'carbon', 'claude', 'gpt'].includes(initialRole) ? initialRole : 'neon';
+  const safeRole = ['neon', 'hydrogen', 'helium', 'carbon', 'claude', 'gpt'].includes(initialRole) ? initialRole : 'neon';
   // 防止 </script> 意外提前闭合内联脚本
   const safeSnippet = String(startupSnippet || '').replace(/<\/script>/gi, '<\\/script>');
 
@@ -460,6 +460,7 @@ export function buildStartupPreviewHtml({
     <span class="pv-sep"></span>
     <button class="pv-btn" data-role="neon">💙 Neon</button>
     <button class="pv-btn" data-role="hydrogen">🩵 Hydrogen</button>
+    <button class="pv-btn" data-role="helium">🫧 Helium</button>
     <button class="pv-btn" data-role="carbon">🖤 Carbon</button>
     <button class="pv-btn" data-role="claude">🧡 Claude</button>
     <button class="pv-btn" data-role="gpt">🤍 GPT</button>
