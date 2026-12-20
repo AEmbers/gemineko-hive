@@ -37,7 +37,8 @@ export const BRAND_META = Object.freeze({
   submitThemeUrl: 'https://github.com/AEmbers/gemineko-hive/issues/new?template=theme-submission.yml&labels=theme-submission',
   authoringDocUrl: 'https://github.com/AEmbers/gemineko-hive/blob/main/docs/THEME_AUTHORING.md',
   license: Object.freeze({
-    code: 'MIT',
+    code: 'MITNC-1.0',
+    codeSpdx: 'LicenseRef-MITNC-1.0',
     artwork: 'CC BY-NC-SA 4.0',
   }),
   sponsor: Object.freeze({
@@ -48,5 +49,5 @@ export const BRAND_META = Object.freeze({
     qq: '1262190593',
     email: '1262190593@qq.com',
   }),
-  copyrightLine: 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)',
+  copyrightLine: 'Powered by Gemineko Hive · by AEmbers (Code: MITNC-1.0 · Artwork: CC BY-NC-SA 4.0)',
 });

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/AEmbers/gemineko-hive/releases/latest"><img src="https://img.shields.io/github/v/release/AEmbers/gemineko-hive?style=flat-square&amp;color=8B5CF6&amp;label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Code-MIT-22c55e?style=flat-square" alt="Code MIT License" />
+  <img src="https://img.shields.io/badge/Code-MITNC--1.0-22c55e?style=flat-square" alt="Code MITNC-1.0 License" />
   <img src="https://img.shields.io/badge/Artwork-CC_BY--NC--SA_4.0-f59e0b?style=flat-square" alt="Artwork CC BY-NC-SA 4.0" />
   <a href="https://qm.qq.com/cgi-bin/qm/qr?k=yUbn43XguR85hfnMKskHkLtX-Qqc3gnq&amp;jump_from=webapi&amp;authKey=U086wq5ZkuuLZBSteM/hA34rCOlhFPh6DK84aOgg+1HCbAM7JsWioRirUZJb27MZ"><img src="https://img.shields.io/badge/QQ_%E4%BA%A4%E6%B5%81%E7%BE%A4-973540084-12b7f5?style=flat-square" alt="QQ 交流群 973540084" /></a>
 </p>
@@ -221,5 +221,5 @@ git clone https://github.com/AEmbers/gemineko-hive.git ~/.gemini/config/plugins/
 ## 🎨 致敬与许可协议
 
 - 角色设计灵感、配色徽标与基准视觉锚点诚挚致敬 B 站原作者 **@ZipZipPipe（胖次狐）**《大AI和小AI们》企划，以及社区三视图集 **`lmy414/ai-chan-sheets`**。
-- **引擎源码与主题 JSON 规范**：[MIT License](LICENSE) © 2026 [AEmbers](https://github.com/AEmbers)
+- **引擎源码与主题 JSON 规范**：[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`，源码开源可用且排除 Anthropic / Claude）© 2026 [AEmbers](https://github.com/AEmbers)
 - **原创美术与 3D 晶体素材（`assets/`）**：**CC BY-NC-SA 4.0**（署名—非商业性使用—相同方式共享），禁止未授权商用或打包倒卖。

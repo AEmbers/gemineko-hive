@@ -16,7 +16,7 @@
         "name": "AEmbers",
         "url": "https://github.com/AEmbers"
       },
-      "license": "MIT / CC BY-NC-SA 4.0",
+      "license": "MITNC-1.0 / CC BY-NC-SA 4.0",
       "description": "官方旗舰主题：3D 晶透猫耳星钻 + 5 角色动态光影联动 + 高定光学玻璃极光层，自适应日夜模式。",
       "tags": ["官方旗舰", "3D星钻", "日夜自适应"],
       "swatches": ["#FFFFFF", "#0F101A", "#38BDF8", "#EC4899"],
@@ -51,7 +51,7 @@
         "name": "AEmbers",
         "url": "https://github.com/AEmbers"
       },
-      "license": "MIT / CC BY-NC-SA 4.0",
+      "license": "MITNC-1.0 / CC BY-NC-SA 4.0",
       "description": "极纯深邃石墨黑曜石画布 + 冷银镜面高光 + 保留 5 角色炫彩极光动态流转（不泛绿不发灰）。",
       "tags": ["官方深色", "纯黑曜石", "高对比"],
       "swatches": ["#040406", "#07080B", "#818CF8", "#EC4899"],
@@ -75,7 +75,7 @@
         "name": "AEmbers",
         "url": "https://github.com/AEmbers"
       },
-      "license": "MIT",
+      "license": "MITNC-1.0",
       "description": "极净纯白留白衬托樱花粉与紫藤霓虹折射光带，轻量柔焦适合长时间白天编码与阅读。",
       "tags": ["浅色", "樱粉", "光学玻璃"],
       "swatches": ["#FFFFFF", "#EC4899", "#A855F7", "#38BDF8"],
@@ -111,7 +111,7 @@
         "name": "AEmbers",
         "url": "https://github.com/AEmbers"
       },
-      "license": "MIT",
+      "license": "MITNC-1.0",
       "description": "深邃黑曜基底搭配翡翠绿、湖青与电光靛赛博光带，暗夜高对比聚焦代码细节。",
       "tags": ["深色", "赛博翡翠", "极客黑"],
       "swatches": ["#080D11", "#10B981", "#06B6D4", "#3B82F6"],
@@ -147,7 +147,7 @@
         "name": "AEmbers",
         "url": "https://github.com/AEmbers"
       },
-      "license": "MIT",
+      "license": "MITNC-1.0",
       "description": "低蓝光奶油米纸搭配琥珀金与珊瑚橙流动光晕，柔和护眼适合深夜文档写作。",
       "tags": ["浅色", "暖金护眼", "纸感"],
       "swatches": ["#FCF9F2", "#F59E0B", "#EA580C", "#FB7185"],

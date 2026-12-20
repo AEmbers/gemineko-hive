@@ -228,7 +228,7 @@ export function sanitizeThemePack(rawPack, options = {}) {
       name: authorName,
       ...(authorUrl ? { url: authorUrl } : {}),
     },
-    license: String(rawPack.license || 'MIT').trim().slice(0, 32) || 'MIT',
+    license: String(rawPack.license || 'MITNC-1.0').trim().slice(0, 32) || 'MITNC-1.0',
     description: String(rawPack.description || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 240),
     tags,
     swatches: swatches.length > 0
@@ -640,7 +640,7 @@ export function createThemePackManager(options = {}) {
         name: String(meta.authorName || BRAND_META.author.name).trim().slice(0, 48) || 'Community',
         ...(meta.authorUrl ? { url: meta.authorUrl } : {}),
       },
-      license: String(meta.license || 'MIT').trim().slice(0, 32) || 'MIT',
+      license: String(meta.license || 'MITNC-1.0').trim().slice(0, 32) || 'MITNC-1.0',
       description: String(meta.description || '基于 Gemineko Hive 主题引擎创作与导出的开源主题包。').trim().slice(0, 240),
       tags: Array.isArray(meta.tags) && meta.tags.length > 0 ? meta.tags : ['社区创作', scheme === 'dark' ? '深色' : '浅色'],
       swatches: presetObj?.swatches || [activeRole.primary, activeRole.accent2, activeRole.accent3, '#FFFFFF'],

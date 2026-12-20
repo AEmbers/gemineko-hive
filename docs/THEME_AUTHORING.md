@@ -21,7 +21,7 @@
     "name": "AEmbers",
     "url": "https://github.com/AEmbers"
   },
-  "license": "MIT",
+  "license": "MITNC-1.0",
   "description": "纯白画布衬托樱粉霓虹流光与轻雾玻璃层次。",
   "tags": ["浅色", "樱粉", "光学玻璃"],
   "swatches": ["#FFFFFF", "#F472B6", "#FB7185", "#A855F7"],
@@ -101,7 +101,7 @@
     "name": "YourName",
     "url": "https://github.com/yourname"
   },
-  "license": "MIT",
+  "license": "MITNC-1.0",
   "description": "在星轨流光思考卡基础上强化霓虹青紫渐变边框与深浅双态高光。",
   "tags": ["思考卡", "霓虹", "双态自适配"],
   "swatches": ["#38BDF8", "#8B5CF6", "#EC4899"],
@@ -134,5 +134,5 @@
 
 ## 5. 版权说明
 
-- 主题引擎源码、单控件包与主题 JSON 规范采用 **MIT License**；
+- 主题引擎源码、单控件包与主题 JSON 规范采用 **MIT + NO CLAUDE License (MITNC-1.0)**（SPDX: `LicenseRef-MITNC-1.0`，源码开源可用且排除 Anthropic / Claude）；
 - 仓库 `assets/` 下内置原创哈基米立绘、3D 晶体图标与角色视觉素材采用 **CC BY-NC-SA 4.0**（署名非商用禁止倒卖）。

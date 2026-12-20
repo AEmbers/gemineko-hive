@@ -735,7 +735,7 @@ export function createThemeStudioHandler(options = {}) {
       author: {
         name: String(args.authorName || base.author?.name || 'Antigravity Creator').trim(),
       },
-      license: 'MIT',
+      license: 'MITNC-1.0',
       description: String(args.description !== undefined ? args.description : (base.description || '由 Gemineko Theme Studio MCP 全控件精调生成')).trim(),
       tags: Array.isArray(args.tags) ? args.tags : (Array.isArray(base.tags) && base.tags.length ? base.tags : ['MCP精调', '全控件']),
       swatches: Array.isArray(args.swatches) ? args.swatches : (Array.isArray(base.swatches) ? base.swatches : presetObj?.swatches),

@@ -552,7 +552,7 @@ export function sanitizeWidgetPack(rawPack, options = {}) {
       name: authorName,
       ...(authorUrl ? { url: authorUrl } : {}),
     },
-    license: String(rawPack.license || 'MIT').trim().slice(0, 32) || 'MIT',
+    license: String(rawPack.license || 'MITNC-1.0').trim().slice(0, 32) || 'MITNC-1.0',
     description: String(rawPack.description || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 240),
     tags,
     swatches: swatches.length > 0 ? swatches : ['#8B5CF6', '#38BDF8', '#EC4899'],

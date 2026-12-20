@@ -5827,7 +5827,7 @@ function createThemeWorkshopController(deps) {
     state.staggerPass = pendingCardStagger;
     pendingCardStagger = false;
     const c = state.config;
-    const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)');
+    const copyrightText = escWorkshopHtml(state.brand?.copyrightLine || 'Powered by Gemineko Hive · by AEmbers (Code: MITNC-1.0 · Artwork: CC BY-NC-SA 4.0)');
     const repoUrl = escWorkshopHtml(state.brand?.repoUrl || 'https://github.com/AEmbers/gemineko-hive');
     const afdianUrl = escWorkshopHtml(state.brand?.sponsor?.afdianUrl || 'https://ifdian.net/a/sophialin');
     const customUrl = escWorkshopHtml(state.brand?.sponsor?.customUrl || 'https://github.com/AEmbers/gemineko-hive#sponsor-and-custom');
@@ -9919,7 +9919,7 @@ function bootGeminekoHive() {
 
     bar.innerHTML = `
       <div class="gn-bar-top">
-        <span class="gn-brand" data-gn-act="collapse" title="Gemineko Hive 开源主题引擎 · by AEmbers (Code: MIT · Artwork: CC BY-NC-SA 4.0)">
+        <span class="gn-brand" data-gn-act="collapse" title="Gemineko Hive 开源主题引擎 · by AEmbers (Code: MITNC-1.0 · Artwork: CC BY-NC-SA 4.0)">
           <img class="gn-brand-dot" src="${GEMINEKO_ASSETS.logo}" alt="" />
           <span>基米窝 v${displayVer}</span>
         </span>

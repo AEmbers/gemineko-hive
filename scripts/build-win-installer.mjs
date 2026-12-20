@@ -115,7 +115,7 @@ export function buildProtectedBrandPayload(version = BRAND_META.version) {
     qq_group: qqGroup,
     qq_join_url: qqJoinUrl,
     free_notice:
-      `本软件《Gemineko Hive · 基米窝》完全免费开源（引擎 MIT / 同人素材 CC BY-NC-SA 4.0）。\r\n` +
+      `本软件《Gemineko Hive · 基米窝》完全免费开源（引擎 MITNC-1.0 / 同人素材 CC BY-NC-SA 4.0）。\r\n` +
       `官方作者：${author}\r\n` +
       `开源仓库：${repoUrl}\r\n` +
       `官方免费 QQ 交流群：${qqGroup}\r\n\r\n` +
