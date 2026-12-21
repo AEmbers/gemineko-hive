@@ -2936,9 +2936,14 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   gap: 11px !important;
   width: 556px !important;
   max-width: calc(100vw - 44px) !important;
+  align-items: stretch !important;
 }
 #\${MODEL_POP_ID} .gk-ms-stage-card {
   position: relative !important;
+  box-sizing: border-box !important;
+  height: 348px !important;
+  min-height: 348px !important;
+  max-height: 348px !important;
   overflow: hidden !important;
   border-radius: 14px !important;
   padding: 10px !important;
@@ -2951,18 +2956,27 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
 #\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-stage-card {
   background: radial-gradient(85% 68% at 50% 34%, color-mix(in srgb, var(--c1, #8B5CF6) 15%, transparent), transparent 72%), rgba(248, 250, 255, 0.90) !important;
 }
+#\${MODEL_POP_ID} .gk-ms-stage-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  font-size: 10px !important;
+  flex-shrink: 0 !important;
+}
 #\${MODEL_POP_ID} .gk-ms-sprite-wrap {
   position: relative !important;
-  height: 138px !important;
+  height: 122px !important;
+  flex-shrink: 0 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  margin: 4px 0 !important;
+  margin: 0 !important;
 }
 #\${MODEL_POP_ID} .gk-ms-sprite-halo {
   position: absolute !important;
-  width: 108px !important;
-  height: 108px !important;
+  width: 104px !important;
+  height: 104px !important;
   border-radius: 999px !important;
   background: var(--c1, #8B5CF6) !important;
   filter: blur(28px) !important;
@@ -2973,8 +2987,8 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   position: relative !important;
   z-index: 2 !important;
   display: block !important;
-  width: 128px !important;
-  height: 128px !important;
+  width: 118px !important;
+  height: 118px !important;
   opacity: 1 !important;
   visibility: visible !important;
   object-fit: contain !important;
@@ -3008,11 +3022,69 @@ html[data-gk-theme][data-gk-model-style="horology-vernier"] body [data-testid="t
   overflow: hidden !important;
   background: rgba(148, 163, 184, 0.18) !important;
 }
+#\${MODEL_POP_ID} .gk-ms-stage-body {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: flex-end !important;
+  overflow: hidden !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-info {
+  flex: 0 0 auto !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-name {
+  font-size: 13px !important;
+  font-weight: 900 !important;
+  line-height: 1.2 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-tagline {
+  font-size: 10px !important;
+  opacity: 0.68 !important;
+  margin-top: 2px !important;
+  line-height: 1.3 !important;
+  max-height: 40px !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  scrollbar-width: none !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-tagline::-webkit-scrollbar {
+  display: none !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-controls {
+  flex: 0 1 auto !important;
+  min-height: 32px !important;
+  max-height: 108px !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  padding: 0 3px 2px 0 !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(167, 139, 250, 0.48) transparent !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-controls::-webkit-scrollbar {
+  width: 5px !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-controls::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+#\${MODEL_POP_ID} .gk-ms-stage-controls::-webkit-scrollbar-thumb {
+  border-radius: 999px !important;
+  background: rgba(167, 139, 250, 0.48) !important;
+}
+#\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-stage-controls {
+  scrollbar-color: rgba(124, 58, 237, 0.38) transparent !important;
+}
+#\${MODEL_POP_ID}[data-gk-mr-scheme="light"] .gk-ms-stage-controls::-webkit-scrollbar-thumb {
+  background: rgba(124, 58, 237, 0.38) !important;
+}
 #\${MODEL_POP_ID} .gk-ms-roster-list {
   display: flex !important;
   flex-direction: column !important;
   gap: 3px !important;
-  max-height: 294px !important;
+  max-height: 306px !important;
   overflow-y: auto !important;
   overscroll-behavior: contain !important;
   padding-right: 2px !important;
@@ -5797,7 +5869,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const fallbackBadge = \`<div class="gk-ms-sprite-fallback\${spriteUrl ? '' : ' is-visible'}" style="width:76px;height:76px;border-radius:999px;font-size:28px;font-weight:900;color:\${activeItem.c1};background:\${activeItem.c1}22;border:1.5px solid \${activeItem.c1}66;">\${activeItem.symbol}</div>\`;
 
     return \`
-      <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;">
+      <div class="gk-ms-stage-header">
         <span style="font-weight:900;padding:1px 6px;border-radius:999px;background:\${activeItem.c1}28;color:\${isDark ? '#F8FAFC' : activeItem.c1};">\${activeItem.atomic} \${activeItem.symbol}</span>
         <span style="opacity:0.65;font-weight:700;">\${activeItem.group}</span>
       </div>
@@ -5808,17 +5880,19 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           : ''}
         \${fallbackBadge}
       </div>
-      <div>
-        <div style="text-align:center;">
-          <div style="font-size:13px;font-weight:900;line-height:1.2;">\${escapeMsHtml(activeItem.baseName)}</div>
-          <div style="font-size:10px;opacity:0.68;margin-top:2px;line-height:1.3;">\${escapeMsHtml(activeItem.tagline)}</div>
+      <div class="gk-ms-stage-body">
+        <div class="gk-ms-stage-info">
+          <div style="text-align:center;">
+            <div class="gk-ms-stage-name" title="\${escapeMsHtml(activeItem.baseName)}">\${escapeMsHtml(activeItem.baseName)}</div>
+            <div class="gk-ms-stage-tagline">\${escapeMsHtml(activeItem.tagline)}</div>
+          </div>
+          <div style="margin-top:6px;">
+            \${statBar('速度', activeItem.stats.speed, activeItem.c2)}
+            \${statBar('推理', activeItem.stats.brain, activeItem.c1)}
+            \${statBar('代码', activeItem.stats.code, activeItem.c3)}
+          </div>
         </div>
-        <div style="margin-top:6px;">
-          \${statBar('速度', activeItem.stats.speed, activeItem.c2)}
-          \${statBar('推理', activeItem.stats.brain, activeItem.c1)}
-          \${statBar('代码', activeItem.stats.code, activeItem.c3)}
-        </div>
-        \${effBtns}
+        <div class="gk-ms-stage-controls">\${effBtns}</div>
       </div>
     \`;
   }
