@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.16] - 2026-12-21
+
+### Fixed
+- **修复模型选择器「猫娘点将编队台 (`character-roster`)」悬停/切换「总管编排喵 (`Orchestrator`)」时弹窗剧烈上下震荡无法点击的问题（#59，[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[issue-59-roster-jitter.test.mjs](tests/issue-59-roster-jitter.test.mjs)）**：
+  - 为 `.gk-ms-roster-grid` 补充 `align-items: stretch`，将左侧预览卡 `.gk-ms-stage-card` 严格锁定为 `348px` 固定高度（`height / min-height / max-height: 348px` + `overflow: hidden`），并微调头像舞台与立绘尺寸为 `122px` / `118px`；
+  - 拆分 `.gk-ms-stage-body`、`.gk-ms-stage-info` 与 `.gk-ms-stage-controls` 分层容器，将多行规划模型按钮限制在 `max-height: 108px` 内局部滚动（`overflow-y: auto; overscroll-behavior: contain`），并将标语区 `.gk-ms-stage-tagline` 限高 `40px` 局部滚动，确保悬停任意模型或编排角色时浮层总高度恒定不变、右侧模型列表零位移；
+  - 新增 `tests/issue-59-roster-jitter.test.mjs` 验证锁高样式、局部滚动约束、DOM 结构与布局不变量。
+
+### Changed
+- **代码开源协议迁移至 `MITNC-1.0`**：完成全仓代码协议从 `MIT` 到 `MITNC-1.0` 的迁移（`package.json` `license` 字段更新为 `SEE LICENSE IN LICENSE`，同步更新 [LICENSE](LICENSE)、[brand.mjs](src/meta/brand.mjs)、主题/控件注册表与相关文档）。
+
 ## [1.2.15] - 2026-12-19
 
 ### Added
