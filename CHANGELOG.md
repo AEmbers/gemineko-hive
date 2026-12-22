@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.17] - 2026-12-22
+
+### Fixed
+- **修复模型推理档位切换与编排规划模型子菜单误判主菜单容器的问题（#60，[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[issue-60-effort-switch.test.mjs](tests/issue-60-effort-switch.test.mjs)）**：
+  - 在 `findOpenMenus()` 中对嵌套菜单容器执行父子包含去重（`isElContainedIn`），并新增 `isDistinctMenu()` 排除包含关系，避免原生外层 `[role="listbox"]` 与内层 `[data-testid="model-selector-panel"]` 双层嵌套时被当作“两个独立菜单”从而将主菜单自身误判为子菜单；
+  - 新增 `isNonOptionMenuButton()` 过滤 `[data-testid="model-selector-header-refresh"]`、`[data-testid="model-selector-effort-info"]` 等头部刷新/说明/关闭非选项按钮，防止其在目录采集或行装饰时混入选项列表；
+  - 新增 `extractEffortSubmenuRowLevel()`、`isEffortSubMenu()` 与 `isPlannerSubMenu()`，收紧思考档位子菜单与编排规划模型子菜单匹配规则，并在三级上下文窗口子菜单探测中排除主面板与 `model-selector-effort-group-row`，同时兼容 `model-selector-effort-group-row` 行识别；
+  - 新增 `tests/issue-60-effort-switch.test.mjs` 回归单测（含双层嵌套 DOM 场景），并在 `package.json` `test` 脚本中纳入执行。
+
 ## [1.2.16] - 2026-12-21
 
 ### Fixed
