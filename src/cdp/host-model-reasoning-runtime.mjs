@@ -998,6 +998,10 @@ function initHostModelReasoningEngine(options) {
   let modelCloseAfterPickUntil = 0;
   let bypassNativeTriggerClick = false;
   let nativeFallbackBypass = false;
+  let nativeFallbackBypassUntil = 0;
+  let nativeFallbackFailCount = 0;
+  const NATIVE_FALLBACK_BYPASS_COOLDOWN_MS = 8000;
+  const NATIVE_FALLBACK_MAX_FAILS = 3;
   let harvestingModels = false;
   let hoveredModelKey = '';
   let resonanceModelInfo = null;
@@ -1120,20 +1124,53 @@ function initHostModelReasoningEngine(options) {
     }
   }
 
+  function clearNativeFallbackBypass() {
+    nativeFallbackBypass = false;
+    nativeFallbackBypassUntil = 0;
+    nativeFallbackFailCount = 0;
+  }
+
   function triggerNativeFallbackBypass() {
+    nativeFallbackFailCount += 1;
     nativeFallbackBypass = true;
+    if (nativeFallbackFailCount >= NATIVE_FALLBACK_MAX_FAILS) {
+      nativeFallbackBypassUntil = Infinity;
+      if (nativeFallbackFailCount === NATIVE_FALLBACK_MAX_FAILS && typeof ctx.showSpeechBubble === 'function') {
+        const zh = isZhUi();
+        ctx.showSpeechBubble(
+          zh
+            ? '原生模型菜单连续适配失败，本会话已自动回退原生选择器（重新应用配置后可恢复）'
+            : 'Native model menu fallback locked for this session after repeated failures (re-apply config to retry)',
+          3600,
+        );
+      }
+    } else {
+      const backoffMs = NATIVE_FALLBACK_BYPASS_COOLDOWN_MS * (2 ** (nativeFallbackFailCount - 1));
+      nativeFallbackBypassUntil = Date.now() + backoffMs;
+    }
     clearNativeMenuHideAttrs();
     if (modelPopOpen) {
       try { closeModelSelectorPopover({ cooldown: false }); } catch {}
       clearNativeMenuHideAttrs();
     }
-    if (sliderPopOpen && !resolveAlwaysOn()) {
+    if (sliderPopOpen && (!resolveAlwaysOn() || !Number.isFinite(nativeFallbackBypassUntil))) {
       try { closeSliderPopover(); } catch {}
     }
   }
 
+  function isNativeFallbackBypassActive() {
+    if (!nativeFallbackBypass) return false;
+    if (Number.isFinite(nativeFallbackBypassUntil) && nativeFallbackBypassUntil > 0 && Date.now() >= nativeFallbackBypassUntil) {
+      // 冷却到期仅解除当前放行态，保留连续失败计数以便持续不兼容时指数退避并在达阈值后锁定本会话
+      nativeFallbackBypass = false;
+      nativeFallbackBypassUntil = 0;
+      return false;
+    }
+    return true;
+  }
+
   function shouldBypassToNativeTrigger() {
-    if (nativeFallbackBypass) return true;
+    if (isNativeFallbackBypassActive()) return true;
     const renderer = resolveModelSelectorRenderer();
     if (renderer === 'native' || renderer === 'custom-css') return true;
     if (resolveStyle() === 'native') return true;
@@ -3916,6 +3953,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function onBoundTriggerClick() {
     if (stopped) return;
+    if (isNativeFallbackBypassActive()) return;
     if (!switchingEffort && !harvestingModels && resolveStyle() !== 'native') {
       openSliderPopover(true);
     }
@@ -3996,9 +4034,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const alwaysOn = resolveAlwaysOn();
     const pill = document.getElementById(PILL_TRIGGER_ID);
     if (pill) setAttrIfChanged(pill, 'data-always-on', alwaysOn ? '1' : '');
-    if (!alwaysOn) {
+    if (!alwaysOn || (isNativeFallbackBypassActive() && !Number.isFinite(nativeFallbackBypassUntil))) {
       const pop = document.getElementById(SLIDER_POP_ID);
       if (pop) setAttrIfChanged(pop, 'data-always-on', '');
+      if (sliderPopOpen && isNativeFallbackBypassActive() && !Number.isFinite(nativeFallbackBypassUntil)) {
+        closeSliderPopover();
+      }
       return;
     }
     const trigger = triggerEl || document.querySelector('[data-testid="model-selector-trigger"]');
@@ -4753,7 +4794,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   function openSliderPopover(pin = false) {
-    if (resolveStyle() === 'native') return;
+    if (resolveStyle() === 'native' || isNativeFallbackBypassActive()) return;
     cancelHoverClose();
     ensureParadigmPopover();
     const pop = document.getElementById(SLIDER_POP_ID);
@@ -4790,6 +4831,13 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function handleEffortSelection(targetEffort, sourceEl) {
     if (!targetEffort) return;
+    if (isNativeFallbackBypassActive()) {
+      if (sliderPopOpen && (!resolveAlwaysOn() || !Number.isFinite(nativeFallbackBypassUntil))) {
+        closeSliderPopover();
+      }
+      delegateToVisibleNativeTrigger();
+      return;
+    }
     if (lastTriggerInfo.locked) {
       if (typeof ctx.showSpeechBubble === 'function') {
         ctx.showSpeechBubble(lastTriggerInfo.lockReason || '该模型为固定推理档位', 2400);
@@ -4807,7 +4855,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   function handleWheelStep(ev, fromTrigger = false) {
-    if (resolveStyle() === 'native') return;
+    if (resolveStyle() === 'native' || isNativeFallbackBypassActive()) return;
     ev.preventDefault();
     ev.stopPropagation();
     const now = Date.now();
@@ -4870,30 +4918,106 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     return false;
   }
 
-  function isDistinctMenu(a, b) {
-    if (!a || !a.el || !b || !b.el) return false;
-    return a.el !== b.el && !isElContainedIn(a.el, b.el) && !isElContainedIn(b.el, a.el);
+  function isOwnMenuRole(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const role = String(el.getAttribute?.('role') || '').toLowerCase();
+    return role === 'menu' || role === 'listbox';
+  }
+
+  function isHiddenOrClosedMenuEl(el) {
+    if (!el || el.nodeType !== 1) return true;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (
+        cur.tagName === 'BODY' ||
+        cur.tagName === 'HTML' ||
+        (typeof document !== 'undefined' && (cur === document.body || cur === document.documentElement))
+      ) {
+        break;
+      }
+      if (
+        cur.getAttribute?.('aria-hidden') === 'true' ||
+        cur.hasAttribute?.('hidden') ||
+        cur.hidden === true ||
+        (cur.hasAttribute?.('data-closed') && cur.getAttribute?.('data-closed') !== 'false') ||
+        cur.getAttribute?.('data-state') === 'closed'
+      ) {
+        return true;
+      }
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return false;
+  }
+
+  function belongsToMenuEl(row, menuEl) {
+    if (!row || !menuEl || row === menuEl) return false;
+    let cur = row.parentElement || row.parentNode;
+    // row 已来自 menuEl.querySelectorAll(...)；mock 行无父链或 DOM 重渲染短暂脱树时直接放行
+    if (!cur) return true;
+    while (cur && cur !== menuEl) {
+      if (isOwnMenuRole(cur)) return false;
+      if (
+        cur.nodeType === 9 ||
+        cur.tagName === 'BODY' ||
+        cur.tagName === 'HTML' ||
+        (typeof document !== 'undefined' && (cur === document || cur === document.body || cur === document.documentElement))
+      ) {
+        return false;
+      }
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return true;
+  }
+
+  function isDistinctMenu(candidate, refMenu) {
+    if (!candidate || !candidate.el || !refMenu || !refMenu.el) return false;
+    if (candidate.el === refMenu.el) return false;
+    if (isElContainedIn(candidate.el, refMenu.el)) return false;
+    if (isElContainedIn(refMenu.el, candidate.el)) {
+      // Antigravity 原生二级/三级子菜单（jM）无 Portal，直接嵌套渲染在主菜单 DOM 内；
+      // 仅当其自身为独立 [role="menu"] / [role="listbox"] 且非主面板容器时视为合法独立子菜单
+      return isOwnMenuRole(candidate.el) && String(candidate.el.getAttribute?.('data-testid') || '') !== 'model-selector-panel';
+    }
+    return true;
   }
 
   function isNonOptionMenuButton(el) {
     if (!el || el.nodeType !== 1) return true;
-    const role = String(el.getAttribute?.('role') || '').toLowerCase();
-    if (role === 'menuitem' || role === 'menuitemradio' || role === 'option') return false;
     const tid = String(el.getAttribute?.('data-testid') || '');
     if (
       tid === 'model-selector-header-refresh' ||
+      tid === 'model-selector-refresh' ||
       tid === 'model-selector-effort-info' ||
+      tid === 'model-selector-mode-back' ||
+      tid === 'model-selector-add-custom-model' ||
+      tid === 'model-selector-edit-custom-model' ||
       /^model-selector-header-/.test(tid) ||
-      /^model-selector-.*-(?:info|refresh|help|close)$/.test(tid)
+      /^model-selector-(?:.*-)?(?:info|refresh|help|close|back)$/.test(tid)
     ) {
       return true;
     }
+    const role = String(el.getAttribute?.('role') || '').toLowerCase();
+    if (role === 'menuitem' || role === 'menuitemradio' || role === 'option') return false;
     if (el.tagName === 'BUTTON' && !tid && !role) {
       const ariaLabel = String(el.getAttribute?.('aria-label') || '').trim();
-      if (/^(?:refresh|reload|close|info|help|刷新|关闭|说明|帮助)$/i.test(ariaLabel)) {
+      if (/^(?:refresh|reload|close|info|help|back|刷新|关闭|说明|帮助|返回)$/i.test(ariaLabel)) {
         return true;
       }
     }
+    return false;
+  }
+
+  function isNativeModelMenuLoading(scopeEl = null) {
+    try {
+      if (scopeEl && typeof scopeEl.querySelector === 'function') {
+        if (scopeEl.querySelector('[data-testid="model-selector-loading"], [data-testid="model-selector-empty"]')) {
+          return true;
+        }
+      }
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        return Boolean(document.querySelector('[data-testid="model-selector-loading"], [data-testid="model-selector-empty"]'));
+      }
+    } catch {}
     return false;
   }
 
@@ -4984,6 +5108,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       if (!el || el.nodeType !== 1 || seen.has(el)) continue;
       seen.add(el);
       if (el.id === SLIDER_POP_ID || el.id === MODEL_POP_ID || el.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #' + SLIDER_POP_ID + ', #' + MODEL_POP_ID)) continue;
+      if (isHiddenOrClosedMenuEl(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 90 || r.height < 36) continue;
       const selfRole = el.getAttribute('role');
@@ -4995,11 +5120,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         selfTid !== 'model-selector-panel'
       ) continue;
       const rows = [...el.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-effort-group-row"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], [data-testid="model-selector-mode-row"], [data-testid="model-selector-mode-pill"], [data-testid="model-selector-picker-row"], [data-testid="model-selector-picker-effort-box"], [data-testid="model-selector-picker-effort-pill"], button')]
-        .filter((row) => !isNonOptionMenuButton(row));
+        .filter((row) => !isNonOptionMenuButton(row) && belongsToMenuEl(row, el));
       if (rows.length < 1) continue;
-      if (out.some((existing) => isElContainedIn(existing.el, el))) continue;
+      const elIsMenuRole = isOwnMenuRole(el);
+      if (!elIsMenuRole && out.some((existing) => isElContainedIn(existing.el, el))) continue;
       for (let i = out.length - 1; i >= 0; i--) {
-        if (isElContainedIn(el, out[i].el)) out.splice(i, 1);
+        if (isElContainedIn(el, out[i].el) && !isOwnMenuRole(out[i].el)) out.splice(i, 1);
       }
       out.push({ el, rows, rect: r });
     }
@@ -5114,8 +5240,20 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     }
   }
 
+  function delegateToVisibleNativeTrigger() {
+    if (stopped || switchingEffort || harvestingModels) return false;
+    clearNativeMenuHideAttrs();
+    const trigger = typeof document !== 'undefined'
+      ? document.querySelector('[data-testid="model-selector-trigger"]')
+      : null;
+    if (!trigger) return false;
+    clickNativeTriggerSilently(trigger);
+    return true;
+  }
+
   async function openNativeSubMenuForRow(mainMenu, targetRow, subPredicate, isAborted = null) {
     if (!mainMenu || !targetRow || (isAborted && isAborted())) return null;
+    const preExistingEls = new Set(findOpenMenus().map((m) => m.el));
     const evOpts = { bubbles: true, cancelable: true };
     const dispatchOpenSignals = () => {
       try {
@@ -5134,10 +5272,66 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         }
       } catch {}
     };
+    const pickBestSubMenu = (matched) => {
+      if (!matched || matched.length === 0) return null;
+      if (matched.length === 1) return matched[0];
+      const ctrlAttr = String(targetRow.getAttribute?.('aria-controls') || '').trim();
+      if (ctrlAttr) {
+        const ctrlIds = ctrlAttr.split(/\\s+/).filter(Boolean);
+        const byExactId = matched.find((m) => {
+          const id = String(m.el?.id || m.el?.getAttribute?.('id') || '');
+          return Boolean(id && ctrlIds.includes(id));
+        });
+        if (byExactId) return byExactId;
+        if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+          for (const cid of ctrlIds) {
+            const ctrlEl = document.getElementById(cid);
+            if (!ctrlEl) continue;
+            const byCtrlEl = matched.find((m) => ctrlEl === m.el || isElContainedIn(ctrlEl, m.el) || isElContainedIn(m.el, ctrlEl));
+            if (byCtrlEl) return byCtrlEl;
+          }
+        }
+      }
+      const isMenuOptionRow = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        const r = String(node.getAttribute?.('role') || '').toLowerCase();
+        if (r === 'menuitem' || r === 'menuitemradio' || r === 'option') return true;
+        const tid = String(node.getAttribute?.('data-testid') || '');
+        return (
+          tid === 'model-selector-item' ||
+          tid === 'model-selector-effort-group-row' ||
+          tid === 'model-selector-orchestrator' ||
+          tid === 'model-selector-plan-locked-item' ||
+          tid === 'model-selector-effort-option' ||
+          tid === 'orchestrator-picker-row' ||
+          tid === 'orchestrator-picker-effort'
+        );
+      };
+      const isAdjacentSiblingMenu = (row, menuEl) => {
+        const nextSib = row?.nextElementSibling;
+        if (!nextSib || !menuEl) return false;
+        if (nextSib === menuEl) return true;
+        if (isMenuOptionRow(nextSib)) return false;
+        return isElContainedIn(nextSib, menuEl);
+      };
+      const byContained = matched.find((m) => isElContainedIn(targetRow, m.el));
+      if (byContained) return byContained;
+      const freshList = matched.filter((m) => !preExistingEls.has(m.el));
+      if (freshList.length === 1) return freshList[0];
+      if (freshList.length > 1) {
+        const freshSibling = freshList.find((m) => isAdjacentSiblingMenu(targetRow, m.el));
+        return freshSibling || freshList[0];
+      }
+      const byAdjacentSibling = matched.find((m) => isAdjacentSiblingMenu(targetRow, m.el));
+      if (byAdjacentSibling) return byAdjacentSibling;
+      const byExplicitOpen = matched.find((m) => m.el?.hasAttribute?.('data-open') || m.el?.getAttribute?.('data-state') === 'open');
+      if (byExplicitOpen) return byExplicitOpen;
+      return matched[0];
+    };
     const matchSub = () => {
       if (isAborted && isAborted()) return null;
-      const all = findOpenMenus().filter((m) => isDistinctMenu(m, mainMenu));
-      return all.find((m) => subPredicate(m)) || null;
+      const matched = findOpenMenus().filter((m) => isDistinctMenu(m, mainMenu) && subPredicate(m));
+      return pickBestSubMenu(matched);
     };
     dispatchOpenSignals();
     let subMenu = await waitForMatch(matchSub, 240, 20, isAborted);
@@ -5436,7 +5630,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         }
         if (isAborted()) return;
         if (!menus || menus.length === 0) {
-          triggerNativeFallbackBypass();
+          if (!isNativeModelMenuLoading()) triggerNativeFallbackBypass();
           return;
         }
 
@@ -5457,7 +5651,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           );
           if (isAborted()) return;
           if (res.ok) {
-            nativeFallbackBypass = false;
+            clearNativeFallbackBypass();
           } else if (res.reason === 'effort-not-supported' && Array.isArray(res.detected) && res.detected.length > 0) {
             const zh = isZhUi();
             if (typeof ctx.showSpeechBubble === 'function') {
@@ -5496,7 +5690,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           const lv = extractEffortSubmenuRowLevel(r);
           if (lv) {
             if (!detected.includes(lv)) detected.push(lv);
-            if (lv === targetEffort) hitRow = r;
+            if (lv === targetEffort && !hitRow) hitRow = r;
           }
         }
         if (detected.length >= 2 && baseLower) {
@@ -5507,7 +5701,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         if (isAborted()) return;
         if (hitRow) {
           await confirmEffortRowWithOptionalContextWindow(mainMenu, subMenu, hitRow, isAborted);
-          nativeFallbackBypass = false;
+          clearNativeFallbackBypass();
         } else if (detected.length > 0) {
           const zh = isZhUi();
           if (typeof ctx.showSpeechBubble === 'function') {
@@ -6949,13 +7143,14 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           }
           if (isAborted()) return;
           if (list.length >= 1) {
+            clearNativeFallbackBypass();
             cachedNativeModels = list;
             if (msFanIndex >= list.length) msFanIndex = Math.max(0, list.length - 1);
             if (modelPopOpen && !isAborted()) {
               renderModelSelectorContent();
               positionModelSelectorPopover();
             }
-          } else if (!cachedApiKeyMode) {
+          } else if (!cachedApiKeyMode && !isNativeModelMenuLoading(mainMenu.el)) {
             triggerNativeFallbackBypass();
           }
         }
@@ -7016,7 +7211,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         }
         if (isAborted()) return;
         if (!menus || menus.length === 0) {
-          triggerNativeFallbackBypass();
+          if (!isNativeModelMenuLoading()) triggerNativeFallbackBypass();
           return;
         }
         const mainMenu = menus[0];
@@ -7024,7 +7219,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           const res = await applyEffortInModePresetsPanel(mainMenu, item, targetEffort, isAborted);
           if (isAborted()) return;
           if (res.ok) {
-            nativeFallbackBypass = false;
+            clearNativeFallbackBypass();
           } else if (res.reason !== 'effort-not-supported') {
             triggerNativeFallbackBypass();
           }
@@ -7044,7 +7239,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           if (!targetPlanner) {
             activateNativeMenuRow(targetRow);
             await sleepMs(70);
-            if (isAborted() || findOpenModelMenus().length === 0) return;
+            if (isAborted()) return;
+            if (findOpenModelMenus().length === 0) {
+              clearNativeFallbackBypass();
+              return;
+            }
           }
           const subMenu = await openNativeSubMenuForRow(
             mainMenu,
@@ -7074,15 +7273,18 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               : (subMenu.rows.find((r) => r.getAttribute('aria-checked') === 'true' || r.getAttribute('data-state') === 'checked' || r.hasAttribute?.('data-checked')) || subMenu.rows[0]);
             if (hitRow) {
               activateNativeMenuRow(hitRow);
+              clearNativeFallbackBypass();
               return;
             }
           }
           activateNativeMenuRow(targetRow);
+          clearNativeFallbackBypass();
           return;
         }
 
         if (item.locked) {
           activateNativeMenuRow(targetRow);
+          clearNativeFallbackBypass();
           return;
         }
 
@@ -7092,7 +7294,10 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           await sleepMs(70);
           if (isAborted()) return;
           const remaining = findOpenMenus();
-          if (remaining.length === 0) return;
+          if (remaining.length === 0) {
+            clearNativeFallbackBypass();
+            return;
+          }
           const autoSub = remaining.find((m) => isEffortSubMenu(m, mainMenu));
           if (autoSub) {
             const wantEff = item.effort || 'medium';
@@ -7101,7 +7306,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             }) || autoSub.rows.find((r) => r.getAttribute('aria-checked') === 'true' || r.hasAttribute?.('data-checked')) || autoSub.rows[0];
             if (hitRow) await confirmEffortRowWithOptionalContextWindow(mainMenu, autoSub, hitRow, isAborted);
           }
-          nativeFallbackBypass = false;
+          clearNativeFallbackBypass();
           return;
         }
 
@@ -7121,7 +7326,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         } else {
           activateNativeMenuRow(targetRow);
         }
-        nativeFallbackBypass = false;
+        clearNativeFallbackBypass();
       } catch {} finally {
         if (isAborted()) return;
         await sleepMs(40);
@@ -7491,6 +7696,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
   }
 
   function openModelSelectorPopover(pinned = true) {
+    if (isNativeFallbackBypassActive()) return;
     const renderer = resolveModelSelectorRenderer();
     if (renderer === 'native' || renderer === 'custom-css') return;
     const pop = ensureModelSelectorPopover();
@@ -7776,6 +7982,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       pill.type = 'button';
       pill.setAttribute('data-gk-mr-injected', '1');
       pill.addEventListener('mouseenter', () => {
+        if (isNativeFallbackBypassActive()) return;
         if (resolveStyle() !== 'native') {
           cancelHoverClose();
           if (!sliderPopOpen) openSliderPopover(false);
@@ -7786,6 +7993,11 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       pill.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (isNativeFallbackBypassActive()) {
+          if (sliderPopOpen) closeSliderPopover();
+          delegateToVisibleNativeTrigger();
+          return;
+        }
         if (resolveAlwaysOn()) {
           syncAlwaysOnVisibility(document.querySelector('[data-testid="model-selector-trigger"]'));
           emitMagneticWave(pill, 50, 50);
@@ -8076,8 +8288,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       for (const box of popCandidates) {
         if (!box || box.nodeType !== 1) continue;
         if (box.id === SLIDER_POP_ID || box.id === MODEL_POP_ID || box.closest('#gemineko-cdp-composer-dock, #gemineko-home-right-workshop, #gemineko-meme-picker-pop, #' + SLIDER_POP_ID + ', #' + MODEL_POP_ID)) continue;
+        if (isHiddenOrClosedMenuEl(box)) continue;
         const rows = [...box.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-radix-collection-item], [data-testid="model-selector-item"], [data-testid="model-selector-effort-group-row"], [data-testid="model-selector-orchestrator"], [data-testid="model-selector-effort-option"], [data-testid="model-selector-plan-locked-item"], button')]
-          .filter((row) => !isNonOptionMenuButton(row));
+          .filter((row) => !isNonOptionMenuButton(row) && belongsToMenuEl(row, box));
         if (rows.length < 1) continue;
         if (box.querySelector('[role="menu"], [role="listbox"]') && box.getAttribute('role') !== 'menu' && box.getAttribute('role') !== 'listbox') continue;
         let modelRowCount = 0;
@@ -8194,7 +8407,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     if (!sliderPopOpen) return;
     if (ev.key === 'Escape') {
       if (!resolveAlwaysOn()) closeSliderPopover();
-    } else if (!lastTriggerInfo.locked && (ev.key === 'ArrowRight' || ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' || ev.key === 'ArrowDown')) {
+    } else if (!lastTriggerInfo.locked && !isNativeFallbackBypassActive() && (ev.key === 'ArrowRight' || ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' || ev.key === 'ArrowDown')) {
       const activeEl = document.activeElement;
       const inOwn = Boolean(
         activeEl && typeof activeEl.closest === 'function' &&
@@ -8228,7 +8441,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
 
   function applyConfig(nextCfg) {
     const prevAlwaysOn = resolveAlwaysOn();
-    nativeFallbackBypass = false;
+    clearNativeFallbackBypass();
     if (nextCfg && typeof nextCfg === 'object') {
       const incoming = nextCfg.modelReasoningStyle;
       // 仅当服务端显式携带新时代合法样式时写入本地同步，防止旧 Sidecar 空值或旧别名覆盖用户刚刚在快切选的新形态
