@@ -946,7 +946,7 @@ function normalizeSteps(rawSteps) {
 
 /**
  * 创建 Theme Workshop 无打扰新手引导状态机。
- * @param {{ storage?: Storage | null, storageKey?: string, steps?: Array<string | Record<string, unknown>> }} [options]
+ * @param {{ storage?: Storage | null, storageKey?: string, steps?: Array<string | Record<string, unknown>>, initialStatus?: string, onPersist?: (status: 'done' | 'skipped') => void }} [options]
  */
 function createOnboardingFsm(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
@@ -954,6 +954,7 @@ function createOnboardingFsm(options = {}) {
   const storageKey = typeof opts.storageKey === 'string' && opts.storageKey.trim()
     ? opts.storageKey.trim()
     : ONBOARDING_DEFAULTS.storageKey;
+  const onPersist = typeof opts.onPersist === 'function' ? opts.onPersist : null;
   const steps = normalizeSteps(opts.steps);
   const listeners = new Set();
 
@@ -973,13 +974,24 @@ function createOnboardingFsm(options = {}) {
     }
   }
 
-  function writePersisted(status) {
-    persistedStatus = status;
+  function writeStorageCache(status) {
     if (!storage || typeof storage.setItem !== 'function') return;
     try {
       storage.setItem(storageKey, status);
     } catch {
       // 存储配额满或不可写时仅保留内存终态，绝不阻断交互
+    }
+  }
+
+  function writePersisted(status) {
+    persistedStatus = status;
+    writeStorageCache(status);
+    if (onPersist) {
+      try {
+        onPersist(status);
+      } catch {
+        // 外部持久化回调异常不阻断本地状态跃迁
+      }
     }
   }
 
@@ -1126,11 +1138,26 @@ function createOnboardingFsm(options = {}) {
     };
   }
 
+  function syncPersistedStatus(externalStatus) {
+    const parsed = parsePersistedStatus(externalStatus);
+    if (!parsed) return getState();
+    if (state === ONBOARDING_STATES.DONE && parsed === 'skipped') {
+      return getState();
+    }
+    persistedStatus = parsed;
+    writeStorageCache(parsed);
+    const targetState = parsed === 'done' ? ONBOARDING_STATES.DONE : ONBOARDING_STATES.SKIPPED;
+    return commit(targetState, stepIndex, null);
+  }
+
   // 初始化时同步读取持久化标记，确保 getState() 与外部存储状态一致
-  const initialSaved = readPersisted();
+  const initialExternal = parsePersistedStatus(opts.initialStatus);
+  const initialSaved = initialExternal || readPersisted();
   if (initialSaved === 'done') {
+    persistedStatus = 'done';
     state = ONBOARDING_STATES.DONE;
   } else if (initialSaved === 'skipped') {
+    persistedStatus = 'skipped';
     state = ONBOARDING_STATES.SKIPPED;
   }
 
@@ -1142,6 +1169,7 @@ function createOnboardingFsm(options = {}) {
     triggerContextualHint,
     dismissHint,
     recover,
+    syncPersistedStatus,
     getState,
     subscribe,
   };
@@ -1984,8 +2012,52 @@ function createThemeWorkshopController(deps) {
   let keydownTrapBound = false;
 
   const onboardingCfg = ONBOARDING_DEFAULTS;
+  let lastSyncedWorkshopStatus = '';
+  function persistWorkshopOnboardingStatus(status) {
+    if (status !== 'done' && status !== 'skipped') return;
+    if (state.config && typeof state.config === 'object') {
+      state.config = {
+        ...state.config,
+        onboarding: {
+          ...(state.config.onboarding && typeof state.config.onboarding === 'object' ? state.config.onboarding : {}),
+          workshopStatus: status,
+        },
+      };
+    }
+    if (lastSyncedWorkshopStatus === status) return;
+    lastSyncedWorkshopStatus = status;
+    Promise.resolve()
+      .then(() => deps.hostApi('/api/theme/config', {
+        method: 'POST',
+        body: JSON.stringify({ onboarding: { workshopStatus: status } }),
+      }))
+      .then((data) => {
+        if (data?.ok && data.config) {
+          state.config = withLocalTypo(data.config, state.config?.typography, state.config?.spriteQuality, state.config?.dock);
+          notifyHostTheme(state.config);
+        }
+      })
+      .catch(() => {
+        if (lastSyncedWorkshopStatus === status) lastSyncedWorkshopStatus = '';
+      });
+  }
+  function syncWorkshopOnboardingFromConfig(cfgObj) {
+    const remoteStatus = cfgObj?.onboarding?.workshopStatus;
+    if (remoteStatus === 'done' || remoteStatus === 'skipped') {
+      lastSyncedWorkshopStatus = remoteStatus;
+      onboardingFsm.syncPersistedStatus(remoteStatus);
+      return;
+    }
+    const localStatus = onboardingFsm.getState().persistedStatus;
+    if (localStatus === 'done' || localStatus === 'skipped') {
+      persistWorkshopOnboardingStatus(localStatus);
+    }
+  }
   const onboardingFsm = createOnboardingFsm({
     storageKey: onboardingCfg.storageKey,
+    onPersist: (status) => {
+      persistWorkshopOnboardingStatus(status);
+    },
     steps: [
       {
         id: 'workshop-primary-entry',
@@ -2993,6 +3065,10 @@ function createThemeWorkshopController(deps) {
         if (cfgRes.brand) state.brand = cfgRes.brand;
         if (typeof cfgRes.backendStale === 'boolean') state.backendStale = cfgRes.backendStale;
         notifyHostTheme(state.config, cfgRes.hostScheme);
+        syncWorkshopOnboardingFromConfig(state.config);
+        if (state.open && onboardingFsm.getState().state === ONBOARDING_STATES.IDLE) {
+          onboardingFsm.start();
+        }
       }
       if (skinsRes?.ok && skinsRes.skins) state.skinsStatus = skinsRes.skins;
       if (voiceRes?.ok) state.voiceStatus = voiceRes;
@@ -6835,7 +6911,10 @@ function createThemeWorkshopController(deps) {
       captureFocusBeforeOpen();
       pendingFocusEntry = true;
       pendingCardStagger = true;
-      onboardingFsm.start();
+      if (state.config) {
+        syncWorkshopOnboardingFromConfig(state.config);
+        onboardingFsm.start();
+      }
     }
     state.open = next;
     const root = getRoot();
@@ -6972,6 +7051,10 @@ function createThemeWorkshopController(deps) {
   function syncExternalConfig(extCfg) {
     if (!extCfg || typeof extCfg !== 'object') return;
     state.config = withLocalTypo(extCfg, state.config?.typography, state.config?.spriteQuality, state.config?.dock);
+    syncWorkshopOnboardingFromConfig(state.config);
+    if (state.open && onboardingFsm.getState().state === ONBOARDING_STATES.IDLE) {
+      onboardingFsm.start();
+    }
     if (!state.open) return;
     const root = document.getElementById('gn-theme-workshop');
     if (root && !root.classList.contains('hidden')) {

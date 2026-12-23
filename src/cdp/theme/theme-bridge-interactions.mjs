@@ -665,13 +665,44 @@ export function getThemeBridgeInteractionsSnippet() {
       if (enBtn) enBtn.classList.toggle('is-active', Boolean(cfg.enabled));
     }
 
+    function isFirstRunHintSeen() {
+      if (cfg?.onboarding?.firstRunHintSeen === true) return true;
+      try {
+        return localStorage.getItem(FIRST_RUN_HINT_KEY) === '1';
+      } catch {
+        return false;
+      }
+    }
+
+    function syncFirstRunHintToBackendOnce() {
+      if (cfg?.onboarding?.firstRunHintSeen === true) {
+        syncedFirstRunHintToBackend = true;
+        return;
+      }
+      cfg = {
+        ...cfg,
+        onboarding: {
+          ...(cfg.onboarding && typeof cfg.onboarding === 'object' ? cfg.onboarding : {}),
+          firstRunHintSeen: true,
+        },
+      };
+      if (syncedFirstRunHintToBackend) return;
+      syncedFirstRunHintToBackend = true;
+      persistPatch({ onboarding: { firstRunHintSeen: true } });
+    }
+
     function dismissFirstRunHint(persist = true) {
+      if (firstRunHintTimer) {
+        clearTimeout(firstRunHintTimer);
+        firstRunHintTimer = 0;
+      }
       if (firstRunAutoHideTimer) {
         clearTimeout(firstRunAutoHideTimer);
         firstRunAutoHideTimer = 0;
       }
       if (persist) {
         try { localStorage.setItem(FIRST_RUN_HINT_KEY, '1'); } catch {}
+        syncFirstRunHintToBackendOnce();
       }
       const hint = document.getElementById(FIRST_RUN_HINT_ID);
       if (hint) hint.remove();
@@ -679,16 +710,23 @@ export function getThemeBridgeInteractionsSnippet() {
 
     function maybeShowFirstRunHint() {
       if (stopped || !cfg.enabled || cfg.focusMode) return;
-      let seen = false;
-      try { seen = localStorage.getItem(FIRST_RUN_HINT_KEY) === '1'; } catch {}
-      if (seen || document.getElementById(FIRST_RUN_HINT_ID)) return;
+      if (isFirstRunHintSeen()) {
+        if (cfg?.onboarding?.firstRunHintSeen !== true) {
+          syncFirstRunHintToBackendOnce();
+        }
+        return;
+      }
+      if (document.getElementById(FIRST_RUN_HINT_ID)) return;
       if (firstRunHintTimer) clearTimeout(firstRunHintTimer);
       firstRunHintTimer = setTimeout(() => {
         firstRunHintTimer = 0;
         if (stopped || !cfg.enabled || cfg.focusMode) return;
-        try {
-          if (localStorage.getItem(FIRST_RUN_HINT_KEY) === '1') return;
-        } catch {}
+        if (isFirstRunHintSeen()) {
+          if (cfg?.onboarding?.firstRunHintSeen !== true) {
+            syncFirstRunHintToBackendOnce();
+          }
+          return;
+        }
         if (!document.querySelector('[data-testid="sidecar-iframe"]')) {
           const hint = document.createElement('div');
           hint.id = FIRST_RUN_HINT_ID;

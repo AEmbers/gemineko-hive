@@ -829,6 +829,10 @@ export const DEFAULT_HOST_THEME_CONFIG = {
     autoCheck: true,
     autoInstall: false,
   },
+  onboarding: {
+    firstRunHintSeen: false,
+    workshopStatus: '',
+  },
   updatedAt: 0,
 };
 
@@ -1213,6 +1217,17 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
   const bAch = b.achievements || DEFAULT_HOST_THEME_CONFIG.achievements;
   const srcUpdater = src.updater && typeof src.updater === 'object' ? src.updater : {};
   const bUpdater = b.updater || DEFAULT_HOST_THEME_CONFIG.updater;
+  const srcOnb = src.onboarding && typeof src.onboarding === 'object' && !Array.isArray(src.onboarding) ? src.onboarding : {};
+  const bOnb = b.onboarding && typeof b.onboarding === 'object' && !Array.isArray(b.onboarding)
+    ? b.onboarding
+    : DEFAULT_HOST_THEME_CONFIG.onboarding;
+  const ALLOWED_WORKSHOP_ONBOARDING_STATUSES = new Set(['', 'done', 'skipped']);
+  const normWsOnb = (val) => {
+    if (typeof val !== 'string') return null;
+    const clean = val.trim().toLowerCase();
+    return ALLOWED_WORKSHOP_ONBOARDING_STATUSES.has(clean) ? clean : null;
+  };
+  const workshopStatus = normWsOnb(srcOnb.workshopStatus) ?? normWsOnb(bOnb.workshopStatus) ?? '';
   const rawUnlocked = Array.isArray(srcEggs.unlocked)
     ? srcEggs.unlocked
     : (Array.isArray(bEggs.unlocked) ? bEggs.unlocked : []);
@@ -1624,6 +1639,10 @@ export function sanitizeHostThemeConfig(raw, base = DEFAULT_HOST_THEME_CONFIG) {
     updater: {
       autoCheck: asBool(srcUpdater.autoCheck, asBool(bUpdater.autoCheck, true)),
       autoInstall: asBool(srcUpdater.autoInstall, asBool(bUpdater.autoInstall, false)),
+    },
+    onboarding: {
+      firstRunHintSeen: asBool(srcOnb.firstRunHintSeen, asBool(bOnb.firstRunHintSeen, false)),
+      workshopStatus,
     },
     updatedAt: Number.isFinite(Number(src.updatedAt)) ? Number(src.updatedAt) : Date.now(),
   };

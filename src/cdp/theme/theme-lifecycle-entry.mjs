@@ -235,6 +235,11 @@ export function getThemeLifecycleSnippet() {
         writeHostPrivacyWs(nextCfg.privacyHideWorkspaces);
       }
       cfg = sanitizeLocalCfg(nextCfg);
+      if (cfg?.onboarding?.firstRunHintSeen === true) {
+        try { localStorage.setItem(FIRST_RUN_HINT_KEY, '1'); } catch {}
+        syncedFirstRunHintToBackend = true;
+        dismissFirstRunHint(false);
+      }
       if (!isOpticalRimActive()) clearAllOpticalRims();
       const act = ctx.getActivity();
       applyThemeDom(act);
