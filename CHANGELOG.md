@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.19] - 2026-12-23
+
+### Fixed
+- **修复随机端口下主窗口首启提示与工坊新手引导重启后重复弹出问题（#62，感谢 @LoongPhoenix520，[host-theme-config.mjs](src/theme/host-theme-config.mjs)、[theme-config-state.mjs](src/cdp/theme/theme-config-state.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[theme-lifecycle-entry.mjs](src/cdp/theme/theme-lifecycle-entry.mjs)、[onboarding-fsm.mjs](src/theme/onboarding-fsm.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)、[issue-62-onboarding-persistence.test.mjs](tests/issue-62-onboarding-persistence.test.mjs)）**：
+  - 在 `DEFAULT_HOST_THEME_CONFIG` 与 `sanitizeHostThemeConfig()` 新增 `onboarding: { firstRunHintSeen, workshopStatus }`，将首启提示已读状态与主题工坊新手引导终态（`done` / `skipped`）持久化至后端 `theme-config.json`；
+  - 主窗口优先依据后端 `onboarding.firstRunHintSeen` 判断并兼容读取 `localStorage` 旧标记（命中旧标记时自动一次性回填至后端，收到后端已读配置后同步关闭提示并写入本地缓存）；
+  - 工坊 `createOnboardingFsm()` 支持 `initialStatus`、`onPersist` 与 `syncPersistedStatus()`，并在 `theme-workshop.js` 增加 `loadConfig()` 就绪门控，避免配置未返回前抢跑弹出引导，同时支持旧 `localStorage` 终态向后端回填与多端配置同步收敛；
+  - 新增 `tests/issue-62-onboarding-persistence.test.mjs` 回归单测与属性测试，并纳入 `package.json` `test` 脚本。
+
 ## [1.2.18] - 2026-12-23
 
 ### Fixed
