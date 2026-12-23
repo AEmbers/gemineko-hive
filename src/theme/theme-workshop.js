@@ -2,7 +2,7 @@
  * @file Gemineko Hive 侧边栏「高定光学主题商店 × 精细主题工坊」前端控制器。
  * 在打包阶段通过 build-bundle.mjs 内联至 dist/gemineko-hive.js。
  */
-import { ONBOARDING_DEFAULTS, createOnboardingFsm } from './onboarding-fsm.mjs';
+import { ONBOARDING_DEFAULTS, ONBOARDING_STATES, createOnboardingFsm } from './onboarding-fsm.mjs';
 
 function escWorkshopHtml(str) {
   return String(str ?? '')
@@ -835,8 +835,52 @@ export function createThemeWorkshopController(deps) {
   let keydownTrapBound = false;
 
   const onboardingCfg = ONBOARDING_DEFAULTS;
+  let lastSyncedWorkshopStatus = '';
+  function persistWorkshopOnboardingStatus(status) {
+    if (status !== 'done' && status !== 'skipped') return;
+    if (state.config && typeof state.config === 'object') {
+      state.config = {
+        ...state.config,
+        onboarding: {
+          ...(state.config.onboarding && typeof state.config.onboarding === 'object' ? state.config.onboarding : {}),
+          workshopStatus: status,
+        },
+      };
+    }
+    if (lastSyncedWorkshopStatus === status) return;
+    lastSyncedWorkshopStatus = status;
+    Promise.resolve()
+      .then(() => deps.hostApi('/api/theme/config', {
+        method: 'POST',
+        body: JSON.stringify({ onboarding: { workshopStatus: status } }),
+      }))
+      .then((data) => {
+        if (data?.ok && data.config) {
+          state.config = withLocalTypo(data.config, state.config?.typography, state.config?.spriteQuality, state.config?.dock);
+          notifyHostTheme(state.config);
+        }
+      })
+      .catch(() => {
+        if (lastSyncedWorkshopStatus === status) lastSyncedWorkshopStatus = '';
+      });
+  }
+  function syncWorkshopOnboardingFromConfig(cfgObj) {
+    const remoteStatus = cfgObj?.onboarding?.workshopStatus;
+    if (remoteStatus === 'done' || remoteStatus === 'skipped') {
+      lastSyncedWorkshopStatus = remoteStatus;
+      onboardingFsm.syncPersistedStatus(remoteStatus);
+      return;
+    }
+    const localStatus = onboardingFsm.getState().persistedStatus;
+    if (localStatus === 'done' || localStatus === 'skipped') {
+      persistWorkshopOnboardingStatus(localStatus);
+    }
+  }
   const onboardingFsm = createOnboardingFsm({
     storageKey: onboardingCfg.storageKey,
+    onPersist: (status) => {
+      persistWorkshopOnboardingStatus(status);
+    },
     steps: [
       {
         id: 'workshop-primary-entry',
@@ -1844,6 +1888,10 @@ export function createThemeWorkshopController(deps) {
         if (cfgRes.brand) state.brand = cfgRes.brand;
         if (typeof cfgRes.backendStale === 'boolean') state.backendStale = cfgRes.backendStale;
         notifyHostTheme(state.config, cfgRes.hostScheme);
+        syncWorkshopOnboardingFromConfig(state.config);
+        if (state.open && onboardingFsm.getState().state === ONBOARDING_STATES.IDLE) {
+          onboardingFsm.start();
+        }
       }
       if (skinsRes?.ok && skinsRes.skins) state.skinsStatus = skinsRes.skins;
       if (voiceRes?.ok) state.voiceStatus = voiceRes;
@@ -5686,7 +5734,10 @@ export function createThemeWorkshopController(deps) {
       captureFocusBeforeOpen();
       pendingFocusEntry = true;
       pendingCardStagger = true;
-      onboardingFsm.start();
+      if (state.config) {
+        syncWorkshopOnboardingFromConfig(state.config);
+        onboardingFsm.start();
+      }
     }
     state.open = next;
     const root = getRoot();
@@ -5823,6 +5874,10 @@ export function createThemeWorkshopController(deps) {
   function syncExternalConfig(extCfg) {
     if (!extCfg || typeof extCfg !== 'object') return;
     state.config = withLocalTypo(extCfg, state.config?.typography, state.config?.spriteQuality, state.config?.dock);
+    syncWorkshopOnboardingFromConfig(state.config);
+    if (state.open && onboardingFsm.getState().state === ONBOARDING_STATES.IDLE) {
+      onboardingFsm.start();
+    }
     if (!state.open) return;
     const root = document.getElementById('gn-theme-workshop');
     if (root && !root.classList.contains('hidden')) {

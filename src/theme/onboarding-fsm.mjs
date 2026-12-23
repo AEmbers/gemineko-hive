@@ -80,7 +80,7 @@ function normalizeSteps(rawSteps) {
 
 /**
  * 创建 Theme Workshop 无打扰新手引导状态机。
- * @param {{ storage?: Storage | null, storageKey?: string, steps?: Array<string | Record<string, unknown>> }} [options]
+ * @param {{ storage?: Storage | null, storageKey?: string, steps?: Array<string | Record<string, unknown>>, initialStatus?: string, onPersist?: (status: 'done' | 'skipped') => void }} [options]
  */
 export function createOnboardingFsm(options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
@@ -88,6 +88,7 @@ export function createOnboardingFsm(options = {}) {
   const storageKey = typeof opts.storageKey === 'string' && opts.storageKey.trim()
     ? opts.storageKey.trim()
     : ONBOARDING_DEFAULTS.storageKey;
+  const onPersist = typeof opts.onPersist === 'function' ? opts.onPersist : null;
   const steps = normalizeSteps(opts.steps);
   const listeners = new Set();
 
@@ -107,13 +108,24 @@ export function createOnboardingFsm(options = {}) {
     }
   }
 
-  function writePersisted(status) {
-    persistedStatus = status;
+  function writeStorageCache(status) {
     if (!storage || typeof storage.setItem !== 'function') return;
     try {
       storage.setItem(storageKey, status);
     } catch {
       // 存储配额满或不可写时仅保留内存终态，绝不阻断交互
+    }
+  }
+
+  function writePersisted(status) {
+    persistedStatus = status;
+    writeStorageCache(status);
+    if (onPersist) {
+      try {
+        onPersist(status);
+      } catch {
+        // 外部持久化回调异常不阻断本地状态跃迁
+      }
     }
   }
 
@@ -260,11 +272,26 @@ export function createOnboardingFsm(options = {}) {
     };
   }
 
+  function syncPersistedStatus(externalStatus) {
+    const parsed = parsePersistedStatus(externalStatus);
+    if (!parsed) return getState();
+    if (state === ONBOARDING_STATES.DONE && parsed === 'skipped') {
+      return getState();
+    }
+    persistedStatus = parsed;
+    writeStorageCache(parsed);
+    const targetState = parsed === 'done' ? ONBOARDING_STATES.DONE : ONBOARDING_STATES.SKIPPED;
+    return commit(targetState, stepIndex, null);
+  }
+
   // 初始化时同步读取持久化标记，确保 getState() 与外部存储状态一致
-  const initialSaved = readPersisted();
+  const initialExternal = parsePersistedStatus(opts.initialStatus);
+  const initialSaved = initialExternal || readPersisted();
   if (initialSaved === 'done') {
+    persistedStatus = 'done';
     state = ONBOARDING_STATES.DONE;
   } else if (initialSaved === 'skipped') {
+    persistedStatus = 'skipped';
     state = ONBOARDING_STATES.SKIPPED;
   }
 
@@ -276,6 +303,7 @@ export function createOnboardingFsm(options = {}) {
     triggerContextualHint,
     dismissHint,
     recover,
+    syncPersistedStatus,
     getState,
     subscribe,
   };

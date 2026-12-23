@@ -600,6 +600,7 @@ function createHostOverlaySandbox(options = {}) {
   };
 
   const storageMap = new Map();
+  storageMap.set('gemineko_first_run_hint_seen_v1', '1');
   if (options.initialDockConfig) {
     storageMap.set('gemineko_host_dock_v1', JSON.stringify(options.initialDockConfig));
   }
@@ -643,6 +644,7 @@ function createHostOverlaySandbox(options = {}) {
     dock: options.initialDockConfig || { side: 'left', catSize: 100, badgeScale: 120, locked: false, position: null },
     widgetSlots: { 'composer-dock': 'classic-dock', 'reasoning-control': 'constellation' },
     activeWidgetPacks: { 'composer-dock': 'classic-dock', 'reasoning-control': 'constellation' },
+    onboarding: { firstRunHintSeen: true, workshopStatus: 'done' },
   };
 
   const windowObj = {

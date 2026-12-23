@@ -67,6 +67,7 @@ export function getThemeConfigStateSnippet({
     const NIGHT_TOAST_KEY = 'gemineko_night_lamp_toast_date';
     let firstRunHintTimer = 0;
     let firstRunAutoHideTimer = 0;
+    let syncedFirstRunHintToBackend = false;
     let sidecarGuideTimer = 0;
     let miniBarHoverTimer = 0;
     let openingSidecarBusy = false;
@@ -322,6 +323,16 @@ export function getThemeConfigStateSnippet({
           enabled: typeof c.startup?.enabled === 'boolean' ? c.startup.enabled : true,
           soundEnabled: typeof c.startup?.soundEnabled === 'boolean' ? c.startup.soundEnabled : true,
           voiceEnabled: typeof c.startup?.voiceEnabled === 'boolean' ? c.startup.voiceEnabled : true,
+        },
+        onboarding: {
+          firstRunHintSeen: Boolean(
+            c.onboarding && typeof c.onboarding === 'object' && typeof c.onboarding.firstRunHintSeen === 'boolean'
+              ? c.onboarding.firstRunHintSeen
+              : DEFAULT_CFG.onboarding?.firstRunHintSeen,
+          ),
+          workshopStatus: (c.onboarding?.workshopStatus === 'done' || c.onboarding?.workshopStatus === 'skipped')
+            ? c.onboarding.workshopStatus
+            : (DEFAULT_CFG.onboarding?.workshopStatus || ''),
         },
         spriteQuality: cleanQ,
       };
