@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.2.18] - 2026-12-23
+
+### Fixed
+- **修复 Antigravity 2.42.0 无 Portal 嵌套/相邻子菜单回归并加固回退状态机（PR #61，感谢 @LoongPhoenix520，[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[issue-60-effort-switch.test.mjs](tests/issue-60-effort-switch.test.mjs)）**：
+  - 在 `findOpenMenus()` 中通过 `isOwnMenuRole()` 仅对非菜单包装层做父子包含去重，保留主菜单内嵌的无 Portal `[role="menu"]` / `[role="listbox"]` 二级、三级子菜单，并新增 `belongsToMenuEl()` 隔离跨层行归属（同时兼容无父链测试行）；
+  - 新增 `isHiddenOrClosedMenuEl()` 过滤自身或祖先带有闭合状态标记的残留菜单，在 `pickBestSubMenu()` 中综合 `aria-controls`、父子包含、新展开同级兄弟（含 `targetRow.nextElementSibling` 相邻定位容器且防越界）与打开状态进行子菜单消歧；
+  - 扩展 `isNonOptionMenuButton()` 过滤 `model-selector-refresh`、`model-selector-mode-back`、`model-selector-add-custom-model`、`model-selector-edit-custom-model` 等功能按钮，并新增 `isNativeModelMenuLoading()` 避免加载/空状态阶段误触发失败计数；
+  - 将超时降级状态机升级为 `8s -> 16s` 指数退避，连续第 3 次失败后锁定本会话回退原生并弹出一次提示；在 `applyConfig()`、`applyModelAndEffortViaNativeMenu()` 早退成功分支及 `harvestNativeModelCatalog()` 成功采集后对称调用 `clearNativeFallbackBypass()` 清零；
+  - 拆出 `isNativeFallbackBypassActive()` 用于触发器护栏，冷却/锁定时同步保护底部推理胶囊 `#gemineko-reasoning-pill-trigger`（禁悬停/滚轮弹面板，会话锁定时收起常驻面板，点击转发唤起原生菜单）；
+  - 在 `tests/issue-60-effort-switch.test.mjs` 补齐无 Portal 嵌套/兄弟子菜单、闭合残留隔离、多候选消歧与指数退避全套回归用例。
+
 ## [1.2.17] - 2026-12-22
 
 ### Fixed
