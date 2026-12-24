@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.20] - 2026-12-24
+
+### Added & Fixed
+- **适配 Google Antigravity 官方简体中文界面下的哈基米语转译与宿主 UI 匹配器兼容（[host-i18n-runtime.mjs](src/cdp/host-i18n-runtime.mjs)、[host-injector.mjs](src/cdp/host-injector.mjs)、[host-model-reasoning-runtime.mjs](src/cdp/host-model-reasoning-runtime.mjs)、[host-telemetry-deck-runtime.mjs](src/cdp/host-telemetry-deck-runtime.mjs)、[host-voice-runtime.mjs](src/cdp/host-voice-runtime.mjs)、[theme-bridge-interactions.mjs](src/cdp/theme/theme-bridge-interactions.mjs)、[theme-dom-sync.mjs](src/cdp/theme/theme-dom-sync.mjs)、[quota-context-monitor.mjs](src/theme/quota-context-monitor.mjs)、[theme-workshop.js](src/theme/theme-workshop.js)、[official-zh-cn-adapt.test.mjs](tests/official-zh-cn-adapt.test.mjs)）**：
+  - 在 `host-i18n-runtime.mjs` 新增 Antigravity 官方简体中文直译哈基米语字典（`HOST_I18N_OFFICIAL_ZH_TO_NEKO_OVERRIDES` / `HOST_I18N_ZH_TO_NEKO`）与官中动态正则模板（`HOST_I18N_ZH_PATTERN_SPECS`），通过回环键隔离避免二次替换，并在工坊「语言风格」文案中明确标明「跟随系统与宿主（中文自动开 / 纯英文关闭）」；后续可随新版官方简体中文长句反馈持续补充词条；
+  - 修复中文正则误用英文词边界 `\b` 导致的匹配失效问题（涵盖思考/执行折叠态识别、官中上下文与配额标签解析及 5 小时/每周限额快照识别）；
+  - 扩展宿主 UI 选择器与文本匹配器以兼容官中设置页导航（偏好设置 / 常规 / 外观 / 归档管理 / 运行环境 / 模型与用量）、快捷入口、模型编排与思考模式（编排器 / 规划 / 快速）、配额弹窗与主题自动同步；
+  - 新增 `tests/official-zh-cn-adapt.test.mjs` 回归单测与属性测试，并纳入 `package.json` `test` 脚本。
+
 ## [1.2.19] - 2026-12-23
 
 ### Fixed
