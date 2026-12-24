@@ -3245,7 +3245,7 @@ export function createDesktopLiveService(deps = {}) {
           matchedQuestions: 0,
         });
       }, timeoutMs);
-      pending.timer.unref?.();
+      // 保持定时器引用：这是触发超时结算 pending.promise 的唯一事件源，unref 会导致无其他 I/O 句柄时事件循环提前退出（Node 22 CI 复现）
       pendingAskQuestionAcks.set(validated.requestId, pending);
 
       let deliveredCount;
