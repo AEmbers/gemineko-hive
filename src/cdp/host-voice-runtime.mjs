@@ -517,7 +517,7 @@ ${audioHelpersSnippet}
           // 优先 innerText 保留块级换行，防止整页粘成单行导致分组标题失效与文案误判
           const raw = String((typeof el.innerText === 'string' && el.innerText.trim()) ? el.innerText : (el.textContent || ''));
           if (raw.length < 24 || raw.length > 14000) continue;
-          if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|\\bUsage\\b[\\s\\S]{0,160}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*left\\b|(?:Gemini\\s+Models|Claude\\s+and\\s+GPT\\s+models|Orchestrator)[\\s\\S]{0,120}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*(?:left|remaining)|模型与配额|模型与猫粮配额|每周剩余|本周剩余|5\\s*小时剩余|当前方案：|当前猫窝方案：|可用\\s*AI\\s*额度)/i.test(raw)) {
+          if (!/(?:Models\\s*&\\s*Usage|Model\\s+Quota|Weekly\\s+Limit|Five\\s+Hour\\s+Limit|5[\\s-]?hour\\s+limit|Your\\s+plan:|Available\\s+AI\\s+credits|\\bUsage\\b[\\s\\S]{0,160}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*left\\b|(?:Gemini\\s+Models|Claude\\s+and\\s+GPT\\s+models|Orchestrator)[\\s\\S]{0,120}\\d{1,3}(?:\\.\\d+)?\\s*%\\s*(?:left|remaining)|模型与配额|模型与用量|模型与猫粮配额|模型配额|每周剩余|本周剩余|每周限额|每周上限|5\\s*小时剩余|5\\s*小时限额|5\\s*小时上限|五小时限额|当前方案：|当前猫窝方案：|您的方案[:：]|您的计划[:：]|当前计划[:：]|可用\\s*AI\\s*(?:额度|积分|点数)[:：]|(?:用量|Gemini\\s*模型|Claude\\s*(?:与|和|&)\\s*GPT\\s*模型|编排器)[\\s\\S]{0,140}(?:剩余\\s*\\d{1,3}(?:\\.\\d+)?\\s*%|\\d{1,3}(?:\\.\\d+)?\\s*%\\s*剩余))/i.test(raw)) {
             continue;
           }
           const snap = parseQuotaPanelSnapshot(raw, Date.now());

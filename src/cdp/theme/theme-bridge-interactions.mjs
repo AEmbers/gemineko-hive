@@ -1256,7 +1256,7 @@ export function getThemeBridgeInteractionsSnippet() {
           continue;
         }
         // 对于非总览/非侧栏的普通弹层菜单，仅当包含工具入口（爪印审阅/终端/浏览器/Side Question）时才注入
-        if (!box.matches('[data-testid="overview-panel"], [data-side-panel-body]') && !/(?:爪印审阅|Review Changes|喵令终端|Terminal|浏览器|Browser|Side Question)/i.test(boxText)) {
+        if (!box.matches('[data-testid="overview-panel"], [data-side-panel-body]') && !/(?:爪印审阅|审查变更|查看变更|Review Changes|喵令终端|终端|Terminal|浏览器|Browser|Side Question|支线提问|侧边提问)/i.test(boxText)) {
           continue;
         }
         // 防嵌套容器重复注入：先检查当前容器及其内部是否已有入口（若有超过 1 个顺手去重）

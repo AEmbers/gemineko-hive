@@ -362,7 +362,7 @@ export function getThemeDomSyncSnippet() {
       const spSearchWraps = new Set();
       const spSearchInputs = new Set();
       const spItems = new Set();
-      const QUICK_LAUNCH_RE = /(?:Review Changes|爪印审阅|Open File|打开文件|Side Question|支线快问|Terminal|喵令终端|Plugins|猫窝插件|Browser|浏览器|Search or enter a URL|搜索工作区或输入网址)/i;
+      const QUICK_LAUNCH_RE = /(?:Review Changes|爪印审阅|审查变更|查看变更|Open File|打开文件|Side Question|支线快问|支线提问|侧边提问|Terminal|喵令终端|终端|Plugins|猫窝插件|插件|Browser|浏览器|Search or enter a URL|搜索工作区或输入网址|搜索或输入网址|搜索或输入 URL)/i;
       document.querySelectorAll('[data-side-panel-body]').forEach((sp) => {
         const unsafe = sp.getAttribute?.('data-has-browser-hole') === 'true'
           || Boolean(sp.querySelector?.('[data-has-browser-hole="true"], webview, iframe[data-testid="sidecar-iframe"]'));
@@ -527,7 +527,7 @@ export function getThemeDomSyncSnippet() {
           }
         }
 
-        const SB_NAV_RE = /(?:Automations|自动托管喵|自动任务|Customizations|猫窝装扮|定制|自定义设置|Settings|猫窝设置)/i;
+        const SB_NAV_RE = /(?:Automations|自动托管喵|自动任务|自动化|Customizations|猫窝装扮|定制|自定义设置|自定义|偏好设置|Settings|猫窝设置|设置)/i;
         const autoBtn = sidebarRoot.querySelector('[data-testid="automations-button"]');
         const setBtn = sidebarRoot.querySelector('[data-testid="settings-button"]');
         const sidebarHiveBtn = sidebarRoot.querySelector('[data-gk-sidebar-hive-entry="1"]');
@@ -583,7 +583,7 @@ export function getThemeDomSyncSnippet() {
             secHeaders.add(el);
           }
         });
-        const SEC_TXT_RE = /^(?:Projects|猫窝项目|项目)$/i;
+        const SEC_TXT_RE = /^(?:Projects|猫窝项目|项目列表|项目)$/i;
         sidebarRoot.querySelectorAll('div, span, h2, h3, p, label').forEach((el) => {
           if (isSelfOverlayEl(el) || el.closest?.('[data-testid="project-header"], [data-testid="conversation-row-sidebar"], button, a')) return;
           if (el.children && el.children.length > 1) return;
@@ -629,7 +629,7 @@ export function getThemeDomSyncSnippet() {
         || document.querySelector('aside');
       if (privacySidebarRoot && typeof privacySidebarRoot.querySelectorAll === 'function') {
         const KEEP_SB_SEL = '[data-testid="new-conversation-button"], [data-testid="automations-button"], [data-testid="settings-button"], [data-testid="app-icon-new-conversation-button"], #' + PRIVACY_WS_BTN_ID + ', #' + PRIVACY_WS_SHOWCASE_ID;
-        const SB_KEEP_TXT_RE = /^(?:New Conversation|开启新喵聊|新对话|Automations|自动托管喵|自动任务|Customizations|猫窝装扮|定制|自定义设置|Settings|猫窝设置|Plugins|猫窝插件|Inbox|收件箱)$/i;
+        const SB_KEEP_TXT_RE = /^(?:New Conversation|开启新喵聊|新建对话|新对话|Automations|自动托管喵|自动任务|自动化|Customizations|猫窝装扮|定制|自定义设置|自定义|偏好设置|Settings|猫窝设置|设置|Plugins|猫窝插件|插件|Inbox|收件箱)$/i;
         const keepNavEls = new Set();
         privacySidebarRoot.querySelectorAll('button, a, [role="button"]').forEach((el) => {
           if (el.matches?.(KEEP_SB_SEL)) {
@@ -680,7 +680,7 @@ export function getThemeDomSyncSnippet() {
         });
 
         // (c) 兜底：匹配 Projects / Workspaces / Conversations / 猫窝项目 / 工作区 / 对话列表 / See all 等文本节点所在安全容器
-        const PRIVACY_LABEL_RE = /^(?:Projects|Workspaces|Conversations|Add Project|See all|More|No conversations|猫窝项目|项目|工作区|对话列表|新添猫窝项目|查看全部|暂无对话)$/i;
+        const PRIVACY_LABEL_RE = /^(?:Projects|Workspaces|Conversations|Add Project|See all|More|No conversations|猫窝项目|项目列表|项目|工作区|对话列表|对话|添加项目|新建项目|新添猫窝项目|查看全部|更多|暂无对话|还没有对话)$/i;
         privacySidebarRoot.querySelectorAll('div, section, ul, ol, button, span, h2, h3, p').forEach((el) => {
           if (!isSafePrivacyNode(el)) return;
           if (el.children && el.children.length > 3) return;
@@ -738,7 +738,7 @@ export function getThemeDomSyncSnippet() {
           const fullTxt = String(row.textContent || '').trim();
           if (!/^\\/?swarm\\b/i.test(fullTxt) || /^\\/?swarm-/i.test(fullTxt)) return;
           if (!row.querySelector?.('img, svg')) return;
-          if (/(?:Run a swarm|Preview\\s*&\\s*Quota|启动基米蜂巢|启动 Swarm 蜂巢)/i.test(fullTxt) || row.matches?.('[role="option"], [role="menuitem"], [cmdk-item], button')) {
+          if (/(?:Run a swarm|Preview\\s*&\\s*Quota|启动基米蜂巢|启动 Swarm 蜂巢|运行\\s*Swarm|启动\\s*Swarm)/i.test(fullTxt) || row.matches?.('[role="option"], [role="menuitem"], [cmdk-item], button')) {
             swarmSlashRows.add(row);
           }
         });

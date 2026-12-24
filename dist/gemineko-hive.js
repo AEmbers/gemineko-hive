@@ -4754,10 +4754,10 @@ function createThemeWorkshopController(deps) {
           <div class="gn-ws-row">
             <span>汉化模式</span>
             <select data-ws-i18n="mode">
-              <option value="auto" ${(c.i18n?.mode || 'auto') === 'auto' ? 'selected' : ''}>跟随系统（中文自动开 / 海外英文）</option>
+              <option value="auto" ${(c.i18n?.mode || 'auto') === 'auto' ? 'selected' : ''}>跟随系统与宿主（中文自动开 / 纯英文关闭）</option>
               <option value="neko-zh" ${c.i18n?.mode === 'neko-zh' ? 'selected' : ''}>哈基米萌系中文</option>
               <option value="zh" ${c.i18n?.mode === 'zh' ? 'selected' : ''}>标准专业中文</option>
-              <option value="off" ${c.i18n?.mode === 'off' ? 'selected' : ''}>关闭 · 保留原版英文</option>
+              <option value="off" ${c.i18n?.mode === 'off' ? 'selected' : ''}>关闭 · 保留宿主原生语言</option>
             </select>
           </div>
           <div class="gn-ws-row">
@@ -4767,7 +4767,7 @@ function createThemeWorkshopController(deps) {
               <option value="zh" ${c.i18n?.autoChineseStyle === 'zh' ? 'selected' : ''}>标准专业中文</option>
             </select>
           </div>
-          <div class="gn-ws-sub" style="margin-top:4px;">保留 Antigravity / Gemini 品牌与代码正文原样，切回「关闭」无损还原英文。</div>
+          <div class="gn-ws-sub" style="margin-top:4px;">保留 Antigravity / Gemini 品牌与代码正文原样，切回「关闭」无损还原宿主原生语言。</div>
         `)}
 
         ${renderHostAsarCardHtml()}

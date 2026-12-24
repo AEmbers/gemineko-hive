@@ -1325,7 +1325,7 @@ ${canvasPerfSnippet}
       const tid = String(el.getAttribute?.('data-testid') || '');
       if (tid === 'model-selector-trigger' || tid === 'send-button' || tid === 'input-cancel-button') continue;
       const label = String(el.getAttribute?.('aria-label') || '') + ' ' + String(el.getAttribute?.('title') || '') + ' ' + tid;
-      if (/(?:context\s*(?:and|&)?\s*quota|quota\s*indicator|context\s*indicator|context\s*window|上下文.*配额|记忆容量)/i.test(label)) {
+      if (/(?:context\s*(?:and|&)?\s*quota|quota\s*indicator|context\s*indicator|context\s*window|上下文.*配额|上下文指示器|配额指示器|用量指示器|记忆容量)/i.test(label)) {
         return el;
       }
     }
@@ -3506,7 +3506,7 @@ ${canvasPerfSnippet}
       const el = dialogs[i];
       if (!el || el.closest?.('[data-gk-td-injected="1"]')) continue;
       const txt = String(el.textContent || '');
-      if (/(?:Search\s+settings|General|Models|通用|猫窝设置|提交反馈)/i.test(txt)) {
+      if (/(?:Search\s+settings|General|Models|搜索设置|偏好设置|常规|外观|归档管理|运行环境|通用|猫窝设置|提交反馈|提供反馈)/i.test(txt)) {
         return el;
       }
     }
@@ -3516,13 +3516,20 @@ ${canvasPerfSnippet}
   function clickModelsNavInSettings(dialogEl) {
     if (!dialogEl) return false;
     const candidates = dialogEl.querySelectorAll('button, [role="tab"], [role="button"], a, li');
+    let fallbackModelEl = null;
     for (let i = 0; i < candidates.length; i += 1) {
       const el = candidates[i];
       if (!el || el.closest?.('[data-gk-td-injected="1"]')) continue;
       const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (/^(?:模型|模型与配额|Models|Models\s*&\s*Usage)$/i.test(t)) {
+      if (/^(?:模型与配额|模型与用量|用量与配额|用量|Models\s*&\s*Usage|Usage)$/i.test(t)) {
         try { el.click(); return true; } catch {}
       }
+      if (!fallbackModelEl && /^(?:模型|Models)$/i.test(t)) {
+        fallbackModelEl = el;
+      }
+    }
+    if (fallbackModelEl) {
+      try { fallbackModelEl.click(); return true; } catch {}
     }
     return false;
   }

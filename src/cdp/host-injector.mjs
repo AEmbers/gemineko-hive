@@ -213,9 +213,9 @@ export function formatDockToolDisplay(rawTool) {
 export function parseHostSelectedModel(rawText) {
   const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return null;
-  const isOrchestrator = /^(?:Orchestrator|总管编排喵|编排模式)(?:\s|$)/i.test(cleaned);
+  const isOrchestrator = /^(?:Orchestrator|总管编排喵|编排模式|编排器|协调器)(?:\s|$)/i.test(cleaned);
   const stripped = cleaned
-    .replace(/^(?:Orchestrator|总管编排喵|编排模式|Planning|军师规划中|Fast|闪电冲刺)\s+/i, '')
+    .replace(/^(?:Orchestrator|总管编排喵|编排模式|编排器|协调器|Planning|规划模式|规划|计划|军师规划中|Fast|快速模式|快速|极速|闪电冲刺)\s+/i, '')
     .trim();
   if (!stripped) return null;
   const lower = stripped.toLowerCase();
@@ -2598,8 +2598,8 @@ ${askQuestionDriverSnippet}
 
       // 2. 专治收起态层：生成期间倒序直查最新一轮可见区内的活跃折叠按钮，越过最新一轮顶部立即早退（O(1)）
       if (!bestCandidate && generating) {
-        const activeIngPattern = /^(?:Thinking|Working|Running|Planning|Editing|Reading|Searching|Writing|Analyzing|Checking|Building|Testing|Installing|Fetching|Calling|Executing|Updating|Creating|Deleting|Inspecting|Listing|Viewing|思考中|猫脑|处理中|认真干活|运行中|飞速狂奔|规划中|军师规划|分析中|阅读中|修改中|改文件中|查代码中|执行中|构建中|测试中)\\b/i;
-        const completedPastPattern = /^(?:Thought|Worked|Edited|Read|Searched|Ran|Checked|Listed|Viewed|Created|Updated|Deleted|Finished|Completed|猫猫打工|已工作|已思考|已修改|已读取)\\b/i;
+        const activeIngPattern = /^(?:(?:Thinking|Working|Running|Planning|Editing|Reading|Searching|Writing|Analyzing|Checking|Building|Testing|Installing|Fetching|Calling|Executing|Updating|Creating|Deleting|Inspecting|Listing|Viewing)\b|思考中|正在思考|猫脑|处理中|工作中|正在工作|认真干活|运行中|正在运行|飞速狂奔|规划中|正在规划|军师规划|分析中|正在分析|阅读中|正在读取|读取中|修改中|编辑中|正在编辑|改文件中|搜索中|正在搜索|查代码中|执行中|正在执行|构建中|正在构建|测试中|正在测试|安装中|正在安装|获取中|正在获取|更新中|正在更新|创建中|正在创建|删除中|正在删除|查看中|正在查看|列出中|正在列出)/i;
+        const completedPastPattern = /^(?:(?:Thought|Worked|Edited|Read|Searched|Ran|Checked|Listed|Viewed|Created|Updated|Deleted|Finished|Completed)\b|猫猫打工|已工作|工作了|已思考|思考了|已修改|修改了|已编辑|编辑了|已读取|读取了|已搜索|搜索了|已运行|运行了|已检查|检查了|已列出|列出了|已查看|查看了|已创建|创建了|已更新|更新了|已删除|删除了|已完成|已探索|探索了|已分析|分析了)/i;
         const collapsibles = scope.querySelectorAll('[data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"]');
         let aboveLatestCount = 0;
         const colStart = Math.max(0, collapsibles.length - 32);
@@ -2624,7 +2624,7 @@ ${askQuestionDriverSnippet}
           if (!txt || txt.length > 180) continue;
           if (/[+-]\\d+\\s+[+-]\\d+/.test(txt)) continue;
 
-          const isOngoing = activeIngPattern.test(txt) || (!completedPastPattern.test(txt) && /\\b\\d+[sm]\\b/.test(txt));
+          const isOngoing = activeIngPattern.test(txt) || (!completedPastPattern.test(txt) && /(?:\\b\\d+[sm]\\b|\\d+\\s*(?:秒|分钟|分|小时))/.test(txt));
           if (!isOngoing) continue;
 
           if (r.top > bestTop) {
@@ -2637,7 +2637,7 @@ ${askQuestionDriverSnippet}
 
       // 3. 空闲期绝不滞留；生成期间做纯文本兜底并归并到外层折叠按钮（基于最新一轮 Y 区间，不做 220px 误杀）
       if (!bestCandidate && generating) {
-        const activePattern = /^(?:Thinking(?:\\s+for\\s+\\d|\\s*\\d|$)|Working(?:\\b|\\s*$)|Running\\b|Planning\\b|Editing\\b|Reading\\b|Searching\\b|Writing\\b|思考中|猫脑运转|猫脑高速运转|处理中|认真干活|运行中|飞速狂奔|规划中|军师规划|分析中|阅读中|修改中|改文件中)/i;
+        const activePattern = /^(?:Thinking(?:\\s+for\\s+\\d|\\s*\\d|$)|Working(?:\\b|\\s*$)|Running\\b|Planning\\b|Editing\\b|Reading\\b|Searching\\b|Writing\\b|思考中|正在思考|猫脑运转|猫脑高速运转|处理中|工作中|正在工作|认真干活|运行中|正在运行|飞速狂奔|规划中|正在规划|军师规划|分析中|正在分析|阅读中|正在读取|读取中|修改中|编辑中|正在编辑|改文件中|搜索中|正在搜索)/i;
         const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
         const turnBubbles = scope.querySelectorAll('[data-testid="user-message-bubble"], .agy-user-bubble');
         if (turnBubbles.length > 0) {
@@ -2660,7 +2660,7 @@ ${askQuestionDriverSnippet}
           if (p.closest('[data-testid="worked-for-collapsible"]')) continue;
           if (isInsideChecklistOrCard(p, scope)) continue;
           const btn = p.closest('button, summary');
-          if (btn && /^(?:Worked for|已工作|猫猫打工)\\b/i.test((btn.textContent || '').trim())) continue;
+          if (btn && /^(?:Worked for\\b|已工作|工作了|猫猫打工)/.test((btn.textContent || '').trim())) continue;
 
           const row = btn && btn.matches('[data-testid="tool-group-collapsible"], [data-testid="thinking-collapsible-trigger"]')
             ? btn
@@ -2749,7 +2749,7 @@ ${askQuestionDriverSnippet}
           swarmPillEl = node;
           return;
         }
-        if (!/(?:Open the Swarm UI|打开基米窝面板)/i.test(node.textContent || '')) continue;
+        if (!/(?:Open the Swarm UI|打开基米窝面板|打开\\s*Swarm\\s*(?:界面|面板|UI)|打开蜂巢(?:界面|面板))/i.test(node.textContent || '')) continue;
         const svg = node.querySelector('svg');
         if (svg) {
           mutatingOwnDom = true;
@@ -2973,7 +2973,7 @@ ${askQuestionDriverSnippet}
 
   function findSideQuestionPanelRoot() {
     try {
-      const titleRe = /^(?:Side\s*Question|支线快问(?:喵)?|侧边快问)$/i;
+      const titleRe = /^(?:Side\s*Question|支线快问(?:喵)?|侧边快问|支线提问|侧边提问)$/i;
       const candidates = document.querySelectorAll('h1, h2, h3, h4, span, div, p');
       for (let i = 0; i < candidates.length; i += 1) {
         const el = candidates[i];
@@ -3012,7 +3012,7 @@ ${askQuestionDriverSnippet}
         if (blocks.length > 0 && Array.from(blocks).some((other) => other !== node && node.contains(other))) continue;
         const text = String(node.innerText || node.textContent || '').trim();
         if (!text || text.length < 2) continue;
-        if (/^(?:Side\s*Question|支线快问(?:喵)?|Ask a quick question.*|输入支线问题.*|New|Close|关闭)$/i.test(text)) continue;
+        if (/^(?:Side\s*Question|支线快问(?:喵)?|侧边快问|支线提问|侧边提问|Ask a quick question.*|输入支线问题.*|New|Close|关闭)$/i.test(text)) continue;
         const sig = text.slice(0, 120);
         if (seen.has(sig)) continue;
         seen.add(sig);
@@ -3093,7 +3093,7 @@ ${askQuestionDriverSnippet}
             const btns = document.querySelectorAll('button, [role="button"]');
             for (let i = 0; i < btns.length; i += 1) {
               const t = String(btns[i].textContent || btns[i].getAttribute('aria-label') || '').trim();
-              if (/^(?:Side\s*Question|支线快问(?:喵)?)$/i.test(t)) {
+              if (/^(?:Side\s*Question|支线快问(?:喵)?|侧边快问|支线提问|侧边提问)$/i.test(t)) {
                 btns[i].click();
                 break;
               }

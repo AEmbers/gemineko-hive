@@ -106,7 +106,7 @@ export function parseQuotaResetDurationMs(rawText = '') {
   // 若无倒计时引导词，先剥离“5-hour limit / 5 小时剩余猫粮 / Weekly Limit”等窗口名称，避免误判为倒计时
   const target = clauseMatch
     ? clauseMatch[1]
-    : text.replace(/(?:five[\s-]?hour|5[\s-]?hour|5\s*小时(?:剩余|配额|猫粮)?|weekly|每周(?:剩余|配额|猫粮)?|本周(?:剩余|配额|猫粮)?)\s*(?:limit|quota|remaining|配额|猫粮)?/gi, ' ');
+    : text.replace(/(?:five[\s-]?hour|5[\s-]?hour|5\s*小时(?:剩余|配额|限额|上限|猫粮)?|五小时(?:剩余|配额|限额|上限)?|weekly|每周(?:剩余|配额|限额|上限|猫粮)?|本周(?:剩余|配额|限额|上限|猫粮)?)\s*(?:limit|quota|remaining|配额|限额|上限|猫粮)?/gi, ' ');
 
   for (let i = 0; i < patterns.length; i += 1) {
     const p = patterns[i];
@@ -218,12 +218,12 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
   if (!text.trim()) return null;
 
   const hasQuotaSurface =
-    /(?:Models\s*&\s*Usage|Model\s+Quota|Weekly\s+Limit|Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|Your\s+plan:|Available\s+AI\s+credits|\bUsage\b[\s\S]{0,160}\d{1,3}(?:\.\d+)?\s*%\s*left\b|(?:Gemini\s+Models|Claude\s+and\s+GPT\s+models|Orchestrator)[\s\S]{0,120}\d{1,3}(?:\.\d+)?\s*%\s*(?:left|remaining)|模型与配额|模型与猫粮配额|模型配额|每周剩余配额|本周剩余猫粮|5\s*小时剩余配额|5\s*小时剩余猫粮|当前方案：|当前猫窝方案：|可用\s*AI\s*额度)/i.test(text);
+    /(?:Models\s*&\s*Usage|Model\s+Quota|Weekly\s+Limit|Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|Your\s+plan:|Available\s+AI\s+credits|\bUsage\b[\s\S]{0,160}\d{1,3}(?:\.\d+)?\s*%\s*left\b|(?:Gemini\s+Models|Claude\s+and\s+GPT\s+models|Orchestrator)[\s\S]{0,120}\d{1,3}(?:\.\d+)?\s*%\s*(?:left|remaining)|模型与配额|模型与用量|模型与猫粮配额|模型配额|每周剩余配额|本周剩余猫粮|每周限额|每周上限|5\s*小时剩余配额|5\s*小时剩余猫粮|5\s*小时限额|5\s*小时上限|五小时限额|当前方案：|当前猫窝方案：|您的方案[:：]|您的计划[:：]|当前计划[:：]|可用\s*AI\s*(?:额度|积分|点数)[:：]|(?:用量|Gemini\s*模型|Claude\s*(?:与|和|&)\s*GPT\s*模型|编排器)[\s\S]{0,140}(?:剩余\s*\d{1,3}(?:\.\d+)?\s*%|\d{1,3}(?:\.\d+)?\s*%\s*剩余))/i.test(text);
   if (!hasQuotaSurface) return null;
 
   // 1. 提取当前订阅方案（Free / Plus / Pro / Ultra 5x / Ultra 20x）
   let planTier = 'unknown';
-  const planMatch = text.match(/(?:Your\s+plan:|当前方案：|当前猫窝方案：|Plan:?)\s*([^\n]{1,64})/i);
+  const planMatch = text.match(/(?:Your\s+plan:|当前方案：|当前猫窝方案：|您的方案[:：]|您的计划[:：]|当前计划[:：]|Plan:?)\s*([^\n]{1,64})/i);
   if (planMatch) {
     planTier = normalizePlanTier(planMatch[1]);
   }
@@ -234,7 +234,7 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
 
   // 2. 提取 AI Credits 余额与超额开关语义
   let aiCredits = null;
-  const creditsMatch = text.match(/(?:Available\s+AI\s+credits:|可用\s*AI\s*额度：)\s*([0-9][0-9,]*(?:\.\d+)?)/i);
+  const creditsMatch = text.match(/(?:Available\s+AI\s+credits:|可用\s*AI\s*(?:额度|积分|点数)[:：])\s*([0-9][0-9,]*(?:\.\d+)?)/i);
   if (creditsMatch) {
     const parsedCredits = Number(creditsMatch[1].replace(/,/g, ''));
     if (Number.isFinite(parsedCredits)) aiCredits = parsedCredits;
@@ -273,9 +273,13 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
 
   let sawExplicitGroupHeader = false;
 
+  const isStandalonePctLine = (s) =>
+    /^(?:(?:剩余|剩餘|已用|已使用|已消耗)\s*)?\d{1,3}(?:\.\d+)?\s*%(?:\s*(?:remaining|left|used|剩余|剩餘))?$/i.test(s);
+
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const nextLine = lines[i + 1] || '';
+    const nextLine2 = lines[i + 2] || '';
 
     // 跳过 Antigravity 原生设置页中的静态帮助说明文案（例如超额抵扣开关说明包含 "once you're out of model quota" / "当模型配额耗尽时"）
     const isStaticHelpCopy =
@@ -298,13 +302,15 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
     }
 
     const pool = ensurePool(currentGroup);
-    const is5hLine = /(?:Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|5\s*小时剩余|5\s*小时配额|5\s*小时猫粮)/i.test(line);
-    const isWeeklyLine = /(?:Weekly\s+Limit|weekly\s+limit|每周剩余|本周剩余|每周配额|本周猫粮)/i.test(line);
+    const is5hLine = /(?:Five\s+Hour\s+Limit|5[\s-]?hour\s+limit|5\s*小时剩余|5\s*小时配额|5\s*小时限额|5\s*小时上限|五小时限额|五小时上限|5\s*小时猫粮)/i.test(line);
+    const isWeeklyLine = /(?:Weekly\s+Limit|weekly\s+limit|每周剩余|本周剩余|每周配额|每周限额|每周上限|本周猫粮)/i.test(line);
 
     if (is5hLine) {
       let pct = extractPct(line);
-      if (pct === null && /^\d{1,3}(?:\.\d+)?\s*%$/.test(nextLine)) {
+      let consumedNext = false;
+      if (pct === null && isStandalonePctLine(nextLine)) {
         pct = extractPct(nextLine, false);
+        consumedNext = pct !== null;
       }
       if (pct !== null) {
         pool.fiveHourRemainingPct = pct;
@@ -313,15 +319,18 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
         pool.fiveHourRemainingPct = 0;
         pool.exhausted = true;
       }
-      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
+      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine) || (consumedNext ? parseQuotaResetDurationMs(nextLine2) : 0);
       if (dur > 0) pool.fiveHourResetAtMs = nowMs + dur;
+      if (consumedNext) i += 1;
       continue;
     }
 
     if (isWeeklyLine) {
       let pct = extractPct(line);
-      if (pct === null && /^\d{1,3}(?:\.\d+)?\s*%$/.test(nextLine)) {
+      let consumedNext = false;
+      if (pct === null && isStandalonePctLine(nextLine)) {
         pct = extractPct(nextLine, false);
+        consumedNext = pct !== null;
       }
       if (pct !== null) {
         pool.weeklyRemainingPct = pct;
@@ -330,8 +339,9 @@ export function parseQuotaPanelSnapshot(rawText = '', nowMs = Date.now()) {
         pool.weeklyRemainingPct = 0;
         pool.exhausted = true;
       }
-      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine);
+      const dur = parseQuotaResetDurationMs(line) || parseQuotaResetDurationMs(nextLine) || (consumedNext ? parseQuotaResetDurationMs(nextLine2) : 0);
       if (dur > 0) pool.weeklyResetAtMs = nowMs + dur;
+      if (consumedNext) i += 1;
       continue;
     }
 

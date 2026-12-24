@@ -148,7 +148,7 @@ export function classifyModelFamily(rawText) {
   if (/(?:using\s+your\b.*\bapi\s+key|manage\s+api\s+key|upgrade\s+for\s+access|upgrade\s+to\s+ai\s+(?:pro|ultra)|view\s+plans|not\s+available\s+on\s+your\s+plan|\bview\s+usage\b|context\s+window)/i.test(low)) {
     return '';
   }
-  if (/(?:orchestrator|总管编排|编排模式|编排喵)/i.test(s)) return 'orchestrator';
+  if (/(?:orchestrator|总管编排|编排模式|编排喵|编排器|协调器)/i.test(s)) return 'orchestrator';
   if (/\bneon\b|氖基米/i.test(low)) return 'neon';
   if (/\bcarbon\b|碳基米/i.test(low)) return 'carbon';
   if (/\bargon\b|氩基米/i.test(low)) return 'argon';
@@ -171,20 +171,20 @@ export function classifyEffortLevel(rawText, exactOnly = false) {
   const s = String(rawText || '').replace(/\s+/g, ' ').trim();
   if (!s) return '';
   if (exactOnly) {
-    if (/^(?:extra\s*high|extra|xhigh|x-high|极高|超高)$/i.test(s)) return 'xhigh';
+    if (/^(?:extra\s*high|extra|xhigh|x-high|极高|超高|非常高)$/i.test(s)) return 'xhigh';
     if (/^(?:max|maximum|最高|满血)$/i.test(s)) return 'max';
     if (/^(?:high|高|深度)$/i.test(s)) return 'high';
-    if (/^(?:medium|med|中|标准|均衡)$/i.test(s)) return 'medium';
+    if (/^(?:medium|med|中|中等|适中|标准|均衡)$/i.test(s)) return 'medium';
     if (/^(?:low|低|轻量)$/i.test(s)) return 'low';
-    if (/^(?:minimal|min|极低|关闭|无)$/i.test(s)) return 'minimal';
+    if (/^(?:minimal|min|极低|最低|关闭|无)$/i.test(s)) return 'minimal';
     return '';
   }
-  if (/(?:extra\s*high|\bextra\b|\bxhigh\b|\bx-high\b|(?:\s|^)极高(?:\s|$))/i.test(s)) return 'xhigh';
-  if (/(?:\bmax\b|\bmaximum\b|(?:\s|^)最高(?:\s|$))/i.test(s)) return 'max';
-  if (/(?:\bhigh\b|\(high\)|(?:\s|^)高(?:\s|$))/i.test(s)) return 'high';
-  if (/(?:\bmedium\b|\(medium\)|(?:\s|^)中(?:\s|$))/i.test(s)) return 'medium';
-  if (/(?:\bminimal\b|\(minimal\)|(?:\s|^)极低(?:\s|$))/i.test(s)) return 'minimal';
-  if (/(?:\blow\b|\(low\)|(?:\s|^)低(?:\s|$))/i.test(s)) return 'low';
+  if (/(?:extra\s*high|\bextra\b|\bxhigh\b|\bx-high\b|[(（]\s*(?:极高|超高|非常高)\s*[)）]|(?:\s|^)(?:极高|超高|非常高)(?:\s|$))/i.test(s)) return 'xhigh';
+  if (/(?:\bmax\b|\bmaximum\b|[(（]\s*最高\s*[)）]|(?:\s|^)最高(?:\s|$))/i.test(s)) return 'max';
+  if (/(?:\bhigh\b|\(high\)|[(（]\s*高\s*[)）]|(?:\s|^)高(?:\s|$))/i.test(s)) return 'high';
+  if (/(?:\bmedium\b|\(medium\)|[(（]\s*(?:中|中等|适中)\s*[)）]|(?:\s|^)(?:中|中等|适中)(?:\s|$))/i.test(s)) return 'medium';
+  if (/(?:\bminimal\b|\(minimal\)|[(（]\s*(?:极低|最低)\s*[)）]|(?:\s|^)(?:极低|最低)(?:\s|$))/i.test(s)) return 'minimal';
+  if (/(?:\blow\b|\(low\)|[(（]\s*低\s*[)）]|(?:\s|^)低(?:\s|$))/i.test(s)) return 'low';
   return '';
 }
 
@@ -196,9 +196,9 @@ export function classifyEffortLevel(rawText, exactOnly = false) {
 export function classifyModelStatusTag(rawText) {
   const s = String(rawText || '').replace(/\s+/g, ' ').trim();
   if (!s || s.length > 24) return '';
-  if (/^(?:new|上新|新|新品)$/i.test(s)) return 'new';
-  if (/^(?:leaving soon|deprecated|即将下线|即将退场|即将停用)$/i.test(s)) return 'leaving';
-  if (/^(?:notice|beta|preview|提示|说明|测试版)$/i.test(s)) return 'notice';
+  if (/^(?:new|上新|新|新品|新增|最新)$/i.test(s)) return 'new';
+  if (/^(?:leaving soon|deprecated|即将下线|即将退场|即将停用|即将移除|即将弃用|已弃用)$/i.test(s)) return 'leaving';
+  if (/^(?:notice|beta|preview|提示|说明|注意|测试版|预览版)$/i.test(s)) return 'notice';
   return '';
 }
 
@@ -226,16 +226,16 @@ export function parseModelTriggerInfo(rawText) {
   // 先剥离开头 Mode: / Fast · / Planning · 前缀与末尾上下文窗口后缀（如 · 1M / · 200k / · 128k）
   const preStripped = clean
     .replace(/^mode\s*:\s*/i, '')
-    .replace(/^(?:fast|planning|快速|规划)\s*[·•|/-]\s*(?=\S)/i, '')
+    .replace(/^(?:fast|planning|快速模式|快速|极速|规划模式|规划)\s*[·•|/-]\s*(?=\S)/i, '')
     .trim();
   const stripContextSuffix = (s) => String(s || '')
-    .replace(/\s*(?:[·•|/]\s*\d+(?:\.\d+)?\s*[kmgb](?:\s*context)?|\(\s*\d+(?:\.\d+)?\s*[kmgb]\s*\))\s*$/i, '')
+    .replace(/\s*(?:[·•|/]\s*\d+(?:\.\d+)?\s*[kmgb](?:\s*(?:context|上下文))?|\(\s*\d+(?:\.\d+)?\s*[kmgb]\s*\))\s*$/i, '')
     .trim();
   const coreText = stripContextSuffix(preStripped);
   const family = classifyModelFamily(coreText || clean);
   let effort = classifyEffortLevel(coreText, false);
   const isOrchestrator = family === 'orchestrator';
-  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(coreText) || /\((?:minimal|low|medium|high|xhigh|extra(?:\s*high)?|max)\)/i.test(coreText);
+  const isFixedParenModel = /\b(?:gpt-oss|o1-mini|o3-mini)\b/i.test(coreText) || /[(（]\s*(?:minimal|low|medium|high|xhigh|extra(?:\s*high)?|max|极低|最低|低|中|中等|适中|高|极高|超高|最高)\s*[)）]/i.test(coreText);
 
   // 兼容原生行内 <span> 无空格拼接（如 "Gemini 4 Neon高上新" -> 先剥离尾部状态词与上下文窗口再识别紧贴档位）
   let stripped = coreText;
@@ -243,17 +243,17 @@ export function parseModelTriggerInfo(rawText) {
     const before = stripped;
     stripped = stripContextSuffix(stripped);
     stripped = stripped
-      .replace(/\s*(?:leaving\s+soon|即将下线|即将退场|即将停用|上新|新品|notice|提示|\bnew\b)\s*$/i, '')
+      .replace(/\s*(?:leaving\s+soon|即将下线|即将退场|即将停用|即将移除|即将弃用|已弃用|上新|新品|新增|最新|notice|提示|注意|\bnew\b)\s*$/i, '')
       .trim();
     if (!effort) {
-      const mTail = stripped.match(/(?:extra(?:\s*high)?|xhigh|x-high|minimal|low|medium|high|max|极高|超高|极低|最高|高|中|低)$/i);
+      const mTail = stripped.match(/(?:extra(?:\s*high)?|xhigh|x-high|minimal|low|medium|high|max|极高|超高|非常高|极低|最低|最高|中等|适中|高|中|低)$/i);
       if (mTail) {
         const hit = classifyEffortLevel(mTail[0], true);
         if (hit) effort = hit;
       }
     }
     stripped = stripped
-      .replace(/\s*(?:\((?:minimal|low|medium|high|extra(?:\s*high)?|xhigh|max)\)|(?:extra(?:\s*high)?|xhigh|minimal|low|medium|high|max)|(?:极低|低|中|极高|高|最高))\s*$/i, '')
+      .replace(/\s*(?:[(（]\s*(?:minimal|low|medium|high|extra(?:\s*high)?|xhigh|max|极低|最低|低|中|中等|适中|高|极高|超高|最高)\s*[)）]|(?:extra(?:\s*high)?|xhigh|minimal|low|medium|high|max)|(?:极低|最低|低|中等|适中|中|极高|超高|高|最高))\s*$/i, '')
       .trim();
     if (stripped === before) break;
   }
@@ -811,7 +811,7 @@ export function matchNativeModelRow(rows, targetItem) {
   });
 
   if (isOrch) {
-    const orchRows = entries.filter((e) => e.fam === 'orchestrator' || /(?:orchestrator|总管编排|编排模式)/i.test(e.txtLow));
+    const orchRows = entries.filter((e) => e.fam === 'orchestrator' || /(?:orchestrator|总管编排|编排模式|编排器|协调器)/i.test(e.txtLow));
     if (orchRows.length === 0) return null;
     if (orchRows.length > 1) {
       if (wantBase || wantRaw) {
@@ -1181,8 +1181,15 @@ function initHostModelReasoningEngine(options) {
     const mode = String(cfg?.i18n?.mode || 'auto');
     if (mode === 'off') return false;
     if (mode === 'neko-zh' || mode === 'zh') return true;
+    try {
+      const eff = window.__GEMINEKO_I18N_API__?.resolveEffectiveStyle?.();
+      if (eff === 'off') return false;
+      if (eff === 'zh' || eff === 'neko-zh') return true;
+    } catch {}
+    const docLang = String(document.documentElement?.getAttribute?.('lang') || '').toLowerCase();
+    if (docLang.startsWith('zh')) return true;
     const navLang = String((navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || '').toLowerCase();
-    return navLang.startsWith('zh') || /[\\u4e00-\\u9fff]/.test(String(document.querySelector('[data-testid="model-selector-trigger"]')?.textContent || ''));
+    return navLang.startsWith('zh') || /[\\u4e00-\\u9fff]/.test(String(document.querySelector('[data-testid="model-selector-trigger"], [data-testid="settings-button"], [data-testid="new-conversation-button"]')?.textContent || ''));
   }
 
   function isNekoZh() {
@@ -5000,7 +5007,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     if (role === 'menuitem' || role === 'menuitemradio' || role === 'option') return false;
     if (el.tagName === 'BUTTON' && !tid && !role) {
       const ariaLabel = String(el.getAttribute?.('aria-label') || '').trim();
-      if (/^(?:refresh|reload|close|info|help|back|刷新|关闭|说明|帮助|返回)$/i.test(ariaLabel)) {
+      if (/^(?:refresh|reload|close|info|help|back|刷新|关闭|说明|详情|帮助|返回)$/i.test(ariaLabel)) {
         return true;
       }
     }
@@ -5405,7 +5412,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const modePillEl = menu?.el?.querySelector?.('[data-testid="model-selector-mode-pill"]') ||
       menu?.rows?.find((r) => r.getAttribute?.('data-testid') === 'model-selector-mode-pill');
     const modePillText = modePillEl ? extractSpacedText(modePillEl) : '';
-    const modePillInfo = modePillText && !/choose\s*model/i.test(modePillText) ? parseModelTriggerInfo(modePillText) : null;
+    const modePillInfo = modePillText && !/choose\s*model|选择模型/i.test(modePillText) ? parseModelTriggerInfo(modePillText) : null;
     const pickerView = await ensureModePresetsPickerView(menu, isAborted);
     if ((isAborted && isAborted()) || !pickerView || !pickerView.rows.length) {
       return { ok: false, reason: 'no-picker-view' };
@@ -7025,7 +7032,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           const menuText = extractSpacedText(mainMenu.el || harvestRows?.[0]?.parentElement);
           cachedApiKeyMode = Boolean(
             mainMenu.el?.querySelector?.('[data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]') ||
-            /using your gemini api key|manage api key/i.test(menuText)
+            /using your gemini api key|manage api key|正在使用.*gemini\s*api|管理.*api\s*密钥/i.test(menuText)
           );
           lastHarvestAt = Date.now();
           const list = [];
@@ -7051,7 +7058,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
             const txt = extractSpacedText(row);
             const dataModelBase = extractNativeRowBaseName(row);
             if (!txt && !dataModelBase) continue;
-            if (/view usage|查看配额与用量|查看猫粮用量|using your .*api key|manage api key|upgrade for access|view plans/i.test(txt)) continue;
+            if (/view usage|查看配额与用量|查看猫粮用量|查看用量|查看使用情况|using your .*api key|manage api key|upgrade for access|view plans|正在使用.*api\s*密钥|管理.*api\s*密钥|升级以获取访问权限|查看方案/i.test(txt)) continue;
             const isOrchTestId = tid === 'model-selector-orchestrator';
             const fam = isOrchTestId ? 'orchestrator' : classifyModelFamily(dataModelBase || txt);
             if (!fam) continue;
@@ -7063,9 +7070,9 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               : '';
             const planLocked = tid === 'model-selector-plan-locked-item';
             let tag = '';
-            if (/leaving soon|即将退场|即将下线/i.test(txt)) tag = 'leaving';
-            else if (/\\bnew\\b|上新/i.test(txt)) tag = 'new';
-            else if (/notice|提示/i.test(txt)) tag = 'notice';
+            if (/leaving soon|即将退场|即将下线|即将移除|即将弃用/i.test(txt)) tag = 'leaving';
+            else if (/\\bnew\\b|上新|新增|最新/i.test(txt)) tag = 'new';
+            else if (/notice|提示|注意/i.test(txt)) tag = 'notice';
             const selected = Boolean(
               row.getAttribute('aria-checked') === 'true' ||
               row.getAttribute('aria-selected') === 'true' ||
@@ -7073,7 +7080,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
               row.hasAttribute?.('data-checked') ||
               row.querySelector('svg[class*="check" i], path[d*="20 6 9 17 4 12"], path[d*="M5 13l4 4L19 7"]')
             );
-            const isFixedModel = /\\b(?:gpt-oss|o1-mini|o3-mini)\\b/i.test(txt) || /\\((?:minimal|low|medium|high|max)\\)/i.test(txt);
+            const isFixedModel = /\\b(?:gpt-oss|o1-mini|o3-mini)\\b/i.test(txt) || /[(（]\\s*(?:minimal|low|medium|high|max|极低|最低|低|中|中等|适中|高|极高|超高|最高)\\s*[)）]/i.test(txt);
             let pickerEffort = '';
             if (isModePresets) {
               const effortBox = findPickerEffortBoxForRow(row, mainMenu.el);
@@ -7378,12 +7385,12 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         if (isAborted()) return;
         const usageRow = menus?.[0]?.rows?.find((r) =>
           r.getAttribute?.('data-testid') === 'model-selector-view-usage' ||
-          /view usage|查看配额与用量|查看猫粮用量|用量统计/i.test(String(r.textContent || ''))
+          /view usage|查看配额与用量|查看猫粮用量|查看用量|查看使用情况|用量统计/i.test(String(r.textContent || ''))
         );
         const fallbackManageRow = !usageRow && cachedApiKeyMode
           ? menus?.[0]?.rows?.find((r) =>
               r.getAttribute?.('data-testid') === 'model-selector-manage-api-key' ||
-              /manage api key/i.test(String(r.textContent || ''))
+              /manage api key|管理.*api\s*密钥/i.test(String(r.textContent || ''))
             )
           : null;
         if (usageRow) {
@@ -7436,7 +7443,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         const menuEl = menus?.[0]?.el;
         const keyBtn =
           menuEl?.querySelector?.('[data-testid="model-selector-manage-api-key"]') ||
-          menus?.[0]?.rows?.find((r) => /manage api key/i.test(String(r.textContent || '')));
+          menus?.[0]?.rows?.find((r) => /manage api key|管理.*api\s*密钥/i.test(String(r.textContent || '')));
         if (keyBtn) {
           activateNativeMenuRow(keyBtn);
           activated = true;
@@ -8189,7 +8196,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
     const fullText = String(item.textContent || '').replace(/\\s+/g, ' ').trim();
     if (!fullText) return;
 
-    if (tid === 'model-selector-view-usage' || /^(?:view usage|查看配额与用量|查看猫粮用量|用量统计|模型与配额)/i.test(fullText) || /\\bview usage\\b/i.test(fullText)) {
+    if (tid === 'model-selector-view-usage' || /^(?:view usage|查看配额与用量|查看猫粮用量|查看用量|查看使用情况|用量统计|模型与配额|模型与用量)/i.test(fullText) || /\\bview usage\\b/i.test(fullText)) {
       setAttrIfChanged(item, 'data-gk-mr-usage-row', '1');
       ensureUsageMeter(item);
       return;
@@ -8300,7 +8307,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         for (const r of rows) {
           const tid = String(r.getAttribute?.('data-testid') || '');
           const txt = String(r.textContent || '').replace(/\\s+/g, ' ').trim();
-          if (tid === 'model-selector-manage-api-key' || tid === 'model-selector-api-key-note' || /manage api key/i.test(txt)) {
+          if (tid === 'model-selector-manage-api-key' || tid === 'model-selector-api-key-note' || /manage api key|管理.*api\s*密钥/i.test(txt)) {
             hasApiKeyFooter = true;
             continue;
           }
@@ -8308,7 +8315,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
           if (extractEffortSubmenuRowLevel(r)) {
             effortRowCount += 1;
           }
-          if (tid === 'model-selector-view-usage' || /view usage|查看配额与用量|查看猫粮用量/i.test(txt)) hasUsageRow = true;
+          if (tid === 'model-selector-view-usage' || /view usage|查看配额与用量|查看猫粮用量|查看用量|查看使用情况/i.test(txt)) hasUsageRow = true;
         }
         if (modelRowCount < 1 && !hasUsageRow && !hasApiKeyFooter && effortRowCount < 2) continue;
         const rect = box.getBoundingClientRect();
@@ -8357,7 +8364,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
         for (const tip of tips) {
           if (!tip || tip.getAttribute('data-gk-mr-menu') || tip.id === SLIDER_POP_ID) continue;
           const txt = String(tip.textContent || '').trim();
-          if (!/(?:offloads|executor|tokens|reasoning|thinking|quota|编排|执行|猫粮|推理|配额)/i.test(txt)) continue;
+          if (!/(?:offloads|executor|tokens|reasoning|thinking|quota|编排|执行|猫粮|推理|配额|用量|限额|思考|模型)/i.test(txt)) continue;
           const r = tip.getBoundingClientRect();
           if (r.width < 80 || r.width > 420 || r.height < 20 || r.height > 200) continue;
           setAttrIfChanged(tip, 'data-gk-mr-tooltip', '1');
@@ -8370,7 +8377,7 @@ html[data-gk-motion="off"] #\${MODEL_POP_ID} .gk-ms-pulsar {
       const t = String(btn.textContent || '').trim();
       const isLive = Boolean(
         btn.querySelector('[data-testid="status-loading-spinner"], [class*="animate-shimmer"]') ||
-        /^(?:thinking|思考中|猫脑运转|猫脑高速运转)/i.test(t)
+        /^(?:thinking|思考中|正在思考|猫脑运转|猫脑高速运转)/i.test(t)
       );
       setAttrIfChanged(btn, 'data-gk-mr-thinking-live', isLive ? '1' : '');
     }
