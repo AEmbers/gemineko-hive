@@ -1383,6 +1383,24 @@ export const HOST_I18N_EXACT_NEKO = {
   'Hide name and email': '隐藏主人昵称与邮箱',
   'Hide snow': '收起冬日飘雪',
   'Hide Seasonal Touches': '收起节日小挂饰',
+  System: '跟随系统喵',
+  'System default': '跟随系统喵',
+  Default: '默认喵',
+  Verbose: '超详细喵',
+  Preferences: '猫窝偏好',
+  Contrast: '晶面对比度',
+  'Seasonal Touches': '节日小挂饰',
+  'Keyboard Shortcuts': '猫爪快捷键',
+  'Keyboard shortcuts': '猫爪快捷键',
+  Notifications: '猫铃铛通知',
+  Agent: '哈基米智能体',
+  Agents: '哈基米智能体',
+  Browser: '冲浪浏览器',
+  Project: '猫窝项目',
+  Language: '猫窝语言',
+  'Font Size': '字号大小',
+  'Font Family': '猫窝字体',
+  Usage: '猫粮用量',
   'Runs in': '跑在哪个窝',
   'Same conversation each run': '每次都在同一个猫窝续聊',
   'New conversation each run': '每次新开一个猫窝开干',
@@ -1456,6 +1474,209 @@ export const HOST_I18N_PATTERN_SPECS = [
   { id: 'slash-run-swarm', source: '^Run a swarm:?\\s*.*$', flags: 'i', zh: '启动 Swarm 蜂巢：多位智能体并行协同', neko: '启动基米蜂巢：多只哈基米并行协同喵' },
 ];
 
+/**
+ * Antigravity 官方「简体中文」词条 -> 哈基米萌系中文（neko-zh）直译映射表。
+ * 与自动从 HOST_I18N_EXACT_ZH -> HOST_I18N_EXACT_NEKO 派生的词条合并，并强制排除任何回环键，确保零重复替换。
+ */
+export const HOST_I18N_OFFICIAL_ZH_TO_NEKO_OVERRIDES = {
+  // 设置页左侧导航（基于 Antigravity 官方简体中文实机界面确认）
+  偏好设置: '猫窝偏好',
+  常规: '通用猫窝',
+  外观: '猫窝颜值',
+  语音: '喵声语音',
+  键盘快捷键: '猫爪快捷键',
+  通知: '猫铃铛通知',
+  归档管理: '猫箱归档管理',
+  智能体: '哈基米智能体',
+  模型: '模型与推理',
+  用量: '猫粮用量',
+  权限: '猫爪权限',
+  浏览器: '冲浪浏览器',
+  系统: '猫窝系统',
+  运行环境: '猫窝运行环境',
+  项目: '猫窝项目',
+
+  // 外观页控件（基于 Antigravity 官方简体中文实机界面确认）
+  对话步骤: '打工步骤展开度',
+  默认: '默认喵',
+  详细: '超详细喵',
+  语言: '猫窝语言',
+  系统默认设置: '跟随系统喵',
+  跟随系统: '跟随系统喵',
+  系统默认: '跟随系统喵',
+  主题: '毛色主题',
+  对比度: '晶面对比度',
+  字体: '猫窝字体',
+  字体大小: '字号大小',
+  季节性点缀: '节日小挂饰',
+  隐藏季节性点缀: '收起节日小挂饰',
+
+  // 官中主界面、总览、输入栏与模型/配额/操作常用变体
+  总览: '猫窝总览',
+  新建对话: '开启新喵聊',
+  新对话: '开启新喵聊',
+  开启新对话: '开启新喵聊',
+  设置: '猫窝设置',
+  通用: '通用猫窝',
+  自动化: '自动托管喵',
+  自定义设置: '猫窝装扮',
+  项目列表: '猫窝项目',
+  搜索对话: '翻找历史喵聊',
+  搜索或输入网址: '搜索工作区或输入网址…',
+  '搜索或输入 URL': '搜索工作区或输入网址…',
+  添加项目: '新添猫窝项目',
+  新建项目: '新添猫窝项目',
+  子智能体: '蜂巢小猫',
+  后台任务: '后台打工喵',
+  产物: '喵爪手稿',
+  产物文档: '喵爪手稿',
+  插件: '猫窝插件',
+  扩展: '扩展装备',
+  支线提问: '支线快问喵',
+  侧边提问: '支线快问喵',
+  侧边追问: '悄悄插嘴',
+  审查变更: '检查改动爪印',
+  查看变更: '检查改动爪印',
+  变更审查: '爪印审阅',
+  查看差异: '对比爪印差异',
+  '打开 Swarm 界面': '打开基米窝面板',
+  '打开 Swarm 面板': '打开基米窝面板',
+  '打开 Swarm UI': '打开基米窝面板',
+  打开蜂巢界面: '打开基米窝面板',
+  打开蜂巢面板: '打开基米窝面板',
+  编排器: '总管编排喵',
+  编排模式: '总管编排喵',
+  规划: '军师规划中',
+  规划模式: '军师规划中',
+  快速: '闪电冲刺',
+  快速模式: '闪电冲刺',
+  极速: '闪电冲刺',
+  始终允许: '以后都放行喵',
+  仅本次允许: '仅放行这一次',
+  仅允许一次: '仅放行这一次',
+  允许一次: '仅放行这一次',
+  允许: '放行喵',
+  拒绝: '哒咩喵',
+  接受: '放行喵',
+  全部接受: '全部放行喵',
+  全部拒绝: '全部打回喵',
+  批准: '准奏喵',
+  审批并运行: '准奏并开跑喵',
+  审阅并批准: '审阅并准奏喵',
+  运行命令: '跑这条喵令',
+  停止生成: '快停爪喵',
+  取消生成: '打断施法喵',
+  继续: '接着冲喵',
+  继续执行: '继续推进喵',
+  发送: '发出去喵',
+  立即发送: '立刻发喵',
+  排队: '乖乖排队',
+  排队中: '猫队等候中',
+  思考中: '猫脑高速运转',
+  '思考中…': '猫脑高速运转中…',
+  '思考中...': '猫脑高速运转中…',
+  正在思考: '猫脑高速运转',
+  '正在思考…': '猫脑高速运转中…',
+  '正在思考...': '猫脑高速运转中…',
+  思考过程: '猫脑推演过程',
+  展开思考过程: '偷看猫脑思考',
+  收起思考过程: '收起猫脑思考',
+  显示思考过程: '偷看猫脑思考',
+  隐藏思考过程: '收起猫脑思考',
+  查看配额与用量: '查看猫粮用量',
+  查看用量: '查看猫粮用量',
+  查看使用情况: '查看猫粮用量',
+  模型与用量: '模型与猫粮配额',
+  模型与配额: '模型与猫粮配额',
+  模型配额: '模型猫粮池',
+  模型额度: '模型小鱼干额度',
+  '管理您的模型配额和额度。': '查看和管理你的模型猫粮与 AI 额度喵~',
+  '正在使用您的 Gemini API 密钥': '正在使用自带 Gemini API Key 喂猫喵',
+  '管理 API 密钥': '管理猫粮 API Key',
+  '管理您的 API 密钥': '管理你的猫粮 API Key',
+  上下文窗口: '猫脑记忆窗口',
+  每周剩余配额: '本周剩余猫粮',
+  '5 小时剩余配额': '5 小时剩余猫粮',
+  每周限额: '本周猫粮限额',
+  '5 小时限额': '5 小时猫粮限额',
+  即将下线: '即将退场',
+  即将移除: '即将退场',
+  刚刚: '刚才喵',
+  今天: '今天喵',
+  昨天: '昨天喵',
+  本周: '本周爪印',
+  本月: '本月爪印',
+  '我们从哪里继续？': '今天从哪一团毛线接着干喵？',
+  '今天想构建什么？': '今天带哈基米一起造点什么喵？',
+  '有什么我可以帮你的？': '今天想让猫窝帮你搞定什么喵？',
+  '有什么可以帮您？': '今天想让猫窝帮你搞定什么喵？',
+  本机电脑: '这台猫窝主机',
+  此电脑: '这台猫窝主机',
+};
+
+function buildSafeZhToNekoDict() {
+  const nekoValues = new Set([
+    ...Object.values(HOST_I18N_EXACT_NEKO),
+    ...Object.values(HOST_I18N_OFFICIAL_ZH_TO_NEKO_OVERRIDES),
+  ]);
+  const out = Object.create(null);
+  for (const [zhKey, nekoVal] of Object.entries(HOST_I18N_OFFICIAL_ZH_TO_NEKO_OVERRIDES)) {
+    if (!zhKey || !nekoVal || zhKey === nekoVal || nekoValues.has(zhKey)) continue;
+    out[zhKey] = nekoVal;
+  }
+  for (const [enKey, nekoVal] of Object.entries(HOST_I18N_EXACT_NEKO)) {
+    const zhVal = HOST_I18N_EXACT_ZH[enKey];
+    if (!zhVal || zhVal === nekoVal) continue;
+    if (!/[\u4e00-\u9fff]/.test(zhVal)) continue;
+    // 跳过通用动词/单字（如“关闭/文件”）以免误伤开关或按钮，除非显式收录于 overrides
+    if (zhVal === '关闭' || zhVal === '文件' || zhVal === '高' || zhVal === '中' || zhVal === '低') continue;
+    if (nekoValues.has(zhVal)) continue;
+    if (!(zhVal in out)) out[zhVal] = nekoVal;
+  }
+  return out;
+}
+
+export const HOST_I18N_ZH_TO_NEKO = buildSafeZhToNekoDict();
+
+/** 官方简体中文动态正则模板 -> 哈基米萌系中文（严格首尾锚定且产物与源串不交叠，防二次替换） */
+export const HOST_I18N_ZH_PATTERN_SPECS = [
+  { id: 'zh-orchestrator-model', source: '^(?:编排器|编排模式)\\s+(.+)$', flags: 'i', neko: '总管编排喵 $1' },
+  { id: 'zh-welcome-back', maskName: true, source: '^欢迎回来[，,]\\s*(.+?)(?:[。.]\\s*我们从哪里继续[？?]?|[！!])?$', flags: '', neko: '欢迎回窝，$1 喵！' },
+  { id: 'zh-plan-name', source: '^(?:你的|您的|当前)(?:方案|计划|订阅)[:：]\\s*(.+)$', flags: 'i', neko: '当前猫窝方案：$1' },
+  { id: 'zh-available-credits', source: '^可用\\s*AI\\s*(?:积分|点数)[:：]\\s*(.+)$', flags: 'i', neko: '可用 AI 额度：$1' },
+  { id: 'zh-worked-for', source: '^(?:已工作|工作了)\\s*(.+)$', flags: '', neko: '猫猫打工 $1' },
+  { id: 'zh-thought-for', source: '^(?:已思考|思考了)\\s*(.+)$', flags: '', neko: '转猫脑 $1' },
+  { id: 'zh-thinking-for', source: '^(?:正在思考|思考中)\\s+(.+)$', flags: '', neko: '猫脑运转 $1' },
+  { id: 'zh-explored-n-files', source: '^(?:已探索|探索了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '翻看了 $1 个文件喵' },
+  { id: 'zh-read-n-files', source: '^(?:已读取|读取了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '凑近看了 $1 个文件喵' },
+  { id: 'zh-viewed-n-files', source: '^(?:已查看|查看了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '端详了 $1 个文件喵' },
+  { id: 'zh-searched-n-files', source: '^(?:已搜索|搜索了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '嗅探了 $1 个文件喵' },
+  { id: 'zh-listed-n-items', source: '^(?:已列出|列出了)\\s*(\\d+)\\s*(?:个?(?:文件|目录|项)|项)$', flags: '', neko: '清点了 $1 项喵' },
+  { id: 'zh-created-n-files', source: '^(?:已创建|创建了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '新造了 $1 个文件喵' },
+  { id: 'zh-updated-n-files', source: '^(?:已更新|更新了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '刷新了 $1 个文件喵' },
+  { id: 'zh-deleted-n-files', source: '^(?:已删除|删除了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '清掉了 $1 个文件喵' },
+  { id: 'zh-modified-n-files', source: '^(?:已修改|修改了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '挠改了 $1 个文件喵' },
+  { id: 'zh-edited-n-files', source: '^(?:已编辑|编辑了)\\s*(\\d+)\\s*个?文件$', flags: '', neko: '爪子改了 $1 个文件' },
+  { id: 'zh-ran-n-commands', source: '^(?:已运行|运行了)\\s*(\\d+)\\s*条?命令$', flags: '', neko: '跑了 $1 条喵令' },
+  { id: 'zh-used-n-tools', source: '^(?:已调用|已使用|调用了|使用了)\\s*(\\d+)\\s*个?工具$', flags: '', neko: '动用了 $1 个小工具喵' },
+  { id: 'zh-files-changed', source: '^(\\d+)\\s*个?文件已变更$', flags: '', neko: '啃了 $1 个文件' },
+  { id: 'zh-step-n-of-m', source: '^(?:第\\s*)?(\\d+)\\s*/\\s*(\\d+)\\s*步$', flags: '', neko: '第 $1/$2 爪步' },
+  { id: 'zh-step-n-of-m-long', source: '^第\\s*(\\d+)\\s*步[，,]\\s*共\\s*(\\d+)\\s*步$', flags: '', neko: '第 $1/$2 爪步' },
+  { id: 'zh-n-steps', source: '^(\\d+)\\s*步$', flags: '', neko: '$1 爪步' },
+  { id: 'zh-n-subagents', source: '^(\\d+)\\s*个?子智能体$', flags: '', neko: '$1 只蜂巢小猫' },
+  { id: 'zh-n-plugins', source: '^(\\d+)\\s*个?插件$', flags: '', neko: '$1 个猫窝插件' },
+  { id: 'zh-show-more-n', source: '^(?:展开|显示)(?:其余|另外|更多)\\s*(\\d+)\\s*项$', flags: '', neko: '再看 $1 条喵' },
+  { id: 'zh-plus-n-more', source: '^还有\\s*(\\d+)\\s*项$', flags: '', neko: '还有 $1 项喵' },
+  { id: 'zh-pct-used', source: '^已用\\s*(\\d+(?:\\.\\d+)?)%$', flags: '', neko: '猫脑已占 $1%' },
+  { id: 'zh-pct-remaining-prefix', source: '^(?:剩余|还剩)\\s*(\\d+(?:\\.\\d+)?)%$', flags: '', neko: '还剩 $1% 猫粮' },
+  { id: 'zh-pct-remaining-suffix', source: '^(\\d+(?:\\.\\d+)?)%\\s*剩余$', flags: '', neko: '还剩 $1% 猫粮' },
+  { id: 'zh-refreshes-in', source: '^(?:将在\\s*)?(\\d+\\s*(?:天|小时|分钟|秒)(?:\\s*\\d+\\s*(?:天|小时|分钟|秒))*)\\s*后(?:重置|刷新)$', flags: '', neko: '$1 后补满猫粮喵' },
+  { id: 'zh-ago-sec', source: '^(\\d+)\\s*秒前$', flags: '', neko: '$1 秒前喵' },
+  { id: 'zh-ago-min', source: '^(\\d+)\\s*分钟前$', flags: '', neko: '$1 分钟前喵' },
+  { id: 'zh-ago-hr', source: '^(\\d+)\\s*小时前$', flags: '', neko: '$1 小时前喵' },
+  { id: 'zh-ago-day', source: '^(\\d+)\\s*天前$', flags: '', neko: '$1 天前喵' },
+];
+
 function formatDurationZh(text) {
   return String(text)
     .replace(/(\d+)\s*days?\s*,\s*/gi, '$1 天 ')
@@ -1497,8 +1718,17 @@ const COMPILED_PATTERNS = HOST_I18N_PATTERN_SPECS.map((sp) => ({
   regex: new RegExp(sp.source, sp.flags),
 }));
 
+const COMPILED_ZH_PATTERNS = HOST_I18N_ZH_PATTERN_SPECS.map((sp) => ({
+  ...sp,
+  regex: new RegExp(sp.source, sp.flags),
+}));
+
+const LOWER_ZH_TO_NEKO = buildLowerPhraseMap(HOST_I18N_ZH_TO_NEKO);
+
 /**
- * 纯函数：根据指定风格将宿主 UI 英文文本翻译为目标中文（保留前后空白；未命中返回 null）。
+ * 纯函数：根据指定风格将宿主 UI 英文或官方简体中文文本翻译为目标中文（保留前后空白；未命中返回 null）。
+ * - `style === 'zh'`：仅翻译英文 -> 标准专业中文；官方简体中文原样跳过（返回 null）。
+ * - `style === 'neko-zh'`：同时支持英文 -> 哈基米萌系中文，以及官方简体中文 -> 哈基米萌系中文（严格防循环/防重复替换）。
  * @param {string} rawText
  * @param {'zh'|'neko-zh'} [style]
  * @returns {string|null}
@@ -1507,16 +1737,20 @@ export function translateHostText(rawText, style = 'neko-zh', opts = {}) {
   if (typeof rawText !== 'string' || !rawText) return null;
   const trimmed = rawText.trim();
   if (!trimmed || trimmed.length > 260) return null;
-  // 品牌名与无英文字母串跳过
-  if (!/[A-Za-z]/.test(trimmed) || /^Antigravity$/i.test(trimmed)) return null;
+  // 品牌名原样保留
+  if (/^Antigravity$/i.test(trimmed)) return null;
 
   const isNeko = style !== 'zh';
+  const hasLatin = /[A-Za-z]/.test(trimmed);
+  const hasCjk = /[\u4e00-\u9fff]/.test(trimmed);
+  if (!hasLatin && (!isNeko || !hasCjk)) return null;
+
   const privacyMask = Boolean(opts && opts.privacyMask);
   const dict = isNeko ? HOST_I18N_EXACT_NEKO : HOST_I18N_EXACT_ZH;
   const lowerDict = isNeko ? LOWER_PHRASE_NEKO : LOWER_PHRASE_ZH;
-  let translated = lookupExactDict(trimmed, dict, lowerDict);
+  let translated = hasLatin ? lookupExactDict(trimmed, dict, lowerDict) : null;
 
-  if (!translated) {
+  if (!translated && hasLatin) {
     for (const pat of COMPILED_PATTERNS) {
       if (pat.regex.test(trimmed)) {
         let tpl = isNeko ? pat.neko : pat.zh;
@@ -1529,6 +1763,23 @@ export function translateHostText(rawText, style = 'neko-zh', opts = {}) {
           translated = formatDurationZh(translated);
         }
         break;
+      }
+    }
+  }
+
+  // 官方简体中文（含纯中文与中英混排，如 “MCP 服务器” / “正在使用您的 Gemini API 密钥”）-> 哈基米萌系中文
+  if (!translated && isNeko && hasCjk) {
+    translated = lookupExactDict(trimmed, HOST_I18N_ZH_TO_NEKO, LOWER_ZH_TO_NEKO);
+    if (!translated) {
+      for (const pat of COMPILED_ZH_PATTERNS) {
+        if (pat.regex.test(trimmed)) {
+          let tpl = pat.neko;
+          if (privacyMask && pat.maskName) {
+            tpl = tpl.replace(/\$1\s*喵/g, '喵主').replace(/\$1/g, '喵主');
+          }
+          translated = trimmed.replace(pat.regex, tpl);
+          break;
+        }
       }
     }
   }
@@ -1547,13 +1798,17 @@ export function translateHostText(rawText, style = 'neko-zh', opts = {}) {
 export function buildHostI18nRuntimeSnippet() {
   const exactZhJson = JSON.stringify(HOST_I18N_EXACT_ZH);
   const exactNekoJson = JSON.stringify(HOST_I18N_EXACT_NEKO);
+  const zhToNekoJson = JSON.stringify(HOST_I18N_ZH_TO_NEKO);
   const patternSpecsJson = JSON.stringify(HOST_I18N_PATTERN_SPECS);
+  const zhPatternSpecsJson = JSON.stringify(HOST_I18N_ZH_PATTERN_SPECS);
 
   return `
   function initHostI18nEngine(initialCfg) {
     const EXACT_ZH = ${exactZhJson};
     const EXACT_NEKO = ${exactNekoJson};
+    const ZH_TO_NEKO = ${zhToNekoJson};
     const PATTERN_SPECS = ${patternSpecsJson};
+    const ZH_PATTERN_SPECS = ${zhPatternSpecsJson};
     function buildLowerMap(dict) {
       const out = Object.create(null);
       for (const k in dict) {
@@ -1567,12 +1822,19 @@ export function buildHostI18nRuntimeSnippet() {
     }
     const LOWER_ZH = buildLowerMap(EXACT_ZH);
     const LOWER_NEKO = buildLowerMap(EXACT_NEKO);
+    const LOWER_ZH_TO_NEKO = buildLowerMap(ZH_TO_NEKO);
     const PATTERNS = PATTERN_SPECS.map((sp) => ({
       id: sp.id,
       maskName: Boolean(sp.maskName),
       formatDuration: Boolean(sp.formatDuration),
       regex: new RegExp(sp.source, sp.flags),
       zh: sp.zh,
+      neko: sp.neko,
+    }));
+    const ZH_PATTERNS = ZH_PATTERN_SPECS.map((sp) => ({
+      id: sp.id,
+      maskName: Boolean(sp.maskName),
+      regex: new RegExp(sp.source, sp.flags),
       neko: sp.neko,
     }));
 
@@ -1679,6 +1941,28 @@ export function buildHostI18nRuntimeSnippet() {
     let applying = false;
     let disposed = false;
 
+    function detectHostOfficialZhUi() {
+      try {
+        const docLang = String(document.documentElement?.getAttribute?.('lang') || document.documentElement?.lang || '').toLowerCase();
+        if (docLang.startsWith('zh')) return true;
+        if (typeof document.querySelector === 'function') {
+          const chromeSelectors = [
+            '[data-testid="settings-button"]',
+            '[data-testid="new-conversation-button"]',
+            '[data-testid="automations-button"]',
+            '[data-testid="title-menu-bar"]',
+          ];
+          for (let i = 0; i < chromeSelectors.length; i += 1) {
+            const el = document.querySelector(chromeSelectors[i]);
+            if (el && /[\\u4e00-\\u9fff]/.test(String(el.textContent || el.getAttribute?.('aria-label') || ''))) {
+              return true;
+            }
+          }
+        }
+      } catch {}
+      return false;
+    }
+
     function resolveEffectiveStyle() {
       if (cfg.enabled === false) return 'off';
       const i18n = cfg.i18n && typeof cfg.i18n === 'object' ? cfg.i18n : {};
@@ -1686,7 +1970,7 @@ export function buildHostI18nRuntimeSnippet() {
       if (mode === 'off') return 'off';
       if (mode === 'zh' || mode === 'neko-zh') return mode;
       const navLang = String((navigator && (navigator.language || (navigator.languages && navigator.languages[0]))) || '').toLowerCase();
-      if (!navLang.startsWith('zh')) return 'off';
+      if (!navLang.startsWith('zh') && !detectHostOfficialZhUi()) return 'off';
       return i18n.autoChineseStyle === 'zh' ? 'zh' : 'neko-zh';
     }
 
@@ -1700,41 +1984,44 @@ export function buildHostI18nRuntimeSnippet() {
         .replace(/\\s{2,}/g, ' ');
     }
 
-    function translateRaw(rawText, style, elHint) {
+    function lookupExact(trimmed, dict, lowerDict) {
+      if (Object.prototype.hasOwnProperty.call(dict, trimmed)) return dict[trimmed];
+      const normDots = trimmed.includes('…') ? trimmed.replace(/…/g, '...') : trimmed;
+      if (normDots !== trimmed && Object.prototype.hasOwnProperty.call(dict, normDots)) return dict[normDots];
+      if (normDots.includes(' ') || normDots.endsWith('...')) {
+        const low = normDots.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(lowerDict, low)) return lowerDict[low];
+      }
+      return null;
+    }
+
+    function translateRaw(rawText, style, elHint, isAttr = false) {
       if (style === 'off' || typeof rawText !== 'string' || !rawText) return null;
       const trimmed = rawText.trim();
-      if (!trimmed || trimmed.length > 260 || !/[A-Za-z]/.test(trimmed) || /^Antigravity$/i.test(trimmed)) return null;
+      if (!trimmed || trimmed.length > 260 || /^Antigravity$/i.test(trimmed)) return null;
 
       const isNeko = style !== 'zh';
+      const hasLatin = /[A-Za-z]/.test(trimmed);
+      const hasCjk = /[\\u4e00-\\u9fff]/.test(trimmed);
+      if (!hasLatin && (!isNeko || !hasCjk)) return null;
+
+      // 保护用户项目文件夹名与对话标题文本节点（非按钮/非工具提示/非时间戳）不被误替换
+      if (!isAttr && elHint && elHint.closest) {
+        const inProjectHdr = Boolean(elHint.closest('[data-testid="project-header"]'));
+        const inConvRow = Boolean(elHint.closest('[data-testid="conversation-row-sidebar"]'));
+        if ((inProjectHdr || inConvRow) && !elHint.closest('button, [role="button"], [role="menuitem"], [role="tooltip"]')) {
+          const isTimestamp = inConvRow && /^(?:just\\s+now|刚刚|\\d+\\s*[smhd]|\\d+\\s*(?:秒|分钟|小时|天)前|\\d+\\s*(?:s|m|h|d|secs?|mins?|hrs?|days?)\\s*ago)$/i.test(trimmed);
+          if (!isTimestamp) return null;
+        }
+      }
+
       const privacyMask = Boolean(cfg && cfg.privacyHideWorkspaces) ||
         (document.documentElement && document.documentElement.getAttribute('data-gk-privacy-workspaces') === '1');
-      if (privacyMask) {
-        const zhGreetingRe = /^(见到你真开心，|欢迎回窝，|欢迎回来，|很高兴见到你，|哈基米向你问好，|你好，|嗨\\s+|喵呜\\s+)([A-Za-z0-9_.-]+)(\\s*喵)?([！!，,。?？].*)?$/;
-        const gm = zhGreetingRe.exec(trimmed);
-        if (gm) {
-          const alias = isNeko ? '喵主' : '指挥官';
-          const lead = rawText.match(/^\\s*/)?.[0] || '';
-          const trail = rawText.match(/\\s*$/)?.[0] || '';
-          return lead + gm[1] + alias + (gm[4] || '') + trail;
-        }
-      }
       const dict = isNeko ? EXACT_NEKO : EXACT_ZH;
       const lowerDict = isNeko ? LOWER_NEKO : LOWER_ZH;
-      let hit = null;
+      let hit = hasLatin ? lookupExact(trimmed, dict, lowerDict) : null;
 
-      if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
-        hit = dict[trimmed];
-      } else {
-        const normDots = trimmed.includes('…') ? trimmed.replace(/…/g, '...') : trimmed;
-        if (normDots !== trimmed && Object.prototype.hasOwnProperty.call(dict, normDots)) {
-          hit = dict[normDots];
-        } else if (normDots.includes(' ') || normDots.endsWith('...')) {
-          const low = normDots.toLowerCase();
-          if (Object.prototype.hasOwnProperty.call(lowerDict, low)) hit = lowerDict[low];
-        }
-      }
-
-      if (!hit) {
+      if (!hit && hasLatin) {
         for (const p of PATTERNS) {
           if (p.regex.test(trimmed)) {
             let tpl = isNeko ? p.neko : p.zh;
@@ -1758,6 +2045,34 @@ export function buildHostI18nRuntimeSnippet() {
           }
         }
       }
+
+      // 官方简体中文（纯中文与中英混排）-> 哈基米萌系中文
+      if (!hit && isNeko && hasCjk) {
+        hit = lookupExact(trimmed, ZH_TO_NEKO, LOWER_ZH_TO_NEKO);
+        if (!hit) {
+          for (const p of ZH_PATTERNS) {
+            if (p.regex.test(trimmed)) {
+              let tpl = p.neko;
+              if (privacyMask && p.maskName) {
+                tpl = tpl.replace(/\\$1\\s*喵/g, '喵主').replace(/\\$1/g, '喵主');
+              }
+              hit = trimmed.replace(p.regex, tpl);
+              break;
+            }
+          }
+        }
+      }
+
+      if (!hit && privacyMask) {
+        const zhGreetingRe = /^(见到你真开心，|欢迎回窝，|欢迎回来，|很高兴见到你，|哈基米向你问好，|你好，|嗨\\s+|喵呜\\s+)([A-Za-z0-9_.-]+)(\\s*喵)?([！!，,。?？].*)?$/;
+        const gm = zhGreetingRe.exec(trimmed);
+        if (gm) {
+          const alias = isNeko ? '喵主' : '指挥官';
+          const lead = rawText.match(/^\\s*/)?.[0] || '';
+          const trail = rawText.match(/\\s*$/)?.[0] || '';
+          return lead + gm[1] + alias + (gm[4] || '') + trail;
+        }
+      }
       if (!hit || hit === trimmed) return null;
       const lead = rawText.match(/^\\s*/)?.[0] || '';
       const trail = rawText.match(/\\s*$/)?.[0] || '';
@@ -1776,24 +2091,35 @@ export function buildHostI18nRuntimeSnippet() {
     function translateSplitDurationPrefix(node, rawText, style, parent) {
       if (style === 'off' || typeof rawText !== 'string' || !rawText) return null;
       const trimmed = rawText.trim();
-      const m = /^(Worked|Thought|Thinking)\\s+for$/i.exec(trimmed);
-      if (!m) return null;
+      const isNeko = style !== 'zh';
+      const enM = /^(Worked|Thought|Thinking)\\s+for$/i.exec(trimmed);
+      const zhM = !enM && isNeko ? /^(已工作|工作了|已思考|思考了|思考中|正在思考)$/.exec(trimmed) : null;
+      if (!enM && !zhM) return null;
       let sib = getNextSiblingNode(node);
       if (!sib && parent && parent.tagName === 'SPAN') {
         sib = getNextSiblingNode(parent);
       }
       if (!sib) return null;
       const sibTxt = String(sib.nodeType === 3 ? sib.nodeValue : sib.textContent || '');
-      if (!/^\\s*\\d+\\s*(?:ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)\\b/i.test(sibTxt)) {
+      if (!/^\\s*\\d+\\s*(?:ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|秒|分钟|分|小时|天)(?:\\b|\\s|$)/i.test(sibTxt)) {
         return null;
       }
-      const isNeko = style !== 'zh';
-      const kw = m[1].toLowerCase();
-      const prefix = kw === 'worked'
-        ? (isNeko ? '猫猫打工' : '已工作')
-        : kw === 'thought'
-          ? (isNeko ? '转猫脑' : '已思考')
-          : (isNeko ? '猫脑运转' : '思考中');
+      let prefix = '';
+      if (enM) {
+        const kw = enM[1].toLowerCase();
+        prefix = kw === 'worked'
+          ? (isNeko ? '猫猫打工' : '已工作')
+          : kw === 'thought'
+            ? (isNeko ? '转猫脑' : '已思考')
+            : (isNeko ? '猫脑运转' : '思考中');
+      } else {
+        const kw = zhM[1];
+        prefix = kw === '已工作' || kw === '工作了'
+          ? '猫猫打工'
+          : (kw === '已思考' || kw === '思考了')
+            ? '转猫脑'
+            : '猫脑运转';
+      }
       const lead = rawText.match(/^\\s*/)?.[0] || '';
       const trail = rawText.match(/\\s*$/)?.[0] || '';
       return lead + prefix + trail;
@@ -1880,7 +2206,7 @@ export function buildHostI18nRuntimeSnippet() {
           continue;
         }
 
-        const next = translateRaw(rec.orig, style, el);
+        const next = translateRaw(rec.orig, style, el, true);
         if (next) {
           if (cur !== next) el.setAttribute(attr, next);
           rec.applied = next;
