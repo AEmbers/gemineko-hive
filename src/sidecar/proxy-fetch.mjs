@@ -1040,7 +1040,7 @@ function upgradeSocketToTls(socket, servername, connectTimeoutMs, signal, tlsOpt
   });
 }
 
-function nodeIncomingToResponse(incomingMsg) {
+function nodeIncomingToResponse(incomingMsg, signal = null) {
   const status = Number(incomingMsg.statusCode) || 200;
   const statusText = String(incomingMsg.statusMessage || '');
   const headers = new Headers();
@@ -1056,6 +1056,27 @@ function nodeIncomingToResponse(incomingMsg) {
   if (bodyLess) {
     incomingMsg.resume();
     return new Response(null, { status, statusText, headers });
+  }
+  if (signal) {
+    const abortStream = () => {
+      try {
+        incomingMsg.destroy(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+      } catch {}
+    };
+    if (signal.aborted) {
+      abortStream();
+    } else {
+      const cleanupBodyAbort = () => {
+        signal.removeEventListener('abort', abortStream);
+        incomingMsg.off('end', cleanupBodyAbort);
+        incomingMsg.off('close', cleanupBodyAbort);
+        incomingMsg.off('error', cleanupBodyAbort);
+      };
+      signal.addEventListener('abort', abortStream, { once: true });
+      incomingMsg.once('end', cleanupBodyAbort);
+      incomingMsg.once('close', cleanupBodyAbort);
+      incomingMsg.once('error', cleanupBodyAbort);
+    }
   }
   return new Response(Readable.toWeb(incomingMsg), { status, statusText, headers });
 }
@@ -1174,7 +1195,7 @@ async function sendSingleHop(targetUrlObj, { method, headers, body, signal, time
       settled = true;
       cleanup();
       // 若为 http:// 走 HTTP 代理，502/503/504 且明显来自代理拒绝，不在此层误判（保持返回 Response，仅在连接层做故障回退）
-      resolve(nodeIncomingToResponse(incomingMsg));
+      resolve(nodeIncomingToResponse(incomingMsg, signal));
     });
 
     req.once('error', (err) => {

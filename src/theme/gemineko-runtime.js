@@ -191,6 +191,160 @@ export function bootGeminekoHive() {
   let updateBannerDismissed = false;
   let lastSelfUpdateStatus = null;
   let selfUpdatePending = false;
+  let selfUpdatePollTimer = null;
+  let selfUpdateRestartSince = 0;
+  let selfUpdateToastPending = false;
+  let selfUpdatePollSeq = 0;
+  let selfUpdateConsecutiveFailures = 0;
+  const SELF_UPDATE_POLL_MAX_FAILURES = 3;
+  const SELF_UPDATE_RESTART_TIMEOUT_MS = 20_000;
+  const ACTIVE_SELF_UPDATE_STATES = new Set(['checking', 'downloading', 'verifying', 'applying', 'restarting']);
+  function isSelfUpdateActive(st) {
+    return Boolean(st && ACTIVE_SELF_UPDATE_STATES.has(String(st.state || '')));
+  }
+  function resolveRestartedIdleStatus(prev, incoming) {
+    const ver = String(incoming?.currentVersion || prev?.targetVersion || '').trim();
+    const hint = String(incoming?.asarUpdateHint || prev?.asarUpdateHint || '').trim();
+    const files = Number(prev?.updatedFiles) > 0 ? Number(prev.updatedFiles) : 1;
+    const verLabel = ver ? `v${ver}` : '最新版本';
+    return {
+      ...(incoming || {}),
+      state: 'done',
+      progress: 100,
+      restarting: false,
+      targetVersion: ver,
+      updatedFiles: files,
+      asarUpdateHint: hint,
+      message: `🎉 已更新至 ${verLabel}！后台已完成热重启并生效。${hint ? ` ${hint}` : ''}`,
+    };
+  }
+  function stopSelfUpdatePolling() {
+    if (selfUpdatePollTimer) {
+      clearInterval(selfUpdatePollTimer);
+      selfUpdatePollTimer = null;
+    }
+    selfUpdateRestartSince = 0;
+    selfUpdateConsecutiveFailures = 0;
+  }
+  function showSelfUpdateOutcomeBubble(st) {
+    if (!st || typeof st !== 'object') return;
+    const anchor = document.querySelector('#gemineko-toolbar [data-gn-act="self-update"]')
+      || document.querySelector('#gemineko-toolbar .gn-update-banner')
+      || document.querySelector('#gemineko-toolbar');
+    const rect = anchor?.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 40, bottom: 32 };
+    let msg = '';
+    if (st.state === 'done') {
+      msg = st.updatedFiles > 0 && st.targetVersion
+        ? (st.message || `🎉 已更新至 v${st.targetVersion}！重新开关插件即可生效~`)
+        : (st.message || `✨ 当前已是最新版本 v${st.currentVersion || lastGithubPulse?.currentVersion || ''}`);
+    } else if (st.state === 'restarting') {
+      msg = st.message || `🎉 已更新至 v${st.targetVersion || ''}，后台正在热重启并自动刷新主窗口！`;
+    } else if (st.state === 'error') {
+      msg = st.message || st.lastError || '自动更新失败，请稍后重试';
+    }
+    if (msg) spawnBubbleAt(rect.left + 30, rect.bottom + 20, msg);
+  }
+  function applySelfUpdateStatus(st, { notifyWorkshop = true, fromPoll = false } = {}) {
+    if (!st || typeof st !== 'object') return;
+    if (!fromPoll) {
+      selfUpdatePollSeq += 1;
+    }
+    selfUpdateConsecutiveFailures = 0;
+    const prev = lastSelfUpdateStatus;
+    const wasActive = selfUpdatePending || isSelfUpdateActive(prev);
+    const nextSt = prev?.state === 'restarting' && st.state === 'idle'
+      ? resolveRestartedIdleStatus(prev, st)
+      : { ...(prev || {}), ...st };
+    lastSelfUpdateStatus = nextSt;
+    selfUpdatePending = isSelfUpdateActive(nextSt);
+    if (nextSt.state === 'restarting') {
+      if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+    } else {
+      selfUpdateRestartSince = 0;
+    }
+    if (nextSt.state === 'done' && nextSt.updatedFiles > 0 && nextSt.targetVersion) {
+      lastGithubPulse = {
+        ...(lastGithubPulse || {}),
+        hasUpdate: false,
+        currentVersion: nextSt.targetVersion,
+        latestVersion: nextSt.targetVersion,
+      };
+    }
+    if (selfUpdatePending) {
+      startSelfUpdatePolling();
+    } else {
+      stopSelfUpdatePolling();
+      if (selfUpdateToastPending && (wasActive || nextSt.state === 'error' || nextSt.state === 'done')) {
+        selfUpdateToastPending = false;
+        showSelfUpdateOutcomeBubble(nextSt);
+      }
+    }
+    renderToolbar();
+    if (notifyWorkshop && workshop) {
+      workshop.syncSelfUpdateStatus?.(nextSt, { allowPolling: Boolean(workshop.isOpen?.()) });
+    }
+  }
+  async function reconcileSelfUpdateStatus({ fromError = false } = {}) {
+    if (!window.__GEMINEKO_SIDECAR_MODE__) return;
+    const seq = ++selfUpdatePollSeq;
+    try {
+      const r = await originalFetch(resolveApiUrl('/api/system/update-status'), { cache: 'no-store' });
+      if (seq !== selfUpdatePollSeq) return;
+      if (r.ok) {
+        const d = await r.json().catch(() => null);
+        if (seq !== selfUpdatePollSeq) return;
+        if (d?.github && typeof d.github === 'object') lastGithubPulse = d.github;
+        if (d?.updater && typeof d.updater === 'object') {
+          if (d.updater.state === 'restarting') {
+            if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+            if (Date.now() - selfUpdateRestartSince > SELF_UPDATE_RESTART_TIMEOUT_MS) {
+              applySelfUpdateStatus(resolveRestartedIdleStatus(lastSelfUpdateStatus, d.updater), { fromPoll: true });
+              return;
+            }
+          }
+          applySelfUpdateStatus(d.updater, { fromPoll: true });
+          return;
+        }
+      }
+    } catch {}
+    if (seq !== selfUpdatePollSeq) return;
+    if (lastSelfUpdateStatus?.state === 'restarting') {
+      if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+      if (Date.now() - selfUpdateRestartSince <= SELF_UPDATE_RESTART_TIMEOUT_MS) {
+        if (window.__GEMINEKO_UNIFIED_SWARM__ && typeof refreshUnifiedBridgeEndpoint === 'function') {
+          void refreshUnifiedBridgeEndpoint(true);
+        }
+        return;
+      }
+      applySelfUpdateStatus(resolveRestartedIdleStatus(lastSelfUpdateStatus, {}), { fromPoll: true });
+      return;
+    }
+    selfUpdateConsecutiveFailures += 1;
+    if (fromError || (isSelfUpdateActive(lastSelfUpdateStatus) && selfUpdateConsecutiveFailures >= SELF_UPDATE_POLL_MAX_FAILURES)) {
+      applySelfUpdateStatus({
+        ...(lastSelfUpdateStatus || {}),
+        state: 'error',
+        progress: 0,
+        lastError: '连接本地 Sidecar 同步更新状态失败，请稍后重试',
+        message: '更新失败：连接本地 Sidecar 同步更新状态失败',
+      }, { fromPoll: true });
+    }
+  }
+  function startSelfUpdatePolling() {
+    if (selfUpdatePollTimer || !window.__GEMINEKO_SIDECAR_MODE__) return;
+    selfUpdatePollTimer = setInterval(() => {
+      if (!selfUpdatePending && !isSelfUpdateActive(lastSelfUpdateStatus)) {
+        stopSelfUpdatePolling();
+        return;
+      }
+      if (selfUpdateRestartSince && Date.now() - selfUpdateRestartSince > SELF_UPDATE_RESTART_TIMEOUT_MS) {
+        void reconcileSelfUpdateStatus();
+        return;
+      }
+      if (document.hidden) return;
+      void reconcileSelfUpdateStatus();
+    }, 900);
+  }
   let lastSidecarThemeConfig = null;
   let lastSidecarThemeTs = 0;
   let lastReportedHostScheme = '';
@@ -562,6 +716,7 @@ export function bootGeminekoHive() {
       const releaseOnUnload = () => {
         closeSidecarVoiceSync();
         stopSidecarVoice({ clearPending: true });
+        stopSelfUpdatePolling();
       };
       window.addEventListener('beforeunload', releaseOnUnload, { once: true });
       window.addEventListener('pagehide', releaseOnUnload);
@@ -575,6 +730,9 @@ export function bootGeminekoHive() {
             sidecarSseReconnectTimer = null;
             if (!document.hidden) ensureSidecarVoiceSync(false);
           }, 120);
+          if (selfUpdatePending || isSelfUpdateActive(lastSelfUpdateStatus)) {
+            void reconcileSelfUpdateStatus();
+          }
         }
       });
     }
@@ -614,14 +772,16 @@ export function bootGeminekoHive() {
           }
         } catch {}
       });
+      sidecarVoiceSse.addEventListener('open', () => {
+        if (selfUpdatePending || isSelfUpdateActive(lastSelfUpdateStatus)) {
+          void reconcileSelfUpdateStatus();
+        }
+      });
       sidecarVoiceSse.addEventListener('self-update-progress', (ev) => {
         try {
           const st = JSON.parse(String(ev.data || 'null'));
           if (!st || typeof st !== 'object') return;
-          lastSelfUpdateStatus = st;
-          selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
-          renderToolbar();
-          workshop?.syncSelfUpdateStatus?.(st);
+          applySelfUpdateStatus(st);
         } catch {}
       });
       sidecarVoiceSse.onerror = () => {
@@ -2686,8 +2846,7 @@ export function bootGeminekoHive() {
         if (g?.ok) {
           lastGithubPulse = g;
           if (g.selfUpdate && typeof g.selfUpdate === 'object') {
-            lastSelfUpdateStatus = g.selfUpdate;
-            selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(g.selfUpdate.state);
+            applySelfUpdateStatus(g.selfUpdate);
           }
         }
       }
@@ -2847,17 +3006,23 @@ export function bootGeminekoHive() {
       ? `⭐ ${lastGithubPulse.stars}`
       : '⭐ Star';
     const canAutoUpdate = lastSelfUpdateStatus?.canSelfUpdate !== false;
-    const isUpdatingNow = selfUpdatePending || ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(lastSelfUpdateStatus?.state);
+    const isUpdatingNow = selfUpdatePending || isSelfUpdateActive(lastSelfUpdateStatus);
+    const pctNum = Math.max(0, Math.min(100, Math.round(Number(lastSelfUpdateStatus?.progress) || 0)));
     const updateBtnLabel = isUpdatingNow
       ? (lastSelfUpdateStatus?.state === 'restarting'
           ? '♻️ 正在重启生效...'
           : (lastSelfUpdateStatus?.state === 'applying'
-              ? '📦 正在安装...'
-              : (lastSelfUpdateStatus?.state === 'verifying' ? '🔍 正在校验...' : '⏳ 正在下载...')))
+              ? `📦 正在安装 ${pctNum}%`
+              : (lastSelfUpdateStatus?.state === 'verifying'
+                  ? `🔍 正在校验 ${pctNum}%`
+                  : `⏳ 正在下载 ${pctNum}%`)))
       : '⚡ 一键更新';
+    const hasUpdateError = !isUpdatingNow && lastSelfUpdateStatus?.state === 'error' && Boolean(lastSelfUpdateStatus?.lastError || lastSelfUpdateStatus?.message);
     const updateBannerMsg = isUpdatingNow && lastSelfUpdateStatus?.message
       ? lastSelfUpdateStatus.message
-      : `🚀 发现新版本 <strong>v${lastGithubPulse?.latestVersion || ''}</strong>（当前 v${lastGithubPulse?.currentVersion || ''}）`;
+      : (hasUpdateError
+          ? `⚠️ ${lastSelfUpdateStatus.lastError || lastSelfUpdateStatus.message}`
+          : `🚀 发现新版本 <strong>v${lastGithubPulse?.latestVersion || ''}</strong>（当前 v${lastGithubPulse?.currentVersion || ''}）`);
     const updateBannerHtml = (window.__GEMINEKO_SIDECAR_MODE__ && (lastGithubPulse?.hasUpdate || isUpdatingNow) && !updateBannerDismissed)
       ? `<div class="gn-update-banner">
           <span>${updateBannerMsg}</span>
@@ -3010,13 +3175,17 @@ export function bootGeminekoHive() {
           renderToolbar();
           return;
         } else if (act === 'self-update') {
-          if (selfUpdatePending || btn.disabled) return;
+          if (selfUpdatePending || isSelfUpdateActive(lastSelfUpdateStatus) || btn.disabled) return;
+          selfUpdatePollSeq += 1;
+          selfUpdateConsecutiveFailures = 0;
           selfUpdatePending = true;
+          selfUpdateToastPending = true;
           lastSelfUpdateStatus = {
             ...(lastSelfUpdateStatus || {}),
             state: 'checking',
             progress: 5,
             message: '正在检查并准备下载新版本...',
+            lastError: '',
           };
           renderToolbar();
           try {
@@ -3025,12 +3194,24 @@ export function bootGeminekoHive() {
             const r = await originalFetch(resolveApiUrl('/api/system/self-update'), {
               method: 'POST',
               headers,
-              body: JSON.stringify({ trigger: 'toolbar-banner' }),
+              body: JSON.stringify({ trigger: 'toolbar-banner', async: true }),
             });
             const resJson = await r.json().catch(() => null);
-            if (resJson?.status) lastSelfUpdateStatus = resJson.status;
+            if (resJson?.accepted) {
+              applySelfUpdateStatus(resJson.status || lastSelfUpdateStatus);
+              startSelfUpdatePolling();
+              return;
+            }
+            if (resJson?.status) {
+              applySelfUpdateStatus(resJson.status);
+            } else {
+              selfUpdatePending = false;
+              selfUpdateToastPending = false;
+              stopSelfUpdatePolling();
+            }
             const rect = btn.getBoundingClientRect();
             if (resJson?.ok) {
+              selfUpdateToastPending = false;
               const tip = resJson.alreadyLatest
                 ? `✨ 当前已是最新版本 v${resJson.currentVersion}`
                 : (resJson.restarting
@@ -3040,16 +3221,21 @@ export function bootGeminekoHive() {
               if (resJson.updated) {
                 lastGithubPulse = { ...(lastGithubPulse || {}), hasUpdate: false, currentVersion: resJson.toVersion, latestVersion: resJson.toVersion };
               }
-            } else {
-              spawnBubbleAt(rect.left + 30, rect.bottom + 20, resJson?.error || `自动更新失败（HTTP ${r.status}）`);
+            } else if (!resJson?.status) {
+              selfUpdateToastPending = false;
+              lastSelfUpdateStatus = {
+                ...(lastSelfUpdateStatus || {}),
+                state: 'error',
+                progress: 0,
+                lastError: resJson?.error || `自动更新失败（HTTP ${r.status}）`,
+                message: resJson?.error || `自动更新失败（HTTP ${r.status}）`,
+              };
+              spawnBubbleAt(rect.left + 30, rect.bottom + 20, lastSelfUpdateStatus.lastError);
+              renderToolbar();
+              workshop?.syncSelfUpdateStatus?.(lastSelfUpdateStatus, { allowPolling: Boolean(workshop?.isOpen?.()) });
             }
           } catch {
-            const rect = btn.getBoundingClientRect();
-            spawnBubbleAt(rect.left + 30, rect.bottom + 20, '连接本地 Sidecar 失败，请稍后重试');
-          } finally {
-            selfUpdatePending = false;
-            renderToolbar();
-            workshop?.syncSelfUpdateStatus?.(lastSelfUpdateStatus);
+            await reconcileSelfUpdateStatus({ fromError: true });
           }
           return;
         } else if (act === 'open-releases') {
@@ -3355,15 +3541,16 @@ export function bootGeminekoHive() {
     }
     workshop = createThemeWorkshopController({
       hostApi: async (url, init = {}) => {
+        const { noRetryOnError = false, ...fetchInit } = init && typeof init === 'object' ? init : {};
         const doFetch = async () => {
-          const headers = new Headers(init.headers || {});
-          if (!headers.has('Content-Type') && init.method === 'POST') {
+          const headers = new Headers(fetchInit.headers || {});
+          if (!headers.has('Content-Type') && fetchInit.method === 'POST') {
             headers.set('Content-Type', 'application/json');
           }
           if (window.__SIDECAR_TOKEN__ && !headers.has('x-sidecar-token')) {
             headers.set('x-sidecar-token', window.__SIDECAR_TOKEN__);
           }
-          return originalFetch(resolveApiUrl(url), { ...init, headers });
+          return originalFetch(resolveApiUrl(url), { ...fetchInit, headers });
         };
         try {
           let r = await doFetch();
@@ -3373,10 +3560,12 @@ export function bootGeminekoHive() {
           }
           return r.json();
         } catch (err) {
-          const refreshed = await refreshUnifiedBridgeEndpoint(true);
-          if (refreshed) {
-            const r2 = await doFetch();
-            return r2.json();
+          if (!noRetryOnError) {
+            const refreshed = await refreshUnifiedBridgeEndpoint(true);
+            if (refreshed) {
+              const r2 = await doFetch();
+              return r2.json();
+            }
           }
           throw err;
         }
