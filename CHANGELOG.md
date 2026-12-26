@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.21] - 2026-12-27
+
+### Fixed
+- **修复 PC 端手动一键更新长时间卡在「正在校验」并全面加固流式下载、解压校验与前端状态恢复（[self-updater.mjs](src/sidecar/self-updater.mjs)、[proxy-fetch.mjs](src/sidecar/proxy-fetch.mjs)、[asset-pack-manager.mjs](src/sidecar/asset-pack-manager.mjs)、[server.mjs](src/sidecar/server.mjs)、[gemineko-runtime.js](src/theme/gemineko-runtime.js)、[theme-workshop.js](src/theme/theme-workshop.js)、[self-update-verify-resilience.test.mjs](tests/self-update-verify-resilience.test.mjs)）**：
+  - 修复 Windows `PATH` 命中 GNU `tar` 时将 `C:\...` 盘符误解析为远程主机挂起及缺少纯 Node 回退的问题：优先校验并使用 `%SystemRoot%\System32\tar.exe`，前置检查 gzip 魔数并拦截镜像返回的 `text/html` 错误页，在 `tar` 失败或超时（`90s`）时自动清空目录回退纯 Node `extractTarGzBufferWithNode`（支持严格字节长度 PAX `path=` 解析、GNU LongLink、`512MB` `gunzipSync` 输出上限与 `50,000` 条目上限保护）；
+  - 修复 `proxyFetch` 在收到 HTTP 响应头后解绑 `AbortController` 导致响应体下载卡死无法中止的问题，并在自更新下载流新增 `30s` 停滞看门狗（含 `cancel()` 后返回 `{ done: true }` 的兜底判定），支持按块实时上报下载百分比并快速切换备用镜像；
+  - `POST /api/system/self-update` 支持 `async: true` 立即返回 `202 Accepted` 并保持幂等去重，`GET /api/host-events?role=sidecar` 重连时仅补发活跃态或 `60s` 内近期终态防止陈旧提示污染；
+  - 为顶栏与主题工坊补齐单调递增 `pollSeq` 乱序丢弃、`3` 次连续失败容错、`restarting -> idle` 保留目标版本号与完成提示、以及 `20s` 持续重启看门狗解锁机制，并在工坊收起时停止重复轮询；
+  - 新增 `tests/self-update-verify-resilience.test.mjs` 11 项回归与确定性属性测试并接入 `package.json` `test` 脚本。
+
 ## [1.2.20] - 2026-12-24
 
 ### Added & Fixed
