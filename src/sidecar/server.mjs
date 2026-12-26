@@ -85,7 +85,7 @@ import { createMobileBridge, isLoopbackAddress } from './mobile-bridge.mjs';
 import { createLiveQuotaPoller } from '../telemetry/ls-quota-poller.mjs';
 import { createLsContextInspector } from '../telemetry/ls-context-inspector.mjs';
 import { createMobileConnectManager } from './mobile-connect-manager.mjs';
-import { createSelfUpdaterService } from './self-updater.mjs';
+import { createSelfUpdaterService, isSelfUpdateActiveState } from './self-updater.mjs';
 import { createTelemetryAggregator } from '../telemetry/telemetry-aggregator.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -2757,11 +2757,28 @@ export async function createHiveSidecarServer(options = {}) {
         return;
       }
       const body = await readJsonBody(req);
-      const result = await selfUpdater.runUpdate({
+      const runOpts = {
         force: body?.force === true,
         targetVersion: typeof body?.targetVersion === 'string' ? body.targetVersion : '',
         trigger: typeof body?.trigger === 'string' ? body.trigger.slice(0, 32) : 'manual',
-      });
+      };
+      if (body?.async === true) {
+        const runPromise = selfUpdater.runUpdate(runOpts);
+        const curStatus = selfUpdater.getStatus();
+        if (curStatus.state === 'error' && curStatus.isGitRepo && !options.allowSelfUpdateInGitRepo) {
+          const syncErrRes = await runPromise;
+          sendJson(res, 400, syncErrRes);
+          return;
+        }
+        void runPromise.catch(() => {});
+        sendJson(res, 202, {
+          ok: true,
+          accepted: true,
+          status: curStatus,
+        });
+        return;
+      }
+      const result = await selfUpdater.runUpdate(runOpts);
       sendJson(res, result?.ok ? 200 : 400, result);
       return;
     }
@@ -3339,6 +3356,20 @@ export async function createHiveSidecarServer(options = {}) {
       });
       targetSet.add(res);
       res.write(`event: hello\ndata: ${JSON.stringify({ ok: true, origin, seq: themeEvents.seq, role: sseRole })}\n\n`);
+      if (sseRole === 'sidecar') {
+        const updSt = selfUpdater.getStatus();
+        const isActive = isSelfUpdateActiveState(updSt?.state);
+        const stateAt = Number(updSt?.lastStateAt || updSt?.lastUpdatedAt || updSt?.lastCheckedAt) || 0;
+        const isRecentTerminal = Boolean(
+          updSt &&
+          (updSt.state === 'done' || updSt.state === 'error') &&
+          stateAt > 0 &&
+          Date.now() - stateAt <= 60_000,
+        );
+        if (isActive || isRecentTerminal) {
+          res.write(`event: self-update-progress\ndata: ${JSON.stringify(updSt)}\n\n`);
+        }
+      }
       const cleanupClient = () => targetSet.delete(res);
       req.on('close', cleanupClient);
       res.on('close', cleanupClient);

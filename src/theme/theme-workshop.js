@@ -826,6 +826,132 @@ export function createThemeWorkshopController(deps) {
   let telemetryCardBlob = null;
   let telemetryPollTimer = null;
   let telemetrySyncBound = false;
+  let selfUpdatePollTimer = null;
+  let selfUpdateRestartSince = 0;
+  let selfUpdatePollSeq = 0;
+  let selfUpdateConsecutiveFailures = 0;
+  const SELF_UPDATE_POLL_MAX_FAILURES = 3;
+  const SELF_UPDATE_RESTART_TIMEOUT_MS = 20_000;
+  const ACTIVE_SELF_UPDATE_STATES = new Set(['checking', 'downloading', 'verifying', 'applying', 'restarting']);
+  function isSelfUpdateActive(st) {
+    return Boolean(st && ACTIVE_SELF_UPDATE_STATES.has(String(st.state || '')));
+  }
+  function resolveRestartedIdleStatus(prev, incoming) {
+    const ver = String(incoming?.currentVersion || prev?.targetVersion || '').trim();
+    const hint = String(incoming?.asarUpdateHint || prev?.asarUpdateHint || '').trim();
+    const files = Number(prev?.updatedFiles) > 0 ? Number(prev.updatedFiles) : 1;
+    const verLabel = ver ? `v${ver}` : '最新版本';
+    return {
+      ...(incoming || {}),
+      state: 'done',
+      progress: 100,
+      restarting: false,
+      targetVersion: ver,
+      updatedFiles: files,
+      asarUpdateHint: hint,
+      message: `🎉 已更新至 ${verLabel}！后台已完成热重启并生效。${hint ? ` ${hint}` : ''}`,
+    };
+  }
+  function stopSelfUpdatePolling() {
+    if (selfUpdatePollTimer) {
+      clearInterval(selfUpdatePollTimer);
+      selfUpdatePollTimer = null;
+    }
+    selfUpdateRestartSince = 0;
+    selfUpdateConsecutiveFailures = 0;
+  }
+  function applySelfUpdateTerminalToast(st) {
+    if (!st || typeof st !== 'object') return;
+    if (st.state === 'done') {
+      if (st.updatedFiles > 0 && st.targetVersion) {
+        if (state.github) {
+          state.github = {
+            ...state.github,
+            hasUpdate: false,
+            currentVersion: st.targetVersion,
+            latestVersion: st.targetVersion,
+          };
+        }
+        const extra = st.asarUpdateHint ? ` ${st.asarUpdateHint}` : '';
+        showWorkshopToast(st.message || `🎉 已更新至 v${st.targetVersion}！${extra}`);
+      } else {
+        showWorkshopToast(st.message || `✅ 当前已是最新版本 v${st.currentVersion || state.github?.currentVersion || '1.0.0'}`);
+      }
+    } else if (st.state === 'error') {
+      showWorkshopToast(st.message || st.lastError || '自动更新失败，请检查网络连接后重试', true);
+    }
+  }
+  async function pollSelfUpdateStatusOnce() {
+    const seq = ++selfUpdatePollSeq;
+    try {
+      const res = await deps.hostApi('/api/system/update-status', { method: 'GET', noRetryOnError: true });
+      if (seq !== selfUpdatePollSeq) return;
+      const upd = res?.updater;
+      if (upd && typeof upd === 'object') {
+        selfUpdateConsecutiveFailures = 0;
+        if (res?.github && typeof res.github === 'object') state.github = res.github;
+        const prev = state.selfUpdate;
+        const wasActive = state.selfUpdatePending || isSelfUpdateActive(prev);
+        let nextSt = prev?.state === 'restarting' && upd.state === 'idle'
+          ? resolveRestartedIdleStatus(prev, upd)
+          : { ...(prev || {}), ...upd };
+        if (nextSt.state === 'restarting') {
+          if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+          if (Date.now() - selfUpdateRestartSince > SELF_UPDATE_RESTART_TIMEOUT_MS) {
+            nextSt = resolveRestartedIdleStatus(prev, upd);
+          }
+        } else {
+          selfUpdateRestartSince = 0;
+        }
+        state.selfUpdate = nextSt;
+        state.selfUpdatePending = isSelfUpdateActive(nextSt);
+        if (state.selfUpdatePending) {
+          startSelfUpdatePolling();
+        } else {
+          stopSelfUpdatePolling();
+          if (wasActive) applySelfUpdateTerminalToast(state.selfUpdate);
+        }
+        render();
+        return;
+      }
+    } catch {}
+    if (seq !== selfUpdatePollSeq) return;
+    if (state.selfUpdate?.state === 'restarting') {
+      if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+      if (Date.now() - selfUpdateRestartSince <= SELF_UPDATE_RESTART_TIMEOUT_MS) return;
+      state.selfUpdate = resolveRestartedIdleStatus(state.selfUpdate, {});
+      state.selfUpdatePending = false;
+      stopSelfUpdatePolling();
+      applySelfUpdateTerminalToast(state.selfUpdate);
+      render();
+      return;
+    }
+    selfUpdateConsecutiveFailures += 1;
+    if (selfUpdateConsecutiveFailures < SELF_UPDATE_POLL_MAX_FAILURES) {
+      return;
+    }
+    state.selfUpdatePending = false;
+    state.selfUpdate = {
+      ...(state.selfUpdate || {}),
+      state: 'error',
+      progress: 0,
+      lastError: '连接本地 Sidecar 同步更新状态失败，请稍后重试',
+      message: '更新失败：连接本地 Sidecar 同步更新状态失败',
+    };
+    stopSelfUpdatePolling();
+    showWorkshopToast(state.selfUpdate.message, true);
+    render();
+  }
+  function startSelfUpdatePolling() {
+    if (selfUpdatePollTimer) return;
+    selfUpdatePollTimer = setInterval(() => {
+      if (!state.selfUpdatePending && !isSelfUpdateActive(state.selfUpdate)) {
+        stopSelfUpdatePolling();
+        return;
+      }
+      void pollSelfUpdateStatusOnce();
+    }, 900);
+  }
   let lastFocusedElement = null;
   let savedScrollY = null;
   let bodyScrollLocked = false;
@@ -1282,6 +1408,7 @@ export function createThemeWorkshopController(deps) {
     clearOnboardingTimers();
     unbindOnboardingListeners();
     removeOnboardingLayerImmediate();
+    stopSelfUpdatePolling();
   }
 
   function teardownOnboardingLayerSmoothly() {
@@ -1910,7 +2037,9 @@ export function createThemeWorkshopController(deps) {
         state.github = ghRes;
         if (ghRes.selfUpdate && typeof ghRes.selfUpdate === 'object') {
           state.selfUpdate = ghRes.selfUpdate;
-          state.selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(ghRes.selfUpdate.state);
+          state.selfUpdatePending = isSelfUpdateActive(ghRes.selfUpdate);
+          if (state.selfUpdatePending) startSelfUpdatePolling();
+          else stopSelfUpdatePolling();
         }
       }
       if (hostAsarRes?.ok) {
@@ -2464,24 +2593,39 @@ export function createThemeWorkshopController(deps) {
   }
 
   async function triggerSelfUpdate(trigger = 'workshop-panel') {
-    if (state.selfUpdatePending) return;
+    if (state.selfUpdatePending || isSelfUpdateActive(state.selfUpdate)) return;
+    selfUpdatePollSeq += 1;
+    selfUpdateConsecutiveFailures = 0;
     state.selfUpdatePending = true;
     state.selfUpdate = {
       ...(state.selfUpdate || {}),
       state: 'checking',
       progress: 5,
       message: '正在连接 GitHub 获取最新版更新包...',
+      lastError: '',
     };
     showWorkshopToast('⚡ 正在检查并下载最新版 Gemineko Hive...');
     render();
     try {
       const res = await deps.hostApi('/api/system/self-update', {
         method: 'POST',
-        body: JSON.stringify({ trigger }),
+        noRetryOnError: true,
+        body: JSON.stringify({ trigger, async: true }),
       });
+      selfUpdatePollSeq += 1;
       if (res?.status) state.selfUpdate = res.status;
+      if (res?.accepted) {
+        state.selfUpdatePending = isSelfUpdateActive(state.selfUpdate) || true;
+        if (state.selfUpdate?.message) showWorkshopToast(state.selfUpdate.message);
+        startSelfUpdatePolling();
+        render();
+        return;
+      }
+      state.selfUpdatePending = false;
+      stopSelfUpdatePolling();
       if (res?.ok) {
         if (res.alreadyLatest) {
+          state.selfUpdate = { ...(state.selfUpdate || {}), state: 'done', progress: 100 };
           showWorkshopToast(`✅ 当前已是最新版本 v${res.currentVersion || state.github?.currentVersion || '1.0.0'}`);
         } else {
           if (state.github) {
@@ -2500,12 +2644,40 @@ export function createThemeWorkshopController(deps) {
           );
         }
       } else {
-        showWorkshopToast(res?.error || '自动更新失败，请检查网络连接后重试', true);
+        const errText = res?.error || '自动更新失败，请检查网络连接后重试';
+        state.selfUpdate = { ...(state.selfUpdate || {}), state: 'error', progress: 0, lastError: errText, message: `更新失败：${errText}` };
+        showWorkshopToast(errText, true);
       }
+      render();
     } catch (err) {
-      showWorkshopToast(`自动更新失败：${err?.message || err}`, true);
-    } finally {
-      state.selfUpdatePending = false;
+      let reconciled = false;
+      try {
+        const stRes = await deps.hostApi('/api/system/update-status', { method: 'GET', noRetryOnError: true });
+        if (stRes?.updater && typeof stRes.updater === 'object') {
+          state.selfUpdate = stRes.updater;
+          state.selfUpdatePending = isSelfUpdateActive(stRes.updater);
+          reconciled = true;
+          if (state.selfUpdatePending) {
+            startSelfUpdatePolling();
+          } else {
+            stopSelfUpdatePolling();
+            applySelfUpdateTerminalToast(state.selfUpdate);
+          }
+        }
+      } catch {}
+      if (!reconciled) {
+        const errMsg = err?.message || String(err);
+        state.selfUpdatePending = false;
+        stopSelfUpdatePolling();
+        state.selfUpdate = {
+          ...(state.selfUpdate || {}),
+          state: 'error',
+          progress: 0,
+          lastError: errMsg,
+          message: `自动更新失败：${errMsg}`,
+        };
+        showWorkshopToast(`自动更新失败：${errMsg}`, true);
+      }
       render();
     }
   }
@@ -3614,11 +3786,21 @@ export function createThemeWorkshopController(deps) {
     const latestVer = escWorkshopHtml(gh.latestVersion || curVer);
     const hasUpdate = Boolean(gh.hasUpdate);
     const canSelfUpdate = st.canSelfUpdate !== false;
-    const busy = state.selfUpdatePending || ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
+    const busy = state.selfUpdatePending || isSelfUpdateActive(st);
     const pct = Math.max(0, Math.min(100, Math.round(Number(st.progress) || 0)));
+    const stageBtnLabel = busy
+      ? (st.state === 'restarting'
+          ? '♻️ 正在重启...'
+          : (st.state === 'applying'
+              ? `📦 安装中 ${pct}%`
+              : (st.state === 'verifying'
+                  ? `🔍 校验中 ${pct}%`
+                  : `⏳ 下载中 ${pct}%`)))
+      : `⚡ 一键更新到 v${latestVer}`;
     let statusLine = `当前版本 v${curVer}（已是最新正式版）`;
     if (busy && st.message) statusLine = escWorkshopHtml(st.message);
-    else if (st.state === 'error' && st.lastError) statusLine = `⚠️ ${escWorkshopHtml(st.lastError)}`;
+    else if (st.state === 'done' && st.updatedFiles > 0 && st.message) statusLine = escWorkshopHtml(st.message);
+    else if (st.state === 'error' && (st.lastError || st.message)) statusLine = `⚠️ ${escWorkshopHtml(st.lastError || st.message)}`;
     else if (hasUpdate) statusLine = `🚀 发现新版本 v${latestVer}（当前 v${curVer}），支持一键原地升级并完整保留你的壁纸、配置与已装皮肤`;
     else if (!canSelfUpdate) statusLine = `当前版本 v${curVer} · 检测到 Git 开发源码仓库，自动覆盖已保护性关闭`;
 
@@ -3627,7 +3809,7 @@ export function createThemeWorkshopController(deps) {
       `<span>🚀 9. 自动更新与版本推送</span>
        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
          <button type="button" class="gn-pill" data-ws-act="check-update" ${busy ? 'disabled' : ''}>🔍 立即检查</button>
-         ${hasUpdate && canSelfUpdate ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${busy ? 'disabled' : ''}>${busy ? '⏳ 更新中...' : `⚡ 一键更新到 v${latestVer}`}</button>` : ''}
+         ${hasUpdate && canSelfUpdate ? `<button type="button" class="gn-pill is-primary" data-ws-act="self-update" ${busy ? 'disabled' : ''}>${stageBtnLabel}</button>` : ''}
          <button type="button" class="gn-pill" data-ws-ext="${escWorkshopHtml(gh.releaseUrl || gh.releasesUrl || 'https://github.com/AEmbers/gemineko-hive/releases')}">📋 发行日志 ↗</button>
        </div>`,
       `
@@ -5765,6 +5947,9 @@ export function createThemeWorkshopController(deps) {
       void loadMobileConnectStatus(false);
     }
     syncTelemetryPolling();
+    if (state.open && (state.selfUpdatePending || isSelfUpdateActive(state.selfUpdate))) {
+      startSelfUpdatePolling();
+    }
     render();
     if (!next && wasOpen) {
       restoreFocus();
@@ -5889,10 +6074,30 @@ export function createThemeWorkshopController(deps) {
     }
   }
 
-  function syncSelfUpdateStatus(st) {
+  function syncSelfUpdateStatus(st, opts = {}) {
     if (!st || typeof st !== 'object') return;
-    state.selfUpdate = { ...(state.selfUpdate || {}), ...st };
-    state.selfUpdatePending = ['checking', 'downloading', 'verifying', 'applying', 'restarting'].includes(st.state);
+    selfUpdatePollSeq += 1;
+    selfUpdateConsecutiveFailures = 0;
+    const prev = state.selfUpdate;
+    const wasActive = state.selfUpdatePending || isSelfUpdateActive(prev);
+    const nextSt = prev?.state === 'restarting' && st.state === 'idle'
+      ? resolveRestartedIdleStatus(prev, st)
+      : { ...(prev || {}), ...st };
+    state.selfUpdate = nextSt;
+    state.selfUpdatePending = isSelfUpdateActive(nextSt);
+    if (nextSt.state === 'restarting') {
+      if (!selfUpdateRestartSince) selfUpdateRestartSince = Date.now();
+    } else {
+      selfUpdateRestartSince = 0;
+    }
+    if (state.selfUpdatePending) {
+      if (opts?.allowPolling !== false && state.open) {
+        startSelfUpdatePolling();
+      }
+    } else {
+      stopSelfUpdatePolling();
+      if (wasActive) applySelfUpdateTerminalToast(state.selfUpdate);
+    }
     if (state.open) render();
   }
 

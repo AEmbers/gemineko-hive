@@ -10,6 +10,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { BRAND_META } from '../meta/brand.mjs';
+import { extractTarGzBufferWithNode } from './asset-pack-manager.mjs';
 import { compareSemver } from './github-pulse.mjs';
 import { buildGithubMirrorCandidates, proxyFetch, redactProxyError } from './proxy-fetch.mjs';
 
@@ -41,6 +42,92 @@ export const SELF_UPDATE_SYNC_DIRS = [
 
 export const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
+export const DOWNLOAD_STALL_TIMEOUT_MS = 30_000;
+export const TAR_EXTRACT_TIMEOUT_MS = 90_000;
+export const ACTIVE_SELF_UPDATE_STATES = Object.freeze([
+  'checking',
+  'downloading',
+  'verifying',
+  'applying',
+  'restarting',
+]);
+
+/**
+ * 判断自更新状态是否处于活跃推进中。
+ * @param {string} state
+ * @returns {boolean}
+ */
+export function isSelfUpdateActiveState(state) {
+  return ACTIVE_SELF_UPDATE_STATES.includes(String(state || ''));
+}
+
+/**
+ * 校验 Buffer 前 2 字节是否为合法 gzip 魔数（0x1f 0x8b）。
+ * @param {Buffer | Uint8Array | null | undefined} buf
+ * @returns {boolean}
+ */
+export function isGzipMagicBuffer(buf) {
+  return Boolean(buf && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b);
+}
+
+/**
+ * 解析当前平台应使用的系统原生 tar 可执行文件路径。
+ * Windows 优先选择 `%SystemRoot%\System32\tar.exe`（内置 bsdtar），
+ * 防止 PATH 中靠前的 Git/MSYS GNU tar 将 `C:\...` 盘符误解析为远程主机。
+ * @param {{ platform?: string, env?: NodeJS.ProcessEnv, existsFn?: (p: string) => boolean }} [opts]
+ * @returns {string}
+ */
+export function resolveSystemTarExecutable(opts = {}) {
+  const platform = opts.platform || process.platform;
+  if (platform === 'win32') {
+    const env = opts.env || process.env;
+    const candidates = [env?.SystemRoot, env?.WINDIR]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter((v) => v && path.win32.isAbsolute(v));
+    const existsFn = typeof opts.existsFn === 'function' ? opts.existsFn : fs.existsSync;
+    for (const sysRoot of candidates) {
+      const sysTar = path.win32.join(sysRoot, 'System32', 'tar.exe');
+      try {
+        if (existsFn(sysTar)) return sysTar;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return 'tar';
+}
+
+function sleepSync(ms) {
+  const waitMs = Math.max(1, Math.floor(ms));
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+  } catch {
+    const end = Date.now() + waitMs;
+    while (Date.now() < end) {
+      /* fallback */
+    }
+  }
+}
+
+function copyFileWithRetrySync(src, dst) {
+  const retryCodes = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN']);
+  const delays = [60, 140, 260];
+  for (let i = 0; i <= delays.length; i += 1) {
+    try {
+      fs.copyFileSync(src, dst);
+      return;
+    } catch (err) {
+      if (!retryCodes.has(err?.code) || i === delays.length) {
+        throw err;
+      }
+      sleepSync(delays[i]);
+    }
+  }
+}
+
+function yieldEventLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
 /**
  * 规范化版本号（去除前导 v，限制合法 semver 字符防止路径/URL 注入）。
@@ -193,7 +280,7 @@ export function syncPluginFilesWithRollback(sourceRoot, targetRoot, backupDir) {
     if (fs.existsSync(dst)) {
       const bak = path.join(backupDir, relPath);
       fs.mkdirSync(path.dirname(bak), { recursive: true });
-      fs.copyFileSync(dst, bak);
+      copyFileWithRetrySync(dst, bak);
       backedUp.set(relPath, bak);
     } else {
       createdNew.push(relPath);
@@ -209,7 +296,7 @@ export function syncPluginFilesWithRollback(sourceRoot, targetRoot, backupDir) {
       const src = path.join(sourceRoot, file);
       if (!fs.existsSync(src)) continue;
       ensureBackup(file);
-      fs.copyFileSync(src, path.join(targetRoot, file));
+      copyFileWithRetrySync(src, path.join(targetRoot, file));
       updatedFiles += 1;
     }
 
@@ -228,7 +315,7 @@ export function syncPluginFilesWithRollback(sourceRoot, targetRoot, backupDir) {
         ensureBackup(fullRel);
         const dstFile = path.join(dstSub, rel);
         fs.mkdirSync(path.dirname(dstFile), { recursive: true });
-        fs.copyFileSync(path.join(srcSub, rel), dstFile);
+        copyFileWithRetrySync(path.join(srcSub, rel), dstFile);
         updatedFiles += 1;
       }
 
@@ -291,6 +378,11 @@ export function createSelfUpdaterService(options) {
   const repoRoot = path.resolve(options.repoRoot);
   const currentVersion = normalizeReleaseVersion(options.currentVersion) || String(options.currentVersion || '1.0.0');
   const fetchFn = options.fetchFn || proxyFetch;
+  const downloadTimeoutMs = Number(options.downloadTimeoutMs) > 0 ? Number(options.downloadTimeoutMs) : DOWNLOAD_TIMEOUT_MS;
+  const downloadStallTimeoutMs = Number(options.downloadStallTimeoutMs) > 0
+    ? Number(options.downloadStallTimeoutMs)
+    : DOWNLOAD_STALL_TIMEOUT_MS;
+  const tarTimeoutMs = Number(options.tarTimeoutMs) > 0 ? Number(options.tarTimeoutMs) : TAR_EXTRACT_TIMEOUT_MS;
   const isGitRepo = fs.existsSync(path.join(repoRoot, '.git'));
 
   let inFlightPromise = null;
@@ -305,6 +397,7 @@ export function createSelfUpdaterService(options) {
     sourceUrl: '',
     lastCheckedAt: 0,
     lastUpdatedAt: 0,
+    lastStateAt: 0,
     lastError: '',
     updatedFiles: 0,
     restarting: false,
@@ -312,13 +405,83 @@ export function createSelfUpdaterService(options) {
   };
 
   function emit(patch) {
-    status = { ...status, ...patch };
+    status = { ...status, lastStateAt: Date.now(), ...patch };
     try {
       options.onProgress?.({ ...status });
     } catch {
       /* ignore */
     }
     return status;
+  }
+
+  async function readResponseBufferWithStallWatchdog(res, ctrl, baseProgress, lineLabel) {
+    const contentLength = Number(res.headers?.get?.('content-length') || 0);
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const ab = await res.arrayBuffer();
+      const buf = Buffer.from(ab);
+      if (buf.length > MAX_ARCHIVE_BYTES) {
+        throw new Error(`超出 ${Math.round(MAX_ARCHIVE_BYTES / 1024 / 1024)}MB 安全上限`);
+      }
+      return buf;
+    }
+
+    const reader = res.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    let lastEmitAt = 0;
+    let stalled = false;
+    let stallTimer = null;
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        stalled = true;
+        try { ctrl.abort(); } catch {}
+        try { void reader.cancel().catch(() => {}); } catch {}
+      }, downloadStallTimeoutMs);
+    };
+
+    try {
+      armStall();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        armStall();
+        const chunk = Buffer.from(value);
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_ARCHIVE_BYTES) {
+          try { void reader.cancel().catch(() => {}); } catch {}
+          throw new Error(`超出 ${Math.round(MAX_ARCHIVE_BYTES / 1024 / 1024)}MB 安全上限`);
+        }
+        chunks.push(chunk);
+        const now = Date.now();
+        if (now - lastEmitAt >= 450) {
+          lastEmitAt = now;
+          const dlMb = (totalBytes / (1024 * 1024)).toFixed(1);
+          const pct = contentLength > 0
+            ? Math.min(58, Math.max(baseProgress, Math.round(baseProgress + (totalBytes / contentLength) * 35)))
+            : Math.min(56, baseProgress + Math.round(totalBytes / (5 * 1024 * 1024)));
+          const sizeLabel = contentLength > 0
+            ? `${dlMb} / ${(contentLength / (1024 * 1024)).toFixed(1)} MB`
+            : `${dlMb} MB`;
+          emit({
+            state: 'downloading',
+            progress: pct,
+            message: `${lineLabel}（${sizeLabel}）`,
+          });
+        }
+      }
+      if (stalled) {
+        throw Object.assign(new Error('下载流长时间无响应（已自动切换备用线路）'), { name: 'StallError' });
+      }
+      return Buffer.concat(chunks, totalBytes);
+    } catch (err) {
+      if (stalled) {
+        throw Object.assign(new Error('下载流长时间无响应（已自动切换备用线路）'), { name: 'StallError' });
+      }
+      throw err;
+    } finally {
+      if (stallTimer) clearTimeout(stallTimer);
+    }
   }
 
   async function downloadArchiveWithFallback(candidates, destPath) {
@@ -328,14 +491,18 @@ export function createSelfUpdaterService(options) {
     const errors = [];
     for (let i = 0; i < candidates.length; i += 1) {
       const url = candidates[i];
+      const baseProgress = 15 + i * 5;
+      const lineLabel = i === 0
+        ? '正在从 GitHub 下载最新版更新包...'
+        : `正在切换备用线路下载（${i + 1}/${candidates.length}）...`;
       emit({
         state: 'downloading',
-        progress: 15 + i * 8,
-        message: i === 0 ? '正在从 GitHub 下载最新版更新包...' : `正在切换备用线路下载（${i + 1}/${candidates.length}）...`,
+        progress: baseProgress,
+        message: lineLabel,
         sourceUrl: url,
       });
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), DOWNLOAD_TIMEOUT_MS);
+      const timer = setTimeout(() => ctrl.abort(), downloadTimeoutMs);
       try {
         const res = await fetchFn(url, {
           signal: ctrl.signal,
@@ -343,23 +510,28 @@ export function createSelfUpdaterService(options) {
           headers: { 'User-Agent': `gemineko-hive/${currentVersion}` },
         });
         if (!res || !res.ok) {
+          try { await res?.body?.cancel?.(); } catch {}
           errors.push(`${url} -> HTTP ${res?.status || 'ERR'}`);
           continue;
         }
-        const ab = await res.arrayBuffer();
-        const buf = Buffer.from(ab);
-        if (buf.length < 1024) {
-          errors.push(`${url} -> 响应过小 (${buf.length}B)`);
+        const ctype = String(res.headers?.get?.('content-type') || '').toLowerCase();
+        if (ctype.includes('text/html')) {
+          try { await res.body?.cancel?.(); } catch {}
+          errors.push(`${url} -> 镜像返回 HTML 页面而非归档包`);
           continue;
         }
-        if (buf.length > MAX_ARCHIVE_BYTES) {
-          errors.push(`${url} -> 超出 ${Math.round(MAX_ARCHIVE_BYTES / 1024 / 1024)}MB 安全上限`);
+        const buf = await readResponseBufferWithStallWatchdog(res, ctrl, baseProgress, lineLabel);
+        if (buf.length < 1024) {
+          errors.push(`${url} -> 响应过小 (${buf.length}B)`);
           continue;
         }
         fs.writeFileSync(destPath, buf);
         return { url, bytes: buf.length };
       } catch (err) {
-        errors.push(`${url} -> ${err?.name === 'AbortError' ? '下载超时' : redactProxyError(err)}`);
+        const label = err?.name === 'StallError'
+          ? err.message
+          : (err?.name === 'AbortError' ? '下载超时' : redactProxyError(err));
+        errors.push(`${url} -> ${label}`);
       } finally {
         clearTimeout(timer);
       }
@@ -367,12 +539,46 @@ export function createSelfUpdaterService(options) {
     throw new Error(`全部下载线路均失败，请检查网络或代理设置（${redactProxyError(errors[0] || '网络不可达')}）`);
   }
 
+  function readFileHeadBytes(filePath, byteCount = 2) {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(byteCount);
+      const n = fs.readSync(fd, buf, 0, byteCount, 0);
+      return buf.subarray(0, n);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   async function defaultExtractTarGz(archivePath, extractDir) {
+    const head = readFileHeadBytes(archivePath, 2);
+    if (!isGzipMagicBuffer(head)) {
+      throw new Error('更新包格式校验失败（下载内容非有效 .tar.gz 压缩包）');
+    }
     fs.mkdirSync(extractDir, { recursive: true });
-    await execFileAsync('tar', ['-xzf', archivePath, '-C', extractDir], {
-      windowsHide: true,
-      timeout: 30_000,
-    });
+    const tarExe = resolveSystemTarExecutable();
+    const runTar = typeof options.execTarFn === 'function'
+      ? options.execTarFn
+      : () => execFileAsync(tarExe, ['-xzf', archivePath, '-C', extractDir], {
+          windowsHide: true,
+          timeout: tarTimeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+    try {
+      await runTar(archivePath, extractDir, tarExe);
+    } catch {
+      // 若系统 tar 失败（如 PATH 命中 GNU tar 误把 C: 当远程主机或杀软拦截超时），安全清空目录后回退纯 Node 解压
+      try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+      fs.mkdirSync(extractDir, { recursive: true });
+      const gzBuf = fs.readFileSync(archivePath);
+      const count = extractTarGzBufferWithNode(gzBuf, extractDir, {
+        ...(Number(options.maxGunzipBytes) > 0 ? { maxOutputLength: Number(options.maxGunzipBytes) } : {}),
+        ...(Number(options.maxTarEntries) > 0 ? { maxEntries: Number(options.maxTarEntries) } : {}),
+      });
+      if (count <= 0) {
+        throw new Error('内置纯 Node 解压更新包失败（未释放出有效文件）');
+      }
+    }
   }
 
   async function executeUpdate({ force = false, targetVersion = '', trigger = 'manual' } = {}) {
@@ -432,11 +638,19 @@ export function createSelfUpdaterService(options) {
       emit({
         state: 'verifying',
         progress: 60,
-        message: `正在解压并校验 v${resolvedTarget} 完整性...`,
+        message: `正在解压 v${resolvedTarget} 更新包...`,
       });
+      await yieldEventLoop();
 
       const extractFn = typeof options.extractFn === 'function' ? options.extractFn : defaultExtractTarGz;
       await extractFn(archivePath, extractDir);
+
+      emit({
+        state: 'verifying',
+        progress: 72,
+        message: `正在校验 v${resolvedTarget} 文件完整性与安全边界...`,
+      });
+      await yieldEventLoop();
 
       const verified = verifyExtractedPluginTree(extractDir);
       if (!verified.ok || !verified.rootDir) {
@@ -460,9 +674,10 @@ export function createSelfUpdaterService(options) {
 
       emit({
         state: 'applying',
-        progress: 78,
+        progress: 82,
         message: `正在原子安装 v${verified.version}（保留全部用户配置与壁纸）...`,
       });
+      await yieldEventLoop();
 
       const syncRes = syncPluginFilesWithRollback(verified.rootDir, repoRoot, backupDir);
 
@@ -498,6 +713,7 @@ export function createSelfUpdaterService(options) {
           ? `🎉 已更新至 v${verified.version}，正在自动热重启后台并刷新主窗口（约 2 秒）...`
           : `🎉 已更新至 v${verified.version}！请重新开关插件或重启 Antigravity 生效。`,
       });
+      await yieldEventLoop();
 
       return {
         ok: true,

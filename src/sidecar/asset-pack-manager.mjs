@@ -21,6 +21,8 @@ const EXTRA_VOICE_ROLES = new Set(['hydrogen', 'helium', 'carbon', 'claude', 'gp
 const SPRITE_FILE_RE = /^(neon|hydrogen|helium|carbon|claude|gpt)-(thinking|reading|editing|running|asking|ponder|idle)\.png$/i;
 
 export const POSIX_ZIP_EXTRACTOR_ORDER = Object.freeze(['unzip', 'bsdtar', 'python3', 'busybox']);
+export const DEFAULT_MAX_GUNZIP_BYTES = 512 * 1024 * 1024;
+export const DEFAULT_MAX_TAR_ENTRIES = 50_000;
 
 /**
  * 校验单个 ZIP 条目相对路径是否安全（拦截盘符、NUL 字节、绝对路径与 `..` 目录穿越）。
@@ -167,22 +169,71 @@ export function verifySha256Digest(buf, expectedHex) {
 }
 
 /**
+ * 严格按 POSIX.1-2001 字节长度前缀解析 PAX 扩展头（typeFlag='x'），仅提取首条真实 `path=` 记录。
+ * 拒绝零长度、负数、非数字、越界或缺失换行分隔符的畸形记录，避免注入与死循环。
+ * @param {Buffer} dataSlice
+ * @returns {string}
+ */
+function parsePaxExtendedHeaderPath(dataSlice) {
+  let cursor = 0;
+  let firstPath = '';
+  while (cursor < dataSlice.length) {
+    const spaceIdx = dataSlice.indexOf(0x20, cursor);
+    if (spaceIdx <= cursor) {
+      throw new Error('tar PAX 扩展头格式非法：缺少记录长度分隔符');
+    }
+    const lenStr = dataSlice.subarray(cursor, spaceIdx).toString('ascii');
+    if (!/^\d+$/.test(lenStr)) {
+      throw new Error('tar PAX 扩展头格式非法：长度字段非纯数字');
+    }
+    const recLen = Number.parseInt(lenStr, 10);
+    if (!Number.isSafeInteger(recLen) || recLen <= 0 || cursor + recLen > dataSlice.length) {
+      throw new Error('tar PAX 扩展头格式非法：记录长度越界或非正数');
+    }
+    if (spaceIdx + 1 >= cursor + recLen || dataSlice[cursor + recLen - 1] !== 0x0a) {
+      throw new Error('tar PAX 扩展头格式非法：记录未以换行符结束');
+    }
+    const body = dataSlice.subarray(spaceIdx + 1, cursor + recLen - 1).toString('utf8');
+    const eqIdx = body.indexOf('=');
+    if (eqIdx <= 0) {
+      throw new Error('tar PAX 扩展头格式非法：缺少键值分隔符');
+    }
+    const key = body.slice(0, eqIdx);
+    const val = body.slice(eqIdx + 1);
+    if (key === 'path' && !firstPath) {
+      firstPath = val;
+    }
+    cursor += recLen;
+  }
+  return firstPath;
+}
+
+/**
  * 零外部依赖内置 `.tar.gz` 解压（基于 `node:zlib` gunzip + POSIX ustar 解析）。
  * 严格拦截符号链接/硬链接与目录穿越，安全释放全部常规文件至 `destDir`。
  * @param {Buffer} gzBuf
  * @param {string} destDir
+ * @param {{ maxOutputLength?: number, maxEntries?: number }} [opts]
  * @returns {number}
  */
-export function extractTarGzBufferWithNode(gzBuf, destDir) {
+export function extractTarGzBufferWithNode(gzBuf, destDir, opts = {}) {
   if (!Buffer.isBuffer(gzBuf) || gzBuf.length < 20) {
     throw new Error('无效的 tar.gz 压缩包：文件长度过短');
   }
-  const tarBuf = gunzipSync(gzBuf);
+  const maxOutputLength = Number.isFinite(Number(opts?.maxOutputLength)) && Number(opts.maxOutputLength) > 0
+    ? Math.floor(Number(opts.maxOutputLength))
+    : DEFAULT_MAX_GUNZIP_BYTES;
+  const maxEntries = Number.isFinite(Number(opts?.maxEntries)) && Number(opts.maxEntries) > 0
+    ? Math.floor(Number(opts.maxEntries))
+    : DEFAULT_MAX_TAR_ENTRIES;
+  const tarBuf = gunzipSync(gzBuf, { maxOutputLength });
   const absDest = path.resolve(destDir);
   mkdirSync(absDest, { recursive: true });
 
   let offset = 0;
   let extractedCount = 0;
+  let seenEntries = 0;
+  let pendingLongName = '';
   while (offset + 512 <= tarBuf.length) {
     const hdr = tarBuf.subarray(offset, offset + 512);
     offset += 512;
@@ -191,13 +242,18 @@ export function extractTarGzBufferWithNode(gzBuf, destDir) {
       break;
     }
 
+    seenEntries += 1;
+    if (seenEntries > maxEntries) {
+      throw new Error(`tar 条目数超出安全上限 (${maxEntries})`);
+    }
+
     const namePart = hdr.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
     const prefixPart = hdr.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
-    const rawName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
+    const rawHeaderName = prefixPart ? `${prefixPart}/${namePart}` : namePart;
     const sizeRaw = hdr.subarray(124, 136).toString('utf8').replace(/\0.*$/, '').trim();
     const size = sizeRaw ? Number.parseInt(sizeRaw, 8) : 0;
     if (!Number.isFinite(size) || size < 0 || offset + size > tarBuf.length) {
-      throw new Error(`tar 条目长度异常：${rawName}`);
+      throw new Error(`tar 条目长度异常：${rawHeaderName}`);
     }
 
     const typeByte = hdr[156];
@@ -205,10 +261,21 @@ export function extractTarGzBufferWithNode(gzBuf, destDir) {
     const dataSlice = tarBuf.subarray(offset, offset + size);
     offset += Math.ceil(size / 512) * 512;
 
-    // 跳过 PAX 扩展头元数据块，拒绝软硬链接逃逸
-    if (typeFlag === 'x' || typeFlag === 'g') {
+    // 严格按字节长度解析 PAX 扩展头（typeFlag='x'）与 GNU LongLink（typeFlag='L'），拒绝软硬链接逃逸
+    if (typeFlag === 'x') {
+      const paxPath = parsePaxExtendedHeaderPath(dataSlice);
+      if (paxPath) pendingLongName = paxPath;
       continue;
     }
+    if (typeFlag === 'L') {
+      pendingLongName = dataSlice.toString('utf8').replace(/\0.*$/, '');
+      continue;
+    }
+    if (typeFlag === 'g') {
+      continue;
+    }
+    const rawName = pendingLongName || rawHeaderName;
+    pendingLongName = '';
     if (typeFlag === '1' || typeFlag === '2') {
       throw new Error(`安全拦截：tar.gz 包含不受支持的链接条目 (${rawName})`);
     }
