@@ -4016,17 +4016,82 @@ export function createDesktopLiveService(deps = {}) {
     ));
   }
 
+  const DEFAULT_TRANSCRIPT_TAIL_MAX_BYTES = 4 * 1024 * 1024;
+  const transcriptTailMaxBytes = Number.isFinite(Number(deps.transcriptTailMaxBytes))
+    ? Math.max(4096, Math.trunc(Number(deps.transcriptTailMaxBytes)))
+    : DEFAULT_TRANSCRIPT_TAIL_MAX_BYTES;
+
+  function sliceTailText(text, maxBytes) {
+    const buf = Buffer.from(text, 'utf8');
+    if (buf.length <= maxBytes) {
+      return { text, truncatedTail: false };
+    }
+    const chunk = buf.subarray(buf.length - maxBytes).toString('utf8');
+    const firstNl = chunk.indexOf('\n');
+    return {
+      text: firstNl >= 0 ? chunk.slice(firstNl + 1) : '',
+      truncatedTail: true,
+    };
+  }
+
+  function readTranscriptContentBounded(logPath, tailOnly) {
+    if (tailOnly && fsReadFile === fs.readFileSync) {
+      let st;
+      try {
+        st = fsStat(logPath);
+      } catch {
+        return null;
+      }
+      if (st?.isFile?.() && st.size > transcriptTailMaxBytes) {
+        const startOffset = st.size - transcriptTailMaxBytes;
+        const len = st.size - startOffset;
+        const buf = Buffer.allocUnsafe(len);
+        let fd;
+        let totalRead = 0;
+        try {
+          fd = fs.openSync(logPath, 'r');
+          while (totalRead < len) {
+            const n = fs.readSync(fd, buf, totalRead, len - totalRead, startOffset + totalRead);
+            if (n <= 0) break;
+            totalRead += n;
+          }
+        } catch {
+          return null;
+        } finally {
+          if (fd !== undefined) {
+            try { fs.closeSync(fd); } catch {}
+          }
+        }
+        const chunk = buf.subarray(0, totalRead).toString('utf8');
+        // 丢弃可能从多字节字符或 JSON 行中间截断的首行残片
+        const firstNl = chunk.indexOf('\n');
+        return {
+          text: firstNl >= 0 ? chunk.slice(firstNl + 1) : '',
+          truncatedTail: true,
+        };
+      }
+    }
+    try {
+      const text = fsReadFile(logPath, 'utf8');
+      if (tailOnly && typeof text === 'string' && text.length > transcriptTailMaxBytes) {
+        return sliceTailText(text, transcriptTailMaxBytes);
+      }
+      return { text, truncatedTail: false };
+    } catch {
+      return null;
+    }
+  }
+
   function readTranscriptSnapshot(conversationId, afterStep = -1, limit = 120) {
     const logPath = resolveTranscriptPath(conversationId);
     if (!logPath) {
       return { exists: false, entries: [], lastStepIndex: -1, totalEntries: 0 };
     }
-    let content = '';
-    try {
-      content = fsReadFile(logPath, 'utf8');
-    } catch {
+    const readRes = readTranscriptContentBounded(logPath, afterStep < 0);
+    if (!readRes) {
       return { exists: false, entries: [], lastStepIndex: -1, totalEntries: 0 };
     }
+    const content = readRes.text;
     const { entries, lastStepIndex, activeModel: parsedActiveModel } = parseTranscriptText(content);
     let activeModel = parsedActiveModel || null;
     if (!activeModel) {
