@@ -1535,6 +1535,8 @@ export async function createHiveSidecarServer(options = {}) {
           plugin: 'gemineko-hive',
           version: BRAND_META.version,
           sidecar: 'hive_board',
+          pid: process.pid,
+          uptimeSec: Math.floor(process.uptime()),
           acpTunnelSupported: true,
         });
         return;
@@ -3765,7 +3767,34 @@ export async function createHiveSidecarServer(options = {}) {
   actualPort = typeof addr === 'object' && addr ? addr.port : listenPort;
   const origin = `http://127.0.0.1:${actualPort}`;
 
+  const isProcessAlive = (pid) => {
+    const n = Number(pid);
+    if (!Number.isInteger(n) || n <= 0) return false;
+    try {
+      process.kill(n, 0);
+      return true;
+    } catch (err) {
+      return err && err.code === 'EPERM';
+    }
+  };
+
+  const cleanupStaleRuntimeEndpoint = () => {
+    try {
+      if (!runtimeEndpointPath || !fs.existsSync(runtimeEndpointPath)) return false;
+      const cur = JSON.parse(fs.readFileSync(runtimeEndpointPath, 'utf8'));
+      const ownerPid = Number(cur?.pid);
+      if (ownerPid > 0 && ownerPid !== process.pid && !isProcessAlive(ownerPid)) {
+        fs.unlinkSync(runtimeEndpointPath);
+        return true;
+      }
+    } catch {
+      /* 忽略损坏或无权限的旧名片清理异常 */
+    }
+    return false;
+  };
+
   const writeRuntimeEndpoint = () => {
+    cleanupStaleRuntimeEndpoint();
     try {
       const dir = path.dirname(runtimeEndpointPath);
       fs.mkdirSync(dir, { recursive: true });
