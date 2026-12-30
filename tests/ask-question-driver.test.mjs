@@ -9,6 +9,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import {
   buildHostAskQuestionDriverSnippet,
   computeMultiSelectToggleIndices,
@@ -491,7 +493,36 @@ test('PBT #1（150 组确定性种子 PRNG）：选项徽标剥离匹配与多�
   }
 });
 
-test('Sidecar 端到端闭环：400/409/503/504、幂等防重入、乱序 Ack 与 close() 零泄漏（Issue #43）', async () => {
+// 生产环境中 HTTP 请求在等待 Ack 时仍在进行。通过真实连接测试 unref 的超时与响应。
+async function listenForAsk(t, svc) {
+  let onDispatch;
+  const server = createServer(async (req, res) => {
+    try {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      req._body = JSON.parse(body);
+      const pending = svc.handleDesktopRequest(req, res, new URL(req.url, 'http://127.0.0.1'), {});
+      onDispatch?.();
+      await pending;
+    } catch (error) {
+      res.destroy(error);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/mobile/desktop/sessions/';
+  // 每个场景串行提交，收到请求后才派发模拟窗口的 Ack。
+  return async (convId, body, dispatch) => {
+    onDispatch = dispatch;
+    const response = await fetch(base + convId + '/ask-question-answer', {
+      method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+    });
+    return { statusCode: response.status, json: await response.json() };
+  };
+}
+
+test('Sidecar 端到端闭环：400/409/503/504、幂等防重入、乱序 Ack 与 close() 零泄漏（Issue #43）', async (t) => {
   let hostClients = 0;
   const broadcasts = [];
   const svc = createDesktopLiveService({
@@ -589,7 +620,8 @@ test('Sidecar 端到端闭环：400/409/503/504、幂等防重入、乱序 Ack �
   }
 
   // 5. 超时 -> 504 + 乱序迟到 Ack 零异常
-  const r504 = await callAsk('conv-12345678', {
+  const postAsk = await listenForAsk(t, svc);
+  const r504 = await postAsk('conv-12345678', {
     requestId: 'desktop-ask-timeout-1',
     action: 'skip',
   });
@@ -613,7 +645,7 @@ test('Sidecar 端到端闭环：400/409/503/504、幂等防重入、乱序 Ack �
   assert.equal(rClose.json.error, 'desktop_live_closed');
 });
 
-test('PBT #2（150 组确定性种子 PRNG）：协议对抗校验、跨会话拒签与 Ack 零泄漏不变量（Issue #43）', async () => {
+test('PBT #2（150 组确定性种子 PRNG）：协议对抗校验、跨会话拒签与 Ack 零泄漏不变量（Issue #43）', async (t) => {
   const SEED = 0x20260432;
   const rand = createPrng(SEED);
   let broadcastCount = 0;
@@ -669,6 +701,7 @@ test('PBT #2（150 组确定性种子 PRNG）：协议对抗校验、跨会话�
     { action: 'submit', answers: [{ customText: 'x'.repeat(4001) }] },
   ];
 
+  const postAsk = await listenForAsk(t, svc);
   for (let trial = 0; trial < 150; trial += 1) {
     const isInvalid = rand() < 0.5;
     if (isInvalid) {
@@ -700,10 +733,7 @@ test('PBT #2（150 组确定性种子 PRNG）：协议对抗校验、跨会话�
               },
             ],
           };
-      const req = { method: 'POST', _body: payload };
-      const res = createMockRes();
-      const urlObj = new URL('http://127.0.0.1/api/mobile/desktop/sessions/conv-pbt-0001/ask-question-answer');
-      await svc.handleDesktopRequest(req, res, urlObj, {});
+      const res = await postAsk('conv-pbt-0001', payload);
       assert.ok(
         [200, 409, 504].includes(res.statusCode),
         `seed=${SEED} trial=${trial}: 合法载荷状态码异常 ${res.statusCode}`,
@@ -939,7 +969,7 @@ test('多窗口 SSE 广播回归：后台窗口先回 conversation_mismatch 不�
   svc.close();
 });
 
-test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 组确定性种子 PRNG，防 conversation_mismatch 抢杀）', async () => {
+test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 组确定性种子 PRNG，防 conversation_mismatch 抢杀）', async (t) => {
   // 根因：多主窗口连接 /api/host-events 时，后台窗口会先回执 conversation_mismatch；
   // 聚合器必须按真实投递窗口数 expectedResponders 等待并去重，不抢杀目标窗口成功或确定性错误回执。
   const SEED = 0x20260490;
@@ -967,6 +997,7 @@ test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 �
   };
 
   initSvc(120);
+  const postAsk = await listenForAsk(t, svc);
 
   for (let trial = 0; trial < 160; trial += 1) {
     const n = 1 + Math.floor(rand() * 8); // 1..8 个窗口
@@ -1095,30 +1126,17 @@ test('PBT #3 [Issue #49]: N=1..8 多窗口 Ack 聚合状态机不变量（160 �
       plannedAcks[j] = tmp;
     }
 
-    const req = {
-      method: 'POST',
-      _body: {
-        requestId: reqId,
-        action: 'submit',
-        answers: [{ questionIndex: 0, selectedIndices: [0] }],
-      },
-    };
-    const res = createMockRes();
-    const urlObj = new URL(`http://127.0.0.1/api/mobile/desktop/sessions/${targetConv}/ask-question-answer`);
-
     const startedAt = Date.now();
-    const reqPromise = svc.handleDesktopRequest(req, res, urlObj, {});
-
-    // 异步分批派发所有计划 Ack（间隔 0~2ms）
-    for (let k = 0; k < plannedAcks.length; k += 1) {
-      const ack = plannedAcks[k];
-      const delay = rand() < 0.4 ? 0 : 1 + Math.floor(rand() * 3);
-      setTimeout(() => {
-        svc.resolveAskQuestionAck(ack);
-      }, delay);
-    }
-
-    await reqPromise;
+    const res = await postAsk(targetConv, {
+      requestId: reqId,
+      action: 'submit',
+      answers: [{ questionIndex: 0, selectedIndices: [0] }],
+    }, () => {
+      for (const ack of plannedAcks) {
+        const delay = rand() < 0.4 ? 0 : 1 + Math.floor(rand() * 3);
+        setTimeout(() => svc.resolveAskQuestionAck(ack), delay);
+      }
+    });
     const elapsedMs = Date.now() - startedAt;
     const ctx = `seed=${SEED} trial=${trial} mode=${mode} n=${currentDelivered} useWindowIds=${useWindowIds} status=${res.statusCode} body=${JSON.stringify(res.json)}`;
 
