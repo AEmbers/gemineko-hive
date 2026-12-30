@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.22] - 2026-12-30
+
+### Fixed
+- 氦基米的思考、阅读、编辑、运行、提问、沉思和待机立绘恢复为 4 帧透明循环动画，星穹飒影使用 12 帧循环。保留原角色造型、文件名与全息静态图（#67）。
+- 补充 Sidecar 事件循环监测，限制会话日志尾部读取并清理失效的服务地址（#66）。
+- Helium now animates in all seven standard poses and the heroic skin. The holographic portrait remains static.
+
 ## [1.2.21] - 2026-12-27
 
 ### Fixed
