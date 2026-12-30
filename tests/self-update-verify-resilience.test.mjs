@@ -543,7 +543,7 @@ test('属性测试：PAX 长路径解压、tar 选型与更新状态机不变量
 
   // 3. Windows 下即使 PATH 含其他目录，只要 System32\tar.exe 存在就必须优先选用
   for (const sysRoot of ['C:\\Windows', 'D:\\WINNT']) {
-    const expected = path.join(sysRoot, 'System32', 'tar.exe');
+    const expected = path.win32.join(sysRoot, 'System32', 'tar.exe');
     const resolved = resolveSystemTarExecutable({
       platform: 'win32',
       env: { SystemRoot: sysRoot },
