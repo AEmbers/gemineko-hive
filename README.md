@@ -4,7 +4,7 @@
   <img src="assets/logo.png" width="116" alt="Gemineko Hive Icon" />
 </p>
 
-<h1 align="center">Gemineko Hive · 基米窝 v1.2.21</h1>
+<h1 align="center">Gemineko Hive · 基米窝 v1.2.22</h1>
 
 <p align="center">
   <a href="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml"><img src="https://github.com/AEmbers/gemineko-hive/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -16,7 +16,7 @@
 
 <p align="center">
   面向 <strong>Google Antigravity</strong> 的开源主题引擎与交互控件插件。<br />
-  将配色主题与 <strong>17 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供无框全息数据观测台（含 5 角色星轨光雕立绘）、开放立绘皮肤/壁纸自定义替换、伴侣台自由拖拽与隐私脱敏、电脑端移动桥、5 角色动态立绘与情境语音、插件内一键自动更新以及随时可逆的无损还原。
+  将配色主题与 <strong>17 个交互控件槽位</strong>解耦，支持通过 <code>GHIVE1</code> / <code>GWIDGET1</code> 口令分享配置、使用内置 <strong>Theme Studio MCP（11 工具）</strong>对话式实时调色，并提供无框全息数据观测台（含 6 角色星轨光雕立绘）、开放立绘皮肤/壁纸自定义替换、伴侣台自由拖拽与隐私脱敏、电脑端移动桥、6 角色动态立绘与情境语音、插件内一键自动更新以及随时可逆的无损还原。
 </p>
 
 <p align="center">
@@ -97,7 +97,7 @@
    - **控件商店（Widget Store）** 将界面拆为 **17 个独立槽位、56 款内置控件包**，全部立绘皮肤、壁纸、配色预设与隐藏台词零门槛开放，可跨主题自由混搭、选择本地立绘目录/图片自用替换或单槽位一键还原原生：
      - `model-selector`（4 套面板：猫娘点将编队台 / 元素晶格舱 / 星系跃迁图 / 棱镜光卡扇，兼容 `Gemini API Key` 模式提示）
      - `reasoning-control`（北斗星穹 / 星盘弧 / 引力共振环 / 算力晶簇阵，支持悬停滚轮切档）
-     - `telemetry-deck`（无框全息光学数据观测台：光锥悬浮投影仪 `holo-cone` 含 5 角色星轨光雕破框立绘 / 佩珀尔全息棱锥 `holo-prism` / 激光干涉星云场 `holo-nebula` / 猫窝星穹档案馆 `archive-console`；支持 5h/周双池配额与用量预测、Tok 速率 `/m` 与 `/s` 双档折线图、上下文与缓存命中率、18 周热力图、5 角色出勤榜及本地战报 PNG 导出）
+     - `telemetry-deck`（无框全息光学数据观测台：光锥悬浮投影仪 `holo-cone` 含 6 角色星轨光雕破框立绘 / 佩珀尔全息棱锥 `holo-prism` / 激光干涉星云场 `holo-nebula` / 猫窝星穹档案馆 `archive-console`；支持 5h/周双池配额与用量预测、Tok 速率 `/m` 与 `/s` 双档折线图、上下文与缓存命中率、18 周热力图、5 角色出勤榜及本地战报 PNG 导出）
      - `turn-navigator`（轮次导航栏）、`thinking-card`（思考折叠卡）、`home-emblem`（首页星钻）、`chrome-controls`（外框微控件，默认原生）
      - `composer-dock`（输入栏小猫，支持全屏自由拖拽、磁吸网格对齐与位置持久化）、`inline-cat`（行内活跃小猫）、`home-stage`（首页舞台）、`ask-stage`（提问舞台）、`corner-watermark`（角落立绘含 `heroic-live` 全身动态立绘）、`startup-stage`（开屏动画 / 自定义本地 MP4/WebM 视频）、`voice-pack`（语音包总控）
      - `character-skin`（立绘皮肤：默认 / 王冠 / 睡衣 / 终极 / 自定义目录与单图替换）、`stage-wallpaper`（背景壁纸：6 套内置壁纸 + 本地图片视频/HTTPS）、`theme-atmosphere`（6 套开放配色氛围）
@@ -107,8 +107,8 @@
    - 内置零依赖 Stdio MCP Server（配置键 `studio`，宿主工具全名 `mcp_gemineko-hive_studio_<工具名>`）与配套技能 [gemineko-theme-studio](skills/gemineko-theme-studio/SKILL.md)。
    - 在对话里描述风格或贴一张参考图，AI 即可实时调整 14 个 CSS 控件与 17 个交互槽位，并自动生成分享口令或投稿内容。
 
-3. **5 角色动态立绘、摸头语音、12 彩蛋与隐私脱敏**
-   - 覆盖 `Neon` / `Hydrogen` / `Carbon` / `Claude` / `GPT` 五位角色（含 25 态 4 帧透明 APNG、星穹飒影全身动态立绘与全息观测台专属 5 角色「星轨光雕」独立动作立绘），实时跟随 `transcript.jsonl` 与底栏模型切换动作与强调色；
+3. **6 角色动态立绘、摸头语音、12 彩蛋与隐私脱敏**
+   - 覆盖 `Neon` / `Hydrogen` / `Helium` / `Carbon` / `Claude` / `GPT` 六位角色。普通立绘提供七种姿态的 4 帧透明动画，星穹飒影使用 12 帧动画，全息观测台另用静态立绘。
    - 点击角色触发专属摸头语音（15 条内置音频不连重轮播，内置并发音频池防炸麦与人声压低闪避）；全部 3 套换装皮肤、私房话与大合唱语音直接开放试用，并保留 12 枚互动彩蛋收集；
    - 新增 **隐私工作区一键脱敏**，可隐藏侧栏敏感项目名与会话上下文，便于录屏与展示。
 
@@ -129,7 +129,7 @@
 ## 📦 安装方式
 
 ### 方式一：Windows 一键可视化安装器（零命令行，新手推荐）
-前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.21-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
+前往 [GitHub Releases](https://github.com/AEmbers/gemineko-hive/releases/latest) 下载 `Gemineko-Hive-Setup-v1.2.22-x64.exe`（或通过下方 AGY Market / Git 安装），双击按提示勾选免费开源确认并一路点击「下一步」即可自动完成安装（自动支持系统代理与国内加速线路回退，同时内置一键无损卸载与官方外观还原）。
 
 ### 方式二：通过 AGY Market（零命令行）
 打开 **AGY Market** 侧边栏 → 点击右上角 **「链接添加」** → 粘贴仓库地址安装：

@@ -32,6 +32,22 @@ import { createTelemetryAggregator } from '../src/telemetry/telemetry-aggregator
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
+function assertLoopingSprite(filePath, expected) {
+  const png = fs.readFileSync(filePath);
+  let frames = 0;
+  let declared;
+  for (let i = 8; i + 12 <= png.length; i += 12 + png.readUInt32BE(i)) {
+    const type = png.toString('ascii', i + 4, i + 8);
+    if (type === 'acTL') {
+      declared = png.readUInt32BE(i + 8);
+      assert.equal(png.readUInt32BE(i + 12), 0, filePath + ' must loop');
+    }
+    if (type === 'fcTL') frames++;
+  }
+  assert.equal(declared, expected, filePath + ' APNG frame count');
+  assert.equal(frames, expected, filePath + ' frame controls');
+}
+
 function readPngHeader(filePath) {
   const buf = fs.readFileSync(filePath);
   assert.ok(buf.length >= 26, `${filePath} too small to be PNG`);
@@ -55,6 +71,7 @@ test('Helium 第 6 角色 9 张透明 RGBA PNG 资产尺寸、通道与 activity
   for (const pose of poses) {
     const p = path.join(REPO_ROOT, 'assets', 'sprites', `helium-${pose}.png`);
     assert.equal(fs.existsSync(p), true, `missing ${p}`);
+    assertLoopingSprite(p, 4);
     const hdr = readPngHeader(p);
     assert.equal(hdr.width, 512, `${p} width should be 512`);
     assert.equal(hdr.height, 512, `${p} height should be 512`);
@@ -63,6 +80,7 @@ test('Helium 第 6 角色 9 张透明 RGBA PNG 资产尺寸、通道与 activity
 
   const heroicPath = path.join(REPO_ROOT, 'assets', 'sprites', 'heroic', 'helium-heroic.png');
   assert.equal(fs.existsSync(heroicPath), true, 'missing heroic/helium-heroic.png');
+  assertLoopingSprite(heroicPath, 12);
   const heroicHdr = readPngHeader(heroicPath);
   assert.equal(heroicHdr.width, 270);
   assert.equal(heroicHdr.height, 480);
